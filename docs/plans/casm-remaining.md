@@ -45,21 +45,21 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
 ### 決定（spec の Key Decisions から転記）
 
 - **K3: mailbox は torifune device daemon の HTTP API を Unix socket 経由で直接呼ぶ** — 宛先は `GET /v1/sessions` から agent 種別と native session ID が一致する root session を探して torifune の session UUID を得る。0 件・複数件は推測せずエラーにする。`POST /v1/messages` には casm が生成した `messageId` を付け、同じ ID での再試行で重複しないようにする。socket は `TORIFUNE_DEVICE_HOME` があればその下、なければ `$XDG_STATE_HOME/torifune/device/device.sock`。接続と応答に 10 秒の期限を置く
-  - 参照: `/home/berlysia/workspace/torifune/packages/device/device-server.ts:223-425`、`/home/berlysia/workspace/torifune/packages/device/device-types.ts:275-291`（Session の id と nativeSessionId）、`:887-907`（send の UUID 要求）、`/home/berlysia/workspace/torifune/packages/device/device-store.ts:2151-2174`（messageId の重複排除）
+  - 参照: `torifune/packages/device/device-server.ts:223-425`、`torifune/packages/device/device-types.ts:275-291`（Session の id と nativeSessionId）、`:887-907`（send の UUID 要求）、`torifune/packages/device/device-store.ts:2151-2174`（messageId の重複排除）
 - **K4: 参加者送信は torifune CLI を `execFile` の引数配列で呼ぶ** — 参加者鍵と relay 認証は torifune の CLI が持ち、casm は鍵を読まない。文法は `send [--wait <秒>] <to> <text>`
-  - 参照: `/home/berlysia/workspace/torifune/packages/device/torifune.ts:453`、`:311`
+  - 参照: `torifune/packages/device/torifune.ts:453`、`:311`
 - **K5: torifune の adapter 種別追加は torifune リポジトリで行い、検証済み版表は実機確認後にだけ足す** — 既存の規律（実機で起動・resume・配送・reply・ack を確認した版のみ hook 配送を有効にする）を守る。インストール済みの Claude 2.1.332 / Codex 0.166.0 は現在の検証済み表（2.1.322 / 0.167.1）にないため、plan-3 で実機確認して追記する
-  - 参照: `/home/berlysia/workspace/torifune/packages/device/device-adapters.ts:31-34`、`/home/berlysia/workspace/torifune/packages/device/device-types.ts:52`
+  - 参照: `torifune/packages/device/device-adapters.ts:31-34`、`torifune/packages/device/device-types.ts:52`
 - **K6: delegation とは独立。`--record` 指定時だけ delegation 台帳へ記録** — ユーザー回答「独立、台帳だけ任意記録」。記録の引数形は plan-2 で `delegation record --help` を読んで決める（仮決定）
-  - 参照: `/home/berlysia/.local/bin/delegation`
+  - 参照: `~/.local/bin/delegation`
 - **K7: send は headless resume に自動で落とさない** — TUI で開いているセッションへ別プロセスから resume した場合の挙動は未確認（`docs/plans/casm-research/research.md` 観察 1）。分岐や競合を黙って起こさないため、resume は明示の `casm resume` に限る
 - **K8: 書き込み境界は各 CLI の自前 sandbox に任せ、確認できない agent の `--write` は拒否する** — cwd の検査だけでは worktree 外への書き込みを防げない（reviewer 全員の指摘）。外側に bwrap を重ねる案は、Linux 専用で macOS を対象にできないこと（ユーザー指示「macも考慮してほしい」）、Codex・Claude・grok が内部で bwrap / Landlock / Seatbelt を使うため重ねると動かない恐れがあること、各 CLI の認証・セッション保存先を agent ごとに許可し続ける保守がかかることで却下した。Codex と grok は Linux では Landlock、macOS では Seatbelt で書き込み先を CWD・一時ディレクトリ・自身の保存先に限る。ただし grok の `workspace` と `read-only` は `~/.grok` 全体（設定を含む）に書け、macOS ではシェルコマンドも `~/.grok` 全体に書けるため、worker が自分の設定を書き換えて次回の権限を広げる余地が残る。そこで `writeConfined` の条件に「設定ファイル・hook を書けないこと」を含め、grok は満たすプロファイルを確認するまで false とする。Claude の sandbox は Bash にかかるもので、Edit / Write ツールは permission で絞るため、両方で worktree 外と設定ファイルを拒否できるか実機で確かめる。OpenCode は sandbox がなく、agy の `--sandbox` は help 上「terminal restrictions」でファイル編集ツールへの効き方が不明なため、確認できるまで `--write` を拒否する
   - 参照: `~/.grok/docs/user-guide/18-sandbox.md:3`（Landlock on Linux, Seatbelt on macOS）、`:29`（`workspace` は CWD・`~/.grok/`・一時ディレクトリだけに書ける）、`:49`（`read-only`）、`:64`（macOS ではシェルコマンドが `~/.grok` 全体に書ける）
   - 参照: `docs/plans/casm-research/report-clis.md` g 節（Codex `workspace-write`、OpenCode に sandbox flag なし、agy `--sandbox`）
 - **K9: 他 agent からのメッセージが指示として実行されることは、受信側 agent の権限で止める** — casm は人が開いている対話セッションの振る舞いを制御できない。casm が守るのは、メッセージ本文が casm 自身の挙動（起動 argv、権限、宛先）を変えないことと、C6 の envelope で出所を示すことまで。worker の既定権限は書き込みを止めるが、読み取りは各 CLI の sandbox が許す範囲（多くは利用者が読めるファイル全体）に及ぶ。そのため、悪意ある依頼を受けた worker が worktree の外の秘密を読み、結果や provider へ渡すことは casm では防げない。casm serve では、依頼を受ける端末を `allowedDevices` で、cwd を `serve.json` で絞り、結果は依頼元の session にだけ返す。読み取り範囲まで絞りたい場合は、各 CLI の読み取りを制限するプロファイル（例: grok `strict`）を `serve.json` の agent ごとの設定で指定できるようにする（仮決定、plan-5 で確定）
 - **K11: 端末をまたぐ経路は torifune の端末間配送の上に作り、別端末での実行は受け側の明示の方針でだけ許す** — ユーザー回答「またぐ。契約は今、実装は後」。torifune は同じ所有者の端末どうしの登録・証明書の照合・暗号化配送・別端末の session 一覧を実装済みで、casm が独自の通信路や鍵を持つ必要はない。一方、別端末からの依頼で CLI を起動するのは、その端末の利用者が見ていない実行になる。そこで既定は全拒否とし、端末ごとの `serve.json` で op・agent・cwd・write を絞る。依頼の本文は torifune の E2EE で運ばれ relay は読めないが、受け側では他 agent からのデータとして扱う（K9）。handle に端末を含める形はここで決める（後から変えると保存済みの handle が読めなくなるため）。torifune の別端末 session 一覧は native session ID を載せないため、一覧から作る handle は torifune の session ID を使う `tf:` 形とし、native ID での指定は宛先端末の casm serve が解決する。依頼には `requestId` と `deadline` を付ける。torifune の端末間配送は未取得のフレームを期限なく保持するため（`device-remote.md:151-157`）、返信を待ちきれなかった依頼が後から届いて実行されうる。そこで受け側が期限切れを実行せず、同じ ID を二重に実行しない
-  - 参照: `/home/berlysia/workspace/torifune/packages/device/device-types.ts:170-205`（`DirectorySession` は session ID と harness 種別を持ち、native session ID を持たない）
-  - 参照: `/home/berlysia/workspace/torifune/docs/device-remote.md:3`（同じ所有者の端末の登録と暗号化フレーム）、`:77-85`（`toDeviceId` と `toSessionId` での送信）、`:89-99`（別端末の session 一覧）、`:171-176`（端末の失効）
+  - 参照: `torifune/packages/device/device-types.ts:170-205`（`DirectorySession` は session ID と harness 種別を持ち、native session ID を持たない）
+  - 参照: `torifune/docs/device-remote.md:3`（同じ所有者の端末の登録と暗号化フレーム）、`:77-85`（`toDeviceId` と `toSessionId` での送信）、`:89-99`（別端末の session 一覧）、`:171-176`（端末の失効）
 - **K10: C9 whoami は送信元の決定に要る** — mailbox 送信は torifune の送信元 session を要求し（`device-types.ts:887-903`）、Claude / Codex の通常のシェルには自セッション ID の環境変数がない（`docs/plans/casm-research/report-clis.md` d 節）。agent 固有の手がかり（Claude の SessionStart hook で `CLAUDE_ENV_FILE` に書く方法、`GROK_SESSION_ID` がツールの環境に出るか）は plan-2 / plan-3 で実機確認し、確認できたものだけ実装する
 
 ### リスク（spec の Risks から転記）

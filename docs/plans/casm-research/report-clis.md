@@ -56,19 +56,19 @@
 
 ## Grok Build 1.0.92
 
-**a. 非対話の1回実行** — `grok -p "..." --output-format json`。`-p|--single` は1回実行。形式は `plain|json|streaming-json|streaming-messages-json`。JSONの `sessionId`、streamのsession IDフィールドを保存します。根拠: `grok --help`、[インストール済み headless guide](/home/berlysia/.grok/docs/user-guide/14-headless-mode.md)。
+**a. 非対話の1回実行** — `grok -p "..." --output-format json`。`-p|--single` は1回実行。形式は `plain|json|streaming-json|streaming-messages-json`。JSONの `sessionId`、streamのsession IDフィールドを保存します。根拠: `grok --help`、`~/.grok/docs/user-guide/14-headless-mode.md`。
 
-**b. 保存済み会話への追記** — `grok -p -r <ID> "..."`（`-r|--resume`）。`-c` は現ディレクトリの直近会話。根拠: `grok --help`、[sessions guide](/home/berlysia/.grok/docs/user-guide/17-sessions.md)。
+**b. 保存済み会話への追記** — `grok -p -r <ID> "..."`（`-r|--resume`）。`-c` は現ディレクトリの直近会話。根拠: `grok --help`、`~/.grok/docs/user-guide/17-sessions.md`。
 
-**c. 開いている TUI への外部送信** — daemon route なら `grok agent --leader stdio` で共有 leader に接続し、ACPの `session/load` でIDを読み、`session/prompt` で送る経路があります。daemon route の既存セッションを対象にできる経路です。既存TUIとの画面同期や処理中ターンへの到達保証は資料に明記されていません。`--leader-socket` はsocket選択、`grok agent serve` は別サーバー起動で、単独ではTUI送信コマンドではありません。根拠: `grok agent stdio --help`、[agent mode](/home/berlysia/.grok/docs/user-guide/15-agent-mode.md)、[sessions](/home/berlysia/.grok/docs/user-guide/17-sessions.md)。
+**c. 開いている TUI への外部送信** — daemon route なら `grok agent --leader stdio` で共有 leader に接続し、ACPの `session/load` でIDを読み、`session/prompt` で送る経路があります。daemon route の既存セッションを対象にできる経路です。既存TUIとの画面同期や処理中ターンへの到達保証は資料に明記されていません。`--leader-socket` はsocket選択、`grok agent serve` は別サーバー起動で、単独ではTUI送信コマンドではありません。根拠: `grok agent stdio --help`、`~/.grok/docs/user-guide/15-agent-mode.md`、`~/.grok/docs/user-guide/17-sessions.md`。
 
-**d. 自セッション ID** — 全hookプロセスに `GROK_SESSION_ID` が注入されます。headless JSONの `sessionId` も使用可能。根拠: [hooks guide](/home/berlysia/.grok/docs/user-guide/10-hooks.md)、[headless guide](/home/berlysia/.grok/docs/user-guide/14-headless-mode.md)。
+**d. 自セッション ID** — 全hookプロセスに `GROK_SESSION_ID` が注入されます。headless JSONの `sessionId` も使用可能。根拠: `~/.grok/docs/user-guide/10-hooks.md`、`~/.grok/docs/user-guide/14-headless-mode.md`。
 
-**e. 次ターンへの注入** — hooks に `UserPromptSubmit`、`PostToolUse`、`Stop` などがあります。ただし許可された `UserPromptSubmit` hook の stdout は破棄され、`additionalContext` を返せません。`PostToolUse` はツール結果へのフィードバック用。メッセージ注入は上記ACP送信が適切です。根拠: [hooks guide](/home/berlysia/.grok/docs/user-guide/10-hooks.md)。
+**e. 次ターンへの注入** — hooks に `UserPromptSubmit`、`PostToolUse`、`Stop` などがあります。ただし許可された `UserPromptSubmit` hook の stdout は破棄され、`additionalContext` を返せません。`PostToolUse` はツール結果へのフィードバック用。メッセージ注入は上記ACP送信が適切です。根拠: `~/.grok/docs/user-guide/10-hooks.md`。
 
-**f. MCP / ACP** — MCPクライアント: 対応。`grok mcp` は設定コマンドで、MCPサーバーモードは見つかりません。`grok agent stdio` はACPサーバー、`grok agent serve` は独自WebSocket server。根拠: `grok mcp --help`、`grok agent stdio --help`、[agent mode](/home/berlysia/.grok/docs/user-guide/15-agent-mode.md)。
+**f. MCP / ACP** — MCPクライアント: 対応。`grok mcp` は設定コマンドで、MCPサーバーモードは見つかりません。`grok agent stdio` はACPサーバー、`grok agent serve` は独自WebSocket server。根拠: `grok mcp --help`、`grok agent stdio --help`、`~/.grok/docs/user-guide/15-agent-mode.md`。
 
-**g. 無人 worker の権限** — `--sandbox <PROFILE>`、`--tools` の許可リスト、`--deny` / `--disallowed-tools` の制限を先に使います。headlessで承認が必要なツールは既定で拒否。`--always-approve` / `--yolo` は対話確認を外すため、使う場合もsandbox・allow/denyを併用します。根拠: `grok agent headless --help`、[headless guide](/home/berlysia/.grok/docs/user-guide/14-headless-mode.md)、[permissions](/home/berlysia/.grok/docs/user-guide/22-permissions-and-safety.md)。
+**g. 無人 worker の権限** — `--sandbox <PROFILE>`、`--tools` の許可リスト、`--deny` / `--disallowed-tools` の制限を先に使います。headlessで承認が必要なツールは既定で拒否。`--always-approve` / `--yolo` は対話確認を外すため、使う場合もsandbox・allow/denyを併用します。根拠: `grok agent headless --help`、`~/.grok/docs/user-guide/14-headless-mode.md`、`~/.grok/docs/user-guide/22-permissions-and-safety.md`。
 
 ## OpenCode 2.2.5
 
