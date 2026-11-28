@@ -1,0 +1,27 @@
+{
+  "name": "casm",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Let coding agent CLIs orchestrate each other and message each other's sessions",
+  "bin": {
+    "casm": "src/cli.ts"
+  },
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint",
+    "format": "oxfmt --write .",
+    "format:check": "oxfmt --check ."
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "oxfmt": "0.79.0",
+    "oxlint": "1.94.0",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=24.12"
+  },
+  "packageManager": "pnpm@12.15.0"
+}
