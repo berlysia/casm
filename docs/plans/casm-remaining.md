@@ -7,10 +7,11 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
 1. **Mac で実機確認する**: README の「Mac での実機確認」の手順で、Codex と Claude の書き込み境界を確かめ、通った版を `writeConfined.darwin.verifiedVersion` に入れる。
 2. **Codex の対話セッションへの live 送信を 1 回確かめる**: 対話の codex を開き、その thread ID に `casm send codex:<id> -- ...` を送り、対話側に届くことを確かめる。動いていない thread 宛ての送信は Linux で確かめ済みで、終了コード 0・`accepted`・0.35 秒で返った（キューに入っただけで、届いたかは未確認）。
 3. **Claude の書き込み境界を確かめ直す**: Linux の確認では、Write ツールの書き込みを利用者の PreToolUse hook が Claude 自身の確認より先に止めたため、Claude の file ツールの境界を確かめられなかった。`--allowedTools` を `Edit(./**)`・`Write(./**)` のように作業ディレクトリに限る形に変えるかを決め、その hook を通らない条件で確かめ直す。
-4. **claude worker に利用者の設定を載せるかを決める**: いまの claude worker は `--setting-sources user` で起動するため、利用者の hook・CLAUDE.md・スキルが worker にも載る。Linux の確認で次の 2 つが分かった。
-   - 利用者の hook は sandbox の外で動き、読み取り専用の worker でも cwd に記録ファイルを作った（`.claude/.cc-writes`、`.tmp/sessions/<id>/`）。既定の worker は読み取り専用という C8 とずれる。
-   - 短い試験文 1 ターンで約 0.47 USD、キャッシュ読み約 12.8 万トークンかかった。
-     読み込む設定源を減らす（`--setting-sources` を空にするなど）か、このまま載せるかは設計判断なので、利用者に決めてもらってから直す。
+4. **worker プロファイルを作る**（2026-11-28 に利用者が決定。別セッションで、Document Workflow で計画して承認を得てから実装する）: worker として動く agent と、人と対話して判断する主体として動く agent とでは求められることが違うので、casm が起動する worker には利用者の設定をそのまま載せず、worker 用の設定で起動する。
+   - 決定の元になった観察: いまの claude worker は `--setting-sources user` で起動するため、利用者の hook・CLAUDE.md・スキルが worker にも載る。Linux の確認で、利用者の hook が sandbox の外で動き、読み取り専用の worker でも cwd に記録ファイルを作った（`.claude/.cc-writes`、`.tmp/sessions/<id>/`）。既定の worker は読み取り専用という C8 とずれる。短い試験文 1 ターンで約 0.47 USD、キャッシュ読み約 12.8 万トークンかかった。
+   - 方針: adapter ごとに worker プロファイルを持つ。利用者の設定は読み込まず、casm が渡す worker 用の設定だけで起動する。worker 用の設定には、残す guard の hook（破壊的な操作や秘密情報を止めるもの）、最小限の指示、役割を伝える system prompt の追記を入れる。役割の指示は「人に質問できない。brief の範囲で完結し、結果・残作業・plan にない判断を返す。commit・push・承認の手順は行わない」の趣旨にする。中身は dotfiles の worker 用ファイル（置き場所は計画で決める）で管理する。codex（`--ignore-user-config`・`--ignore-rules`）など他の agent にも同じ考えを広げる。
+   - 最初に実機で確かめること: claude の `--setting-sources` から user を外したとき、`~/.claude/CLAUDE.md`・スキル・plugin・MCP が読まれなくなるか（settings とは別の仕組みで読み込まれる可能性がある）。外した状態で認証が通るか。worker 用の設定に書いた hook だけが動くか。codex の 2 つのフラグで AGENTS.md と rules がどう変わるか。
+   - 変える契約: spec の C8（既定の worker の権限）と、claude・codex adapter の起動引数。承認済みの spec を改訂して承認を取り直す。
 5. **casm を使えるようにする**: PATH に置く方法（`pnpm link` か `~/.local/bin` への配置）と、各 agent に casm の存在と使い方を知らせる手段（Claude のスキル、Codex の AGENTS.md など）は、どの plan にも入っていない。
 6. **plan-3 以降**へ進む（下の「分割」）。
 
