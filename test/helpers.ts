@@ -1,0 +1,108 @@
+import { spawn } from "node:child_process";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { cliPath, signalGroup, sleep } from "../src/proc.ts";
+import { listRecords, processMatches, rethrow } from "../src/state.ts";
+export type FakeLog = {
+  command: string;
+  args: string[];
+  self: string;
+  parent: string;
+  depth: string;
+  cwd: string;
+  pid: number;
+};
+export function sandbox(extra: NodeJS.ProcessEnv = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "casm-test-")));
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  // No host CLI directory is inherited. git/ps are the only host tools exposed.
+  symlinkSync(process.execPath, join(bin, "node"));
+  symlinkSync("/usr/bin/git", join(bin, "git"));
+  symlinkSync(process.platform === "darwin" ? "/bin/ps" : "/usr/bin/ps", join(bin, "ps"));
+  for (const command of ["claude", "codex"]) {
+    const path = join(bin, `${command}.ts`);
+    copyFileSync(fileURLToPath(new URL("./fake-cli.ts", import.meta.url)), path);
+    chmodSync(path, 0o700);
+    symlinkSync(path, join(bin, command));
+  }
+  const dir = join(root, "state", "casm");
+  const env: NodeJS.ProcessEnv = {
+    HOME: root,
+    XDG_STATE_HOME: dirname(dir),
+    PATH: bin,
+    TMPDIR: root,
+    FAKE_LOG: join(root, "log"),
+    ...extra,
+  };
+  const logs = (): FakeLog[] => {
+    try {
+      return readFileSync(env.FAKE_LOG!, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as FakeLog);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      rethrow(error as Error);
+    }
+  };
+  const cleanup = (): void => {
+    try {
+      for (const record of listRecords(dir))
+        if (
+          record.pid !== process.pid &&
+          record.pid !== null &&
+          processMatches(record.pid, record.processStart)
+        )
+          signalGroup(record.pid, "SIGKILL");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+  return { root, bin, dir, env, logs, cleanup };
+}
+export async function cli(
+  env: NodeJS.ProcessEnv,
+  args: string[],
+  input = "",
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const child = spawn(process.execPath, [cliPath, ...args], {
+    shell: false,
+    env,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let stdout = "",
+    stderr = "";
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", (data: string) => {
+    stdout += data;
+  });
+  child.stderr.on("data", (data: string) => {
+    stderr += data;
+  });
+  child.stdin.end(input);
+  return await new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (code) => resolve({ code, stdout, stderr }));
+  });
+}
+export async function until(predicate: () => boolean, timeout = 600): Promise<void> {
+  const deadline = Date.now() + timeout;
+  while (!predicate()) {
+    if (Date.now() >= deadline) throw new Error("Test condition timed out");
+    await sleep(5);
+  }
+}

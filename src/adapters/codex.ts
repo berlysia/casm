@@ -1,0 +1,60 @@
+import { validId } from "../handle.ts";
+import type { Adapter } from "./types.ts";
+
+type Event = {
+  type?: string;
+  thread_id?: string;
+  item?: { type?: string; text?: string };
+  error?: { message?: string };
+  message?: string;
+};
+export const codex: Adapter = {
+  command: "codex",
+  capabilities: {
+    supports: { live: true, mailbox: true },
+    enabled: { live: true, mailbox: false },
+    writeConfined: { linux: { verifiedVersion: null }, darwin: { verifiedVersion: null } },
+  },
+  argv: ({ prompt, write, nativeId, model }) => {
+    const mode = write ? "workspace-write" : "read-only";
+    return [
+      "exec",
+      ...(nativeId === null
+        ? ["--json", "-s", mode]
+        : ["resume", nativeId, "--json", "-c", `sandbox_mode="${mode}"`]),
+      ...(model === null ? [] : ["-m", model]),
+      // "--" keeps a prompt that starts with "-" from being read as an option.
+      "--",
+      prompt,
+    ];
+  },
+  parse: (output, exitCode, knownNativeId = null) => {
+    let nativeId: string | null = knownNativeId;
+    let result: string | null = null;
+    let reason: string | null = null;
+    for (const line of output.split("\n").filter((value) => value.trim() !== "")) {
+      const event = JSON.parse(line) as Event;
+      if (
+        event.type === "thread.started" &&
+        typeof event.thread_id === "string" &&
+        validId(event.thread_id)
+      )
+        nativeId = event.thread_id;
+      if (
+        event.type === "item.completed" &&
+        event.item?.type === "agent_message" &&
+        typeof event.item.text === "string"
+      )
+        result = event.item.text;
+      if (event.type === "turn.failed")
+        reason = event.error?.message || event.message || "turn.failed";
+    }
+    const failed = exitCode !== 0 || reason !== null || nativeId === null;
+    return {
+      nativeId,
+      result,
+      status: failed ? "failed" : "done",
+      reason: failed ? reason || "Codex CLI failed or thread_id missing" : null,
+    };
+  },
+};

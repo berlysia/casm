@@ -1,0 +1,177 @@
+import { randomUUID } from "node:crypto";
+import { join, resolve } from "node:path";
+import { getAdapter } from "./adapters/index.ts";
+import { parseHandle } from "./handle.ts";
+import type { Agent } from "./handle.ts";
+import { launchWorker, sleep, verifyWrite } from "./proc.ts";
+import {
+  acquireLock,
+  ensureState,
+  failure,
+  findRecord,
+  listRecords,
+  processMatches,
+  processStart,
+  readRecord,
+  saveRecord,
+} from "./state.ts";
+import type { SessionRecord } from "./state.ts";
+
+export type SpawnOptions = {
+  agent: Agent;
+  prompt: string;
+  write?: boolean;
+  cwd?: string;
+  model?: string;
+  timeout?: number;
+  background?: boolean;
+};
+export type SessionOutput = {
+  handle: string;
+  aliases: string[];
+  agent: Agent;
+  nativeId: string | null;
+  status: "running" | "done" | "failed";
+  result: string | null;
+  reason: string | null;
+};
+export function sessionOutput(record: SessionRecord): SessionOutput {
+  return {
+    handle: record.nativeId === null ? record.aliases[0]! : `${record.agent}:${record.nativeId}`,
+    aliases: record.aliases,
+    agent: record.agent,
+    nativeId: record.nativeId,
+    status: record.status,
+    result: record.result,
+    reason: record.reason,
+  };
+}
+function depth(env: NodeJS.ProcessEnv): number {
+  const current = Number(env.CASM_DEPTH ?? "0");
+  const max = Number(env.CASM_MAX_DEPTH ?? "2");
+  if (!Number.isSafeInteger(current) || current < 0 || !Number.isSafeInteger(max) || max < 0)
+    throw failure(6, "Invalid CASM_DEPTH or CASM_MAX_DEPTH");
+  if (current >= max) throw failure(6, `CASM_DEPTH ${current} >= CASM_MAX_DEPTH ${max}`);
+  return current + 1;
+}
+export function localHandle(
+  handle: string,
+): ReturnType<typeof parseHandle> & { agent: Agent; nativeId: string } {
+  const parsed = parseHandle(handle);
+  if ("kind" in parsed || parsed.device !== null)
+    throw failure(2, `Remote handles are not enabled in this build (plan-5): ${handle}`);
+  return parsed;
+}
+export function requireRecord(dir: string, handle: string): SessionRecord {
+  localHandle(handle);
+  const record = findRecord(dir, handle);
+  if (record === null) throw failure(2, `Session not found: ${handle}`);
+  return record;
+}
+export function refreshRecord(dir: string, record: SessionRecord): SessionRecord {
+  if (record.status !== "running" || processMatches(record.pid, record.processStart)) return record;
+  const latest = readRecord(dir, record.casmId);
+  if (latest.status === "running" && !processMatches(latest.pid, latest.processStart)) {
+    latest.status = "failed";
+    latest.reason = "orphaned";
+    saveRecord(dir, latest);
+  }
+  return latest;
+}
+export function status(handle: string, dir = ensureState()): SessionRecord {
+  return refreshRecord(dir, requireRecord(dir, handle));
+}
+export function sessions(dir = ensureState()): SessionRecord[] {
+  return listRecords(dir).map((record) => refreshRecord(dir, record));
+}
+export async function wait(
+  handle: string,
+  timeout = Infinity,
+  dir = ensureState(),
+): Promise<{ record: SessionRecord; exitCode: number }> {
+  const deadline = Date.now() + timeout * 1000;
+  for (;;) {
+    const record = status(handle, dir);
+    if (record.status !== "running") return { record, exitCode: record.status === "done" ? 0 : 1 };
+    if (Date.now() >= deadline) return { record, exitCode: 10 };
+    await sleep(10);
+  }
+}
+export async function start(
+  options: SpawnOptions,
+  env: NodeJS.ProcessEnv = process.env,
+  dir = ensureState(),
+): Promise<SessionRecord> {
+  const childDepth = depth(env);
+  const adapter = getAdapter(options.agent);
+  const cwd = resolve(options.cwd ?? process.cwd());
+  if (options.write) verifyWrite(adapter, cwd, env);
+  const casmId = randomUUID();
+  const handle = `${options.agent}:casm-${casmId}`;
+  const release = acquireLock(dir, handle);
+  const record: SessionRecord = {
+    casmId,
+    agent: options.agent,
+    nativeId: null,
+    aliases: [handle],
+    cwd,
+    parent: env.CASM_SELF ?? null,
+    depth: childDepth,
+    pid: process.pid,
+    processStart: processStart(process.pid),
+    status: "running",
+    result: null,
+    reason: null,
+    outputFile: join(dir, `${casmId}.stdout`),
+    errorFile: join(dir, `${casmId}.stderr`),
+    write: options.write ?? false,
+    model: options.model ?? null,
+    timeout: options.timeout ?? 1800,
+    prompt: options.prompt,
+    resume: false,
+    turns: [],
+  };
+  try {
+    saveRecord(dir, record);
+    const launched = await launchWorker(dir, record, env, release);
+    return options.background ? launched : (await wait(handle, Infinity, dir)).record;
+  } finally {
+    release();
+  }
+}
+export async function resume(
+  handle: string,
+  prompt: string,
+  timeout = 1800,
+  env: NodeJS.ProcessEnv = process.env,
+  dir = ensureState(),
+): Promise<SessionRecord> {
+  const existing = requireRecord(dir, handle);
+  if (existing.status === "running") throw failure(4, `Session is running: ${handle}`);
+  const release = acquireLock(dir, existing.aliases[0]!);
+  try {
+    const record = readRecord(dir, existing.casmId);
+    if (record.status === "running") throw failure(4, `Session is running: ${handle}`);
+    if (record.nativeId === null) throw failure(2, `Session has no nativeId: ${handle}`);
+    const childDepth = depth(env);
+    if (record.write) verifyWrite(getAdapter(record.agent), record.cwd, env);
+    const next: SessionRecord = {
+      ...record,
+      prompt,
+      timeout,
+      resume: true,
+      result: null,
+      reason: null,
+      status: "running",
+      pid: process.pid,
+      processStart: processStart(process.pid),
+      parent: env.CASM_SELF ?? null,
+      depth: childDepth,
+    };
+    saveRecord(dir, next);
+    await launchWorker(dir, next, env, release);
+    return (await wait(handle, Infinity, dir)).record;
+  } finally {
+    release();
+  }
+}
