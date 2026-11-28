@@ -13,7 +13,11 @@ export const codex: Adapter = {
   capabilities: {
     supports: { live: true, mailbox: true },
     enabled: { live: true, mailbox: false },
-    writeConfined: { linux: { verifiedVersion: null }, darwin: { verifiedVersion: null } },
+    // Linux checked on a real machine; macOS waits for the same check on a Mac (README).
+    writeConfined: {
+      linux: { verifiedVersion: "codex-cli 0.166.0" },
+      darwin: { verifiedVersion: null },
+    },
   },
   argv: ({ prompt, write, nativeId, model }) => {
     const mode = write ? "workspace-write" : "read-only";

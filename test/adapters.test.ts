@@ -116,14 +116,38 @@ test("synthetic fixture parsing, last message and failure paths", () => {
     "rate limit",
   );
 });
-test("capabilities separate supported paths from enabled paths; write remains unverified", () => {
+const read = (name: string): string =>
+  readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
+test("real CLI outputs recorded on Linux parse to ID, result and status", () => {
+  // claude 2.1.332 -p --output-format json, a resumed turn.
+  assert.deepEqual(claude.parse(read("claude.real-2.1.332.json"), 0), {
+    nativeId: "a0fd1b1a-cb84-490a-9f3e-943c433b2590",
+    result:
+      "ご指示どおり、ファイル名は上に 1 回だけ書きました。この依頼はそれで完了なので、もう一度書くことはしません。",
+    status: "done",
+    reason: null,
+  });
+  // codex 0.166.0 exec resume --json; an item of type "error" is a warning, not a failed turn.
+  assert.deepEqual(codex.parse(read("codex.real-0.166.0-resume.jsonl"), 0), {
+    nativeId: "01a22151-8bc3-7ad1-9048-ffbe4f575cc5",
+    result: "alpha.txt",
+    status: "done",
+    reason: null,
+  });
+});
+test("capabilities separate supported paths from enabled paths; write is allowed only where verified", () => {
   assert.deepEqual(claude.capabilities.supports, { live: false, mailbox: true });
   assert.deepEqual(claude.capabilities.enabled, { live: false, mailbox: false });
   assert.deepEqual(codex.capabilities.supports, { live: true, mailbox: true });
   assert.deepEqual(codex.capabilities.enabled, { live: true, mailbox: false });
-  for (const adapter of [claude, codex])
-    for (const os of ["linux", "darwin"] as const)
-      assert.equal(adapter.capabilities.writeConfined[os].verifiedVersion, null);
+  // Verified on Linux with `codex sandbox -c sandbox_mode="workspace-write"`: writes outside the
+  // worktree (direct, via symlink, relative) and to ~/.codex/config.toml failed with EROFS.
+  assert.equal(codex.capabilities.writeConfined.linux.verifiedVersion, "codex-cli 0.166.0");
+  assert.equal(codex.capabilities.writeConfined.darwin.verifiedVersion, null);
+  // Claude's Bash sandbox refused writes, but the Write tool was stopped by a user hook before
+  // Claude's own permission check, so Claude stays unverified on both OSes.
+  for (const os of ["linux", "darwin"] as const)
+    assert.equal(claude.capabilities.writeConfined[os].verifiedVersion, null);
   assert.equal(getAdapter("claude"), claude);
   assert.equal(getAdapter("codex"), codex);
   assert.throws(() => getAdapter("agy"), /plan-3/);

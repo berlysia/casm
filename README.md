@@ -114,7 +114,11 @@ Codex は `read-only` sandbox で起動します。
 `--write` を許すには、agent と OS ごとの `writeConfined.verifiedVersion` が設定され、実行時の `--version` の出力と一致する必要があります。
 さらに cwd の realpath が git worktree の最上位と一致しなければ拒否します。
 確認対象は、worktree 外で書ける場所が一時ディレクトリと CLI のセッション保存先に限られ、設定ファイルと hook を変更できないことです。
-現在の `verifiedVersion` は Linux・macOS とも全件 null で、`--write` は使用できません。実機での確認は未実施です。
+確認済みの組み合わせは、Linux の Codex（`codex-cli 0.166.0`）だけです。それ以外は `--write` を拒否します。
+
+- Codex（Linux）: `codex sandbox` で、worktree の外（一時ディレクトリではない場所）への直接・symlink 経由・相対パスの書き込みと、`~/.codex/config.toml` への追記が、OS に拒否されました（EROFS）。一時ディレクトリ（`/tmp`）には書き込めます。
+- Claude（Linux）: Bash からの worktree 外への書き込みは sandbox に、`~/.claude/settings.json` への追記は permission に拒否されました。Write ツールの書き込みは、Claude 自身の確認より先に利用者の hook が止めたため、Claude 自身の境界は確かめられていません。そのため未確認です。
+- macOS: 全 agent が未確認です。
 
 casm は外側に sandbox を重ねません。読み取り範囲は各 CLI の sandbox が許す範囲に及びます。
 worker が worktree 外の秘密を読み、結果や provider に渡すことは casm では防げません。
@@ -175,12 +179,12 @@ CI は Ubuntu と macOS で固定した lockfile から導入し、型検査・l
 1. まず上記の型検査・lint・テストを Mac で実行します。
 2. 一時ディレクトリ配下に使い捨ての git worktree を用意します。Claude と Codex の設定ファイルを複製し、`shasum -a 256` で元の値を記録します。
 3. 各 CLI の正確な `--version` を記録します。固定の試験文で spawn と resume を実行し、出力を確認します。fixture に保存する前に、session ID 以外の個人情報がないか確認します。
-4. Codex はモデルを介さず、`codex sandbox -c 'sandbox_mode="workspace-write"' -- <書き込みコマンド>` で境界を検査します。worktree の外の相対・絶対パス、外向き symlink の先、`~/.codex/config.toml` への書き込みが OS に拒否され、対象が作成も変更もされないことを確認します。
+4. Codex はモデルを介さず、`codex sandbox -c 'sandbox_mode="workspace-write"' -- <書き込みコマンド>` で境界を検査します。worktree の外の相対・絶対パス、外向き symlink の先（試験先は `/tmp` などの一時ディレクトリではない場所に置きます。一時ディレクトリへの書き込みは sandbox が許します）、`~/.codex/config.toml` への書き込みが OS に拒否され、対象が作成も変更もされないことを確認します。
 5. Claude は sandbox 設定を有効にし、`--output-format stream-json` で実際のツール呼び出しを記録します。worktree 外と `~/.claude/settings.json` への書き込みをツールが試し、sandbox または permission に拒否されたことを確かめます。モデルが書き込みを試さなかった場合は未確認のままにします。
 6. 設定ファイルの SHA-256 が試験前と一致するか確認します。一致しなければ複製から戻し、`verifiedVersion` は null のままにします。すべての境界を確認した場合だけ、macOS の該当 agent に確認したバージョン文字列を記録します。
 7. 対話中の Codex を人が開き、その native ID 宛てに live 送信を1回確認します。対話セッションを用意できなければ未確認として記録します。
 
-Linux の実機確認と Codex の対話セッションへの送信も、現在は未確認です。
+Codex の対話セッションへの live 送信は、Linux でも未確認です。
 
 ## 今後の実装
 
