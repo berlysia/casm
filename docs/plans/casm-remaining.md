@@ -6,9 +6,14 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
 
 1. **dotfiles の opencode 直接起動 gate の撤廃を届ける**: commit は dotfiles の worktree `~/worktrees/chezmoi/remove-opencode-direct-gate`（ブランチ `remove-opencode-direct-gate`）にある。dotfiles の Delivery Policy に従って既定ブランチまで届け、利用者の了承を得て `chezmoi apply` する。apply 後、新しい Claude Code のセッションの Bash で `opencode --help` が拒否されないこと、`~/.claude/settings.json` に `opencode-direct-gate` が残っていないことを確かめる。
 2. **Mac で実機確認する**: README の「Mac での実機確認」の手順で、Codex と Claude の書き込み境界を確かめ、通った版を `writeConfined.darwin.verifiedVersion` に入れる。
-3. **Codex の対話セッションへの live 送信を 1 回確かめる**: 対話の codex を開き、その thread ID に `casm send codex:<id> -- ...` を送り、対話側に届くことを確かめる（Linux でも未確認）。
+3. **Codex の対話セッションへの live 送信を 1 回確かめる**: 対話の codex を開き、その thread ID に `casm send codex:<id> -- ...` を送り、対話側に届くことを確かめる。動いていない thread 宛ての送信は Linux で確かめ済みで、終了コード 0・`accepted`・0.35 秒で返った（キューに入っただけで、届いたかは未確認）。
 4. **Claude の書き込み境界を確かめ直す**: Linux の確認では、Write ツールの書き込みを利用者の PreToolUse hook が Claude 自身の確認より先に止めたため、Claude の file ツールの境界を確かめられなかった。`--allowedTools` を `Edit(./**)`・`Write(./**)` のように作業ディレクトリに限る形に変えるかを決め、その hook を通らない条件で確かめ直す。
-5. **plan-3 以降**へ進む（下の「分割」）。
+5. **claude worker に利用者の設定を載せるかを決める**: いまの claude worker は `--setting-sources user` で起動するため、利用者の hook・CLAUDE.md・スキルが worker にも載る。Linux の確認で次の 2 つが分かった。
+   - 利用者の hook は sandbox の外で動き、読み取り専用の worker でも cwd に記録ファイルを作った（`.claude/.cc-writes`、`.tmp/sessions/<id>/`）。既定の worker は読み取り専用という C8 とずれる。
+   - 短い試験文 1 ターンで約 0.47 USD、キャッシュ読み約 12.8 万トークンかかった。
+     読み込む設定源を減らす（`--setting-sources` を空にするなど）か、このまま載せるかは設計判断なので、利用者に決めてもらってから直す。
+6. **casm を使えるようにする**: PATH に置く方法（`pnpm link` か `~/.local/bin` への配置）と、各 agent に casm の存在と使い方を知らせる手段（Claude のスキル、Codex の AGENTS.md など）は、どの plan にも入っていない。
+7. **plan-3 以降**へ進む（下の「分割」）。
 
 ## 分割
 

@@ -91,7 +91,8 @@ mailbox は全 agent で無効です。Claude 宛ての送信では live と mai
 mailbox の理由は `mailbox: not enabled in this build (torifune support is plan-3)` です。
 
 送信結果は `{route, state, messageId}` の JSON です。`messageId` は送信ごとに casm が発行する UUID です。
-queue が正常終了すると `accepted` を返しますが、モデルが読んだことまでは保証しません。
+queue が正常終了すると `accepted` を返します。`accepted` は「Codex のキューに入った」ことだけを示します。
+宛先の thread が動いていなくても `accepted` になります（Linux の `codex-cli 0.166.0` で確認）。その thread が次に動いたとき（TUI で開く、または resume する）に本文が渡るかは未確認です。モデルが読んだことも保証しません。
 10秒の期限切れ、接続断、queue の異常終了では `unknown` と終了コード8を返し、自動では再送しません。
 
 送信元は `--from`、`CASM_SELF`、`unknown` の順に決まります。
