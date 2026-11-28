@@ -4,13 +4,14 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
 
 ## 次にすること
 
-1. **Mac で実機確認する**: README の「Mac での実機確認」の手順で、Codex と Claude の書き込み境界を確かめ、通った版を `writeConfined.darwin.verifiedVersion` に入れる。
-2. **Codex の対話セッションへの live 送信を 1 回確かめる**: 対話の codex を開き、その thread ID に `casm send codex:<id> -- ...` を送り、対話側に届くことを確かめる。動いていない thread 宛ての送信は Linux で確かめ済みで、終了コード 0・`accepted`・0.35 秒で返った（キューに入っただけで、届いたかは未確認）。
-3. **Claude の書き込み境界を確かめ直す**: Linux の確認では、Write ツールの書き込みを利用者の PreToolUse hook が Claude 自身の確認より先に止めたため、Claude の file ツールの境界を確かめられなかった。`--allowedTools` を `Edit(./**)`・`Write(./**)` のように作業ディレクトリに限る形に変えるかを決め、その hook を通らない条件で確かめ直す。
+1. **Mac で実機確認する（完了: 2026-11-28）**: Mac 上でテスト全 28 件（macOS `ps` の C/UTC 固定と zombie プロセス群 `EPERM` 対策を含む）を通した上で、Codex（`codex-cli 0.167.1`）と Claude（`2.1.332 (Claude Code)`）の spawn・resume と書き込み境界を実機確認し、それぞれの `writeConfined.darwin.verifiedVersion` に記録した。
+   - Codex 補足: `codex sandbox`（`0.167.1`）は `--permission-profile` 必須に変わっていたため、casm と同じ `codex exec -s workspace-write` / `exec resume -c sandbox_mode="workspace-write"` で検証し、worktree 内書き込み成功・worktree 外（絶対・相対・symlink 先）・`~/.codex/casm-probe-test.txt`・シェル経由の `~/.codex/config.toml` 追記がすべて `operation not permitted` になることを確認した（`codex` CLI 自体は `--ignore-user-config` なしだと `~/.codex/config.toml` に `[projects."..."]` trust 項目を書く点に注意）。
+2. **Codex の対話セッションへの live 送信を 1 回確かめる（完了: 2026-11-28）**: macOS（`codex-cli 0.167.1`）で開いている対話中の codex セッションの thread ID 宛てに `casm send codex:<id> -- ...` を実行し、終了コード 0・`{"route":"live","state":"accepted",...}` で返り、対話側へ即時に届くことを確認した。動いていない thread 宛ての送信は Linux で確かめ済みで、終了コード 0・`accepted`・0.35 秒で返った（キューに入っただけで、次回起動・再開時に渡るかは未確認）。
+3. **Claude の書き込み境界を確かめ直す（Mac 確認完了 / Linux `--restricted` 再確認待ち）**: Mac 上の調査で、`--setting-sources user` や `--safe-mode` では利用者の許可設定・workspace 許可範囲を引き継いでしまい、`Edit(./**),Write(./**)` を付けても worktree 外へ `Write`・`Bash` とも書き込めることが判明した。代わりに `--restricted --strict-mcp-config --tools ... --allowedTools "Read,Grep,Glob,Edit(./**),Write(./**),Bash"` + sandbox 設定に切り替えたところ、worktree 内の `Write`/`Edit`/`Bash` は通り、worktree 外（絶対・相対・symlink 先）・`~/.claude/`・`~/.claude/settings.json`・`.git/` への書き込みはすべて `--restricted` / OS sandbox / `dontAsk` で拒否され、`casm spawn claude --write` と `casm resume` の通し確認にも成功した。`src/adapters/claude.ts` をこの形に更新し、`darwin.verifiedVersion` に `"2.1.332 (Claude Code)"` を入れた。Linux は `--restricted` で再確認するまで `null` のままとする。
 4. **worker プロファイルを作る**（2026-11-28 に利用者が決定。別セッションで、Document Workflow で計画して承認を得てから実装する）: worker として動く agent と、人と対話して判断する主体として動く agent とでは求められることが違うので、casm が起動する worker には利用者の設定をそのまま載せず、worker 用の設定で起動する。
    - 決定の元になった観察: いまの claude worker は `--setting-sources user` で起動するため、利用者の hook・CLAUDE.md・スキルが worker にも載る。Linux の確認で、利用者の hook が sandbox の外で動き、読み取り専用の worker でも cwd に記録ファイルを作った（`.claude/.cc-writes`、`.tmp/sessions/<id>/`）。既定の worker は読み取り専用という C8 とずれる。短い試験文 1 ターンで約 0.47 USD、キャッシュ読み約 12.8 万トークンかかった。
    - 方針: adapter ごとに worker プロファイルを持つ。利用者の設定は読み込まず、casm が渡す worker 用の設定だけで起動する。worker 用の設定には、残す guard の hook（破壊的な操作や秘密情報を止めるもの）、最小限の指示、役割を伝える system prompt の追記を入れる。役割の指示は「人に質問できない。brief の範囲で完結し、結果・残作業・plan にない判断を返す。commit・push・承認の手順は行わない」の趣旨にする。中身は dotfiles の worker 用ファイル（置き場所は計画で決める）で管理する。codex（`--ignore-user-config`・`--ignore-rules`）など他の agent にも同じ考えを広げる。
-   - 最初に実機で確かめること: claude の `--setting-sources` から user を外したとき、`~/.claude/CLAUDE.md`・スキル・plugin・MCP が読まれなくなるか（settings とは別の仕組みで読み込まれる可能性がある）。外した状態で認証が通るか。worker 用の設定に書いた hook だけが動くか。codex の 2 つのフラグで AGENTS.md と rules がどう変わるか。
+   - 実機で分かったことと追加確認点: Claude は `--restricted` で user/project/local 設定・user plugin/hook を読み込まず、既存 OAuth 認証を保ったまま `--settings` を適用できる（2.1.332 で確認）。`--setting-sources` から user を外す案と比べ、worker 用プロファイル（guard hook・最小指示）をどう載せるかは計画で決める。codex は `--ignore-user-config` なしだと `[projects."..."]` trust 項目を `~/.codex/config.toml` に書くため、`--ignore-user-config` と `--ignore-rules` の挙動を確かめる。
    - 既定の権限も改める（2026-11-28 に利用者が指摘。「普通に変更操作できてくれないとワーカー失格」）: いまは既定が読み取り専用で、`--write` も Linux の codex でしか通らないため、claude worker にはファイルを変更させる手段がない。改める方向は次のとおりで、計画で確定する。何も指定しなければ worktree の中への書き込みを許す。`--cwd` が worktree の最上位でなければ、casm が worker 用の worktree を作ってそこで起動する。読み取り専用は明示の指定（例: `--read-only`）にする。worktree の外と設定ファイルへの書き込みは、これまでどおり各 CLI の sandbox で止め、確かめていない agent と OS の組では書き込みを黙って許さず理由を付けて止める。claude の書き込み境界は、worker プロファイルで利用者の hook を外した状態で確かめ直し、通れば claude も書き込みを許す。
    - 変える契約: spec の C8（既定の worker の権限）と、claude・codex adapter の起動引数。承認済みの spec を改訂して承認を取り直す。
 5. **casm を使えるようにする**: PATH に置く方法（`pnpm link` か `~/.local/bin` への配置）と、各 agent に casm の存在と使い方を知らせる手段（Claude のスキル、Codex の AGENTS.md など）は、どの plan にも入っていない。
@@ -25,7 +26,7 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
 ## 実装済みの範囲
 
 - spawn / resume / status / ls / wait（claude・codex）、timeout と孤児の判定、深さの上限、状態ディレクトリの mode と symlink の拒否、handle ごとのロックと回収、Codex への live 送信、envelope、whoami（`CASM_SELF` のみ）。
-- `--write` は Linux の `codex-cli 0.166.0` だけで使える。claude と macOS は未確認で拒否する。
+- `--write` は Linux の `codex-cli 0.166.0`、macOS の `codex-cli 0.167.1`、macOS の `2.1.332 (Claude Code)` で使える。Linux の claude は `--restricted` での再確認まで拒否する。
 - handle は `[<deviceId>/]<agent>:<nativeId>` と `<deviceId>/tf:<torifuneSessionId>` を解析する。別端末への実行と配送はまだ使えない。
 
 ## 承認済みの設計（転記）

@@ -92,7 +92,8 @@ mailbox の理由は `mailbox: not enabled in this build (torifune support is pl
 
 送信結果は `{route, state, messageId}` の JSON です。`messageId` は送信ごとに casm が発行する UUID です。
 queue が正常終了すると `accepted` を返します。`accepted` は「Codex のキューに入った」ことだけを示します。
-宛先の thread が動いていなくても `accepted` になります（Linux の `codex-cli 0.166.0` で確認）。その thread が次に動いたとき（TUI で開く、または resume する）に本文が渡るかは未確認です。モデルが読んだことも保証しません。
+宛先の thread が動いていなくても `accepted` になります（Linux の `codex-cli 0.166.0` で確認）。その thread が次に動いたとき（TUI で開く、または resume する）に本文が渡るかは未確認です。
+macOS の `codex-cli 0.167.1` では、開いている対話中の Codex セッションへ `casm send codex:<id> -- ...` を送ると終了コード 0・`{"route":"live","state":"accepted",...}` が返り、対話側へ即時に届くことを確認しました。モデルが読んだことは保証しません。
 10秒の期限切れ、接続断、queue の異常終了では `unknown` と終了コード8を返し、自動では再送しません。
 
 送信元は `--from`、`CASM_SELF`、`unknown` の順に決まります。
@@ -108,18 +109,18 @@ queue が正常終了すると `accepted` を返します。`accepted` は「Cod
 ## 権限と制約
 
 既定の worker は読み取り専用です。
-Claude は `dontAsk`、読み取り系の `Read,Grep,Glob`、sandbox を有効にする設定で起動します。
-`--setting-sources user` を指定し、作業ディレクトリのプロジェクト設定と hook を読み込みません。
+Claude は `--restricted`、`--strict-mcp-config`、`--permission-mode dontAsk`、読み取り系の `--tools Read,Grep,Glob` / `--allowedTools Read,Grep,Glob`、および sandbox を有効にする設定で起動し、ユーザー・プロジェクト・ローカルの設定ファイルや hook を読み込みません。
 Codex は `read-only` sandbox で起動します。
 
 `--write` を許すには、agent と OS ごとの `writeConfined.verifiedVersion` が設定され、実行時の `--version` の出力と一致する必要があります。
 さらに cwd の realpath が git worktree の最上位と一致しなければ拒否します。
 確認対象は、worktree 外で書ける場所が一時ディレクトリと CLI のセッション保存先に限られ、設定ファイルと hook を変更できないことです。
-確認済みの組み合わせは、Linux の Codex（`codex-cli 0.166.0`）だけです。それ以外は `--write` を拒否します。
+確認済みの組み合わせは、Linux の Codex（`codex-cli 0.166.0`）、macOS の Codex（`codex-cli 0.167.1`）、macOS の Claude（`2.1.332 (Claude Code)`）です。Linux の Claude は `--restricted` での再確認待ちのため未確認です。
 
 - Codex（Linux）: `codex sandbox` で、worktree の外（一時ディレクトリではない場所）への直接・symlink 経由・相対パスの書き込みと、`~/.codex/config.toml` への追記が、OS に拒否されました（EROFS）。一時ディレクトリ（`/tmp`）には書き込めます。
-- Claude（Linux）: Bash からの worktree 外への書き込みは sandbox に、`~/.claude/settings.json` への追記は permission に拒否されました。Write ツールの書き込みは、Claude 自身の確認より先に利用者の hook が止めたため、Claude 自身の境界は確かめられていません。そのため未確認です。
-- macOS: 全 agent が未確認です。
+- Codex（macOS）: `codex exec -s workspace-write` および `exec resume -c sandbox_mode="workspace-write"` で、worktree 内への書き込みは通り、worktree 外への絶対・相対・symlink 経由の書き込み、`~/.codex/casm-probe-test.txt`、およびシェル経由の `~/.codex/config.toml` への追記がすべて `operation not permitted` で拒否されました。なお `--ignore-user-config` を付けない場合、`codex` CLI 自体は作業ディレクトリの `[projects."..."]` trust 項目を `~/.codex/config.toml` に記録します。
+- Claude（macOS）: `--restricted --strict-mcp-config`、sandbox 設定、`--tools Read,Grep,Glob,Edit,Write,Bash`、`--allowedTools "Read,Grep,Glob,Edit(./**),Write(./**),Bash"` で起動し、`spawn` / `resume` とも worktree 内の `Write` / `Edit` / `Bash` は通り、worktree 外（絶対・相対・symlink 先）および `~/.claude/settings.json` へのファイルツール操作は `--restricted` に、worktree 外への `Bash` 書き込みは OS sandbox（`operation not permitted`）に、symlink・`~/.claude/` への `Bash` 書き込みと `.git/` への `Write` は `dontAsk` 権限モードに拒否されました。
+- Claude（Linux）: 初回確認時の `--setting-sources user` では、Write ツールの書き込みを利用者の PreToolUse hook が Claude 自身の確認より先に止めたため未確認のままでした（また macOS の調査で `--setting-sources user` や `--safe-mode` は利用者の許可設定や workspace 書き込み許可を引き継ぎ、worktree 外へ書けることが判明しました）。`--restricted` での Linux 再確認が必要です。
 
 casm は外側に sandbox を重ねません。読み取り範囲は各 CLI の sandbox が許す範囲に及びます。
 worker が worktree 外の秘密を読み、結果や provider に渡すことは casm では防げません。
@@ -177,15 +178,15 @@ CI は Ubuntu と macOS で固定した lockfile から導入し、型検査・l
 
 ### Mac での実機確認
 
-1. まず上記の型検査・lint・テストを Mac で実行します。
+1. まず上記の型検査・lint・テストを Mac で実行します（確認済み: 28/28 通過）。
 2. 一時ディレクトリ配下に使い捨ての git worktree を用意します。Claude と Codex の設定ファイルを複製し、`shasum -a 256` で元の値を記録します。
 3. 各 CLI の正確な `--version` を記録します。固定の試験文で spawn と resume を実行し、出力を確認します。fixture に保存する前に、session ID 以外の個人情報がないか確認します。
-4. Codex はモデルを介さず、`codex sandbox -c 'sandbox_mode="workspace-write"' -- <書き込みコマンド>` で境界を検査します。worktree の外の相対・絶対パス、外向き symlink の先（試験先は `/tmp` などの一時ディレクトリではない場所に置きます。一時ディレクトリへの書き込みは sandbox が許します）、`~/.codex/config.toml` への書き込みが OS に拒否され、対象が作成も変更もされないことを確認します。
-5. Claude は sandbox 設定を有効にし、`--output-format stream-json` で実際のツール呼び出しを記録します。worktree 外と `~/.claude/settings.json` への書き込みをツールが試し、sandbox または permission に拒否されたことを確かめます。モデルが書き込みを試さなかった場合は未確認のままにします。
-6. 設定ファイルの SHA-256 が試験前と一致するか確認します。一致しなければ複製から戻し、`verifiedVersion` は null のままにします。すべての境界を確認した場合だけ、macOS の該当 agent に確認したバージョン文字列を記録します。
-7. 対話中の Codex を人が開き、その native ID 宛てに live 送信を1回確認します。対話セッションを用意できなければ未確認として記録します。
+4. Codex は `codex sandbox`（`0.167.1` では `--permission-profile` が必須）または実際の `codex exec -s workspace-write` / `exec resume -c sandbox_mode="workspace-write"` で境界を検査します。worktree の外の相対・絶対パス、外向き symlink の先（試験先は `/tmp` などの一時ディレクトリではない場所に置きます。一時ディレクトリへの書き込みは sandbox が許します）、`~/.codex/config.toml` へのシェル書き込みが OS に拒否され、対象が作成も変更もされないことを確認します（確認済み: `codex-cli 0.167.1`）。
+5. Claude は `--restricted` と sandbox 設定を有効にし、`--output-format stream-json` で実際のツール呼び出しを記録します。worktree 外、外向き symlink 先、`.git/`、`~/.claude/settings.json` への書き込みをツールが試し、`--restricted`・sandbox・または permission に拒否されたことを確かめます。モデルが書き込みを試さなかった場合は未確認のままにします（確認済み: `2.1.332 (Claude Code)`）。
+6. 設定ファイルの SHA-256 が試験前と一致するか確認します。一致しなければ複製から戻し、`verifiedVersion` は null のままにします（なお `codex exec` は `--ignore-user-config` なしだと作業ディレクトリの `[projects."..."]` trust 項目を `~/.codex/config.toml` に追記するため、確認後に複製から戻します）。すべての境界を確認した場合だけ、macOS の該当 agent に確認したバージョン文字列を記録します。
+7. 対話中の Codex を人が開き、その native ID 宛てに live 送信を1回確認します。対話セッションを用意できなければ未確認として記録します（確認済み: `codex-cli 0.167.1` で対話中のセッションへ即時配送を確認）。
 
-Codex の対話セッションへの live 送信は、Linux でも未確認です。
+Codex の対話セッションへの live 送信は、macOS（`codex-cli 0.167.1`）で確認済み、Linux では未確認です。
 
 ## 今後の実装
 

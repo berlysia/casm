@@ -19,12 +19,14 @@ test("exact spawn and resume argv, tools, model and prompt preservation", () => 
     "-p",
     "--output-format",
     "json",
+    "--restricted",
+    "--strict-mcp-config",
     "--permission-mode",
     "dontAsk",
-    "--setting-sources",
-    "user",
     "--settings",
     settings,
+    "--tools",
+    "Read,Grep,Glob",
     "--allowedTools",
     "Read,Grep,Glob",
     "--",
@@ -63,7 +65,12 @@ test("exact spawn and resume argv, tools, model and prompt preservation", () => 
           ),
         );
         if (adapter === claude) {
+          assert(argv.includes("--restricted"));
+          assert(argv.includes("--strict-mcp-config"));
           assert(argv.includes(write ? "Read,Grep,Glob,Edit,Write,Bash" : "Read,Grep,Glob"));
+          assert(
+            argv.includes(write ? "Read,Grep,Glob,Edit(./**),Write(./**),Bash" : "Read,Grep,Glob"),
+          );
           if (nativeId !== null) assert(argv.includes("--resume"));
         }
       }
@@ -140,14 +147,12 @@ test("capabilities separate supported paths from enabled paths; write is allowed
   assert.deepEqual(claude.capabilities.enabled, { live: false, mailbox: false });
   assert.deepEqual(codex.capabilities.supports, { live: true, mailbox: true });
   assert.deepEqual(codex.capabilities.enabled, { live: true, mailbox: false });
-  // Verified on Linux with `codex sandbox -c sandbox_mode="workspace-write"`: writes outside the
-  // worktree (direct, via symlink, relative) and to ~/.codex/config.toml failed with EROFS.
+  // Verified on Linux (0.166.0) and macOS (0.167.1) for Codex; Claude verified on macOS
+  // (2.1.332) with --restricted + sandbox while Linux stays unverified pending re-check.
   assert.equal(codex.capabilities.writeConfined.linux.verifiedVersion, "codex-cli 0.166.0");
-  assert.equal(codex.capabilities.writeConfined.darwin.verifiedVersion, null);
-  // Claude's Bash sandbox refused writes, but the Write tool was stopped by a user hook before
-  // Claude's own permission check, so Claude stays unverified on both OSes.
-  for (const os of ["linux", "darwin"] as const)
-    assert.equal(claude.capabilities.writeConfined[os].verifiedVersion, null);
+  assert.equal(codex.capabilities.writeConfined.darwin.verifiedVersion, "codex-cli 0.167.1");
+  assert.equal(claude.capabilities.writeConfined.linux.verifiedVersion, null);
+  assert.equal(claude.capabilities.writeConfined.darwin.verifiedVersion, "2.1.332 (Claude Code)");
   assert.equal(getAdapter("claude"), claude);
   assert.equal(getAdapter("codex"), codex);
   assert.throws(() => getAdapter("agy"), /plan-3/);

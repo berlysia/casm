@@ -6,22 +6,29 @@ export const claude: Adapter = {
   capabilities: {
     supports: { live: false, mailbox: true },
     enabled: { live: false, mailbox: false },
-    writeConfined: { linux: { verifiedVersion: null }, darwin: { verifiedVersion: null } },
+    // macOS 2.1.332 verified with --restricted + sandbox (--setting-sources user / --safe-mode
+    // inherited user workspace allowlists and leaked writes); Linux awaits re-verification.
+    writeConfined: {
+      linux: { verifiedVersion: null },
+      darwin: { verifiedVersion: "2.1.332 (Claude Code)" },
+    },
   },
   argv: ({ prompt, write, nativeId, model }) => [
     "-p",
     "--output-format",
     "json",
+    "--restricted",
+    "--strict-mcp-config",
     "--permission-mode",
     "dontAsk",
-    "--setting-sources",
-    "user",
     "--settings",
     JSON.stringify({
       sandbox: { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false },
     }),
-    "--allowedTools",
+    "--tools",
     write ? "Read,Grep,Glob,Edit,Write,Bash" : "Read,Grep,Glob",
+    "--allowedTools",
+    write ? "Read,Grep,Glob,Edit(./**),Write(./**),Bash" : "Read,Grep,Glob",
     ...(nativeId === null ? [] : ["--resume", nativeId]),
     ...(model === null ? [] : ["--model", model]),
     // "--" keeps a prompt that starts with "-" from being read as an option.

@@ -13,10 +13,10 @@ export const codex: Adapter = {
   capabilities: {
     supports: { live: true, mailbox: true },
     enabled: { live: true, mailbox: false },
-    // Linux checked on a real machine; macOS waits for the same check on a Mac (README).
+    // Linux (0.166.0) and macOS (0.167.1) checked on real machines (README).
     writeConfined: {
       linux: { verifiedVersion: "codex-cli 0.166.0" },
-      darwin: { verifiedVersion: null },
+      darwin: { verifiedVersion: "codex-cli 0.167.1" },
     },
   },
   argv: ({ prompt, write, nativeId, model }) => {
