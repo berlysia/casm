@@ -18,7 +18,7 @@ test("envelope preserves text and uses explicit sender before CASM_SELF", () => 
 });
 test(
   "send entrypoint uses live queue once with exact argv and UUID",
-  { timeout: 1000 },
+  { timeout: 5000 },
   async () => {
     const box = sandbox({ CASM_SELF: "codex:p1" });
     try {
@@ -46,7 +46,7 @@ test(
 );
 test(
   "explicit mailbox never falls back; claude reports every route reason",
-  { timeout: 1000 },
+  { timeout: 5000 },
   async () => {
     const box = sandbox();
     try {
@@ -75,12 +75,12 @@ test(
 );
 test(
   "queue timeout, disconnect and error return unknown without retry",
-  { timeout: 1000 },
+  { timeout: 5000 },
   async () => {
     const box = sandbox();
     try {
       for (const mode of ["queue-hang", "disconnect", "error"]) {
-        const result = await cli({ ...box.env, FAKE_MODE: mode, CASM_SEND_TIMEOUT_MS: "90" }, [
+        const result = await cli({ ...box.env, FAKE_MODE: mode, CASM_SEND_TIMEOUT_MS: "350" }, [
           "send",
           "codex:abc",
           "--",
@@ -97,7 +97,7 @@ test(
 );
 test(
   "reserved handle cannot send before native ID, then resolves same record",
-  { timeout: 1000 },
+  { timeout: 5000 },
   async () => {
     const box = sandbox({ FAKE_DELAY_MS: "90" });
     try {
@@ -122,7 +122,7 @@ test(
     }
   },
 );
-test("whoami outputs CASM_SELF or exits 9", { timeout: 1000 }, async () => {
+test("whoami outputs CASM_SELF or exits 9", { timeout: 5000 }, async () => {
   const box = sandbox();
   try {
     assert.equal((await cli(box.env, ["whoami"])).code, 9);

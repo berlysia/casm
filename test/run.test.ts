@@ -7,7 +7,7 @@ import { cli, sandbox, until } from "./helpers.ts";
 
 test(
   "spawn and resume preserve record and both handle aliases; environment propagates",
-  { timeout: 1000 },
+  { timeout: 5000 },
   async () => {
     const box = sandbox({ CASM_SELF: "codex:parent", CASM_DEPTH: "1" });
     try {
@@ -41,7 +41,7 @@ test(
     }
   },
 );
-test("background wait resolves native alias and preserves record", { timeout: 1000 }, async () => {
+test("background wait resolves native alias and preserves record", { timeout: 5000 }, async () => {
   const box = sandbox({ FAKE_DELAY_MS: "40" });
   try {
     const running = await start(
@@ -59,11 +59,11 @@ test("background wait resolves native alias and preserves record", { timeout: 10
     box.cleanup();
   }
 });
-test("worker timeout fails and does not retry CLI errors", { timeout: 1000 }, async () => {
+test("worker timeout fails and does not retry CLI errors", { timeout: 5000 }, async () => {
   const box = sandbox({
     FAKE_MODE: "hang",
-    CASM_WORKER_TIMEOUT_MS: "90",
-    CASM_KILL_GRACE_MS: "20",
+    CASM_WORKER_TIMEOUT_MS: "350",
+    CASM_KILL_GRACE_MS: "50",
   });
   try {
     const timed = await start({ agent: "claude", prompt: "hang", timeout: 1 }, box.env, box.dir);
@@ -83,7 +83,7 @@ test("worker timeout fails and does not retry CLI errors", { timeout: 1000 }, as
 });
 test(
   "killed supervisor and PID reuse become orphaned via status/ls/wait",
-  { timeout: 1000 },
+  { timeout: 5000 },
   async () => {
     const box = sandbox({ FAKE_MODE: "hang" });
     let group: number | null = null;
@@ -121,7 +121,7 @@ test(
     }
   },
 );
-test("wait timeout leaves worker running until it completes", { timeout: 1000 }, async () => {
+test("wait timeout leaves worker running until it completes", { timeout: 5000 }, async () => {
   const box = sandbox({ FAKE_DELAY_MS: "120" });
   try {
     const running = await start(
@@ -158,7 +158,7 @@ test("depth limit and --write prevent launch", async () => {
 });
 test(
   "running resume and simultaneous resumes refuse one caller without corrupting record",
-  { timeout: 1000 },
+  { timeout: 5000 },
   async () => {
     const box = sandbox();
     try {

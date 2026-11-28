@@ -168,6 +168,7 @@ export function processStart(pid: number): string | null {
   if (process.platform === "darwin") {
     const result = spawnSync("/bin/ps", ["-o", "lstart=", "-o", "stat=", "-p", String(pid)], {
       shell: false,
+      env: { ...process.env, LC_ALL: "C", LANG: "C", TZ: "UTC" },
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     });

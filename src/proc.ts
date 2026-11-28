@@ -31,6 +31,12 @@ export function signalGroup(pid: number, signal: NodeJS.Signals): boolean {
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    if (
+      process.platform === "darwin" &&
+      (error as NodeJS.ErrnoException).code === "EPERM" &&
+      processStart(pid) === null
+    )
+      return false;
     rethrow(error as Error);
   }
 }

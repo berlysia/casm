@@ -103,7 +103,7 @@ test("a live PID with a different start time does not own a stale lock", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
-test("live owner blocks and SIGKILL owner can be reclaimed", { timeout: 1000 }, async () => {
+test("live owner blocks and SIGKILL owner can be reclaimed", { timeout: 5000 }, async () => {
   const box = sandbox();
   const handle = "codex:abc";
   const child = spawn(

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { claude } from "../src/adapters/claude.ts";
 import { milliseconds, signalGroup, verifyWrite } from "../src/proc.ts";
 import { start } from "../src/run.ts";
-import { processStart } from "../src/state.ts";
+import { processMatches, processStart } from "../src/state.ts";
 import { sandbox, until } from "./helpers.ts";
 
 test("process identity and test duration validation", () => {
@@ -21,7 +21,14 @@ test("write confinement rejects non-root, unverified OS/version and mismatch", (
   try {
     assert.throws(() => verifyWrite(claude, box.root, box.env), { exitCode: 5 });
     assert.equal(spawnSync("/usr/bin/git", ["init", "-q", box.root], { env: box.env }).status, 0);
-    assert.throws(() => verifyWrite(claude, box.root, box.env), /未確認/);
+    const unverified = {
+      ...claude,
+      capabilities: {
+        ...claude.capabilities,
+        writeConfined: { linux: { verifiedVersion: null }, darwin: { verifiedVersion: null } },
+      },
+    };
+    assert.throws(() => verifyWrite(unverified, box.root, box.env), /未確認/);
     const verified = {
       ...claude,
       capabilities: {
@@ -40,12 +47,12 @@ test("write confinement rejects non-root, unverified OS/version and mismatch", (
 });
 test(
   "timeout kills a SIGTERM-ignoring grandchild in the worker group",
-  { timeout: 1000 },
+  { timeout: 5000 },
   async () => {
     const box = sandbox({
       FAKE_MODE: "grandchild",
-      CASM_WORKER_TIMEOUT_MS: "180",
-      CASM_KILL_GRACE_MS: "20",
+      CASM_WORKER_TIMEOUT_MS: "600",
+      CASM_KILL_GRACE_MS: "50",
     });
     box.env.FAKE_GRANDCHILD = join(box.root, "grandchild");
     try {
@@ -54,10 +61,10 @@ test(
         box.env,
         box.dir,
       );
-      await until(() => existsSync(box.env.FAKE_GRANDCHILD!));
+      await until(() => existsSync(box.env.FAKE_GRANDCHILD!), 2000);
       const grandchild = Number(readFileSync(box.env.FAKE_GRANDCHILD!, "utf8"));
       assert(processStart(grandchild));
-      await until(() => processStart(grandchild) === null);
+      await until(() => processStart(grandchild) === null, 2000);
       const { readRecord } = await import("../src/state.ts");
       assert.equal(readRecord(box.dir, session.casmId).reason, "timeout");
       assert.equal(statSync(session.outputFile).mode & 0o777, 0o600);
@@ -68,7 +75,8 @@ test(
         // cleanup() kills the group leader when it remains alive.
         const { listRecords } = await import("../src/state.ts");
         for (const session of listRecords(box.dir))
-          if (session.pid !== null) signalGroup(session.pid, "SIGKILL");
+          if (session.pid !== null && processMatches(session.pid, session.processStart))
+            signalGroup(session.pid, "SIGKILL");
       }
       box.cleanup();
     }

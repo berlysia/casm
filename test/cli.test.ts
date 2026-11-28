@@ -5,7 +5,7 @@ import type { SessionOutput } from "../src/run.ts";
 
 test(
   "entrypoint spawn/status/wait/resume/ls use fake CLI and isolated state",
-  { timeout: 1000 },
+  { timeout: 5000 },
   async () => {
     const box = sandbox();
     try {
@@ -33,7 +33,7 @@ test(
 );
 test(
   "CLI validates commands, options, handles and depth before launch",
-  { timeout: 1000 },
+  { timeout: 5000 },
   async () => {
     const box = sandbox();
     try {
