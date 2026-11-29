@@ -1,5 +1,5 @@
 import { validId } from "../handle.ts";
-import type { Adapter } from "./types.ts";
+import type { Adapter, OutputEvent } from "./types.ts";
 
 type Event = {
   type?: string;
@@ -60,5 +60,22 @@ export const codex: Adapter = {
       status: failed ? "failed" : "done",
       reason: failed ? reason || "Codex CLI failed or thread_id missing" : null,
     };
+  },
+  events: (line) => {
+    const value = JSON.parse(line) as Event;
+    const event: OutputEvent = { nativeId: null, tools: null, toolUses: [], texts: [] };
+    if (
+      value.type === "thread.started" &&
+      typeof value.thread_id === "string" &&
+      validId(value.thread_id)
+    )
+      event.nativeId = value.thread_id;
+    if (
+      value.type === "item.completed" &&
+      value.item?.type === "agent_message" &&
+      typeof value.item.text === "string"
+    )
+      event.texts.push(value.item.text);
+    return event;
   },
 };

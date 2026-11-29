@@ -2,6 +2,7 @@
 // casm: let coding agent CLIs orchestrate each other and message each other's sessions.
 import { readFileSync } from "node:fs";
 import { getAdapter } from "./adapters/index.ts";
+import { isAccess } from "./board.ts";
 import type { Agent } from "./handle.ts";
 import { worker } from "./proc.ts";
 import { resume, sessions, sessionOutput, start, status, wait } from "./run.ts";
@@ -11,7 +12,7 @@ import { send } from "./send.ts";
 const USAGE = `usage: casm <command> [options]
 
 commands:
-  spawn <agent> [--write] [--cwd <dir>] [--model <m>] [--timeout <s>] [--background] -- <prompt|->
+  spawn <agent> [--write] [--board rw|write|none] [--cwd <dir>] [--model <m>] [--timeout <s>] [--background] -- <prompt|->
   resume <handle> [--timeout <s>] -- <prompt|->
   status <handle>
   ls [--json]
@@ -79,12 +80,15 @@ function json(value: object): void {
 registerCommand("spawn", async (args) => {
   const parsed = argumentsFor(
     args,
-    ["--cwd", "--model", "--timeout"],
+    ["--cwd", "--model", "--timeout", "--board"],
     ["--write", "--background"],
     true,
   );
   const agent = one(parsed);
   getAdapter(agent);
+  const board = parsed.values["--board"];
+  if (board !== undefined && !isAccess(board))
+    throw failure(2, "--board must be rw, write or none");
   const record = await start({
     agent: agent as Agent,
     prompt: parsed.text!,
@@ -93,6 +97,7 @@ registerCommand("spawn", async (args) => {
     ...(parsed.values["--model"] === undefined ? {} : { model: parsed.values["--model"] }),
     timeout: seconds(parsed.values["--timeout"], 1800),
     background: parsed.flags.has("--background"),
+    ...(board === undefined ? {} : { board }),
   });
   json(sessionOutput(record));
   return record.status === "failed" ? 1 : 0;

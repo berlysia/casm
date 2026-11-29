@@ -1,5 +1,5 @@
 import { validId } from "../handle.ts";
-import type { Adapter } from "./types.ts";
+import type { Adapter, OutputEvent } from "./types.ts";
 
 export const claude: Adapter = {
   command: "claude",
@@ -15,8 +15,10 @@ export const claude: Adapter = {
   },
   argv: ({ prompt, write, nativeId, model }) => [
     "-p",
+    // stream-json shows tool_use while the worker runs; the final "result" line keeps the json fields.
     "--output-format",
-    "json",
+    "stream-json",
+    "--verbose",
     "--restricted",
     "--strict-mcp-config",
     "--permission-mode",
@@ -36,11 +38,18 @@ export const claude: Adapter = {
     prompt,
   ],
   parse: (output, exitCode, knownNativeId = null) => {
-    const value = JSON.parse(output) as {
-      session_id?: string;
-      result?: string;
-      is_error?: boolean;
-    };
+    let value: ResultLine | null = null;
+    for (const line of output.split("\n").filter((text) => text.trim() !== "")) {
+      const event = JSON.parse(line) as ResultLine;
+      if (event.type === "result") value = event;
+    }
+    if (value === null)
+      return {
+        nativeId: knownNativeId,
+        result: null,
+        status: "failed",
+        reason: "Claude CLI output has no result event",
+      };
     const nativeId =
       typeof value.session_id === "string" && validId(value.session_id)
         ? value.session_id
@@ -54,4 +63,29 @@ export const claude: Adapter = {
       reason: failed ? result || "Claude CLI failed or session_id missing" : null,
     };
   },
+  events: (line) => {
+    const value = JSON.parse(line) as StreamLine;
+    const event: OutputEvent = { nativeId: null, tools: null, toolUses: [], texts: [] };
+    if (value.type === "system" && value.subtype === "init") {
+      if (typeof value.session_id === "string" && validId(value.session_id))
+        event.nativeId = value.session_id;
+      if (Array.isArray(value.tools))
+        event.tools = value.tools.filter((tool): tool is string => typeof tool === "string");
+    }
+    if (value.type === "assistant" && Array.isArray(value.message?.content))
+      for (const block of value.message.content) {
+        if (block?.type === "tool_use" && typeof block.name === "string")
+          event.toolUses.push({ name: block.name, input: block.input });
+        if (block?.type === "text" && typeof block.text === "string") event.texts.push(block.text);
+      }
+    return event;
+  },
+};
+type ResultLine = { type?: string; session_id?: string; result?: string; is_error?: boolean };
+type StreamLine = {
+  type?: string;
+  subtype?: string;
+  session_id?: string;
+  tools?: unknown[];
+  message?: { content?: { type?: string; name?: string; input?: unknown; text?: string }[] };
 };

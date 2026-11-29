@@ -10,7 +10,7 @@ if (args.includes("--version")) {
 if (process.env.FAKE_LOG)
   appendFileSync(
     process.env.FAKE_LOG,
-    `${JSON.stringify({ command: basename(process.argv[1]!), args, self: process.env.CASM_SELF, parent: process.env.CASM_PARENT, depth: process.env.CASM_DEPTH, cwd: process.cwd(), pid: process.pid })}\n`,
+    `${JSON.stringify({ command: basename(process.argv[1]!), args, self: process.env.CASM_SELF, parent: process.env.CASM_PARENT, depth: process.env.CASM_DEPTH, cwd: process.cwd(), pid: process.pid, board: { AGENT_BOARD: process.env.AGENT_BOARD, CASM_BOARD: process.env.CASM_BOARD, CASM_BOARD_ACCESS: process.env.CASM_BOARD_ACCESS } })}\n`,
   );
 const mode = process.env.FAKE_MODE || "ok";
 if (args[0] === "queue") {
@@ -54,9 +54,23 @@ if (args[0] === "queue") {
             ? args[2]
             : process.env.FAKE_NATIVE_ID || "native-test";
         const result = args.at(-1) || "result";
-        if (basename(process.argv[1]!).startsWith("claude"))
-          console.log(JSON.stringify({ session_id: nativeId, result, is_error: false }));
-        else {
+        if (basename(process.argv[1]!).startsWith("claude")) {
+          // stream-json: init, optional FAKE_EVENTS lines, then the result line.
+          console.log(
+            JSON.stringify({
+              type: "system",
+              subtype: "init",
+              session_id: nativeId,
+              tools: JSON.parse(process.env.FAKE_TOOLS || '["Read"]'),
+            }),
+          );
+          for (const event of JSON.parse(process.env.FAKE_EVENTS || "[]") as object[])
+            console.log(JSON.stringify(event));
+          console.log(
+            JSON.stringify({ type: "result", session_id: nativeId, result, is_error: false }),
+          );
+          if (process.env.FAKE_HANG_AFTER) setInterval(() => {}, 1000);
+        } else {
           console.log(JSON.stringify({ type: "thread.started", thread_id: nativeId }));
           console.log(
             JSON.stringify({

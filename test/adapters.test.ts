@@ -18,7 +18,8 @@ test("exact spawn and resume argv, tools, model and prompt preservation", () => 
   assert.deepEqual(claude.argv(options), [
     "-p",
     "--output-format",
-    "json",
+    "stream-json",
+    "--verbose",
     "--restricted",
     "--strict-mcp-config",
     "--permission-mode",
@@ -156,4 +157,36 @@ test("capabilities separate supported paths from enabled paths; write is allowed
   assert.equal(getAdapter("claude"), claude);
   assert.equal(getAdapter("codex"), codex);
   assert.throws(() => getAdapter("agy"), /plan-3/);
+});
+test("claude stream-json from 2.1.332 parses and yields tool_use, text and init events", () => {
+  // claude 2.1.332 -p --output-format stream-json --verbose --restricted --tools Read,Glob,
+  // recorded on Linux; stream_event lines dropped, paths and tool output replaced.
+  const output = read("claude.stream-real-2.1.332.jsonl");
+  assert.deepEqual(claude.parse(output, 0), {
+    nativeId: "b3ad3dc3-dffc-484e-9f60-38db7c7db42d",
+    result: "OK",
+    status: "done",
+    reason: null,
+  });
+  const withoutResult = output
+    .split("\n")
+    .filter((line) => !line.includes('"type":"result"'))
+    .join("\n");
+  assert.equal(claude.parse(withoutResult, 0).status, "failed");
+  assert.equal(claude.parse(withoutResult, 0).reason, "Claude CLI output has no result event");
+  const events = output
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => claude.events(line));
+  assert.deepEqual(events[0]!.tools, ["Glob", "Read"]);
+  assert.equal(events[0]!.nativeId, "b3ad3dc3-dffc-484e-9f60-38db7c7db42d");
+  assert.equal(events[2]!.toolUses[0]!.name, "Glob");
+  assert.deepEqual(events[4]!.texts, ["OK"]);
+  assert.deepEqual(events[1], { nativeId: null, tools: null, toolUses: [], texts: [] });
+  assert.deepEqual(
+    codex.events(
+      JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "x" } }),
+    ).texts,
+    ["x"],
+  );
 });

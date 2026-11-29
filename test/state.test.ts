@@ -50,6 +50,7 @@ function record(): SessionRecord {
     prompt: "hi",
     resume: false,
     turns: [],
+    board: null,
   };
 }
 test("private atomic records and SHA-256 index; invalid handles never escape", () => {

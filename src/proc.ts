@@ -2,6 +2,19 @@ import { spawn, spawnSync } from "node:child_process";
 import { closeSync, constants, fchmodSync, openSync, realpathSync, writeSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { getAdapter } from "./adapters/index.ts";
+import {
+  alwaysTainted,
+  ancestorsTainted,
+  boardRoot,
+  candidates,
+  composePrompt,
+  handleOf,
+  relay,
+  RELAY_LIMIT,
+  stripCandidates,
+  taints,
+  workerEnv,
+} from "./board.ts";
 import type { Adapter, ParsedOutput } from "./adapters/types.ts";
 import {
   acquireLock,
@@ -156,10 +169,18 @@ export async function worker(dir: string, id: string): Promise<void> {
   let timedOut = false;
   const grace = milliseconds(process.env, "CASM_KILL_GRACE_MS", 5000);
   const timeout = milliseconds(process.env, "CASM_WORKER_TIMEOUT_MS", record.timeout * 1000);
+  const board = record.board;
+  const boardActive = board !== null && board.access !== "none" && board.id !== null;
+  const prompt = composePrompt(record, process.env);
+  if (boardActive) saveRecord(dir, record);
+  const root = boardRoot(process.env);
+  let relays: Promise<void> = Promise.resolve();
+  let attempts = 0;
+  let pending = "";
   const child = spawn(
     adapter.command,
     adapter.argv({
-      prompt: record.prompt,
+      prompt,
       write: record.write,
       nativeId: record.resume ? record.nativeId : null,
       model: record.model,
@@ -167,7 +188,7 @@ export async function worker(dir: string, id: string): Promise<void> {
     {
       shell: false,
       cwd: record.cwd,
-      env: process.env,
+      env: workerEnv(process.env, board),
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
@@ -177,6 +198,43 @@ export async function worker(dir: string, id: string): Promise<void> {
     const alias = `${record.agent}:${nativeId}`;
     if (!record.aliases.includes(alias)) record.aliases.push(alias);
     saveRecord(dir, record);
+  };
+  // Lines are read in output order, so a tool_use seen before a candidate taints that candidate.
+  const onLine = (line: string): void => {
+    if (!boardActive || line.trim() === "") return;
+    let event;
+    try {
+      event = adapter.events(line);
+    } catch (error) {
+      if (error instanceof SyntaxError) return;
+      rethrow(error as Error);
+    }
+    rememberId(event.nativeId);
+    if (!board.tainted && !alwaysTainted(record.agent) && taints(event, root)) {
+      board.tainted = true;
+      saveRecord(dir, record);
+    }
+    for (const text of event.texts)
+      for (const candidate of candidates(text)) {
+        if (candidate === null || ++attempts > RELAY_LIMIT) {
+          board.rejected += 1;
+          if (candidate !== null) board.reason = `more than ${RELAY_LIMIT} lines in one turn`;
+          continue;
+        }
+        const tainted =
+          board.tainted || alwaysTainted(record.agent) || ancestorsTainted(dir, record);
+        const handle = handleOf(record);
+        relays = relays.then(async () => {
+          if (finished) return;
+          const outcome = await relay(process.env, record, handle, tainted, candidate);
+          if (finished) return;
+          if (outcome.ok) board.written += 1;
+          else {
+            board.rejected += 1;
+            board.reason = outcome.reason;
+          }
+        });
+      }
   };
   const finish = (exitCode: number | null, forcedReason: string | null): void => {
     if (finished) return;
@@ -195,7 +253,8 @@ export async function worker(dir: string, id: string): Promise<void> {
     }
     rememberId(parsed.nativeId);
     record.status = forcedReason === null ? parsed.status : "failed";
-    record.result = parsed.result;
+    record.result =
+      boardActive && parsed.result !== null ? stripCandidates(parsed.result) : parsed.result;
     record.reason =
       forcedReason ?? (record.status === "failed" ? stderr.slice(-2000) || parsed.reason : null);
     record.turns.push({ status: record.status, result: record.result, reason: record.reason });
@@ -220,6 +279,10 @@ export async function worker(dir: string, id: string): Promise<void> {
   child.stdout.on("data", (data: string) => {
     output += data;
     writeSync(out, data);
+    pending += data;
+    const lines = pending.split("\n");
+    pending = lines.pop()!;
+    for (const line of lines) onLine(line);
     if (record.agent === "codex") {
       const complete = output.slice(0, output.lastIndexOf("\n") + 1);
       try {
@@ -236,7 +299,12 @@ export async function worker(dir: string, id: string): Promise<void> {
   });
   child.once("error", (error) => finish(null, error.message));
   child.once("close", (code) => {
-    if (!timedOut) finish(code, null);
+    if (pending !== "") onLine(pending);
+    pending = "";
+    // Wait for queued relays so the saved counts include them; a timeout finishes without them.
+    void relays.then(() => {
+      if (!timedOut) finish(code, null);
+    });
   });
   process.send?.({ ready: true, record });
 }
