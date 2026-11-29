@@ -16,6 +16,7 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
    - 変える契約: spec の C8（既定の worker の権限）と、claude・codex adapter の起動引数。承認済みの spec を改訂して承認を取り直す。
 5. **casm を使えるようにする**: PATH に置く方法（`pnpm link` か `~/.local/bin` への配置）と、各 agent に casm の存在と使い方を知らせる手段（Claude のスキル、Codex の AGENTS.md など）は、どの plan にも入っていない。
 6. **plan-3 以降**へ進む（下の「分割」）。
+7. **作業中の記憶の段 2 の残り**: codex の worker の `--json` から Web 検索の呼び出しを見分けられるかを実機で確かめ、見分けられれば codex の件を段階 2 に固定する決定を改める。実行中の worker へ新しい件を届けるか（codex の `queue`）を決める。印の付いた worker の結果を受け取った親に印を付けるかを、使ってから決める（codex の worker を使うたびに親が段階 2 になるため）。
 
 ## 分割
 
@@ -25,6 +26,7 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
 
 ## 実装済みの範囲
 
+- 作業中の記憶の段 2（2026-11-29）: `spawn --board rw|write|none`、worker の発言の `@agent-board` 行の relay、段階の判定（claude は stream-json の tool_use、codex は常に段階 2）、`rw` の worker へのプロンプトの前の注入、`status`・`ls` の `board` 欄。claude worker の出力は `--output-format stream-json --verbose` になった。設計は dotfiles の `docs/plans/agent-working-memory.md`。
 - spawn / resume / status / ls / wait（claude・codex）、timeout と孤児の判定、深さの上限、状態ディレクトリの mode と symlink の拒否、handle ごとのロックと回収、Codex への live 送信、envelope、whoami（`CASM_SELF` のみ）。
 - `--write` は Linux の `codex-cli 0.166.0`、macOS の `codex-cli 0.167.1`、macOS の `2.1.332 (Claude Code)` で使える。Linux の claude は `--restricted` での再確認まで拒否する。
 - handle は `[<deviceId>/]<agent>:<nativeId>` と `<deviceId>/tf:<torifuneSessionId>` を解析する。別端末への実行と配送はまだ使えない。

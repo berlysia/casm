@@ -22,8 +22,10 @@ export type FakeLog = {
   depth: string;
   cwd: string;
   pid: number;
+  board: { AGENT_BOARD?: string; CASM_BOARD?: string; CASM_BOARD_ACCESS?: string };
 };
-export function sandbox(extra: NodeJS.ProcessEnv = {}) {
+export type BoardLog = { command: string; args: string[]; board?: string; cwd: string };
+export function sandbox(extra: NodeJS.ProcessEnv = {}, withoutBoard = false) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "casm-test-")));
   const bin = join(root, "bin");
   mkdirSync(bin);
@@ -37,6 +39,10 @@ export function sandbox(extra: NodeJS.ProcessEnv = {}) {
     chmodSync(path, 0o700);
     symlinkSync(path, join(bin, command));
   }
+  const boardPath = join(bin, "agent-board.ts");
+  copyFileSync(fileURLToPath(new URL("./fake-agent-board.ts", import.meta.url)), boardPath);
+  chmodSync(boardPath, 0o700);
+  if (!withoutBoard) symlinkSync(boardPath, join(bin, "agent-board"));
   const dir = join(root, "state", "casm");
   const env: NodeJS.ProcessEnv = {
     HOME: root,
@@ -44,6 +50,7 @@ export function sandbox(extra: NodeJS.ProcessEnv = {}) {
     PATH: bin,
     TMPDIR: root,
     FAKE_LOG: join(root, "log"),
+    FAKE_BOARD_LOG: join(root, "board-log"),
     ...extra,
   };
   const logs = (): FakeLog[] => {
@@ -53,6 +60,18 @@ export function sandbox(extra: NodeJS.ProcessEnv = {}) {
         .split("\n")
         .filter(Boolean)
         .map((line) => JSON.parse(line) as FakeLog);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      rethrow(error as Error);
+    }
+  };
+  const boardLogs = (): BoardLog[] => {
+    try {
+      return readFileSync(env.FAKE_BOARD_LOG!, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as BoardLog);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
       rethrow(error as Error);
@@ -71,7 +90,7 @@ export function sandbox(extra: NodeJS.ProcessEnv = {}) {
       rmSync(root, { recursive: true, force: true });
     }
   };
-  return { root, bin, dir, env, logs, cleanup };
+  return { root, bin, dir, env, logs, boardLogs, cleanup };
 }
 export async function cli(
   env: NodeJS.ProcessEnv,

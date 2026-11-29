@@ -21,15 +21,15 @@ node src/cli.ts spawn codex --model example-model --background -- "要点をま�
 
 ## コマンド
 
-| コマンド                                                                                            | 動作                                                                     |
-| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `spawn <agent> [--write] [--cwd <dir>] [--model <m>] [--timeout <s>] [--background] -- <prompt\|->` | 新しい worker を起動します。                                             |
-| `resume <handle> [--timeout <s>] -- <prompt\|->`                                                    | 保存済みセッションに1ターン追加します。                                  |
-| `status <handle>`                                                                                   | セッションの状態を JSON で出します。                                     |
-| `ls [--json]`                                                                                       | handle と状態をタブで区切って一覧にします。`--json` では配列を出します。 |
-| `wait <handle> [--timeout <s>]`                                                                     | 完了を待ち、状態を JSON で出します。                                     |
-| `send <target> [--from <handle>] [--via live\|mailbox] -- <message\|->`                             | 対応する経路でメッセージを送ります。                                     |
-| `whoami`                                                                                            | 環境変数 `CASM_SELF` を出します。                                        |
+| コマンド                                                                                                                      | 動作                                                                     |
+| ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `spawn <agent> [--write] [--board rw\|write\|none] [--cwd <dir>] [--model <m>] [--timeout <s>] [--background] -- <prompt\|->` | 新しい worker を起動します。                                             |
+| `resume <handle> [--timeout <s>] -- <prompt\|->`                                                                              | 保存済みセッションに1ターン追加します。                                  |
+| `status <handle>`                                                                                                             | セッションの状態を JSON で出します。                                     |
+| `ls [--json]`                                                                                                                 | handle と状態をタブで区切って一覧にします。`--json` では配列を出します。 |
+| `wait <handle> [--timeout <s>]`                                                                                               | 完了を待ち、状態を JSON で出します。                                     |
+| `send <target> [--from <handle>] [--via live\|mailbox] -- <message\|->`                                                       | 対応する経路でメッセージを送ります。                                     |
+| `whoami`                                                                                                                      | 環境変数 `CASM_SELF` を出します。                                        |
 
 prompt と message に `-` を渡すと、本文を標準入力から読みます。
 本文全体を `--` の後ろの1引数として渡してください。casm は shell を介さずに子プロセスを起動します。
@@ -58,7 +58,15 @@ node src/cli.ts resume codex:example-native-id -- "続きを調べて"
   "nativeId": "example-native-id",
   "status": "done",
   "result": "要約の本文",
-  "reason": null
+  "reason": null,
+  "board": {
+    "access": "none",
+    "id": null,
+    "tainted": false,
+    "written": 0,
+    "rejected": 0,
+    "reason": null
+  }
 }
 ```
 
@@ -73,6 +81,24 @@ native ID がまだなければ、返された `casm-` handle で完了を待て
 状態ディレクトリが symlink、または group / other に権限を許す場合は使用を拒否します。
 レコード名は UUID、handle の索引キーは SHA-256 です。更新には一時ファイルと rename を使います。
 レコードにはプロンプト、結果、ターン履歴を保存し、CLI の標準出力と標準エラーも同じディレクトリに残します。
+`board` の欄の無い古いレコードは `board: null` で出します。
+
+### 作業場（agent-board）
+
+`--board` で、worker に呼び出し元の作業場（dotfiles の `agent-board`）を見せるかを決めます。既定は `none` です。
+
+| 権限    | worker が読む                                  | worker が書く |
+| ------- | ---------------------------------------------- | ------------- |
+| `rw`    | 段階 1 の件を、casm がプロンプトの前に添えます | できます      |
+| `write` | 読みません                                     | できます      |
+| `none`  | 読みません（作業場の id も渡しません）         | できません    |
+
+- 実際の権限は、指定、環境変数 `CASM_BOARD_ACCESS`、`CASM_SELF` が指す親の worker の記録の権限のうち最も狭いものです。環境変数と記録による協調的な上限で、環境変数を消した入れ子の spawn は防ぎません。
+- `rw`・`write` では、`CASM_BOARD`、`AGENT_BOARD`、`agent-board id` の順に作業場を決め、`agent-board digest` が動くことを確かめます。`agent-board` が無い・古い・呼び出し元のセッション id が無いときは、終了コード 11 で起動しません。`chezmoi apply` で `agent-board` を更新してください。
+- worker の CLI には `AGENT_BOARD` を渡さず、`CASM_BOARD` で作業場の id を渡します。codex の worker は利用者の `~/.codex/hooks.json` を読むため、`AGENT_BOARD` を渡すと段 1 の注入の hook が `write` の worker にも件を入れてしまいます。
+- worker は発言の中に `@agent-board {"kind":"finding","body":"…","basis":"…"}` の 1 行を書きます（説明は casm がプロンプトの末尾に足します）。監督プロセスがその行を出た順に `agent-board relay` で追記し、結果の本文からは除きます。1 ターン 20 行まで、形の合わない行と relay の失敗は `board.rejected` に数えます。
+- 段階は監督プロセスが付けます。claude の worker の出力を `stream-json` で読み、Web・MCP の道具、先頭の語が `curl`・`wget`・`gh` の Bash、作業場の保存先か `agent-board` を含む入力の呼び出しがあれば、それ以後の件を段階 2 にします。spawn・resume のときの呼び出し元の印と親の worker の印も記録に写し、relay のときは祖先の記録も見ます。codex の worker の件は常に段階 2 です。
+- 残るリスク: 印の付いた worker の結果を `wait` で受け取った親には印が付きません（`board.tainted` で見えますが強制しません）。worktree の中のファイルに書かれた指示は外の内容に数えません。
 
 ### 送信
 
@@ -154,6 +180,7 @@ worker に `CASM_SELF`・`CASM_PARENT`・`CASM_DEPTH` を渡します。深さ�
 | 8      | live 送信の受理が不明です。                                             |
 | 9      | whoami に必要な `CASM_SELF` がありません。                              |
 | 10     | wait の期限が切れ、worker は実行を続けています。                        |
+| 11     | `--board rw\|write` に必要な `agent-board` を使えません。               |
 
 ## 開発時の確認
 

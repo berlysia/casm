@@ -15,10 +15,19 @@ export type Capabilities = {
   enabled: { live: boolean; mailbox: boolean };
   writeConfined: Record<"linux" | "darwin", { verifiedVersion: string | null }>;
 };
+// One line of CLI output, as the supervisor sees it while the worker runs (agent-board stage 2).
+export type OutputEvent = {
+  nativeId: string | null;
+  tools: string[] | null;
+  toolUses: { name: string; input: unknown }[];
+  texts: string[];
+};
 export type Adapter = {
   command: string;
   capabilities: Capabilities;
   argv: (options: RunOptions) => string[];
   // knownNativeId is the session already being resumed; a resumed turn may not report it again.
   parse: (output: string, exitCode: number | null, knownNativeId?: string | null) => ParsedOutput;
+  // Throws SyntaxError for a line that is not JSON.
+  events: (line: string) => OutputEvent;
 };

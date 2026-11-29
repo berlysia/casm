@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import { getAdapter } from "./adapters/index.ts";
+import { effectiveAccess, inheritedTaint, noBoard, readDigest, resolveBoard } from "./board.ts";
+import type { BoardAccess, BoardState } from "./board.ts";
 import { parseHandle } from "./handle.ts";
 import type { Agent } from "./handle.ts";
 import { launchWorker, sleep, verifyWrite } from "./proc.ts";
@@ -25,6 +27,7 @@ export type SpawnOptions = {
   model?: string;
   timeout?: number;
   background?: boolean;
+  board?: BoardAccess;
 };
 export type SessionOutput = {
   handle: string;
@@ -34,6 +37,7 @@ export type SessionOutput = {
   status: "running" | "done" | "failed";
   result: string | null;
   reason: string | null;
+  board: BoardState | null;
 };
 export function sessionOutput(record: SessionRecord): SessionOutput {
   return {
@@ -44,6 +48,7 @@ export function sessionOutput(record: SessionRecord): SessionOutput {
     status: record.status,
     result: record.result,
     reason: record.reason,
+    board: record.board,
   };
 }
 function depth(env: NodeJS.ProcessEnv): number {
@@ -106,6 +111,15 @@ export async function start(
   const adapter = getAdapter(options.agent);
   const cwd = resolve(options.cwd ?? process.cwd());
   if (options.write) verifyWrite(adapter, cwd, env);
+  const board: BoardState = {
+    ...noBoard(),
+    access: effectiveAccess(options.board ?? "none", env, dir),
+  };
+  if (board.access !== "none") {
+    const resolved = resolveBoard(env, cwd);
+    board.id = resolved.id;
+    board.tainted = resolved.callerTainted || inheritedTaint(env, dir);
+  }
   const casmId = randomUUID();
   const handle = `${options.agent}:casm-${casmId}`;
   const release = acquireLock(dir, handle);
@@ -130,6 +144,7 @@ export async function start(
     prompt: options.prompt,
     resume: false,
     turns: [],
+    board,
   };
   try {
     saveRecord(dir, record);
@@ -155,6 +170,18 @@ export async function resume(
     if (record.nativeId === null) throw failure(2, `Session has no nativeId: ${handle}`);
     const childDepth = depth(env);
     if (record.write) verifyWrite(getAdapter(record.agent), record.cwd, env);
+    const board: BoardState = record.board ?? noBoard();
+    board.access = effectiveAccess(board.access, env, dir);
+    if (board.access !== "none" && board.id !== null) {
+      // Copy the resuming caller's taint into the record; when it cannot be read, assume tainted.
+      try {
+        if (readDigest(env, record.cwd, board.id, null).callerTainted) board.tainted = true;
+      } catch (error) {
+        board.tainted = true;
+        board.reason = `digest failed: ${(error as Error).message}`.slice(0, 300);
+      }
+      if (inheritedTaint(env, dir)) board.tainted = true;
+    }
     const next: SessionRecord = {
       ...record,
       prompt,
@@ -167,6 +194,7 @@ export async function resume(
       processStart: processStart(process.pid),
       parent: env.CASM_SELF ?? null,
       depth: childDepth,
+      board,
     };
     saveRecord(dir, next);
     await launchWorker(dir, next, env, release);

@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","cwd":"/work","session_id":"b3ad3dc3-dffc-484e-9f60-38db7c7db42d","tools":["Glob","Read"],"mcp_servers":[],"model":"claude-haiku-5-5","permissionMode":"dontAsk","apiKeySource":"none","claude_code_version":"2.1.332"}
+{"type":"system","subtype":"status","status":"requesting","session_id":"b3ad3dc3-dffc-484e-9f60-38db7c7db42d"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_01DLWzvgVsQ6iSJ8WE3uiAhT","name":"Glob","input":{"pattern":"*"},"caller":{"type":"direct"}}]},"session_id":"b3ad3dc3-dffc-484e-9f60-38db7c7db42d"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_01DLWzvgVsQ6iSJ8WE3uiAhT","content":"err.txt\nstream.jsonl"}]},"session_id":"b3ad3dc3-dffc-484e-9f60-38db7c7db42d"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"OK"}]},"session_id":"b3ad3dc3-dffc-484e-9f60-38db7c7db42d"}
+{"type":"result","subtype":"success","is_error":false,"result":"OK","session_id":"b3ad3dc3-dffc-484e-9f60-38db7c7db42d","num_turns":2,"stop_reason":"end_turn"}

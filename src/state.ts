@@ -19,6 +19,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseHandle } from "./handle.ts";
 import type { Agent } from "./handle.ts";
+import type { BoardState } from "./board.ts";
 
 export type SessionRecord = {
   casmId: string;
@@ -41,6 +42,8 @@ export type SessionRecord = {
   prompt: string;
   resume: boolean;
   turns: { result: string | null; reason: string | null; status: "done" | "failed" }[];
+  // null for records written before agent-board stage 2.
+  board: BoardState | null;
 };
 export type Failure = Error & { exitCode: number };
 export function failure(exitCode: number, message: string): Failure {
@@ -129,6 +132,7 @@ export function readRecord(dir: string, id: string): SessionRecord {
   ensureState(dir);
   const record = JSON.parse(privateRead(recordPath(dir, id))) as SessionRecord;
   if (record.casmId !== id) throw failure(3, `Record ID mismatch: ${id}`);
+  record.board ??= null;
   return record;
 }
 export function findRecord(dir: string, handle: string): SessionRecord | null {
