@@ -58,6 +58,7 @@ export type SessionRecord = {
   timeout: number;
   startedAt: string | null;
   finishedAt: string | null;
+  lastOutputAt: string | null;
   turnStartedAt: string | null;
   prompt: string;
   resume: boolean;
@@ -180,6 +181,7 @@ export function readRecord(dir: string, id: string): SessionRecord {
   record.effort ??= null;
   record.startedAt ??= null;
   record.finishedAt ??= null;
+  record.lastOutputAt ??= null;
   record.turnStartedAt ??= null;
   record.turns = (record.turns ?? []).map((turn) => ({
     result: turn.result ?? null,

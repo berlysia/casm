@@ -7,7 +7,7 @@ import { prune } from "./worktree.ts";
 import type { WorkerMode } from "./worktree.ts";
 import type { Agent } from "./handle.ts";
 import { worker } from "./proc.ts";
-import { resume, sessions, sessionOutput, start, status, wait } from "./run.ts";
+import { cancel, resume, sessions, sessionOutput, start, status, wait, waitMany } from "./run.ts";
 import { ensureState, errorMessage, failure } from "./state.ts";
 import { send } from "./send.ts";
 
@@ -18,7 +18,8 @@ commands:
   resume <handle> [--timeout <s>] -- <prompt|->
   status <handle>
   ls [--json]
-  wait <handle> [--timeout <s>]
+  wait <handle>... [--any] [--timeout <s>]
+  cancel <handle>
   send <target> [--from <handle>] [--via live|mailbox] -- <message|->
   prune [--days <n>]
   whoami
@@ -137,10 +138,25 @@ registerCommand("ls", async (args) => {
   return 0;
 });
 registerCommand("wait", async (args) => {
-  const parsed = argumentsFor(args, ["--timeout"], []);
-  const result = await wait(one(parsed), seconds(parsed.values["--timeout"], Infinity));
-  json(sessionOutput(result.record));
+  const parsed = argumentsFor(args, ["--timeout"], ["--any"]);
+  if (parsed.positionals.length === 0) throw failure(2, "Expected at least one handle");
+  const timeout = seconds(parsed.values["--timeout"], Infinity);
+  if (parsed.positionals.length === 1) {
+    const result = await wait(parsed.positionals[0]!, timeout);
+    json(sessionOutput(result.record));
+    return result.exitCode;
+  }
+  const result = await waitMany(parsed.positionals, {
+    any: parsed.flags.has("--any"),
+    timeout,
+  });
+  json(result.records.map(sessionOutput));
   return result.exitCode;
+});
+registerCommand("cancel", async (args) => {
+  const record = await cancel(one(argumentsFor(args, [], [])));
+  json(sessionOutput(record));
+  return 0;
 });
 registerCommand("send", async (args) => {
   const parsed = argumentsFor(args, ["--from", "--via"], [], true);
