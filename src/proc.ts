@@ -26,6 +26,8 @@ import {
   saveRecord,
 } from "./state.ts";
 import type { SessionRecord } from "./state.ts";
+import { prepareCodexHome, workerInstructions } from "./profile.ts";
+import { snapshot } from "./worktree.ts";
 
 export const cliPath = fileURLToPath(new URL("./cli.ts", import.meta.url));
 export const sleep = (ms: number): Promise<void> =>
@@ -60,14 +62,19 @@ export function verifyWrite(adapter: Adapter, cwd: string, env: NodeJS.ProcessEn
     encoding: "utf8",
   });
   if (git.status !== 0 || realpathSync(cwd) !== realpathSync(git.stdout.trim())) {
-    throw failure(5, `--write requires a git worktree root: ${cwd}`);
+    throw failure(5, `--in-place requires a git worktree root: ${cwd}`);
   }
+  verifyVersion(adapter, env);
+}
+// Writing is allowed only for an agent/OS pair whose sandbox was checked at this exact version.
+export function verifyVersion(adapter: Adapter, env: NodeJS.ProcessEnv): void {
   const platform = process.platform;
   const verified =
     platform === "linux" || platform === "darwin"
       ? adapter.capabilities.writeConfined[platform].verifiedVersion
       : null;
-  if (verified === null) throw failure(5, `--write: 未確認 (${adapter.command}, ${platform})`);
+  if (verified === null)
+    throw failure(5, `writing: 未確認 (${adapter.command}, ${platform}); use --read-only`);
   const version = spawnSync(adapter.command, ["--version"], {
     shell: false,
     env,
@@ -76,7 +83,10 @@ export function verifyWrite(adapter: Adapter, cwd: string, env: NodeJS.ProcessEn
   const actual =
     version.stdout?.trim() || version.error?.message || version.stderr?.trim() || "unavailable";
   if (version.status !== 0 || actual !== verified)
-    throw failure(5, `--write version mismatch: verified=${verified}, actual=${actual}`);
+    throw failure(
+      5,
+      `writing: version mismatch: verified=${verified}, actual=${actual}; use --read-only`,
+    );
 }
 
 export async function launchWorker(
@@ -172,6 +182,14 @@ export async function worker(dir: string, id: string): Promise<void> {
   const board = record.board;
   const boardActive = board !== null && board.access !== "none" && board.id !== null;
   const prompt = composePrompt(record, process.env);
+  const instructions = workerInstructions(process.env);
+  const env = workerEnv(process.env, board);
+  let profileNote: string | null = null;
+  if (record.workerHome !== null) {
+    const prepared = prepareCodexHome(dir, process.env, instructions);
+    env.CODEX_HOME = prepared.home;
+    profileNote = prepared.note;
+  }
   if (boardActive) saveRecord(dir, record);
   const root = boardRoot(process.env);
   let relays: Promise<void> = Promise.resolve();
@@ -184,11 +202,12 @@ export async function worker(dir: string, id: string): Promise<void> {
       write: record.write,
       nativeId: record.resume ? record.nativeId : null,
       model: record.model,
+      instructions,
     }),
     {
       shell: false,
       cwd: record.cwd,
-      env: workerEnv(process.env, board),
+      env,
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
@@ -257,6 +276,9 @@ export async function worker(dir: string, id: string): Promise<void> {
       boardActive && parsed.result !== null ? stripCandidates(parsed.result) : parsed.result;
     record.reason =
       forcedReason ?? (record.status === "failed" ? stderr.slice(-2000) || parsed.reason : null);
+    if (profileNote !== null)
+      record.reason = [record.reason, profileNote].filter(Boolean).join("; ");
+    snapshot(record, process.env);
     record.turns.push({ status: record.status, result: record.result, reason: record.reason });
     saveRecord(dir, record);
     closeSync(out);

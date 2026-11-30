@@ -20,6 +20,7 @@ import { dirname, join } from "node:path";
 import { parseHandle } from "./handle.ts";
 import type { Agent } from "./handle.ts";
 import type { BoardState } from "./board.ts";
+import type { WorkerMode, Worktree } from "./worktree.ts";
 
 export type SessionRecord = {
   casmId: string;
@@ -44,6 +45,11 @@ export type SessionRecord = {
   turns: { result: string | null; reason: string | null; status: "done" | "failed" }[];
   // null for records written before agent-board stage 2.
   board: BoardState | null;
+  // Absent in records written before the worker profile: derived from write, null.
+  mode: WorkerMode;
+  worktree: Worktree | null;
+  // The worker CODEX_HOME; null means the user's (records written before the worker profile).
+  workerHome: string | null;
 };
 export type Failure = Error & { exitCode: number };
 export function failure(exitCode: number, message: string): Failure {
@@ -133,6 +139,9 @@ export function readRecord(dir: string, id: string): SessionRecord {
   const record = JSON.parse(privateRead(recordPath(dir, id))) as SessionRecord;
   if (record.casmId !== id) throw failure(3, `Record ID mismatch: ${id}`);
   record.board ??= null;
+  record.mode ??= record.write ? "in-place" : "read-only";
+  record.worktree ??= null;
+  record.workerHome ??= null;
   return record;
 }
 export function findRecord(dir: string, handle: string): SessionRecord | null {

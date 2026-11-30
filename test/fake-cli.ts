@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 const args = process.argv.slice(2);
 if (args.includes("--version")) {
@@ -10,7 +10,7 @@ if (args.includes("--version")) {
 if (process.env.FAKE_LOG)
   appendFileSync(
     process.env.FAKE_LOG,
-    `${JSON.stringify({ command: basename(process.argv[1]!), args, self: process.env.CASM_SELF, parent: process.env.CASM_PARENT, depth: process.env.CASM_DEPTH, cwd: process.cwd(), pid: process.pid, board: { AGENT_BOARD: process.env.AGENT_BOARD, CASM_BOARD: process.env.CASM_BOARD, CASM_BOARD_ACCESS: process.env.CASM_BOARD_ACCESS } })}\n`,
+    `${JSON.stringify({ command: basename(process.argv[1]!), args, self: process.env.CASM_SELF, parent: process.env.CASM_PARENT, depth: process.env.CASM_DEPTH, cwd: process.cwd(), pid: process.pid, board: { AGENT_BOARD: process.env.AGENT_BOARD, CASM_BOARD: process.env.CASM_BOARD, CASM_BOARD_ACCESS: process.env.CASM_BOARD_ACCESS }, codexHome: process.env.CODEX_HOME })}\n`,
   );
 const mode = process.env.FAKE_MODE || "ok";
 if (args[0] === "queue") {
@@ -54,6 +54,8 @@ if (args[0] === "queue") {
             ? args[2]
             : process.env.FAKE_NATIVE_ID || "native-test";
         const result = args.at(-1) || "result";
+        // A writing worker: leave a file in the working directory, named per turn.
+        if (process.env.FAKE_WRITE) writeFileSync(process.env.FAKE_WRITE, `${result}\n`);
         if (basename(process.argv[1]!).startsWith("claude")) {
           // stream-json: init, optional FAKE_EVENTS lines, then the result line.
           console.log(

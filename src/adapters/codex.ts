@@ -13,9 +13,9 @@ export const codex: Adapter = {
   capabilities: {
     supports: { live: true, mailbox: true },
     enabled: { live: true, mailbox: false },
-    // Linux (0.166.0) and macOS (0.167.1) checked on real machines (README).
+    // Linux (0.166.0, then 0.172.0 via `codex sandbox -P :workspace`) and macOS (0.167.1) (README).
     writeConfined: {
-      linux: { verifiedVersion: "codex-cli 0.166.0" },
+      linux: { verifiedVersion: "codex-cli 0.172.0" },
       darwin: { verifiedVersion: "codex-cli 0.167.1" },
     },
   },
@@ -24,8 +24,8 @@ export const codex: Adapter = {
     return [
       "exec",
       ...(nativeId === null
-        ? ["--json", "-s", mode]
-        : ["resume", nativeId, "--json", "-c", `sandbox_mode="${mode}"`]),
+        ? ["--json", "--ignore-rules", "-s", mode]
+        : ["resume", nativeId, "--json", "--ignore-rules", "-c", `sandbox_mode="${mode}"`]),
       ...(model === null ? [] : ["-m", model]),
       // "--" keeps a prompt that starts with "-" from being read as an option.
       "--",

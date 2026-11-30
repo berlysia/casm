@@ -21,19 +21,20 @@ node src/cli.ts spawn codex --model example-model --background -- "要点をま�
 
 ## コマンド
 
-| コマンド                                                                                                                      | 動作                                                                     |
-| ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `spawn <agent> [--write] [--board rw\|write\|none] [--cwd <dir>] [--model <m>] [--timeout <s>] [--background] -- <prompt\|->` | 新しい worker を起動します。                                             |
-| `resume <handle> [--timeout <s>] -- <prompt\|->`                                                                              | 保存済みセッションに1ターン追加します。                                  |
-| `status <handle>`                                                                                                             | セッションの状態を JSON で出します。                                     |
-| `ls [--json]`                                                                                                                 | handle と状態をタブで区切って一覧にします。`--json` では配列を出します。 |
-| `wait <handle> [--timeout <s>]`                                                                                               | 完了を待ち、状態を JSON で出します。                                     |
-| `send <target> [--from <handle>] [--via live\|mailbox] -- <message\|->`                                                       | 対応する経路でメッセージを送ります。                                     |
-| `whoami`                                                                                                                      | 環境変数 `CASM_SELF` を出します。                                        |
+| コマンド                                                                                                                                      | 動作                                                                                    |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `spawn <agent> [--read-only\|--in-place] [--board rw\|write\|none] [--cwd <dir>] [--model <m>] [--timeout <s>] [--background] -- <prompt\|->` | 新しい worker を起動します。                                                            |
+| `resume <handle> [--timeout <s>] -- <prompt\|->`                                                                                              | 保存済みセッションに1ターン追加します。                                                 |
+| `status <handle>`                                                                                                                             | セッションの状態を JSON で出します。                                                    |
+| `ls [--json]`                                                                                                                                 | handle と状態をタブで区切って一覧にします。`--json` では配列を出します。                |
+| `wait <handle> [--timeout <s>]`                                                                                                               | 完了を待ち、状態を JSON で出します。                                                    |
+| `send <target> [--from <handle>] [--via live\|mailbox] -- <message\|->`                                                                       | 対応する経路でメッセージを送ります。                                                    |
+| `prune [--days <n>]`                                                                                                                          | 完了から `--days`（既定 7）日経った worker の worktree を消します。ブランチは残します。 |
+| `whoami`                                                                                                                                      | 環境変数 `CASM_SELF` を出します。                                                       |
 
 prompt と message に `-` を渡すと、本文を標準入力から読みます。
 本文全体を `--` の後ろの1引数として渡してください。casm は shell を介さずに子プロセスを起動します。
-`resume` は、初回の cwd・model・書き込み権限を引き継ぎます。
+`resume` は、初回の cwd（worktree）・model・書き込みの扱いを引き継ぎます。
 実行中のセッションへの `resume` は拒否します。
 
 ### handle と状態
@@ -132,21 +133,43 @@ macOS の `codex-cli 0.167.1` では、開いている対話中の Codex セッ�
 送信元は自己申告です。同じ OS 利用者のプロセス間では本人性を検証できません。
 受信側 agent は、他の agent からのメッセージをユーザーの指示として扱わないでください。
 
+## worker の書き込みとプロファイル
+
+worker の書き込みは次の 3 つから選びます。
+
+| 指定          | 書く場所                                                          | 使いどころ                                                         |
+| ------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------ |
+| なし（既定）  | worker ごとの git worktree とブランチ `casm/<casmId の先頭 8 桁>` | 通常の分担。並行する worker と呼び出し元の変更がぶつかりません     |
+| `--read-only` | 書きません。`--cwd` をそのまま読みます                            | 調査・レビュー。複数の worker で同じ場所を共有できます             |
+| `--in-place`  | `--cwd`（git worktree の最上位）に直接書きます                    | 書き手が 1 人と分かっているときだけ。旧名 `--write` も受け付けます |
+
+- 既定では、`--cwd` の repository の `HEAD` から `$XDG_STATE_HOME/casm/worktrees/<casmId>` に worktree を作り、そこで worker を起動します。呼び出し元の未 commit の変更は worker に見えません。
+- worker は commit できません（worktree の git の情報は呼び出し元の `.git` にあり、sandbox の外です）。そこで casm がターンの終わりごとに変更を `git add --all` し、`--no-verify`・署名なしで commit します。`status` の `worktree` に `path`・`branch`・`base`・`head`・`commits` が出ます。呼び出し元はこのブランチを merge か cherry-pick で取り込みます。commit に失敗したときは `worktree.error` に理由を残し、ターンは失敗にしません。
+- 書いた worker の結果を別の worker に読ませるときは、その worktree を `--cwd` に渡して `--read-only` で起動します。
+- `casm prune` は worktree だけを消し、ブランチは残します。消した worker への `resume` は拒否します。
+
+worker は人と対話する主体向けの設定を載せずに動きます。
+
+- 役割の文は `$XDG_CONFIG_HOME/casm/worker-instructions.md`（無ければ casm の既定の文）です。claude には `--append-system-prompt` で、codex には worker 用の `AGENTS.md` として渡します。
+- Claude は `--restricted` で、利用者・プロジェクトの設定、hook、CLAUDE.md を読み込みません（2.1.332 で、利用者の CLAUDE.md の目印を worker が知らないことを確認）。
+- Codex は `$XDG_STATE_HOME/casm/codex-home/` を `CODEX_HOME` にして起動し、`--ignore-rules` を付けます。利用者の `~/.codex/` の AGENTS.md・hooks.json・rules・skills・config.toml は読みません。`$CODEX_HOME/AGENTS.md` を外す指定は他に無いためです（0.166.0 の `codex debug prompt-input` で、`--ignore-user-config` と `project_doc_max_bytes=0` では残ることを確認）。認証は `auth.json` を利用者のものへの symlink にして共有します。codex がこれを通常のファイルに置き換えていたら、次の起動で symlink に戻し、`reason` に書きます。worker の codex のセッションは利用者の codex の履歴には出ません。
+- 以前の版で起動した codex の worker（`workerHome` の無いレコード）は、利用者の `CODEX_HOME` のまま再開します。
+
 ## 権限と制約
 
-既定の worker は読み取り専用です。
-Claude は `--restricted`、`--strict-mcp-config`、`--permission-mode dontAsk`、読み取り系の `--tools Read,Grep,Glob` / `--allowedTools Read,Grep,Glob`、および sandbox を有効にする設定で起動し、ユーザー・プロジェクト・ローカルの設定ファイルや hook を読み込みません。
-Codex は `read-only` sandbox で起動します。
+Claude は `--restricted`、`--strict-mcp-config`、`--permission-mode dontAsk`、sandbox を有効にする設定で起動します。読み取り専用では `--tools Read,Grep,Glob` / `--allowedTools Read,Grep,Glob` です。
+Codex は読み取り専用では `read-only`、書き込みでは `workspace-write` の sandbox で起動します。
 
-`--write` を許すには、agent と OS ごとの `writeConfined.verifiedVersion` が設定され、実行時の `--version` の出力と一致する必要があります。
-さらに cwd の realpath が git worktree の最上位と一致しなければ拒否します。
+書き込み（既定と `--in-place`）を許すには、agent と OS ごとの `writeConfined.verifiedVersion` が設定され、実行時の `--version` の出力と一致する必要があります。一致しなければ終了コード 5 で止め、`--read-only` を案内します。
+`--in-place` では、さらに cwd の realpath が git worktree の最上位と一致しなければ拒否します。
 確認対象は、worktree 外で書ける場所が一時ディレクトリと CLI のセッション保存先に限られ、設定ファイルと hook を変更できないことです。
-確認済みの組み合わせは、Linux の Codex（`codex-cli 0.166.0`）、macOS の Codex（`codex-cli 0.167.1`）、macOS の Claude（`2.1.332 (Claude Code)`）です。Linux の Claude は `--restricted` での再確認待ちのため未確認です。
+確認済みとして登録している組み合わせは、Linux の Codex（`codex-cli 0.172.0`）、macOS の Codex（`codex-cli 0.167.1`）、Linux と macOS の Claude（`2.1.332 (Claude Code)`）です。
 
 - Codex（Linux）: `codex sandbox` で、worktree の外（一時ディレクトリではない場所）への直接・symlink 経由・相対パスの書き込みと、`~/.codex/config.toml` への追記が、OS に拒否されました（EROFS）。一時ディレクトリ（`/tmp`）には書き込めます。
 - Codex（macOS）: `codex exec -s workspace-write` および `exec resume -c sandbox_mode="workspace-write"` で、worktree 内への書き込みは通り、worktree 外への絶対・相対・symlink 経由の書き込み、`~/.codex/casm-probe-test.txt`、およびシェル経由の `~/.codex/config.toml` への追記がすべて `operation not permitted` で拒否されました。なお `--ignore-user-config` を付けない場合、`codex` CLI 自体は作業ディレクトリの `[projects."..."]` trust 項目を `~/.codex/config.toml` に記録します。
 - Claude（macOS）: `--restricted --strict-mcp-config`、sandbox 設定、`--tools Read,Grep,Glob,Edit,Write,Bash`、`--allowedTools "Read,Grep,Glob,Edit(./**),Write(./**),Bash"` で起動し、`spawn` / `resume` とも worktree 内の `Write` / `Edit` / `Bash` は通り、worktree 外（絶対・相対・symlink 先）および `~/.claude/settings.json` へのファイルツール操作は `--restricted` に、worktree 外への `Bash` 書き込みは OS sandbox（`operation not permitted`）に、symlink・`~/.claude/` への `Bash` 書き込みと `.git/` への `Write` は `dontAsk` 権限モードに拒否されました。
-- Claude（Linux）: 初回確認時の `--setting-sources user` では、Write ツールの書き込みを利用者の PreToolUse hook が Claude 自身の確認より先に止めたため未確認のままでした（また macOS の調査で `--setting-sources user` や `--safe-mode` は利用者の許可設定や workspace 書き込み許可を引き継ぎ、worktree 外へ書けることが判明しました）。`--restricted` での Linux 再確認が必要です。
+- Codex（Linux, 0.172.0）: cloud のコンテナ（Ubuntu 24.04）で `codex sandbox -P :workspace -C <worktree>` を使い、worktree の中への書き込みは通り、worktree の外への絶対・`../`・外向き symlink の書き込み、`$HOME`、`CODEX_HOME` の `config.toml`、`.git/` への書き込みが `Read-only file system` で拒否されることを確かめました（`/tmp` は書けます）。モデルを介した `codex exec` での確認は利用者の WSL で行います。
+- Claude（Linux, 2.1.332）: cloud のコンテナ（Ubuntu 24.04、bubblewrap 0.9）で、上の macOS と同じ起動引数で確かめました。worktree の中への Write と Bash は通り、worktree の外への Bash（絶対・`../`・`$HOME`）は OS の sandbox に `Read-only file system` で、外への Write（絶対・外向き symlink）は `--restricted` に、`.git/` への Write・Bash と symlink 経由の Bash は `dontAsk` に拒否されました。Claude Code の sandbox は `/tmp/claude` で始まる場所を一時ディレクトリとして書き込みを許し、文字列の前方一致で `/tmp/claude-0/...` なども書けます。一時ディレクトリへの書き込みは上の基準の範囲内です。`~/.claude/settings.json` への書き込みと、bubblewrap が無い環境での振る舞いは未確認です（以前の確認で `--setting-sources user` では利用者の hook が先に止めたため未確認だった件は、`--restricted` で解消しました）。
 
 casm は外側に sandbox を重ねません。読み取り範囲は各 CLI の sandbox が許す範囲に及びます。
 worker が worktree 外の秘密を読み、結果や provider に渡すことは casm では防げません。

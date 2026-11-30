@@ -3,6 +3,8 @@ export type RunOptions = {
   write: boolean;
   nativeId: string | null;
   model: string | null;
+  // The worker role text; claude takes it as --append-system-prompt, codex reads its CODEX_HOME.
+  instructions: string;
 };
 export type ParsedOutput = {
   nativeId: string | null;

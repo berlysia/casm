@@ -7,13 +7,14 @@ export const claude: Adapter = {
     supports: { live: false, mailbox: true },
     enabled: { live: false, mailbox: false },
     // macOS 2.1.332 verified with --restricted + sandbox (--setting-sources user / --safe-mode
-    // inherited user workspace allowlists and leaked writes); Linux awaits re-verification.
+    // inherited user workspace allowlists and leaked writes). Linux 2.1.332 verified with the same
+    // argv under bubblewrap (Ubuntu 24.04, 2026-11-30): see README.
     writeConfined: {
-      linux: { verifiedVersion: null },
+      linux: { verifiedVersion: "2.1.332 (Claude Code)" },
       darwin: { verifiedVersion: "2.1.332 (Claude Code)" },
     },
   },
-  argv: ({ prompt, write, nativeId, model }) => [
+  argv: ({ prompt, write, nativeId, model, instructions }) => [
     "-p",
     // stream-json shows tool_use while the worker runs; the final "result" line keeps the json fields.
     "--output-format",
@@ -31,6 +32,8 @@ export const claude: Adapter = {
     write ? "Read,Grep,Glob,Edit,Write,Bash" : "Read,Grep,Glob",
     "--allowedTools",
     write ? "Read,Grep,Glob,Edit(./**),Write(./**),Bash" : "Read,Grep,Glob",
+    "--append-system-prompt",
+    instructions,
     ...(nativeId === null ? [] : ["--resume", nativeId]),
     ...(model === null ? [] : ["--model", model]),
     // "--" keeps a prompt that starts with "-" from being read as an option.
