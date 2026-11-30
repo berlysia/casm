@@ -201,9 +201,25 @@ export async function worker(dir: string, id: string): Promise<void> {
   let output = "";
   let stderr = "";
   let finished = false;
-  let timedOut = false;
+  let terminating: "timeout" | "cancelled" | null = null;
+  let killTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastOutputSavedMs = 0;
   const grace = milliseconds(process.env, "CASM_KILL_GRACE_MS", 5000);
   const timeout = milliseconds(process.env, "CASM_WORKER_TIMEOUT_MS", record.timeout * 1000);
+  const noteOutput = (): void => {
+    const nowMs = Date.now();
+    record.lastOutputAt = new Date(nowMs).toISOString();
+    if (lastOutputSavedMs === 0 || nowMs - lastOutputSavedMs >= 250) {
+      lastOutputSavedMs = nowMs;
+      saveRecord(dir, record);
+    }
+  };
+  const reasonFor = (kind: "timeout" | "cancelled"): string =>
+    kind === "cancelled"
+      ? "cancelled"
+      : record.write
+        ? "timeout; partial changes remain in worktree"
+        : "timeout";
   const board = record.board;
   const boardActive = board !== null && board.access !== "none" && board.id !== null;
   const prompt = composePrompt(record, process.env);
@@ -298,6 +314,10 @@ export async function worker(dir: string, id: string): Promise<void> {
     if (finished) return;
     finished = true;
     clearTimeout(timer);
+    if (killTimer !== null) {
+      clearTimeout(killTimer);
+      killTimer = null;
+    }
     let parsed: ParsedOutput;
     try {
       parsed = adapter.parse(output, exitCode, record.resume ? record.nativeId : null);
@@ -334,20 +354,22 @@ export async function worker(dir: string, id: string): Promise<void> {
     closeSync(err);
     release();
   };
-  process.on("SIGTERM", () => {
-    if (!timedOut) process.exit(143);
-  });
-  const timer = setTimeout(() => {
-    timedOut = true;
+  const beginTerminate = (kind: "timeout" | "cancelled"): void => {
+    if (finished || terminating !== null) return;
+    terminating = kind;
+    clearTimeout(timer);
     signalGroup(process.pid, "SIGTERM");
-    setTimeout(() => {
-      finish(null, record.write ? "timeout; partial changes remain in worktree" : "timeout");
+    killTimer = setTimeout(() => {
+      finish(null, reasonFor(kind));
       signalGroup(process.pid, "SIGKILL");
     }, grace);
-  }, timeout);
+  };
+  process.on("SIGTERM", () => beginTerminate("cancelled"));
+  const timer = setTimeout(() => beginTerminate("timeout"), timeout);
   child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");
   child.stdout.on("data", (data: string) => {
+    if (data.length > 0) noteOutput();
     output += data;
     writeSync(out, data);
     pending += data;
@@ -365,6 +387,7 @@ export async function worker(dir: string, id: string): Promise<void> {
     }
   });
   child.stderr.on("data", (data: string) => {
+    if (data.length > 0) noteOutput();
     stderr = (stderr + data).slice(-2000);
     writeSync(err, data);
   });
@@ -372,9 +395,14 @@ export async function worker(dir: string, id: string): Promise<void> {
   child.once("close", (code) => {
     if (pending !== "") onLine(pending);
     pending = "";
+    if (terminating !== null) {
+      finish(code, reasonFor(terminating));
+      signalGroup(process.pid, "SIGKILL");
+      return;
+    }
     // Wait for queued relays so the saved counts include them; a timeout finishes without them.
     void relays.then(() => {
-      if (!timedOut) finish(code, null);
+      if (terminating === null) finish(code, null);
     });
   });
   process.send?.({ ready: true, record });

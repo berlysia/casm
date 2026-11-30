@@ -9,7 +9,7 @@ import type { Agent } from "./handle.ts";
 import { peers } from "./peers.ts";
 import { worker } from "./proc.ts";
 import { buildRequestId, remoteRpc } from "./remote.ts";
-import { resume, sessions, sessionOutput, start, status, wait } from "./run.ts";
+import { cancel, resume, sessions, sessionOutput, start, status, wait, waitMany } from "./run.ts";
 import type { SessionOutput } from "./run.ts";
 import { send } from "./send.ts";
 import { runServe } from "./serve.ts";
@@ -24,7 +24,8 @@ commands:
   resume <handle> [--timeout <s>] [--reply-timeout <s>] [--request-id <id>] -- <prompt|->
   status <handle> [--reply-timeout <s>]
   ls [--json]
-  wait <handle> [--timeout <s>] [--reply-timeout <s>]
+  wait <handle>... [--any] [--timeout <s>] [--reply-timeout <s>]
+  cancel <handle>
   send <target> [--from <handle>] [--via live|mailbox] [--wait <s>] [--reply-timeout <s>] [--request-id <id>] -- <message|->
   prune [--days <n>]
   peers [--json]
@@ -108,6 +109,7 @@ function remoteTimeoutOutput(requestId: string, reason: string, mode: WorkerMode
     effort: null,
     startedAt: null,
     finishedAt: null,
+    lastOutputAt: null,
     turns: [],
     board: null,
     mode,
@@ -296,42 +298,56 @@ registerCommand("ls", async (args) => {
   return 0;
 });
 registerCommand("wait", async (args) => {
-  const parsed = argumentsFor(args, ["--timeout", "--reply-timeout"], []);
-  const handle = one(parsed);
-  const target = parseHandle(handle);
+  const parsed = argumentsFor(args, ["--timeout", "--reply-timeout"], ["--any"]);
+  if (parsed.positionals.length === 0) throw failure(2, "Expected at least one handle");
   const waitTimeout = seconds(parsed.values["--timeout"], Infinity);
-  if (target.device !== null && !("kind" in target)) {
-    const replyTimeout = seconds(parsed.values["--reply-timeout"], 60);
-    const requestId = buildRequestId();
-    const rpc = await remoteRpc(
-      target.device,
-      {
-        protocol: 1,
-        requestId,
-        op: "wait",
-        targetHandle: `${target.agent}:${target.nativeId}`,
-        ...(Number.isFinite(waitTimeout) ? { workerTimeout: waitTimeout } : {}),
-        deadline: Date.now() + replyTimeout * 1000,
-        from: whoami(process.env) ?? "unknown",
-        depth: remoteDepth(process.env),
-      },
-      replyTimeout,
-      process.env,
-    );
-    if (rpc.timedOut) {
-      json(remoteTimeoutOutput(requestId, "remote wait reply timed out; not retried"));
-      return 8;
+  if (parsed.positionals.length === 1) {
+    const handle = parsed.positionals[0]!;
+    const target = parseHandle(handle);
+    if (target.device !== null && !("kind" in target)) {
+      const replyTimeout = seconds(parsed.values["--reply-timeout"], 60);
+      const requestId = buildRequestId();
+      const rpc = await remoteRpc(
+        target.device,
+        {
+          protocol: 1,
+          requestId,
+          op: "wait",
+          targetHandle: `${target.agent}:${target.nativeId}`,
+          ...(Number.isFinite(waitTimeout) ? { workerTimeout: waitTimeout } : {}),
+          deadline: Date.now() + replyTimeout * 1000,
+          from: whoami(process.env) ?? "unknown",
+          depth: remoteDepth(process.env),
+        },
+        replyTimeout,
+        process.env,
+      );
+      if (rpc.timedOut) {
+        json(remoteTimeoutOutput(requestId, "remote wait reply timed out; not retried"));
+        return 8;
+      }
+      if (!rpc.response.ok) {
+        throw failure(rpc.response.exitCode ?? 1, rpc.response.error ?? "remote wait rejected");
+      }
+      const output = rpc.response.result as SessionOutput;
+      json(withDevicePrefix(output, target.device));
+      return rpc.response.exitCode ?? (output.status === "done" ? 0 : 1);
     }
-    if (!rpc.response.ok) {
-      throw failure(rpc.response.exitCode ?? 1, rpc.response.error ?? "remote wait rejected");
-    }
-    const output = rpc.response.result as SessionOutput;
-    json(withDevicePrefix(output, target.device));
-    return rpc.response.exitCode ?? (output.status === "done" ? 0 : 1);
+    const result = await wait(handle, waitTimeout);
+    json(sessionOutput(result.record));
+    return result.exitCode;
   }
-  const result = await wait(handle, waitTimeout);
-  json(sessionOutput(result.record));
+  const result = await waitMany(parsed.positionals, {
+    any: parsed.flags.has("--any"),
+    timeout: waitTimeout,
+  });
+  json(result.records.map(sessionOutput));
   return result.exitCode;
+});
+registerCommand("cancel", async (args) => {
+  const record = await cancel(one(argumentsFor(args, [], [])));
+  json(sessionOutput(record));
+  return 0;
 });
 registerCommand("send", async (args) => {
   const parsed = argumentsFor(

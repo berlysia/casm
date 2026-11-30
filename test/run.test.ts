@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
-import { start, resume, sessions, status, wait } from "../src/run.ts";
+import { cancel, start, resume, sessions, status, wait, waitMany } from "../src/run.ts";
 import { signalGroup } from "../src/proc.ts";
 import { findRecord, processStart, readRecord, saveRecord } from "../src/state.ts";
 import { cli, sandbox, until } from "./helpers.ts";
@@ -59,10 +61,10 @@ test("background wait resolves native alias and preserves record", { timeout: 50
     box.cleanup();
   }
 });
-test("worker timeout fails and does not retry CLI errors", { timeout: 5000 }, async () => {
+test("worker timeout fails and does not retry CLI errors", { timeout: 8000 }, async () => {
   const box = sandbox({
     FAKE_MODE: "hang",
-    CASM_WORKER_TIMEOUT_MS: "350",
+    CASM_WORKER_TIMEOUT_MS: "700",
     CASM_KILL_GRACE_MS: "50",
   });
   try {
@@ -177,6 +179,157 @@ test(
       );
       await assert.rejects(resume(running.aliases[0]!, "no", 1, env, box.dir), { exitCode: 4 });
       await wait(running.aliases[0]!, 1, box.dir);
+    } finally {
+      box.cleanup();
+    }
+  },
+);
+
+test(
+  "lastOutputAt stays null when silent and tracks streamed worker output",
+  { timeout: 5000 },
+  async () => {
+    const silentBox = sandbox({ FAKE_MODE: "hang", CASM_KILL_GRACE_MS: "50" });
+    const streamBox = sandbox({ FAKE_HANG_AFTER: "1", CASM_KILL_GRACE_MS: "50" });
+    try {
+      const silent = await start(
+        { agent: "claude", prompt: "silent", background: true },
+        silentBox.env,
+        silentBox.dir,
+      );
+      await wait(silent.aliases[0]!, 0.05, silentBox.dir);
+      assert.equal(status(silent.aliases[0]!, silentBox.dir).lastOutputAt, null);
+      await cancel(silent.aliases[0]!, silentBox.env, silentBox.dir);
+
+      const active = await start(
+        { agent: "claude", prompt: "stream", background: true },
+        streamBox.env,
+        streamBox.dir,
+      );
+      await until(() => status(active.aliases[0]!, streamBox.dir).lastOutputAt !== null, 2000);
+      const mid = status(active.aliases[0]!, streamBox.dir);
+      assert.equal(mid.status, "running");
+      assert(mid.lastOutputAt !== null && Number.isFinite(Date.parse(mid.lastOutputAt)));
+      const stopped = await cancel(active.aliases[0]!, streamBox.env, streamBox.dir);
+      assert(
+        stopped.lastOutputAt !== null &&
+          Date.parse(stopped.lastOutputAt) >= Date.parse(mid.lastOutputAt!),
+      );
+    } finally {
+      silentBox.cleanup();
+      streamBox.cleanup();
+    }
+  },
+);
+
+test(
+  "waitMany waits for all or --any and reports timeouts and failures",
+  { timeout: 5000 },
+  async () => {
+    const box = sandbox({ CASM_KILL_GRACE_MS: "50" });
+    const handles: string[] = [];
+    try {
+      const a = await start(
+        { agent: "claude", prompt: "a", background: true },
+        { ...box.env, FAKE_DELAY_MS: "20" },
+        box.dir,
+      );
+      const b = await start(
+        { agent: "codex", prompt: "b", background: true },
+        { ...box.env, FAKE_DELAY_MS: "90" },
+        box.dir,
+      );
+      const allOk = await waitMany([a.aliases[0]!, b.aliases[0]!], { timeout: 2 }, box.dir);
+      assert.equal(allOk.exitCode, 0);
+      assert.deepEqual(
+        allOk.records.map((r) => r.status),
+        ["done", "done"],
+      );
+
+      const errRun = await start(
+        { agent: "claude", prompt: "fail", background: true },
+        { ...box.env, FAKE_MODE: "error", FAKE_DELAY_MS: "20" },
+        box.dir,
+      );
+      const hangRun = await start(
+        { agent: "claude", prompt: "slow", background: true },
+        { ...box.env, FAKE_MODE: "hang" },
+        box.dir,
+      );
+      handles.push(hangRun.aliases[0]!);
+      const anyFail = await waitMany(
+        [errRun.aliases[0]!, hangRun.aliases[0]!],
+        { any: true, timeout: 2 },
+        box.dir,
+      );
+      assert.equal(anyFail.exitCode, 1);
+      assert.deepEqual(
+        anyFail.records.map((r) => r.status),
+        ["failed", "running"],
+      );
+
+      const hangTwo = await start(
+        { agent: "codex", prompt: "slow2", background: true },
+        { ...box.env, FAKE_MODE: "hang" },
+        box.dir,
+      );
+      handles.push(hangTwo.aliases[0]!);
+      const timed = await waitMany(
+        [hangRun.aliases[0]!, hangTwo.aliases[0]!],
+        { any: true, timeout: 0.02 },
+        box.dir,
+      );
+      assert.equal(timed.exitCode, 10);
+      assert.deepEqual(
+        timed.records.map((r) => r.status),
+        ["running", "running"],
+      );
+
+      await assert.rejects(waitMany([], {}, box.dir), { exitCode: 2 });
+      await assert.rejects(waitMany(["claude:missing"], {}, box.dir), { exitCode: 2 });
+    } finally {
+      for (const h of handles) await cancel(h, box.env, box.dir);
+      box.cleanup();
+    }
+  },
+);
+
+test(
+  "cancel stops SIGTERM-ignoring grandchild workers and is idempotent when done",
+  { timeout: 5000 },
+  async () => {
+    const box = sandbox({
+      FAKE_MODE: "grandchild",
+      CASM_KILL_GRACE_MS: "50",
+    });
+    box.env.FAKE_GRANDCHILD = join(box.root, "grandchild.pid");
+    try {
+      const running = await start(
+        { agent: "claude", prompt: "hang", background: true },
+        box.env,
+        box.dir,
+      );
+      await until(() => existsSync(box.env.FAKE_GRANDCHILD!), 2000);
+      const grandchild = Number(readFileSync(box.env.FAKE_GRANDCHILD!, "utf8"));
+      assert(Number.isSafeInteger(grandchild) && grandchild > 0);
+      const stopped = await cancel(running.aliases[0]!, box.env, box.dir);
+      await until(() => processStart(grandchild) === null, 2000);
+      assert.equal(stopped.status, "failed");
+      assert.equal(stopped.reason, "cancelled");
+      assert(stopped.finishedAt !== null);
+      assert.equal(stopped.turns.length, 1);
+      assert.equal(stopped.turns[0]!.reason, "cancelled");
+      await until(() => status(running.aliases[0]!, box.dir).status === "failed", 1000);
+
+      const finished = await start(
+        { agent: "claude", prompt: "already done" },
+        { ...box.env, FAKE_MODE: "ok" },
+        box.dir,
+      );
+      const unchanged = await cancel(finished.aliases[0]!, box.env, box.dir);
+      assert.equal(unchanged.status, "done");
+      assert.equal(unchanged.result, "already done");
+      assert.equal(unchanged.turns.length, 1);
     } finally {
       box.cleanup();
     }

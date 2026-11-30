@@ -54,6 +54,7 @@ function parentRecord(dir: string, board: BoardState | null, agent: "claude" | "
     timeout: 1,
     startedAt: "2026-11-30T00:00:00.000Z",
     finishedAt: "2026-11-30T00:00:00.000Z",
+    lastOutputAt: null,
     turnStartedAt: "2026-11-30T00:00:00.000Z",
     prompt: "p",
     resume: false,

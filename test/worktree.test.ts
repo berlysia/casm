@@ -14,8 +14,9 @@ import { test } from "node:test";
 import { claude } from "../src/adapters/claude.ts";
 import { codex } from "../src/adapters/codex.ts";
 import { DEFAULT_INSTRUCTIONS } from "../src/profile.ts";
+import { status } from "../src/run.ts";
 import type { SessionOutput } from "../src/run.ts";
-import { cli, sandbox } from "./helpers.ts";
+import { cli, sandbox, until } from "./helpers.ts";
 
 const platform = process.platform === "darwin" ? "darwin" : "linux";
 const CODEX_VERSION = codex.capabilities.writeConfined[platform].verifiedVersion!;
@@ -221,6 +222,44 @@ test(
       const args = box.logs()[0]!.args;
       assert.equal(args[args.indexOf("--tools") + 1], "Read,Grep,Glob,Edit,Write,Bash");
       assert.equal(git(caller, "show", `${session.worktree!.branch}:out.txt`), "done");
+    } finally {
+      box.cleanup();
+    }
+  },
+);
+
+test(
+  "cancel preserves partial worktree changes as a branch commit",
+  { timeout: 10000 },
+  async () => {
+    const box = sandbox({
+      ...IDENTITY,
+      FAKE_VERSION: CLAUDE_VERSION,
+      FAKE_WRITE: "partial.txt",
+      FAKE_HANG_AFTER: "1",
+      CASM_KILL_GRACE_MS: "50",
+    });
+    try {
+      const caller = repo(box.root);
+      const started = await cli(box.env, [
+        "spawn",
+        "claude",
+        "--cwd",
+        caller,
+        "--background",
+        "--",
+        "wip",
+      ]);
+      assert.equal(started.code, 0, started.stderr);
+      const initial = JSON.parse(started.stdout) as SessionOutput;
+      await until(() => status(initial.handle, box.dir).lastOutputAt !== null, 3000);
+      const cancelled = await cli(box.env, ["cancel", initial.handle]);
+      assert.equal(cancelled.code, 0, cancelled.stderr);
+      const out = JSON.parse(cancelled.stdout) as SessionOutput;
+      assert.equal(out.status, "failed");
+      assert.equal(out.reason, "cancelled");
+      assert.equal(out.worktree?.commits, 1);
+      assert.equal(git(caller, "show", `${out.worktree!.branch}:partial.txt`), "wip");
     } finally {
       box.cleanup();
     }
