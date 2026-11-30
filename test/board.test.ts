@@ -131,6 +131,22 @@ test("access narrows by CASM_BOARD_ACCESS and the parent record", async () => {
   }
 });
 
+test("an agent-board id failure outside a session points at the session, not chezmoi", async () => {
+  const box = sandbox({ FAKE_BOARD_FAIL: "id" });
+  try {
+    await assert.rejects(
+      start({ agent: "claude", prompt: "hi", cwd: box.root, board: "rw" }, box.env, box.dir),
+      (error: Error & { exitCode?: number }) =>
+        error.exitCode === 11 &&
+        error.message.includes("inside a Claude Code or Codex session") &&
+        !error.message.includes("chezmoi"),
+    );
+    assert.equal(box.logs().length, 0);
+  } finally {
+    box.cleanup();
+  }
+});
+
 test("a missing or old agent-board stops rw/write with code 11 and no worker", async () => {
   const missing = sandbox({ AGENT_BOARD: "b1" }, true);
   try {
