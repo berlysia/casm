@@ -64,8 +64,9 @@ test(
       assert.equal(session.handle, "opencode:ses_abc");
       assert.equal(session.status, "done");
       const log = box.logs()[0]!;
-      assert.deepEqual(log.args.slice(0, 8), [
+      assert.deepEqual(log.args.slice(0, 9), [
         "run",
+        "--standalone",
         "--format",
         "json",
         "--agent",
