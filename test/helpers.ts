@@ -24,6 +24,9 @@ export type FakeLog = {
   pid: number;
   board: { AGENT_BOARD?: string; CASM_BOARD?: string; CASM_BOARD_ACCESS?: string };
   codexHome?: string;
+  configHome?: string;
+  disableClaude?: string;
+  secret?: string;
 };
 export type BoardLog = { command: string; args: string[]; board?: string; cwd: string };
 export function sandbox(extra: NodeJS.ProcessEnv = {}, withoutBoard = false) {
@@ -34,12 +37,17 @@ export function sandbox(extra: NodeJS.ProcessEnv = {}, withoutBoard = false) {
   symlinkSync(process.execPath, join(bin, "node"));
   symlinkSync("/usr/bin/git", join(bin, "git"));
   symlinkSync(process.platform === "darwin" ? "/bin/ps" : "/usr/bin/ps", join(bin, "ps"));
-  for (const command of ["claude", "codex"]) {
+  for (const command of ["claude", "codex", "opencode"]) {
     const path = join(bin, `${command}.ts`);
     copyFileSync(fileURLToPath(new URL("./fake-cli.ts", import.meta.url)), path);
     chmodSync(path, 0o700);
     symlinkSync(path, join(bin, command));
   }
+  // bwrap stand-in: records its arguments, then runs the command after the first "--".
+  const bwrapPath = join(bin, "bwrap.ts");
+  copyFileSync(fileURLToPath(new URL("./fake-bwrap.ts", import.meta.url)), bwrapPath);
+  chmodSync(bwrapPath, 0o700);
+  symlinkSync(bwrapPath, join(bin, "bwrap"));
   const boardPath = join(bin, "agent-board.ts");
   copyFileSync(fileURLToPath(new URL("./fake-agent-board.ts", import.meta.url)), boardPath);
   chmodSync(boardPath, 0o700);
@@ -52,6 +60,7 @@ export function sandbox(extra: NodeJS.ProcessEnv = {}, withoutBoard = false) {
     TMPDIR: root,
     FAKE_LOG: join(root, "log"),
     FAKE_BOARD_LOG: join(root, "board-log"),
+    FAKE_BWRAP_LOG: join(root, "bwrap-log"),
     ...extra,
   };
   const logs = (): FakeLog[] => {
@@ -91,7 +100,19 @@ export function sandbox(extra: NodeJS.ProcessEnv = {}, withoutBoard = false) {
       rmSync(root, { recursive: true, force: true });
     }
   };
-  return { root, bin, dir, env, logs, boardLogs, cleanup };
+  const bwrapLogs = (): string[][] => {
+    try {
+      return readFileSync(env.FAKE_BWRAP_LOG!, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as string[]);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      rethrow(error as Error);
+    }
+  };
+  return { root, bin, dir, env, logs, boardLogs, bwrapLogs, cleanup };
 }
 export async function cli(
   env: NodeJS.ProcessEnv,

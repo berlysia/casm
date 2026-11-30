@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import { getAdapter } from "./adapters/index.ts";
+import { OPENCODE_MODEL_PREFIX } from "./adapters/opencode.ts";
 import { effectiveAccess, inheritedTaint, noBoard, readDigest, resolveBoard } from "./board.ts";
 import type { BoardAccess, BoardState } from "./board.ts";
 import { parseHandle } from "./handle.ts";
@@ -117,6 +118,14 @@ export async function start(
 ): Promise<SessionRecord> {
   const childDepth = depth(env);
   const adapter = getAdapter(options.agent);
+  if (
+    options.agent === "opencode" &&
+    !(options.model?.startsWith(OPENCODE_MODEL_PREFIX) && options.model.length > 12)
+  )
+    throw failure(
+      2,
+      `opencode workers take an OpenCode Go model (--model ${OPENCODE_MODEL_PREFIX}<name>[#variant]); free models and Sarashina go through \`delegation offload\``,
+    );
   const mode: WorkerMode = options.mode ?? (options.write ? "in-place" : "read-only");
   const requested = resolve(options.cwd ?? process.cwd());
   if (mode === "in-place") verifyWrite(adapter, requested, env);

@@ -26,7 +26,14 @@ import {
   saveRecord,
 } from "./state.ts";
 import type { SessionRecord } from "./state.ts";
-import { prepareCodexHome, workerInstructions } from "./profile.ts";
+import {
+  prepareCodexHome,
+  prepareOpencodeConfig,
+  withoutSecrets,
+  workerInstructions,
+} from "./profile.ts";
+import { homeOf, opencodeStateDirs, sandboxed } from "./sandbox.ts";
+import type { Launch } from "./sandbox.ts";
 import { snapshot } from "./worktree.ts";
 
 export const cliPath = fileURLToPath(new URL("./cli.ts", import.meta.url));
@@ -145,6 +152,15 @@ export async function launchWorker(
   }
 }
 
+// The worker's own config, no secrets in its environment, and none of the user's Claude setup.
+function opencodeEnv(env: NodeJS.ProcessEnv, configHome: string): NodeJS.ProcessEnv {
+  return {
+    ...withoutSecrets(env),
+    XDG_CONFIG_HOME: configHome,
+    OPENCODE_DISABLE_CLAUDE_CODE: "1",
+    OPENCODE_DISABLE_MODELS_FETCH: "1",
+  };
+}
 function privateOutput(path: string): number {
   const fd = openSync(
     path,
@@ -183,34 +199,47 @@ export async function worker(dir: string, id: string): Promise<void> {
   const boardActive = board !== null && board.access !== "none" && board.id !== null;
   const prompt = composePrompt(record, process.env);
   const instructions = workerInstructions(process.env);
-  const env = workerEnv(process.env, board);
+  let env = workerEnv(process.env, board);
   let profileNote: string | null = null;
   if (record.workerHome !== null) {
     const prepared = prepareCodexHome(dir, process.env, instructions);
     env.CODEX_HOME = prepared.home;
     profileNote = prepared.note;
   }
+  const argv = adapter.argv({
+    prompt,
+    write: record.write,
+    nativeId: record.resume ? record.nativeId : null,
+    model: record.model,
+    instructions,
+  });
+  let launch: Launch = { command: adapter.command, args: argv };
+  if (record.agent === "opencode") {
+    env = opencodeEnv(env, prepareOpencodeConfig(dir));
+    if (record.write)
+      launch = sandboxed(
+        {
+          home: homeOf(process.env),
+          writable: opencodeStateDirs(env),
+          exposedReadOnly: [env.XDG_CONFIG_HOME!],
+          exposedWritable: [record.cwd],
+          hiddenExtra: env.XDG_RUNTIME_DIR ? [env.XDG_RUNTIME_DIR] : [],
+        },
+        adapter.command,
+        argv,
+      );
+  }
   if (boardActive) saveRecord(dir, record);
   const root = boardRoot(process.env);
   let relays: Promise<void> = Promise.resolve();
   let attempts = 0;
   let pending = "";
-  const child = spawn(
-    adapter.command,
-    adapter.argv({
-      prompt,
-      write: record.write,
-      nativeId: record.resume ? record.nativeId : null,
-      model: record.model,
-      instructions,
-    }),
-    {
-      shell: false,
-      cwd: record.cwd,
-      env,
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
+  const child = spawn(launch.command, launch.args, {
+    shell: false,
+    cwd: record.cwd,
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   const rememberId = (nativeId: string | null): void => {
     if (nativeId === null || nativeId === record.nativeId) return;
     record.nativeId = nativeId;

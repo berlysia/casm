@@ -72,3 +72,64 @@ export function prepareCodexHome(
   atomicWrite(join(home, "AGENTS.md"), `${instructions}\n`);
   return { home, note };
 }
+
+// opencode workers read only casm's config (XDG_CONFIG_HOME points here), never the user's agents,
+// plugins or providers. Permissions are an allowlist: "*" deny, then what each agent may use.
+// external_directory keeps the file tools inside the working directory; bash is confined by the OS
+// sandbox instead (src/sandbox.ts), so only the writing agent gets it.
+const OPENCODE_COMMON = {
+  "*": "deny",
+  read: "allow",
+  glob: "allow",
+  list: "allow",
+  grep: "allow",
+  webfetch: "allow",
+  websearch: "allow",
+  codesearch: "allow",
+  todowrite: "allow",
+  todoread: "allow",
+  external_directory: "deny",
+};
+export const OPENCODE_CONFIG = {
+  $schema: "https://opencode.ai/config.json",
+  share: "disabled",
+  autoupdate: false,
+  agent: {
+    "casm-worker": {
+      description: "casm worker that may edit its worktree and run commands in a sandbox",
+      mode: "primary",
+      permission: {
+        ...OPENCODE_COMMON,
+        edit: "allow",
+        write: "allow",
+        patch: "allow",
+        bash: "allow",
+      },
+    },
+    "casm-reader": {
+      description: "casm worker that reads and searches only",
+      mode: "primary",
+      permission: OPENCODE_COMMON,
+    },
+  },
+};
+// Returns the XDG_CONFIG_HOME to give the worker; the file is rewritten each turn.
+export function prepareOpencodeConfig(dir: string): string {
+  const home = join(dir, "opencode-config");
+  const opencodeDir = join(home, "opencode");
+  mkdirSync(opencodeDir, { recursive: true, mode: 0o700 });
+  chmodSync(home, 0o700);
+  chmodSync(opencodeDir, 0o700);
+  atomicWrite(join(opencodeDir, "opencode.json"), `${JSON.stringify(OPENCODE_CONFIG, null, 2)}\n`);
+  return home;
+}
+
+// Environment variables whose names suggest a secret are dropped for workers that can run commands
+// and reach the web; opencode reads its provider key from its stored auth, not from the environment.
+const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE_?KEY|AUTH/i;
+export function withoutSecrets(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const next: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(env))
+    if (!SECRET_NAME.test(name) || name.startsWith("CASM_")) next[name] = value;
+  return next;
+}

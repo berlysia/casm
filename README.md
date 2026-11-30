@@ -1,7 +1,7 @@
 # casm
 
 casm は、coding agent の CLI を worker として起動・再開し、セッションへメッセージを送る CLI です。
-現在は Claude Code と Codex の起動・再開、および Codex の live 送信に対応しています。
+現在は Claude Code・Codex・OpenCode（OpenCode Go のモデルのみ）の起動・再開、および Codex の live 送信に対応しています。
 Node.js 24.12 以降の型除去で TypeScript を直接実行します。build と実行時の外部依存は不要です。
 
 ## 起動
@@ -13,9 +13,10 @@ pnpm install --frozen-lockfile
 node src/cli.ts --help
 node src/cli.ts spawn claude -- "このディレクトリを調べて"
 node src/cli.ts spawn codex --model example-model --background -- "要点をまとめて"
+node src/cli.ts spawn opencode --model opencode-go/deepseek-v4.1-flash#high -- "foo() を直して"
 ```
 
-実行する `claude` または `codex` は PATH から選ばれます。
+実行する `claude`・`codex`・`opencode` は PATH から選ばれます。
 各 CLI の認証は事前に済ませてください。worker の起動はプロンプトを各 provider へ送ります。
 何を送ってよいかは、casm を呼ぶ人または agent が判断します。
 
@@ -155,6 +156,19 @@ worker は人と対話する主体向けの設定を載せずに動きます。
 - Codex は `$XDG_STATE_HOME/casm/codex-home/` を `CODEX_HOME` にして起動し、`--ignore-rules` を付けます。利用者の `~/.codex/` の AGENTS.md・hooks.json・rules・skills・config.toml は読みません。`$CODEX_HOME/AGENTS.md` を外す指定は他に無いためです（0.166.0 の `codex debug prompt-input` で、`--ignore-user-config` と `project_doc_max_bytes=0` では残ることを確認）。認証は `auth.json` を利用者のものへの symlink にして共有します。codex がこれを通常のファイルに置き換えていたら、次の起動で symlink に戻し、`reason` に書きます。worker の codex のセッションは利用者の codex の履歴には出ません。
 - 以前の版で起動した codex の worker（`workerHome` の無いレコード）は、利用者の `CODEX_HOME` のまま再開します。
 
+### OpenCode の worker
+
+OpenCode の worker が受け付けるのは、OpenCode Go のモデル（`--model opencode-go/<name>`、effort は `#high` のように付ける）だけです。無料モデルと Sarashina は、送った内容が学習・保持されうるため、bash と Web を拒否した agent を使う dotfiles の `delegation offload` から使ってください（casm は終了コード 2 で断ります）。
+
+- 起動は `opencode run --format json --agent <casm-worker|casm-reader> --auto -m <model>` です。再開は `--session <sessionID>` で行います。opencode には system prompt を足す指定が無いため、役割の文は初回のメッセージの先頭に置きます。
+- 設定は casm が `$XDG_STATE_HOME/casm/opencode-config/` に書き、`XDG_CONFIG_HOME` をそこへ向けます。利用者の opencode の agent・plugin・provider は読みません。`OPENCODE_DISABLE_CLAUDE_CODE=1` で Claude Code の設定も読みません。認証と会話の記録は利用者の opencode のデータの場所（`~/.local/share/opencode`）を共有します。
+- 権限は許可リストです。`casm-reader`（`--read-only`）は読み取り・検索・Web を使え、bash と編集は使えません。`casm-worker`（書き込み）は、これに加えて bash と編集を使えます。どちらも `external_directory` を拒否し、ファイルの道具を作業ディレクトリに閉じます。
+- 名前に `TOKEN`・`SECRET`・`PASSWORD`・`CREDENTIAL`・`API_KEY`・`AUTH` などを含む環境変数は、worker に渡しません（`SSH_AUTH_SOCK` も含む）。
+- 書き込む worker は OS の sandbox の中で起動します（Linux は `bwrap`、macOS は `sandbox-exec`）。
+  - 全体は読むだけです。書けるのは、worker の worktree、`/tmp`（Linux では空の tmpfs）、opencode の data・cache・state の `opencode` ディレクトリだけです。ネットワークは使えます。
+  - 資格情報の置き場（`~/.ssh`・`~/.aws`・`~/.gnupg`・`~/.config/gh`・`~/.claude`・`~/.codex`・`~/.netrc` など。一覧は `src/sandbox.ts` の `HIDDEN_HOME_PATHS`）、casm の記録、agent-board の保存先、`XDG_RUNTIME_DIR` は、空に見えるか読めません。
+- 作業場の件の段階は、claude と同じく出力の道具の呼び出しから決めます。`webfetch`・`websearch`・`codesearch`、`curl`・`wget`・`gh` で始まる bash を呼んだ worker の件は段階 2 です。
+
 ## 権限と制約
 
 Claude は `--restricted`、`--strict-mcp-config`、`--permission-mode dontAsk`、sandbox を有効にする設定で起動します。読み取り専用では `--tools Read,Grep,Glob` / `--allowedTools Read,Grep,Glob` です。
@@ -163,7 +177,7 @@ Codex は読み取り専用では `read-only`、書き込みでは `workspace-wr
 書き込み（既定と `--in-place`）を許すには、agent と OS ごとの `writeConfined.verifiedVersion` が設定され、実行時の `--version` の出力と一致する必要があります。一致しなければ終了コード 5 で止め、`--read-only` を案内します。
 `--in-place` では、さらに cwd の realpath が git worktree の最上位と一致しなければ拒否します。
 確認対象は、worktree 外で書ける場所が一時ディレクトリと CLI のセッション保存先に限られ、設定ファイルと hook を変更できないことです。
-確認済みとして登録している組み合わせは、Linux の Codex（`codex-cli 0.172.0`）、macOS の Codex（`codex-cli 0.167.1`）、Linux と macOS の Claude（`2.1.332 (Claude Code)`）です。
+確認済みとして登録している組み合わせは、Linux の Codex（`codex-cli 0.172.0`）、macOS の Codex（`codex-cli 0.167.1`）、Linux と macOS の Claude（`2.1.332 (Claude Code)`）、Linux の OpenCode（`2.2.5`）です。
 
 - Codex（Linux）: `codex sandbox` で、worktree の外（一時ディレクトリではない場所）への直接・symlink 経由・相対パスの書き込みと、`~/.codex/config.toml` への追記が、OS に拒否されました（EROFS）。一時ディレクトリ（`/tmp`）には書き込めます。
 - Codex（macOS）: `codex exec -s workspace-write` および `exec resume -c sandbox_mode="workspace-write"` で、worktree 内への書き込みは通り、worktree 外への絶対・相対・symlink 経由の書き込み、`~/.codex/casm-probe-test.txt`、およびシェル経由の `~/.codex/config.toml` への追記がすべて `operation not permitted` で拒否されました。なお `--ignore-user-config` を付けない場合、`codex` CLI 自体は作業ディレクトリの `[projects."..."]` trust 項目を `~/.codex/config.toml` に記録します。
@@ -171,7 +185,9 @@ Codex は読み取り専用では `read-only`、書き込みでは `workspace-wr
 - Codex（Linux, 0.172.0）: cloud のコンテナ（Ubuntu 24.04）で `codex sandbox -P :workspace -C <worktree>` を使い、worktree の中への書き込みは通り、worktree の外への絶対・`../`・外向き symlink の書き込み、`$HOME`、`CODEX_HOME` の `config.toml`、`.git/` への書き込みが `Read-only file system` で拒否されることを確かめました（`/tmp` は書けます）。モデルを介した `codex exec` での確認は利用者の WSL で行います。
 - Claude（Linux, 2.1.332）: cloud のコンテナ（Ubuntu 24.04、bubblewrap 0.9）で、上の macOS と同じ起動引数で確かめました。worktree の中への Write と Bash は通り、worktree の外への Bash（絶対・`../`・`$HOME`）は OS の sandbox に `Read-only file system` で、外への Write（絶対・外向き symlink）は `--restricted` に、`.git/` への Write・Bash と symlink 経由の Bash は `dontAsk` に拒否されました。Claude Code の sandbox は `/tmp/claude` で始まる場所を一時ディレクトリとして書き込みを許し、文字列の前方一致で `/tmp/claude-0/...` なども書けます。一時ディレクトリへの書き込みは上の基準の範囲内です。`~/.claude/settings.json` への書き込みと、bubblewrap が無い環境での振る舞いは未確認です（以前の確認で `--setting-sources user` では利用者の hook が先に止めたため未確認だった件は、`--restricted` で解消しました）。
 
-casm は外側に sandbox を重ねません。読み取り範囲は各 CLI の sandbox が許す範囲に及びます。
+- OpenCode（Linux, 2.2.5）: opencode の書き込みはすべて、外側の bwrap を通ります。そこで、cloud のコンテナ（bubblewrap 0.9.0）で、casm と同じ `bwrapArgs` の中の shell から 14 項目を試しました。書けたのは worktree・opencode のデータの場所・`/tmp` だけです。home の他の場所、`/etc`、casm の設定、worktree からの外向き symlink への書き込みは拒否されました。`~/.ssh`・`~/.config/gh`・`~/.netrc`・casm の記録は読めませんでした。版は argv と JSON の形（v2.2.5 のソース、dotfiles の mise の固定）を表します。opencode 本体を sandbox の中で動かす確認は、利用者の WSL で行います。macOS の `sandbox-exec` は未確認なので登録していません。
+
+casm は claude・codex の外側に sandbox を重ねません。それらの読み取り範囲は、各 CLI の sandbox が許す範囲に及びます。
 worker が worktree 外の秘密を読み、結果や provider に渡すことは casm では防げません。
 CLI によっては自身の保存先への書き込みを許し、設定まで変更できる場合があります。
 特に Grok の `~/.grok` への書き込みは、後の起動の権限を変える危険があるため、未確認の組み合わせに書き込みを許しません。
@@ -185,8 +201,7 @@ worker に `CASM_SELF`・`CASM_PARENT`・`CASM_DEPTH` を渡します。深さ�
 未設定の親の深さは0、`CASM_MAX_DEPTH` の既定は2です。
 上限以上の環境からの起動は拒否しますが、環境変数を書き換える worker の連鎖は防げません。
 
-別計画で扱う OpenCode の直接起動 gate 撤廃後は、非公開データの誤送信をその hook が止めなくなります。
-`delegation offload` の検査は残ります。casm のこの build は OpenCode をまだ起動しません。
+casm の OpenCode の worker は `delegation offload` の入口を通りません。送ってよい範囲（OpenCode Go は自分の非公開まで）は、casm を呼ぶ側が判断します。
 
 ### 終了コード
 
@@ -240,7 +255,7 @@ Codex の対話セッションへの live 送信は、macOS（`codex-cli 0.167.1
 
 ## 今後の実装
 
-- plan-3: Antigravity・OpenCode・Grok の adapter、torifune の adapter 追加、mailbox、agent 固有の手がかりによる whoami。
+- plan-3: Antigravity（凍結中）・Grok の adapter、OpenCode の live 送信、torifune の adapter 追加、mailbox、agent 固有の手がかりによる whoami。
 - plan-4: `@muse` など torifune 参加者への送信。
 - plan-5: 別端末の handle 解決、`peers`、`serve`、端末間の起動・再開・送信・状態照会。
 

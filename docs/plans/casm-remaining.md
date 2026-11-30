@@ -12,11 +12,12 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
    - 注意: chezmoi の external は 168 時間ごとにしか更新しないので、casm の新しい版を配るには `chezmoi apply --refresh-externals` が要る（古い版のままでは出力に `mode`・`worktree` が無い）。
 5. **casm を使えるようにする（完了: 2026-11-30）**: dotfiles #889 で、chezmoi の external（`~/.local/share/casm`、main に追従）、`~/.local/bin/casm`、スキル `casm`、Codex の rules と AGENTS.md の節を足した。利用者の WSL で、Claude→codex、Codex→claude、Antigravity→casm（制限付きシェルの外で実行）を確かめた。
 6. **plan-3 以降**へ進む（下の「分割」）。agy の adapter は 2026-11-30 に利用者の判断で凍結した。理由: Antigravity は他のツールからの呼び出しをまだ制限しているはずだから（利用者）。凍結時点の公式資料の調べは `docs/plans/casm-research/report-agy-headless.md`。Antigravity を起点にして casm を使うこと（制限付きシェルの外で実行）は凍結の対象外。
-7. **作業中の記憶の段 2 の残り**: codex の worker の `--json` から Web 検索の呼び出しを見分けられるかを実機で確かめ、見分けられれば codex の件を段階 2 に固定する決定を改める。実行中の worker へ新しい件を届けるか（codex の `queue`）を決める。印の付いた worker の結果を受け取った親に印を付けるかを、使ってから決める（codex の worker を使うたびに親が段階 2 になるため）。
+7. **OpenCode Go の worker（実装: 2026-11-30、利用者の WSL での確認待ち）**: 計画は利用者が 2026-11-30 に承認した（dotfiles のプロジェクト共有フォルダ `casm-opencode/plan.md` 第 2 版、決定 1〜5 とも推奨案）。利用者の判断で、bash と Web の拒否は無料モデルの入口（`delegation offload`）だけに残し、OpenCode Go では許す。書き込みは bwrap / sandbox-exec の中で行い、資格情報の置き場を隠す。Linux の境界は cloud のコンテナで shell により確かめ、`2.2.5` を登録した。残る確認: 利用者の WSL で opencode 本体を bwrap の中で動かすこと（mise の shim が read-only の home で動くか、データの場所以外に書く所が無いか）、`--format json` の実際のイベントの形、resume、macOS の sandbox-exec。
+8. **作業中の記憶の段 2 の残り**: codex の worker の `--json` から Web 検索の呼び出しを見分けられるかを実機で確かめ、見分けられれば codex の件を段階 2 に固定する決定を改める。実行中の worker へ新しい件を届けるか（codex の `queue`）を決める。印の付いた worker の結果を受け取った親に印を付けるかを、使ってから決める（codex の worker を使うたびに親が段階 2 になるため）。
 
 ## 分割
 
-- **plan-3**: agy（凍結中、上の項目 6）/ opencode / grok の adapter（C1・C2・C4 の live）、torifune 側の adapter 追加と検証済み版の追記（C10）、mailbox 経路（C4）、agent 固有の手がかりによる whoami（C9）。torifune の `/v1` API への依存は casm 内の mailbox の窓口（port）に閉じ、起動時に `/v1/health` の protocol version を確かめ、合わなければ mailbox を不可として理由を返す。torifune の device daemon はこの端末に未導入（`~/.local/state/torifune/device/` がない）なので、先に利用者に `pnpm run setup` を頼む。torifune の検証済み版の表（Claude 2.1.322 / Codex 0.167.1）は、インストール済みの Claude 2.1.332 / Codex 0.166.0 を含まない。
+- **plan-3**: agy（凍結中、上の項目 6）/ grok の adapter、opencode の live 送信（worker は項目 8）（C1・C2・C4 の live）、torifune 側の adapter 追加と検証済み版の追記（C10）、mailbox 経路（C4）、agent 固有の手がかりによる whoami（C9）。torifune の `/v1` API への依存は casm 内の mailbox の窓口（port）に閉じ、起動時に `/v1/health` の protocol version を確かめ、合わなければ mailbox を不可として理由を返す。torifune の device daemon はこの端末に未導入（`~/.local/state/torifune/device/` がない）なので、先に利用者に `pnpm run setup` を頼む。torifune の検証済み版の表（Claude 2.1.322 / Codex 0.167.1）は、インストール済みの Claude 2.1.332 / Codex 0.166.0 を含まない。
 - **plan-4**: torifune の参加者への送信（C5）。
 - **plan-5**: 端末をまたぐ経路（C12〜C15）。torifune の端末登録を WSL と Mac の 2 台で済ませてから実機で確かめる。
 
