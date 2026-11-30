@@ -4,6 +4,7 @@ import type { Adapter, OutputEvent } from "./types.ts";
 // OpenCode Go workers only (free models and Sarashina stay on dotfiles' `delegation offload`, whose
 // agents deny bash and the web). opencode has no sandbox of its own, so a writing worker runs inside
 // bwrap / sandbox-exec (src/sandbox.ts) and a read-only worker gets an agent without bash or edits.
+// Every run is --standalone, as in `delegation offload`, so no resident server takes the turn.
 export const OPENCODE_MODEL_PREFIX = "opencode-go/";
 export const WORKER_AGENT = "casm-worker";
 export const READER_AGENT = "casm-reader";
@@ -57,6 +58,10 @@ export const opencode: Adapter = {
   },
   argv: ({ prompt, write, nativeId, model, instructions }) => [
     "run",
+    // Without --standalone, `run` hands the turn to a resident `opencode serve` started with the
+    // user's environment: casm's config (and its agents) would be unknown there, and the tools would
+    // run in that server, outside the sandbox. --standalone starts a private server per run.
+    "--standalone",
     "--format",
     "json",
     "--agent",

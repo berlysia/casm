@@ -160,7 +160,7 @@ worker は人と対話する主体向けの設定を載せずに動きます。
 
 OpenCode の worker が受け付けるのは、OpenCode Go のモデル（`--model opencode-go/<name>`、effort は `#high` のように付ける）だけです。無料モデルと Sarashina は、送った内容が学習・保持されうるため、bash と Web を拒否した agent を使う dotfiles の `delegation offload` から使ってください（casm は終了コード 2 で断ります）。
 
-- 起動は `opencode run --format json --agent <casm-worker|casm-reader> --auto -m <model>` です。再開は `--session <sessionID>` で行います。opencode には system prompt を足す指定が無いため、役割の文は初回のメッセージの先頭に置きます。
+- 起動は `opencode run --standalone --format json --agent <casm-worker|casm-reader> --auto -m <model>` です。`--standalone` が無いと、利用者の環境で常駐している `opencode serve` がターンを引き受けます。その場合、casm の設定（agent）は使われず、道具も sandbox の外で動きます。再開は `--session <sessionID>` で行います。opencode には system prompt を足す指定が無いため、役割の文は初回のメッセージの先頭に置きます。
 - 設定は casm が `$XDG_STATE_HOME/casm/opencode-config/` に書き、`XDG_CONFIG_HOME` をそこへ向けます。利用者の opencode の agent・plugin・provider は読みません。`OPENCODE_DISABLE_CLAUDE_CODE=1` で Claude Code の設定も読みません。認証と会話の記録は利用者の opencode のデータの場所（`~/.local/share/opencode`）を共有します。
 - 権限は許可リストです。`casm-reader`（`--read-only`）は読み取り・検索・Web を使え、bash と編集は使えません。`casm-worker`（書き込み）は、これに加えて bash と編集を使えます。どちらも `external_directory` を拒否し、ファイルの道具を作業ディレクトリに閉じます。
 - 名前に `TOKEN`・`SECRET`・`PASSWORD`・`CREDENTIAL`・`API_KEY`・`AUTH` などを含む環境変数は、worker に渡しません（`SSH_AUTH_SOCK` も含む）。
