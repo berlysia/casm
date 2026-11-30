@@ -12,7 +12,7 @@ export const codex: Adapter = {
   command: "codex",
   capabilities: {
     supports: { live: true, mailbox: true },
-    enabled: { live: true, mailbox: false },
+    enabled: { live: true, mailbox: true },
     // Linux (0.166.0, then 0.172.0 via `codex sandbox -P :workspace`) and macOS (0.167.1) (README).
     writeConfined: {
       linux: { verifiedVersion: "codex-cli 0.172.0" },

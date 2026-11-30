@@ -1,0 +1,738 @@
+import { createHash, randomUUID } from "node:crypto";
+import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from "node:fs";
+import { join, sep } from "node:path";
+import { getAdapter } from "./adapters/index.ts";
+import { agents, parseHandle, validId } from "./handle.ts";
+import type { Agent } from "./handle.ts";
+import {
+  ackMessage,
+  checkHealth,
+  getInbox,
+  registerSession,
+  replyMessage,
+  updateSession,
+} from "./mailbox.ts";
+import { sleep } from "./proc.ts";
+import { resume, sessionOutput, sessions, start, status, wait } from "./run.ts";
+import { send } from "./send.ts";
+import {
+  atomicWrite,
+  ensurePrivateSubdir,
+  ensureState,
+  errorMessage,
+  failure,
+  findRecord,
+  isMissing,
+} from "./state.ts";
+import { isMode } from "./worktree.ts";
+import type { WorkerMode } from "./worktree.ts";
+
+export type ServeOp = "spawn" | "resume" | "send" | "status" | "wait" | "list";
+
+export type ServePolicy = {
+  allowedDevices: string[];
+  allowedOps: ServeOp[];
+  allowedAgents: Agent[];
+  allowedCwdRoots: string[];
+  allowWrite: boolean;
+  maxConcurrent: number;
+  maxPerDay: number;
+};
+
+export type ServeRequest = {
+  protocol: 1;
+  requestId: string;
+  op: ServeOp;
+  targetHandle?: string;
+  agent?: Agent;
+  prompt?: string;
+  message?: string;
+  cwd?: string;
+  mode?: WorkerMode;
+  write?: boolean;
+  worktree?: boolean;
+  model?: string;
+  effort?: string;
+  workerTimeout?: number;
+  deadline: number;
+  from: string;
+  depth: number;
+};
+
+export type ServeResponse = {
+  protocol: 1;
+  requestId: string;
+  ok: boolean;
+  result?: unknown;
+  error?: string;
+  exitCode?: number;
+};
+
+export type ServeRuntimeState = {
+  activeSpawns: number;
+};
+
+const VALID_OPS = new Set<ServeOp>(["spawn", "resume", "send", "status", "wait", "list"]);
+
+function stringArray(value: unknown, field: string): string[] {
+  if (!Array.isArray(value) || !value.every((v) => typeof v === "string")) {
+    throw failure(3, `serve.json: ${field} must be an array of strings`);
+  }
+  return value;
+}
+
+export function loadServePolicy(dir = ensureState()): ServePolicy | null {
+  const path = join(ensureState(dir), "serve.json");
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return null;
+    if (code === "ELOOP") throw failure(3, `Unsafe serve.json (symlink): ${path}`);
+    throw error;
+  }
+  let raw: string;
+  try {
+    const stat = fstatSync(fd);
+    const uid = process.getuid?.();
+    if (!stat.isFile() || (stat.mode & 0o077) !== 0 || (uid !== undefined && stat.uid !== uid)) {
+      throw failure(3, `Unsafe serve.json permissions (must be 0600): ${path}`);
+    }
+    raw = readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw failure(3, `Invalid JSON in serve.json: ${path}`);
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw failure(3, `serve.json must be a JSON object: ${path}`);
+  }
+  const obj = parsed as Record<string, unknown>;
+  const allowedDevices = stringArray(obj.allowedDevices, "allowedDevices");
+  const allowedOps = stringArray(obj.allowedOps, "allowedOps").filter((op): op is ServeOp =>
+    VALID_OPS.has(op as ServeOp),
+  );
+  if (allowedOps.length !== (obj.allowedOps as unknown[]).length) {
+    throw failure(3, "serve.json: allowedOps contains invalid op");
+  }
+  const allowedAgents = stringArray(obj.allowedAgents, "allowedAgents").filter((a): a is Agent =>
+    agents.includes(a as Agent),
+  );
+  if (allowedAgents.length !== (obj.allowedAgents as unknown[]).length) {
+    throw failure(3, "serve.json: allowedAgents contains invalid agent");
+  }
+  const allowedCwdRoots = stringArray(obj.allowedCwdRoots, "allowedCwdRoots");
+  if (typeof obj.allowWrite !== "boolean") {
+    throw failure(3, "serve.json: allowWrite must be boolean");
+  }
+  const maxConcurrent = obj.maxConcurrent ?? 2;
+  const maxPerDay = obj.maxPerDay ?? 20;
+  if (
+    !Number.isSafeInteger(maxConcurrent) ||
+    (maxConcurrent as number) <= 0 ||
+    !Number.isSafeInteger(maxPerDay) ||
+    (maxPerDay as number) <= 0
+  ) {
+    throw failure(3, "serve.json: maxConcurrent and maxPerDay must be positive integers");
+  }
+  return {
+    allowedDevices,
+    allowedOps,
+    allowedAgents,
+    allowedCwdRoots,
+    allowWrite: obj.allowWrite,
+    maxConcurrent: maxConcurrent as number,
+    maxPerDay: maxPerDay as number,
+  };
+}
+
+function requestStorePath(dir: string, requestId: string): string {
+  const reqDir = ensurePrivateSubdir(dir, "serve-requests");
+  const key = createHash("sha256").update(requestId).digest("hex");
+  return join(reqDir, `${key}.json`);
+}
+
+function readSavedResponse(dir: string, requestId: string): ServeResponse | null {
+  const path = requestStorePath(dir, requestId);
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch (error) {
+    if (isMissing(error as NodeJS.ErrnoException)) return null;
+    throw error;
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(fd, "utf8")) as {
+      requestId?: string;
+      response?: ServeResponse;
+    };
+    if (parsed.requestId === requestId && parsed.response) return parsed.response;
+    return null;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function saveResponse(dir: string, requestId: string, response: ServeResponse): void {
+  atomicWrite(
+    requestStorePath(dir, requestId),
+    JSON.stringify({ requestId, createdAt: Date.now(), response }),
+  );
+}
+
+function todayKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function readDailyCount(dir: string): number {
+  const path = join(ensureState(dir), "serve-daily.json");
+  try {
+    const data = JSON.parse(readFileSync(path, "utf8")) as { date?: string; count?: number };
+    return data.date === todayKey() && typeof data.count === "number" ? data.count : 0;
+  } catch (error) {
+    if (isMissing(error as NodeJS.ErrnoException)) return 0;
+    throw error;
+  }
+}
+
+function incrementDailyCount(dir: string): void {
+  const path = join(ensureState(dir), "serve-daily.json");
+  const date = todayKey();
+  const count = readDailyCount(dir) + 1;
+  atomicWrite(path, JSON.stringify({ date, count }));
+}
+
+function isAllowedCwd(cwd: string, allowedRoots: string[]): string | null {
+  let realCwd: string;
+  try {
+    realCwd = realpathSync(cwd);
+  } catch {
+    return null;
+  }
+  for (const root of allowedRoots) {
+    let realRoot: string;
+    try {
+      realRoot = realpathSync(root);
+    } catch {
+      continue;
+    }
+    if (
+      realCwd === realRoot ||
+      realCwd.startsWith(realRoot.endsWith(sep) ? realRoot : `${realRoot}${sep}`)
+    ) {
+      return realCwd;
+    }
+  }
+  return null;
+}
+
+async function executeAuthorizedRequest(
+  req: ServeRequest,
+  policy: ServePolicy,
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  state: ServeRuntimeState,
+): Promise<ServeResponse> {
+  const maxDepth = Number(env.CASM_MAX_DEPTH ?? "2");
+  if (
+    !Number.isSafeInteger(req.depth) ||
+    req.depth < 0 ||
+    !Number.isSafeInteger(maxDepth) ||
+    req.depth >= maxDepth
+  ) {
+    return {
+      protocol: 1,
+      requestId: req.requestId,
+      ok: false,
+      error: `Request depth ${String(req.depth)} is invalid or exceeds CASM_MAX_DEPTH ${maxDepth}`,
+      exitCode: 6,
+    };
+  }
+  if (!policy.allowedOps.includes(req.op)) {
+    return {
+      protocol: 1,
+      requestId: req.requestId,
+      ok: false,
+      error: `Operation not allowed by serve.json: ${req.op}`,
+      exitCode: 5,
+    };
+  }
+  if (req.op === "list") {
+    return {
+      protocol: 1,
+      requestId: req.requestId,
+      ok: true,
+      result: sessions(dir).map(sessionOutput),
+      exitCode: 0,
+    };
+  }
+  if (req.op === "status" || req.op === "wait") {
+    if (!req.targetHandle) {
+      return {
+        protocol: 1,
+        requestId: req.requestId,
+        ok: false,
+        error: "targetHandle is required",
+        exitCode: 2,
+      };
+    }
+    const parsed = parseHandle(req.targetHandle);
+    if ("kind" in parsed || parsed.device !== null) {
+      return {
+        protocol: 1,
+        requestId: req.requestId,
+        ok: false,
+        error: "targetHandle must be local",
+        exitCode: 2,
+      };
+    }
+    if (findRecord(dir, req.targetHandle) === null) {
+      return {
+        protocol: 1,
+        requestId: req.requestId,
+        ok: false,
+        error: `Session not found: ${req.targetHandle}`,
+        exitCode: 2,
+      };
+    }
+    if (req.op === "status") {
+      return {
+        protocol: 1,
+        requestId: req.requestId,
+        ok: true,
+        result: sessionOutput(status(req.targetHandle, dir)),
+        exitCode: 0,
+      };
+    }
+    const waited = await wait(req.targetHandle, req.workerTimeout ?? Infinity, dir);
+    return {
+      protocol: 1,
+      requestId: req.requestId,
+      ok: true,
+      result: sessionOutput(waited.record),
+      exitCode: waited.exitCode,
+    };
+  }
+  if (req.op === "send") {
+    if (!req.targetHandle || typeof req.message !== "string") {
+      return {
+        protocol: 1,
+        requestId: req.requestId,
+        ok: false,
+        error: "targetHandle and message are required",
+        exitCode: 2,
+      };
+    }
+    const parsed = parseHandle(req.targetHandle);
+    if ("kind" in parsed || parsed.device !== null) {
+      return {
+        protocol: 1,
+        requestId: req.requestId,
+        ok: false,
+        error: "targetHandle must be local",
+        exitCode: 2,
+      };
+    }
+    if (!policy.allowedAgents.includes(parsed.agent)) {
+      return {
+        protocol: 1,
+        requestId: req.requestId,
+        ok: false,
+        error: `Agent not allowed: ${parsed.agent}`,
+        exitCode: 5,
+      };
+    }
+    if (findRecord(dir, req.targetHandle) === null) {
+      return {
+        protocol: 1,
+        requestId: req.requestId,
+        ok: false,
+        error: `Session not found: ${req.targetHandle}`,
+        exitCode: 2,
+      };
+    }
+    const sendEnv =
+      req.from === "unknown"
+        ? {
+            ...env,
+            CASM_SELF: undefined,
+            GROK_SESSION_ID: undefined,
+            CLAUDE_SESSION_ID: undefined,
+            CODEX_THREAD_ID: undefined,
+            AGY_CONVERSATION_ID: undefined,
+            OPENCODE_SESSION_ID: undefined,
+          }
+        : env;
+    const res = await send(
+      {
+        target: req.targetHandle,
+        message: req.message,
+        ...(req.from === "unknown" ? {} : { from: req.from }),
+      },
+      sendEnv,
+      dir,
+    );
+    return {
+      protocol: 1,
+      requestId: req.requestId,
+      ok: true,
+      result: res.output,
+      exitCode: res.exitCode,
+    };
+  }
+  if (req.op === "resume") {
+    if (!req.targetHandle || typeof req.prompt !== "string") {
+      return {
+        protocol: 1,
+        requestId: req.requestId,
+        ok: false,
+        error: "targetHandle and prompt are required",
+        exitCode: 2,
+      };
+    }
+    const existing = findRecord(dir, req.targetHandle);
+    if (existing === null) {
+      return {
+        protocol: 1,
+        requestId: req.requestId,
+        ok: false,
+        error: `Session not found: ${req.targetHandle}`,
+        exitCode: 2,
+      };
+    }
+    if (!policy.allowedAgents.includes(existing.agent)) {
+      return {
+        protocol: 1,
+        requestId: req.requestId,
+        ok: false,
+        error: `Agent not allowed: ${existing.agent}`,
+        exitCode: 5,
+      };
+    }
+    if (existing.write && !policy.allowWrite) {
+      return {
+        protocol: 1,
+        requestId: req.requestId,
+        ok: false,
+        error: "write mode is not allowed by serve.json",
+        exitCode: 5,
+      };
+    }
+    if (state.activeSpawns >= policy.maxConcurrent) {
+      return {
+        protocol: 1,
+        requestId: req.requestId,
+        ok: false,
+        error: `maxConcurrent (${policy.maxConcurrent}) exceeded`,
+        exitCode: 5,
+      };
+    }
+    if (readDailyCount(dir) >= policy.maxPerDay) {
+      return {
+        protocol: 1,
+        requestId: req.requestId,
+        ok: false,
+        error: `maxPerDay (${policy.maxPerDay}) exceeded`,
+        exitCode: 5,
+      };
+    }
+    state.activeSpawns++;
+    incrementDailyCount(dir);
+    try {
+      const rec = await resume(
+        req.targetHandle,
+        req.prompt,
+        req.workerTimeout ?? 1800,
+        {
+          ...env,
+          CASM_DEPTH: String(req.depth),
+          CASM_SELF: req.from === "unknown" ? undefined : req.from,
+        },
+        dir,
+      );
+      return {
+        protocol: 1,
+        requestId: req.requestId,
+        ok: true,
+        result: sessionOutput(rec),
+        exitCode: rec.status === "done" ? 0 : 1,
+      };
+    } finally {
+      state.activeSpawns--;
+    }
+  }
+  // op === "spawn"
+  if (!req.agent || !agents.includes(req.agent) || typeof req.prompt !== "string") {
+    return {
+      protocol: 1,
+      requestId: req.requestId,
+      ok: false,
+      error: "agent and prompt are required",
+      exitCode: 2,
+    };
+  }
+  if (!policy.allowedAgents.includes(req.agent)) {
+    return {
+      protocol: 1,
+      requestId: req.requestId,
+      ok: false,
+      error: `Agent not allowed: ${req.agent}`,
+      exitCode: 5,
+    };
+  }
+  getAdapter(req.agent);
+  if (req.mode !== undefined && !isMode(req.mode)) {
+    return {
+      protocol: 1,
+      requestId: req.requestId,
+      ok: false,
+      error: `Invalid mode: ${String(req.mode)}`,
+      exitCode: 2,
+    };
+  }
+  const mode: WorkerMode =
+    req.mode ??
+    (req.write === false ? "read-only" : req.worktree === false ? "in-place" : "worktree");
+  const wantWrite = mode !== "read-only";
+  if (wantWrite && !policy.allowWrite) {
+    return {
+      protocol: 1,
+      requestId: req.requestId,
+      ok: false,
+      error: "write mode is not allowed by serve.json",
+      exitCode: 5,
+    };
+  }
+  if (!req.cwd) {
+    return {
+      protocol: 1,
+      requestId: req.requestId,
+      ok: false,
+      error: "cwd is required for remote spawn",
+      exitCode: 5,
+    };
+  }
+  const realCwd = isAllowedCwd(req.cwd, policy.allowedCwdRoots);
+  if (realCwd === null) {
+    return {
+      protocol: 1,
+      requestId: req.requestId,
+      ok: false,
+      error: `cwd not in allowedCwdRoots: ${req.cwd}`,
+      exitCode: 5,
+    };
+  }
+  if (state.activeSpawns >= policy.maxConcurrent) {
+    return {
+      protocol: 1,
+      requestId: req.requestId,
+      ok: false,
+      error: `maxConcurrent (${policy.maxConcurrent}) exceeded`,
+      exitCode: 5,
+    };
+  }
+  if (readDailyCount(dir) >= policy.maxPerDay) {
+    return {
+      protocol: 1,
+      requestId: req.requestId,
+      ok: false,
+      error: `maxPerDay (${policy.maxPerDay}) exceeded`,
+      exitCode: 5,
+    };
+  }
+  state.activeSpawns++;
+  incrementDailyCount(dir);
+  try {
+    const rec = await start(
+      {
+        agent: req.agent,
+        prompt: req.prompt,
+        mode,
+        cwd: realCwd,
+        ...(req.model === undefined ? {} : { model: req.model }),
+        ...(req.effort === undefined ? {} : { effort: req.effort }),
+        ...(req.workerTimeout === undefined ? {} : { timeout: req.workerTimeout }),
+      },
+      {
+        ...env,
+        CASM_DEPTH: String(req.depth),
+        CASM_SELF: req.from === "unknown" ? undefined : req.from,
+      },
+      dir,
+    );
+    return {
+      protocol: 1,
+      requestId: req.requestId,
+      ok: true,
+      result: sessionOutput(rec),
+      exitCode: rec.status === "failed" ? 1 : 0,
+    };
+  } finally {
+    state.activeSpawns--;
+  }
+}
+
+export async function handleServeMessage(
+  message: {
+    message: { deviceId: string; messageId: string };
+    from: { deviceId: string };
+    body: string;
+  },
+  serveSessionId: string,
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  state: ServeRuntimeState,
+): Promise<void> {
+  let req: ServeRequest;
+  try {
+    const parsed = JSON.parse(message.body) as Partial<ServeRequest>;
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      parsed.protocol !== 1 ||
+      typeof parsed.requestId !== "string" ||
+      !validId(parsed.requestId) ||
+      typeof parsed.op !== "string" ||
+      typeof parsed.from !== "string"
+    ) {
+      throw new Error("Malformed serve request");
+    }
+    req = parsed as ServeRequest;
+  } catch (error) {
+    const bad: ServeResponse = {
+      protocol: 1,
+      requestId: message.message.messageId,
+      ok: false,
+      error: errorMessage(error as Error),
+      exitCode: 2,
+    };
+    await replyMessage(serveSessionId, message.message, JSON.stringify(bad), randomUUID(), env);
+    await ackMessage(serveSessionId, message.message, env);
+    return;
+  }
+
+  const saved = readSavedResponse(dir, req.requestId);
+  if (saved !== null) {
+    await replyMessage(serveSessionId, message.message, JSON.stringify(saved), randomUUID(), env);
+    await ackMessage(serveSessionId, message.message, env);
+    return;
+  }
+
+  let response: ServeResponse;
+  try {
+    const policy = loadServePolicy(dir);
+    if (policy === null) {
+      response = {
+        protocol: 1,
+        requestId: req.requestId,
+        ok: false,
+        error: "serve.json is missing; all remote requests denied",
+        exitCode: 3,
+      };
+    } else if (!policy.allowedDevices.includes(message.from.deviceId)) {
+      response = {
+        protocol: 1,
+        requestId: req.requestId,
+        ok: false,
+        error: `Device not in allowedDevices: ${message.from.deviceId}`,
+        exitCode: 5,
+      };
+    } else if (
+      typeof req.deadline !== "number" ||
+      !Number.isFinite(req.deadline) ||
+      Date.now() > req.deadline
+    ) {
+      response = {
+        protocol: 1,
+        requestId: req.requestId,
+        ok: false,
+        error: "Request deadline exceeded",
+        exitCode: 5,
+      };
+    } else {
+      response = await executeAuthorizedRequest(req, policy, dir, env, state);
+    }
+  } catch (error) {
+    const code =
+      error instanceof Error && "exitCode" in error && typeof error.exitCode === "number"
+        ? error.exitCode
+        : 1;
+    response = {
+      protocol: 1,
+      requestId: req.requestId,
+      ok: false,
+      error: errorMessage(error as Error),
+      exitCode: code,
+    };
+  }
+
+  saveResponse(dir, req.requestId, response);
+  await replyMessage(serveSessionId, message.message, JSON.stringify(response), randomUUID(), env);
+  await ackMessage(serveSessionId, message.message, env);
+}
+
+export async function pollServeOnce(
+  serveSessionId: string,
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  state: ServeRuntimeState,
+): Promise<number> {
+  const inbox = await getInbox(serveSessionId, env);
+  let count = 0;
+  for (const msg of inbox) {
+    await handleServeMessage(msg, serveSessionId, dir, env, state);
+    count++;
+  }
+  return count;
+}
+
+export async function runServe(
+  options: { pollMs?: number } = {},
+  env: NodeJS.ProcessEnv = process.env,
+  dir = ensureState(),
+): Promise<void> {
+  const health = await checkHealth(env);
+  if (!health.ok) throw failure(7, health.reason);
+
+  const session = await registerSession(
+    {
+      kind: "casm-serve",
+      version: "1",
+      installationId: "casm-serve",
+      nativeSessionId: "casm-serve",
+      instanceId: randomUUID(),
+      displayName: "casm serve",
+      state: "running",
+    },
+    env,
+  );
+  const state: ServeRuntimeState = { activeSpawns: 0 };
+  const pollMs = options.pollMs ?? 500;
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+
+  const heartbeat = setInterval(() => {
+    void updateSession(session.id, { state: "running" }, env).catch(() => {});
+  }, 60_000);
+  heartbeat.unref();
+
+  try {
+    while (!controller.signal.aborted) {
+      await pollServeOnce(session.id, dir, env, state);
+      if (controller.signal.aborted) break;
+      await sleep(pollMs);
+    }
+  } finally {
+    clearInterval(heartbeat);
+    process.removeListener("SIGINT", stop);
+    process.removeListener("SIGTERM", stop);
+    await updateSession(session.id, { state: "stopped" }, env).catch(() => {});
+  }
+}

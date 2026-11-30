@@ -5,7 +5,7 @@ export const claude: Adapter = {
   command: "claude",
   capabilities: {
     supports: { live: false, mailbox: true },
-    enabled: { live: false, mailbox: false },
+    enabled: { live: false, mailbox: true },
     // macOS 2.1.332 verified with --restricted + sandbox (--setting-sources user / --safe-mode
     // inherited user workspace allowlists and leaked writes). Linux 2.1.332 verified with the same
     // argv under bubblewrap (Ubuntu 24.04, 2026-11-30): see README.

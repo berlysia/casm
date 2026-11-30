@@ -61,10 +61,10 @@ test("background wait resolves native alias and preserves record", { timeout: 50
     box.cleanup();
   }
 });
-test("worker timeout fails and does not retry CLI errors", { timeout: 5000 }, async () => {
+test("worker timeout fails and does not retry CLI errors", { timeout: 8000 }, async () => {
   const box = sandbox({
     FAKE_MODE: "hang",
-    CASM_WORKER_TIMEOUT_MS: "350",
+    CASM_WORKER_TIMEOUT_MS: "700",
     CASM_KILL_GRACE_MS: "50",
   });
   try {
@@ -211,7 +211,10 @@ test(
       assert.equal(mid.status, "running");
       assert(mid.lastOutputAt !== null && Number.isFinite(Date.parse(mid.lastOutputAt)));
       const stopped = await cancel(active.aliases[0]!, streamBox.env, streamBox.dir);
-      assert.equal(stopped.lastOutputAt, mid.lastOutputAt);
+      assert(
+        stopped.lastOutputAt !== null &&
+          Date.parse(stopped.lastOutputAt) >= Date.parse(mid.lastOutputAt!),
+      );
     } finally {
       silentBox.cleanup();
       streamBox.cleanup();

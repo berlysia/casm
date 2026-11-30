@@ -2,18 +2,76 @@
 import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
+
+const cmd = basename(process.argv[1]!);
 const args = process.argv.slice(2);
 if (args.includes("--version")) {
   console.log(process.env.FAKE_VERSION || "1.0.1");
   process.exit(0);
 }
-if (process.env.FAKE_LOG)
-  appendFileSync(
-    process.env.FAKE_LOG,
-    `${JSON.stringify({ command: basename(process.argv[1]!), args, self: process.env.CASM_SELF, parent: process.env.CASM_PARENT, depth: process.env.CASM_DEPTH, cwd: process.cwd(), pid: process.pid, board: { AGENT_BOARD: process.env.AGENT_BOARD, CASM_BOARD: process.env.CASM_BOARD, CASM_BOARD_ACCESS: process.env.CASM_BOARD_ACCESS }, codexHome: process.env.CODEX_HOME, configHome: process.env.XDG_CONFIG_HOME, disableClaude: process.env.OPENCODE_DISABLE_CLAUDE_CODE, secret: process.env.FAKE_API_TOKEN })}\n`,
-  );
+const logEntry = (extraArgs?: string[]) => {
+  if (process.env.FAKE_LOG)
+    appendFileSync(
+      process.env.FAKE_LOG,
+      `${JSON.stringify({ command: cmd, args: extraArgs ?? args, self: process.env.CASM_SELF, parent: process.env.CASM_PARENT, depth: process.env.CASM_DEPTH, cwd: process.cwd(), pid: process.pid, board: { AGENT_BOARD: process.env.AGENT_BOARD, CASM_BOARD: process.env.CASM_BOARD, CASM_BOARD_ACCESS: process.env.CASM_BOARD_ACCESS }, codexHome: process.env.CODEX_HOME, configHome: process.env.XDG_CONFIG_HOME, disableClaude: process.env.OPENCODE_DISABLE_CLAUDE_CODE, secret: process.env.FAKE_API_TOKEN })}\n`,
+    );
+};
 const mode = process.env.FAKE_MODE || "ok";
-if (args[0] === "queue") {
+if (cmd.startsWith("torifune")) {
+  logEntry();
+  if (mode === "torifune-hang") setInterval(() => {}, 1000);
+  else if (mode === "torifune-error") {
+    console.error("torifune send rejected");
+    process.exitCode = 1;
+  } else {
+    if (args.includes("--wait")) console.log("reply from participant");
+    else console.log("sent: id=msg-1 seq=1");
+  }
+} else if (
+  cmd.startsWith("grok") &&
+  args[0] === "agent" &&
+  args[1] === "--leader" &&
+  args[2] === "stdio"
+) {
+  let buf = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk: string) => {
+    buf += chunk;
+    for (;;) {
+      const nl = buf.indexOf("\n");
+      if (nl < 0) break;
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line) as {
+        id: number;
+        method: string;
+        params?: { sessionId?: string; prompt?: { text?: string }[] };
+      };
+      if (msg.method === "initialize") {
+        process.stdout.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1 } })}\n`,
+        );
+      } else if (msg.method === "session/load") {
+        process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: {} })}\n`);
+      } else if (msg.method === "session/prompt") {
+        logEntry([...args, msg.params?.sessionId ?? "", msg.params?.prompt?.[0]?.text ?? ""]);
+        if (mode === "acp-hang") continue;
+        if (mode === "acp-error") {
+          process.stdout.write(
+            `${JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "acp prompt rejected" } })}\n`,
+          );
+          process.exit(0);
+        }
+        process.stdout.write(
+          `${JSON.stringify({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } })}\n`,
+        );
+        process.exit(0);
+      }
+    }
+  });
+} else if (args[0] === "queue") {
+  logEntry();
   if (mode === "hang" || mode === "queue-hang") setInterval(() => {}, 1000);
   else if (mode === "disconnect") process.kill(process.pid, "SIGTERM");
   else if (mode === "error") {
@@ -21,6 +79,7 @@ if (args[0] === "queue") {
     process.exitCode = 1;
   }
 } else {
+  logEntry();
   if (mode === "grandchild") {
     const child = spawn(
       process.execPath,
@@ -53,13 +112,15 @@ if (args[0] === "queue") {
           ? args[args.indexOf("--resume") + 1]
           : args.includes("--session")
             ? args[args.indexOf("--session") + 1]
-            : args[1] === "resume"
-              ? args[2]
-              : process.env.FAKE_NATIVE_ID || "native-test";
+            : args.includes("-r")
+              ? args[args.indexOf("-r") + 1]
+              : args[1] === "resume"
+                ? args[2]
+                : process.env.FAKE_NATIVE_ID || "native-test";
         const result = args.at(-1) || "result";
         // A writing worker: leave a file in the working directory, named per turn.
         if (process.env.FAKE_WRITE) writeFileSync(process.env.FAKE_WRITE, `${result}\n`);
-        if (basename(process.argv[1]!).startsWith("opencode")) {
+        if (cmd.startsWith("opencode")) {
           // JSONL: step_start, optional FAKE_EVENTS lines, then the text part.
           console.log(JSON.stringify({ type: "step_start", sessionID: nativeId, part: {} }));
           for (const event of JSON.parse(process.env.FAKE_EVENTS || "[]") as object[])
@@ -67,7 +128,9 @@ if (args[0] === "queue") {
           console.log(
             JSON.stringify({ type: "text", sessionID: nativeId, part: { text: result } }),
           );
-        } else if (basename(process.argv[1]!).startsWith("claude")) {
+        } else if (cmd.startsWith("grok")) {
+          console.log(JSON.stringify({ sessionId: nativeId, result, isError: false }));
+        } else if (cmd.startsWith("claude")) {
           // stream-json: init, optional FAKE_EVENTS lines, then the result line.
           console.log(
             JSON.stringify({

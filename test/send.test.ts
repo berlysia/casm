@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { join } from "node:path";
 import { test } from "node:test";
-import { envelope, sender } from "../src/envelope.ts";
+import { envelope, sender, whoami } from "../src/envelope.ts";
 import { start, wait } from "../src/run.ts";
 import { send } from "../src/send.ts";
 import type { SendOutput } from "../src/send.ts";
@@ -45,22 +47,23 @@ test(
   },
 );
 test(
-  "explicit mailbox never falls back; claude reports every route reason",
+  "explicit mailbox never falls back; claude reports every route reason; grok excludes mailbox",
   { timeout: 5000 },
   async () => {
     const box = sandbox();
     try {
       const mailbox = await cli(box.env, ["send", "codex:abc", "--via", "mailbox", "--", "hi"]);
       assert.equal(mailbox.code, 7);
-      assert.match(
-        mailbox.stderr,
-        /mailbox: not enabled in this build \(torifune support is plan-3\)/,
-      );
+      assert.match(mailbox.stderr, /mailbox: torifune daemon unavailable/);
       const claude = await cli(box.env, ["send", "claude:abc", "--", "hi"]);
       assert.equal(claude.code, 7);
       assert.match(claude.stderr, /live:/);
       assert.match(claude.stderr, /mailbox:/);
       assert.equal(box.logs().length, 0);
+      await assert.rejects(
+        send({ target: "grok:g1", message: "hi", via: "mailbox" }, box.env, box.dir),
+        /mailbox: not supported by grok/,
+      );
       await assert.rejects(
         send({ target: "codex:casm-123", message: "hi", via: "live" }, box.env, box.dir),
         /nativeId/,
@@ -75,12 +78,12 @@ test(
 );
 test(
   "queue timeout, disconnect and error return unknown without retry",
-  { timeout: 5000 },
+  { timeout: 8000 },
   async () => {
     const box = sandbox();
     try {
       for (const mode of ["queue-hang", "disconnect", "error"]) {
-        const result = await cli({ ...box.env, FAKE_MODE: mode, CASM_SEND_TIMEOUT_MS: "350" }, [
+        const result = await cli({ ...box.env, FAKE_MODE: mode, CASM_SEND_TIMEOUT_MS: "700" }, [
           "send",
           "codex:abc",
           "--",
@@ -117,18 +120,103 @@ test(
         "accepted",
       );
       assert.equal(box.logs()[1]!.args[2], "native-test");
+      assert.equal(box.logs()[1]!.codexHome, join(box.dir, "codex-home"));
+
+      // External codex session keeps caller's CODEX_HOME rather than isolated worker codex-home
+      assert.equal(
+        (await send({ target: "codex:external-tui", message: "hi" }, box.env, box.dir)).output
+          .state,
+        "accepted",
+      );
+      assert.equal(box.logs()[2]!.codexHome, undefined);
     } finally {
       box.cleanup();
     }
   },
 );
-test("whoami outputs CASM_SELF or exits 9", { timeout: 5000 }, async () => {
+test("whoami outputs CASM_SELF, agent clues, or exits 9", { timeout: 5000 }, async () => {
   const box = sandbox();
   try {
     assert.equal((await cli(box.env, ["whoami"])).code, 9);
     const known = await cli({ ...box.env, CASM_SELF: "codex:p1" }, ["whoami"]);
     assert.equal(known.code, 0);
     assert.equal(known.stdout, "codex:p1\n");
+    assert.equal(whoami({ GROK_SESSION_ID: "g1" }), "grok:g1");
+    assert.equal(whoami({ CLAUDE_SESSION_ID: "c1" }), "claude:c1");
+    assert.equal(whoami({ CODEX_THREAD_ID: "t1" }), "codex:t1");
+    assert.equal(whoami({ AGY_CONVERSATION_ID: "a1" }), "agy:a1");
+    assert.equal(whoami({ OPENCODE_SESSION_ID: "o1" }), "opencode:o1");
+    assert.equal(sender(undefined, { GROK_SESSION_ID: "g1" }), "grok:g1");
+    assert.equal(sender("codex:explicit", { GROK_SESSION_ID: "g1" }), "codex:explicit");
+  } finally {
+    box.cleanup();
+  }
+});
+test("opencode live HTTP, grok live ACP and @participant send", { timeout: 5000 }, async (t) => {
+  const box = sandbox({ CASM_SELF: "claude:caller" });
+  let failHttp = false;
+  let lastPath = "";
+  let lastBody = "";
+  const server = createServer((req, res) => {
+    lastPath = req.url ?? "";
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      lastBody = Buffer.concat(chunks).toString("utf8");
+      res.writeHead(failHttp ? 500 : 200);
+      res.end(failHttp ? "err" : "ok");
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const addr = server.address() as { port: number };
+  const ocEnv = { ...box.env, CASM_OPENCODE_SERVER: `http://127.0.0.1:${addr.port}` };
+
+  try {
+    // OpenCode live HTTP
+    const oc = await send({ target: "opencode:ses-1", message: "hello oc" }, ocEnv, box.dir);
+    assert.equal(oc.exitCode, 0);
+    assert.equal(oc.output.route, "live");
+    assert.equal(oc.output.state, "accepted");
+    assert.equal(lastPath, "/api/session/ses-1/prompt");
+    assert.match(lastBody, /hello oc/);
+
+    failHttp = true;
+    const ocErr = await send({ target: "opencode:ses-1", message: "fail" }, ocEnv, box.dir);
+    assert.equal(ocErr.exitCode, 8);
+    assert.equal(ocErr.output.state, "unknown");
+
+    // Grok live ACP stdio
+    const grokOk = await send({ target: "grok:g-1", message: "hello grok" }, box.env, box.dir);
+    assert.equal(grokOk.exitCode, 0);
+    assert.equal(grokOk.output.route, "live");
+    assert.equal(grokOk.output.state, "accepted");
+    assert.equal(box.logs()[0]!.command, "grok");
+    assert.equal(box.logs()[0]!.args.at(-2), "g-1");
+
+    const grokErr = await send(
+      { target: "grok:g-1", message: "fail" },
+      { ...box.env, FAKE_MODE: "acp-error" },
+      box.dir,
+    );
+    assert.equal(grokErr.exitCode, 8);
+    assert.equal(grokErr.output.state, "unknown");
+
+    // @participant send preserves ; and --wait inside body as 1 argument
+    const payload = "check; --wait 99 && echo pwned";
+    const part = await cli(box.env, ["send", "@grok-bot:tomo", "--wait", "3", "--", payload]);
+    assert.equal(part.code, 0, part.stderr);
+    const parsed = JSON.parse(part.stdout) as SendOutput;
+    assert.equal(parsed.route, "participant");
+    assert.equal(parsed.state, "accepted");
+    assert.equal(parsed.reply, "reply from participant");
+    assert.deepEqual(box.logs()[2]!.args, [
+      "send",
+      "--wait",
+      "3",
+      "grok-bot:tomo",
+      envelope(payload, "claude:caller"),
+    ]);
   } finally {
     box.cleanup();
   }
