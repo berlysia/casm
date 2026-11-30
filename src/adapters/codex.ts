@@ -18,8 +18,9 @@ export const codex: Adapter = {
       linux: { verifiedVersion: "codex-cli 0.172.0" },
       darwin: { verifiedVersion: "codex-cli 0.167.1" },
     },
+    efforts: ["low", "medium", "high", "xhigh", "max"],
   },
-  argv: ({ prompt, write, nativeId, model }) => {
+  argv: ({ prompt, write, nativeId, model, effort }) => {
     const mode = write ? "workspace-write" : "read-only";
     return [
       "exec",
@@ -27,6 +28,7 @@ export const codex: Adapter = {
         ? ["--json", "--ignore-rules", "-s", mode]
         : ["resume", nativeId, "--json", "--ignore-rules", "-c", `sandbox_mode="${mode}"`]),
       ...(model === null ? [] : ["-m", model]),
+      ...(effort == null ? [] : ["-c", `model_reasoning_effort=${effort}`]),
       // "--" keeps a prompt that starts with "-" from being read as an option.
       "--",
       prompt,

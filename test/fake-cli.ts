@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 const args = process.argv.slice(2);
 if (args.includes("--version")) {
@@ -48,6 +48,7 @@ if (args[0] === "queue") {
           console.log("malformed JSON");
           return;
         }
+        if (mode === "stdin-eof") readFileSync(0, "utf8");
         const nativeId = args.includes("--resume")
           ? args[args.indexOf("--resume") + 1]
           : args.includes("--session")

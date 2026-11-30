@@ -17,7 +17,9 @@ import {
   processStart,
   readRecord,
   saveRecord,
+  SCHEMA_VERSION,
 } from "./state.ts";
+import type { Adapter } from "./adapters/types.ts";
 import type { SessionRecord } from "./state.ts";
 import { createWorktree } from "./worktree.ts";
 import type { WorkerMode, Worktree } from "./worktree.ts";
@@ -30,11 +32,21 @@ export type SpawnOptions = {
   write?: boolean;
   cwd?: string;
   model?: string;
+  effort?: string;
   timeout?: number;
   background?: boolean;
   board?: BoardAccess;
 };
+export type TurnOutput = {
+  status: "done" | "failed";
+  reason: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  promptSha256: string | null;
+  promptFirstLine: string | null;
+};
 export type SessionOutput = {
+  schemaVersion: number;
   handle: string;
   aliases: string[];
   agent: Agent;
@@ -42,12 +54,19 @@ export type SessionOutput = {
   status: "running" | "done" | "failed";
   result: string | null;
   reason: string | null;
+  cwd: string;
+  model: string | null;
+  effort: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  turns: TurnOutput[];
   board: BoardState | null;
   mode: WorkerMode;
   worktree: Worktree | null;
 };
 export function sessionOutput(record: SessionRecord): SessionOutput {
   return {
+    schemaVersion: record.schemaVersion,
     handle: record.nativeId === null ? record.aliases[0]! : `${record.agent}:${record.nativeId}`,
     aliases: record.aliases,
     agent: record.agent,
@@ -55,10 +74,34 @@ export function sessionOutput(record: SessionRecord): SessionOutput {
     status: record.status,
     result: record.result,
     reason: record.reason,
+    cwd: record.cwd,
+    model: record.model,
+    effort: record.effort,
+    startedAt: record.startedAt,
+    finishedAt: record.finishedAt,
+    turns: record.turns.map((turn) => ({
+      status: turn.status,
+      reason: turn.reason,
+      startedAt: turn.startedAt,
+      finishedAt: turn.finishedAt,
+      promptSha256: turn.promptSha256,
+      promptFirstLine: turn.promptFirstLine,
+    })),
     board: record.board,
     mode: record.mode,
     worktree: record.worktree,
   };
+}
+export function validateEffort(adapter: Adapter, effort: string | undefined): string | null {
+  if (effort === undefined) return null;
+  if (adapter.capabilities.efforts.length === 0)
+    throw failure(2, `--effort is not supported for ${adapter.command}`);
+  if (!adapter.capabilities.efforts.includes(effort))
+    throw failure(
+      2,
+      `Invalid --effort for ${adapter.command}: ${effort} (expected one of: ${adapter.capabilities.efforts.join(", ")})`,
+    );
+  return effort;
 }
 function depth(env: NodeJS.ProcessEnv): number {
   const current = Number(env.CASM_DEPTH ?? "0");
@@ -118,6 +161,7 @@ export async function start(
 ): Promise<SessionRecord> {
   const childDepth = depth(env);
   const adapter = getAdapter(options.agent);
+  const effort = validateEffort(adapter, options.effort);
   if (
     options.agent === "opencode" &&
     !(options.model?.startsWith(OPENCODE_MODEL_PREFIX) && options.model.length > 12)
@@ -143,8 +187,10 @@ export async function start(
   const handle = `${options.agent}:casm-${casmId}`;
   const worktree = mode === "worktree" ? createWorktree(dir, requested, casmId, env) : null;
   const cwd = worktree?.path ?? requested;
+  const now = new Date().toISOString();
   const release = acquireLock(dir, handle);
   const record: SessionRecord = {
+    schemaVersion: SCHEMA_VERSION,
     casmId,
     agent: options.agent,
     nativeId: null,
@@ -161,7 +207,11 @@ export async function start(
     errorFile: join(dir, `${casmId}.stderr`),
     write: mode !== "read-only",
     model: options.model ?? null,
+    effort,
     timeout: options.timeout ?? 1800,
+    startedAt: now,
+    finishedAt: null,
+    turnStartedAt: now,
     prompt: options.prompt,
     resume: false,
     turns: [],
@@ -211,8 +261,13 @@ export async function resume(
       }
       if (inheritedTaint(env, dir)) board.tainted = true;
     }
+    const now = new Date().toISOString();
     const next: SessionRecord = {
       ...record,
+      schemaVersion: Math.max(record.schemaVersion, SCHEMA_VERSION),
+      startedAt: record.startedAt ?? now,
+      finishedAt: null,
+      turnStartedAt: now,
       prompt,
       timeout,
       resume: true,

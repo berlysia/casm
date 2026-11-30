@@ -33,6 +33,7 @@ const digest = (entries: object[], extra: object = {}) =>
 function parentRecord(dir: string, board: BoardState | null, agent: "claude" | "codex" = "claude") {
   const casmId = randomUUID();
   const record: SessionRecord = {
+    schemaVersion: 1,
     casmId,
     agent,
     nativeId: null,
@@ -49,7 +50,11 @@ function parentRecord(dir: string, board: BoardState | null, agent: "claude" | "
     errorFile: "",
     write: false,
     model: null,
+    effort: null,
     timeout: 1,
+    startedAt: "2026-11-30T00:00:00.000Z",
+    finishedAt: "2026-11-30T00:00:00.000Z",
+    turnStartedAt: "2026-11-30T00:00:00.000Z",
     prompt: "p",
     resume: false,
     turns: [],

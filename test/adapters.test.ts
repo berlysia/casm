@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { claude } from "../src/adapters/claude.ts";
 import { codex } from "../src/adapters/codex.ts";
 import { getAdapter } from "../src/adapters/index.ts";
+import { opencode } from "../src/adapters/opencode.ts";
 
 test("exact spawn and resume argv, tools, model and prompt preservation", () => {
   const settings = JSON.stringify({
@@ -80,6 +81,22 @@ test("exact spawn and resume argv, tools, model and prompt preservation", () => 
           if (nativeId !== null) assert(argv.includes("--resume"));
         }
       }
+  const claudeEffort = claude.argv({ ...options, effort: "high" });
+  assert.deepEqual(claudeEffort.slice(-4), ["--effort", "high", "--", options.prompt]);
+  const codexEffortSpawn = codex.argv({ ...options, effort: "xhigh" });
+  assert.deepEqual(codexEffortSpawn.slice(-4), [
+    "-c",
+    "model_reasoning_effort=xhigh",
+    "--",
+    options.prompt,
+  ]);
+  const codexEffortResume = codex.argv({ ...options, nativeId: "abc", effort: "max" });
+  assert.deepEqual(codexEffortResume.slice(-4), [
+    "-c",
+    "model_reasoning_effort=max",
+    "--",
+    options.prompt,
+  ]);
 });
 test("synthetic fixture parsing, last message and failure paths", () => {
   const claudeOutput = readFileSync(
@@ -160,6 +177,9 @@ test("capabilities separate supported paths from enabled paths; write is allowed
   assert.equal(codex.capabilities.writeConfined.darwin.verifiedVersion, "codex-cli 0.167.1");
   assert.equal(claude.capabilities.writeConfined.linux.verifiedVersion, "2.1.332 (Claude Code)");
   assert.equal(claude.capabilities.writeConfined.darwin.verifiedVersion, "2.1.332 (Claude Code)");
+  assert.deepEqual(claude.capabilities.efforts, ["low", "medium", "high", "xhigh", "max"]);
+  assert.deepEqual(codex.capabilities.efforts, ["low", "medium", "high", "xhigh", "max"]);
+  assert.deepEqual(opencode.capabilities.efforts, []);
   assert.equal(getAdapter("claude"), claude);
   assert.equal(getAdapter("codex"), codex);
   assert.throws(() => getAdapter("agy"), /plan-3/);

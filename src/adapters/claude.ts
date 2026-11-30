@@ -13,8 +13,9 @@ export const claude: Adapter = {
       linux: { verifiedVersion: "2.1.332 (Claude Code)" },
       darwin: { verifiedVersion: "2.1.332 (Claude Code)" },
     },
+    efforts: ["low", "medium", "high", "xhigh", "max"],
   },
-  argv: ({ prompt, write, nativeId, model, instructions }) => [
+  argv: ({ prompt, write, nativeId, model, effort, instructions }) => [
     "-p",
     // stream-json shows tool_use while the worker runs; the final "result" line keeps the json fields.
     "--output-format",
@@ -36,6 +37,7 @@ export const claude: Adapter = {
     instructions,
     ...(nativeId === null ? [] : ["--resume", nativeId]),
     ...(model === null ? [] : ["--model", model]),
+    ...(effort == null ? [] : ["--effort", effort]),
     // "--" keeps a prompt that starts with "-" from being read as an option.
     "--",
     prompt,

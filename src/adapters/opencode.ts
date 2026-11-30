@@ -55,6 +55,7 @@ export const opencode: Adapter = {
       linux: { verifiedVersion: "opencode v2.2.5" },
       darwin: { verifiedVersion: null },
     },
+    efforts: [],
   },
   argv: ({ prompt, write, nativeId, model, instructions }) => [
     "run",

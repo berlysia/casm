@@ -22,7 +22,22 @@ import type { Agent } from "./handle.ts";
 import type { BoardState } from "./board.ts";
 import type { WorkerMode, Worktree } from "./worktree.ts";
 
+export const SCHEMA_VERSION = 1;
+export const PROMPT_FIRST_LINE_MAX_BYTES = 2048;
+
+export type TurnRecord = {
+  result: string | null;
+  reason: string | null;
+  status: "done" | "failed";
+  startedAt: string | null;
+  finishedAt: string | null;
+  promptSha256: string | null;
+  promptFirstLine: string | null;
+};
+
 export type SessionRecord = {
+  // 0 for legacy records written before contract v1; current records write SCHEMA_VERSION.
+  schemaVersion: number;
   casmId: string;
   agent: Agent;
   nativeId: string | null;
@@ -39,10 +54,14 @@ export type SessionRecord = {
   errorFile: string;
   write: boolean;
   model: string | null;
+  effort: string | null;
   timeout: number;
+  startedAt: string | null;
+  finishedAt: string | null;
+  turnStartedAt: string | null;
   prompt: string;
   resume: boolean;
-  turns: { result: string | null; reason: string | null; status: "done" | "failed" }[];
+  turns: TurnRecord[];
   // null for records written before agent-board stage 2.
   board: BoardState | null;
   // Absent in records written before the worker profile: derived from write, null.
@@ -51,6 +70,25 @@ export type SessionRecord = {
   // The worker CODEX_HOME; null means the user's (records written before the worker profile).
   workerHome: string | null;
 };
+
+export function hashPrompt(prompt: string): string {
+  return createHash("sha256").update(prompt, "utf8").digest("hex");
+}
+
+export function firstLineOfPrompt(prompt: string, maxBytes = PROMPT_FIRST_LINE_MAX_BYTES): string {
+  const newline = prompt.indexOf("\n");
+  const line = (newline === -1 ? prompt : prompt.slice(0, newline)).replace(/\r$/, "");
+  if (Buffer.byteLength(line, "utf8") <= maxBytes) return line;
+  let out = "";
+  let bytes = 0;
+  for (const ch of line) {
+    const chBytes = Buffer.byteLength(ch, "utf8");
+    if (bytes + chBytes > maxBytes) break;
+    out += ch;
+    bytes += chBytes;
+  }
+  return out;
+}
 export type Failure = Error & { exitCode: number };
 export function failure(exitCode: number, message: string): Failure {
   return Object.assign(new Error(message), { exitCode });
@@ -138,6 +176,20 @@ export function readRecord(dir: string, id: string): SessionRecord {
   ensureState(dir);
   const record = JSON.parse(privateRead(recordPath(dir, id))) as SessionRecord;
   if (record.casmId !== id) throw failure(3, `Record ID mismatch: ${id}`);
+  record.schemaVersion ??= 0;
+  record.effort ??= null;
+  record.startedAt ??= null;
+  record.finishedAt ??= null;
+  record.turnStartedAt ??= null;
+  record.turns = (record.turns ?? []).map((turn) => ({
+    result: turn.result ?? null,
+    reason: turn.reason ?? null,
+    status: turn.status,
+    startedAt: turn.startedAt ?? null,
+    finishedAt: turn.finishedAt ?? null,
+    promptSha256: turn.promptSha256 ?? null,
+    promptFirstLine: turn.promptFirstLine ?? null,
+  }));
   record.board ??= null;
   record.mode ??= record.write ? "in-place" : "read-only";
   record.worktree ??= null;
