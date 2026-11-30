@@ -19,9 +19,13 @@ import {
   acquireLock,
   ensureState,
   findRecord,
+  firstLineOfPrompt,
   handleKey,
+  hashPrompt,
+  PROMPT_FIRST_LINE_MAX_BYTES,
   readRecord,
   saveRecord,
+  SCHEMA_VERSION,
   stateDirectory,
 } from "../src/state.ts";
 import type { SessionRecord } from "../src/state.ts";
@@ -30,6 +34,7 @@ import { sandbox } from "./helpers.ts";
 function record(): SessionRecord {
   const casmId = randomUUID();
   return {
+    schemaVersion: SCHEMA_VERSION,
     casmId,
     agent: "claude",
     nativeId: null,
@@ -46,7 +51,11 @@ function record(): SessionRecord {
     errorFile: "",
     write: false,
     model: null,
+    effort: null,
     timeout: 1,
+    startedAt: "2026-11-30T00:00:00.000Z",
+    finishedAt: null,
+    turnStartedAt: "2026-11-30T00:00:00.000Z",
     prompt: "hi",
     resume: false,
     turns: [],
@@ -134,5 +143,61 @@ test("live owner blocks and SIGKILL owner can be reclaimed", { timeout: 5000 }, 
   } finally {
     child.kill("SIGKILL");
     box.cleanup();
+  }
+});
+test("legacy pre-C1 records backfill schemaVersion 0 and null fields; prompt hashing and truncation", () => {
+  const root = mkdtempSync(join(tmpdir(), "casm-legacy-"));
+  const dir = ensureState(join(root, "casm"));
+  try {
+    const casmId = randomUUID();
+    const legacy = {
+      casmId,
+      agent: "codex",
+      nativeId: "n1",
+      aliases: [`codex:casm-${casmId}`, "codex:n1"],
+      cwd: "/tmp/repo",
+      parent: null,
+      depth: 1,
+      pid: null,
+      processStart: null,
+      status: "done",
+      result: "ok",
+      reason: null,
+      outputFile: "",
+      errorFile: "",
+      write: false,
+      model: null,
+      timeout: 60,
+      prompt: "old",
+      resume: false,
+      turns: [{ status: "done", result: "ok", reason: null }],
+    };
+    writeFileSync(join(dir, `${casmId}.json`), JSON.stringify(legacy), { mode: 0o600 });
+    const loaded = readRecord(dir, casmId);
+    assert.equal(loaded.schemaVersion, 0);
+    assert.equal(loaded.effort, null);
+    assert.equal(loaded.startedAt, null);
+    assert.equal(loaded.finishedAt, null);
+    assert.equal(loaded.turnStartedAt, null);
+    assert.deepEqual(loaded.turns, [
+      {
+        status: "done",
+        result: "ok",
+        reason: null,
+        startedAt: null,
+        finishedAt: null,
+        promptSha256: null,
+        promptFirstLine: null,
+      },
+    ]);
+    assert.equal(hashPrompt("abc").length, 64);
+    assert.equal(firstLineOfPrompt("first\r\nsecond"), "first");
+    const longUtf8 = "あ".repeat(1000);
+    const truncated = firstLineOfPrompt(longUtf8);
+    assert(Buffer.byteLength(truncated, "utf8") <= PROMPT_FIRST_LINE_MAX_BYTES);
+    assert.equal(Buffer.from(truncated, "utf8").toString("utf8"), truncated);
+    assert.equal(truncated.length, Math.floor(PROMPT_FIRST_LINE_MAX_BYTES / 3));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

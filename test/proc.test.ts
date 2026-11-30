@@ -82,3 +82,17 @@ test(
     }
   },
 );
+test(
+  "worker closes child stdin so a child reading stdin to EOF does not hang",
+  { timeout: 5000 },
+  async () => {
+    const box = sandbox({ FAKE_MODE: "stdin-eof", CASM_WORKER_TIMEOUT_MS: "2000" });
+    try {
+      const session = await start({ agent: "codex", prompt: "eof check" }, box.env, box.dir);
+      assert.equal(session.status, "done");
+      assert.equal(session.result, "eof check");
+    } finally {
+      box.cleanup();
+    }
+  },
+);

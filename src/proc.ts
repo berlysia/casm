@@ -20,6 +20,8 @@ import {
   acquireLock,
   errorMessage,
   failure,
+  firstLineOfPrompt,
+  hashPrompt,
   processStart,
   readRecord,
   rethrow,
@@ -211,6 +213,7 @@ export async function worker(dir: string, id: string): Promise<void> {
     write: record.write,
     nativeId: record.resume ? record.nativeId : null,
     model: record.model,
+    effort: record.effort,
     instructions,
   });
   let launch: Launch = { command: adapter.command, args: argv };
@@ -308,7 +311,17 @@ export async function worker(dir: string, id: string): Promise<void> {
     if (profileNote !== null)
       record.reason = [record.reason, profileNote].filter(Boolean).join("; ");
     snapshot(record, process.env);
-    record.turns.push({ status: record.status, result: record.result, reason: record.reason });
+    const finishedAt = new Date().toISOString();
+    record.finishedAt = finishedAt;
+    record.turns.push({
+      status: record.status,
+      result: record.result,
+      reason: record.reason,
+      startedAt: record.turnStartedAt ?? record.startedAt,
+      finishedAt,
+      promptSha256: hashPrompt(record.prompt),
+      promptFirstLine: firstLineOfPrompt(record.prompt),
+    });
     saveRecord(dir, record);
     closeSync(out);
     closeSync(err);

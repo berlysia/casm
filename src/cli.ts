@@ -14,7 +14,7 @@ import { send } from "./send.ts";
 const USAGE = `usage: casm <command> [options]
 
 commands:
-  spawn <agent> [--read-only|--in-place] [--board rw|write|none] [--cwd <dir>] [--model <m>] [--timeout <s>] [--background] -- <prompt|->
+  spawn <agent> [--read-only|--in-place] [--board rw|write|none] [--cwd <dir>] [--model <m>] [--effort <e>] [--timeout <s>] [--background] -- <prompt|->
   resume <handle> [--timeout <s>] -- <prompt|->
   status <handle>
   ls [--json]
@@ -88,7 +88,7 @@ function json(value: object): void {
 registerCommand("spawn", async (args) => {
   const parsed = argumentsFor(
     args,
-    ["--cwd", "--model", "--timeout", "--board"],
+    ["--cwd", "--model", "--effort", "--timeout", "--board"],
     ["--write", "--in-place", "--read-only", "--background"],
     true,
   );
@@ -110,6 +110,7 @@ registerCommand("spawn", async (args) => {
     mode,
     cwd: parsed.values["--cwd"] ?? process.cwd(),
     ...(parsed.values["--model"] === undefined ? {} : { model: parsed.values["--model"] }),
+    ...(parsed.values["--effort"] === undefined ? {} : { effort: parsed.values["--effort"] }),
     timeout: seconds(parsed.values["--timeout"], 1800),
     background: parsed.flags.has("--background"),
     ...(board === undefined ? {} : { board }),

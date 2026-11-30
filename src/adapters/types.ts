@@ -3,6 +3,7 @@ export type RunOptions = {
   write: boolean;
   nativeId: string | null;
   model: string | null;
+  effort?: string | null;
   // The worker role text; claude takes it as --append-system-prompt, codex reads its CODEX_HOME.
   instructions: string;
 };
@@ -16,6 +17,7 @@ export type Capabilities = {
   supports: { live: boolean; mailbox: boolean };
   enabled: { live: boolean; mailbox: boolean };
   writeConfined: Record<"linux" | "darwin", { verifiedVersion: string | null }>;
+  efforts: readonly string[];
 };
 // One line of CLI output, as the supervisor sees it while the worker runs (agent-board stage 2).
 export type OutputEvent = {

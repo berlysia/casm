@@ -22,16 +22,16 @@ node src/cli.ts spawn opencode --model opencode-go/deepseek-v4.1-flash#high -- "
 
 ## コマンド
 
-| コマンド                                                                                                                                      | 動作                                                                                    |
-| --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `spawn <agent> [--read-only\|--in-place] [--board rw\|write\|none] [--cwd <dir>] [--model <m>] [--timeout <s>] [--background] -- <prompt\|->` | 新しい worker を起動します。                                                            |
-| `resume <handle> [--timeout <s>] -- <prompt\|->`                                                                                              | 保存済みセッションに1ターン追加します。                                                 |
-| `status <handle>`                                                                                                                             | セッションの状態を JSON で出します。                                                    |
-| `ls [--json]`                                                                                                                                 | handle と状態をタブで区切って一覧にします。`--json` では配列を出します。                |
-| `wait <handle> [--timeout <s>]`                                                                                                               | 完了を待ち、状態を JSON で出します。                                                    |
-| `send <target> [--from <handle>] [--via live\|mailbox] -- <message\|->`                                                                       | 対応する経路でメッセージを送ります。                                                    |
-| `prune [--days <n>]`                                                                                                                          | 完了から `--days`（既定 7）日経った worker の worktree を消します。ブランチは残します。 |
-| `whoami`                                                                                                                                      | 環境変数 `CASM_SELF` を出します。                                                       |
+| コマンド                                                                                                                                                     | 動作                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `spawn <agent> [--read-only\|--in-place] [--board rw\|write\|none] [--cwd <dir>] [--model <m>] [--effort <e>] [--timeout <s>] [--background] -- <prompt\|->` | 新しい worker を起動します。                                                            |
+| `resume <handle> [--timeout <s>] -- <prompt\|->`                                                                                                             | 保存済みセッションに1ターン追加します。                                                 |
+| `status <handle>`                                                                                                                                            | セッションの状態を JSON で出します。                                                    |
+| `ls [--json]`                                                                                                                                                | handle と状態をタブで区切って一覧にします。`--json` では配列を出します。                |
+| `wait <handle> [--timeout <s>]`                                                                                                                              | 完了を待ち、状態を JSON で出します。                                                    |
+| `send <target> [--from <handle>] [--via live\|mailbox] -- <message\|->`                                                                                      | 対応する経路でメッセージを送ります。                                                    |
+| `prune [--days <n>]`                                                                                                                                         | 完了から `--days`（既定 7）日経った worker の worktree を消します。ブランチは残します。 |
+| `whoami`                                                                                                                                                     | 環境変数 `CASM_SELF` を出します。                                                       |
 
 prompt と message に `-` を渡すと、本文を標準入力から読みます。
 本文全体を `--` の後ろの1引数として渡してください。casm は shell を介さずに子プロセスを起動します。
@@ -50,10 +50,11 @@ node src/cli.ts wait codex:example-native-id --timeout 30
 node src/cli.ts resume codex:example-native-id -- "続きを調べて"
 ```
 
-`spawn`・`resume`・`status`・`wait` は、次のフィールドを持つ JSON を1行で出します。
+`spawn`・`resume`・`status`・`wait` は、次のフィールドを持つ JSON を1行で出します（`--effort` は `claude`・`codex` で `low|medium|high|xhigh|max` を受け付けます）。
 
 ```json
 {
+  "schemaVersion": 1,
   "handle": "codex:example-native-id",
   "aliases": ["codex:casm-00000000-0000-4000-8000-000000000000", "codex:example-native-id"],
   "agent": "codex",
@@ -61,6 +62,21 @@ node src/cli.ts resume codex:example-native-id -- "続きを調べて"
   "status": "done",
   "result": "要約の本文",
   "reason": null,
+  "cwd": "/path/to/repo",
+  "model": null,
+  "effort": "high",
+  "startedAt": "2026-11-30T00:00:00.000Z",
+  "finishedAt": "2026-11-30T00:00:05.000Z",
+  "turns": [
+    {
+      "status": "done",
+      "reason": null,
+      "startedAt": "2026-11-30T00:00:00.000Z",
+      "finishedAt": "2026-11-30T00:00:05.000Z",
+      "promptSha256": "<sha256>",
+      "promptFirstLine": "<caller raw prompt first line up to 2048 bytes>"
+    }
+  ],
   "board": {
     "access": "none",
     "id": null,
@@ -68,7 +84,9 @@ node src/cli.ts resume codex:example-native-id -- "続きを調べて"
     "written": 0,
     "rejected": 0,
     "reason": null
-  }
+  },
+  "mode": "read-only",
+  "worktree": null
 }
 ```
 
