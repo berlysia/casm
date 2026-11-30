@@ -190,7 +190,7 @@ export function commandHeads(command: string): string[] {
 function readsOutside(name: string): boolean {
   return name === "WebFetch" || name === "WebSearch" || name.startsWith("mcp__");
 }
-// Whether one output event taints the worker (claude only; codex is always tier 2).
+// Whether one output event taints the worker (claude and opencode; codex is always tier 2).
 export function taints(event: OutputEvent, root: string): boolean {
   if (event.tools?.some(readsOutside)) return true;
   for (const use of event.toolUses) {
@@ -345,6 +345,7 @@ export function workerEnv(env: NodeJS.ProcessEnv, board: BoardState | null): Nod
 export function handleOf(record: SessionRecord): string {
   return record.nativeId === null ? record.aliases[0]! : `${record.agent}:${record.nativeId}`;
 }
+// claude and opencode report each tool call in their output; codex does not show web searches.
 export function alwaysTainted(agent: Agent): boolean {
-  return agent !== "claude";
+  return agent !== "claude" && agent !== "opencode";
 }

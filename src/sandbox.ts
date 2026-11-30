@@ -1,0 +1,140 @@
+// OS sandbox for agents without one of their own (opencode). Everything is readable except the
+// credential places below, which appear empty; only the worktree, the temp dir and the agent's own
+// state directories are writable; the network stays open (the provider and the web are allowed).
+import { existsSync, mkdirSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { failure } from "./state.ts";
+
+// Relative to $HOME. Directories get an empty tmpfs (Linux) or a read deny (macOS); files get
+// /dev/null bound over them. Other people's sessions (casm records, agent-board) are hidden too:
+// a worker reading the board directly would carry tier-2 bodies into tier 1.
+export const HIDDEN_HOME_PATHS = [
+  ".ssh",
+  ".aws",
+  ".azure",
+  ".gnupg",
+  ".kube",
+  ".docker",
+  ".claude",
+  ".codex",
+  ".gemini",
+  ".password-store",
+  ".config/gh",
+  ".config/gcloud",
+  ".config/op",
+  ".config/git/credentials",
+  ".local/share/keyrings",
+  ".local/share/agent-board",
+  ".local/state/casm",
+  ".netrc",
+  ".git-credentials",
+  ".npmrc",
+  ".pypirc",
+];
+
+export type SandboxPlan = {
+  home: string;
+  // Writable directories (created before the sandbox starts).
+  writable: string[];
+  // Paths inside a hidden directory that must stay visible (the worker's worktree, its config).
+  exposedReadOnly: string[];
+  exposedWritable: string[];
+  // Absolute paths hidden in addition to HIDDEN_HOME_PATHS (XDG_RUNTIME_DIR: ssh and gpg agents).
+  hiddenExtra: string[];
+};
+export type Launch = { command: string; args: string[] };
+
+export function homeOf(env: NodeJS.ProcessEnv): string {
+  return env.HOME || homedir();
+}
+function dataHome(env: NodeJS.ProcessEnv): string {
+  return env.XDG_DATA_HOME || join(homeOf(env), ".local", "share");
+}
+function cacheHome(env: NodeJS.ProcessEnv): string {
+  return env.XDG_CACHE_HOME || join(homeOf(env), ".cache");
+}
+function stateHome(env: NodeJS.ProcessEnv): string {
+  return env.XDG_STATE_HOME || join(homeOf(env), ".local", "state");
+}
+// opencode keeps its stored auth and sessions under these; they must stay writable.
+export function opencodeStateDirs(env: NodeJS.ProcessEnv): string[] {
+  return [
+    join(dataHome(env), "opencode"),
+    join(cacheHome(env), "opencode"),
+    join(stateHome(env), "opencode"),
+  ];
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function hiddenPaths(plan: SandboxPlan): string[] {
+  return [...HIDDEN_HOME_PATHS.map((relative) => join(plan.home, relative)), ...plan.hiddenExtra];
+}
+export function bwrapArgs(plan: SandboxPlan, argv: string[], command: string): string[] {
+  const args = [
+    "--die-with-parent",
+    "--new-session",
+    "--ro-bind",
+    "/",
+    "/",
+    "--dev",
+    "/dev",
+    "--proc",
+    "/proc",
+    "--tmpfs",
+    "/tmp",
+  ];
+  for (const path of hiddenPaths(plan)) {
+    if (!existsSync(path)) continue;
+    if (isDirectory(path)) args.push("--tmpfs", path);
+    else args.push("--ro-bind", "/dev/null", path);
+  }
+  // Later mounts sit on top of the hidden ones, so the worktree and config stay reachable.
+  for (const path of plan.exposedReadOnly) args.push("--ro-bind", path, path);
+  for (const path of [...plan.writable, ...plan.exposedWritable]) args.push("--bind", path, path);
+  return [...args, "--", command, ...argv];
+}
+
+function sbplString(path: string): string {
+  return `"${path.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+}
+export function seatbeltProfile(plan: SandboxPlan): string {
+  const hidden = hiddenPaths(plan);
+  const writable = [...plan.writable, ...plan.exposedWritable];
+  return [
+    "(version 1)",
+    "(allow default)",
+    "(deny file-write*)",
+    `(allow file-write* ${["/dev", "/private/tmp", "/private/var/folders"]
+      .map((path) => `(subpath ${sbplString(path)})`)
+      .join(" ")})`,
+    `(allow file-write* ${writable.map((path) => `(subpath ${sbplString(path)})`).join(" ")})`,
+    `(deny file-read* ${hidden.map((path) => `(subpath ${sbplString(path)})`).join(" ")})`,
+    `(allow file-read* ${[...plan.exposedReadOnly, ...writable]
+      .map((path) => `(subpath ${sbplString(path)})`)
+      .join(" ")})`,
+  ].join("\n");
+}
+
+export function sandboxed(
+  plan: SandboxPlan,
+  command: string,
+  argv: string[],
+  platform: NodeJS.Platform = process.platform,
+): Launch {
+  for (const path of plan.writable) mkdirSync(path, { recursive: true, mode: 0o700 });
+  if (platform === "linux") return { command: "bwrap", args: bwrapArgs(plan, argv, command) };
+  if (platform === "darwin")
+    return {
+      command: "/usr/bin/sandbox-exec",
+      args: ["-p", seatbeltProfile(plan), command, ...argv],
+    };
+  throw failure(5, `No sandbox for ${platform}; use --read-only`);
+}
