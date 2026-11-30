@@ -135,3 +135,63 @@ test(
     }
   },
 );
+
+test(
+  "CLI supports wait <handle>... --any, cancel <handle>, and lastOutputAt",
+  { timeout: 10000 },
+  async () => {
+    const box = sandbox({ CASM_KILL_GRACE_MS: "50" });
+    try {
+      const slowStart = await cli({ ...box.env, FAKE_MODE: "hang" }, [
+        "spawn",
+        "claude",
+        "--read-only",
+        "--background",
+        "--",
+        "slow",
+      ]);
+      const fastStart = await cli({ ...box.env, FAKE_DELAY_MS: "20" }, [
+        "spawn",
+        "codex",
+        "--read-only",
+        "--background",
+        "--",
+        "fast",
+      ]);
+      assert.equal(slowStart.code, 0, slowStart.stderr);
+      assert.equal(fastStart.code, 0, fastStart.stderr);
+      const slowHandle = (JSON.parse(slowStart.stdout) as SessionOutput).handle;
+      const fastHandle = (JSON.parse(fastStart.stdout) as SessionOutput).handle;
+
+      const anyWait = await cli(box.env, ["wait", slowHandle, fastHandle, "--any"]);
+      assert.equal(anyWait.code, 0, anyWait.stderr);
+      const anyList = JSON.parse(anyWait.stdout) as SessionOutput[];
+      assert.equal(anyList.length, 2);
+      assert.equal(anyList[0]!.status, "running");
+      assert.equal(anyList[0]!.lastOutputAt, null);
+      assert.equal(anyList[1]!.status, "done");
+      assert(
+        anyList[1]!.lastOutputAt !== null && Number.isFinite(Date.parse(anyList[1]!.lastOutputAt)),
+      );
+
+      const cancelled = await cli(box.env, ["cancel", slowHandle]);
+      assert.equal(cancelled.code, 0, cancelled.stderr);
+      const cancelledSession = JSON.parse(cancelled.stdout) as SessionOutput;
+      assert.equal(cancelledSession.status, "failed");
+      assert.equal(cancelledSession.reason, "cancelled");
+
+      const allWait = await cli(box.env, ["wait", slowHandle, fastHandle]);
+      assert.equal(allWait.code, 1, allWait.stderr);
+      const allList = JSON.parse(allWait.stdout) as SessionOutput[];
+      assert.deepEqual(
+        allList.map((s) => s.status),
+        ["failed", "done"],
+      );
+
+      assert.equal((await cli(box.env, ["wait"])).code, 2);
+      assert.equal((await cli(box.env, ["cancel", "claude:missing"])).code, 2);
+    } finally {
+      box.cleanup();
+    }
+  },
+);

@@ -6,12 +6,21 @@ import { effectiveAccess, inheritedTaint, noBoard, readDigest, resolveBoard } fr
 import type { BoardAccess, BoardState } from "./board.ts";
 import { parseHandle } from "./handle.ts";
 import type { Agent } from "./handle.ts";
-import { launchWorker, sleep, verifyVersion, verifyWrite } from "./proc.ts";
+import {
+  launchWorker,
+  milliseconds,
+  signalGroup,
+  sleep,
+  verifyVersion,
+  verifyWrite,
+} from "./proc.ts";
 import {
   acquireLock,
   ensureState,
   failure,
   findRecord,
+  firstLineOfPrompt,
+  hashPrompt,
   listRecords,
   processMatches,
   processStart,
@@ -21,7 +30,7 @@ import {
 } from "./state.ts";
 import type { Adapter } from "./adapters/types.ts";
 import type { SessionRecord } from "./state.ts";
-import { createWorktree } from "./worktree.ts";
+import { createWorktree, snapshot } from "./worktree.ts";
 import type { WorkerMode, Worktree } from "./worktree.ts";
 
 export type SpawnOptions = {
@@ -59,6 +68,7 @@ export type SessionOutput = {
   effort: string | null;
   startedAt: string | null;
   finishedAt: string | null;
+  lastOutputAt: string | null;
   turns: TurnOutput[];
   board: BoardState | null;
   mode: WorkerMode;
@@ -79,6 +89,7 @@ export function sessionOutput(record: SessionRecord): SessionOutput {
     effort: record.effort,
     startedAt: record.startedAt,
     finishedAt: record.finishedAt,
+    lastOutputAt: record.lastOutputAt,
     turns: record.turns.map((turn) => ({
       status: turn.status,
       reason: turn.reason,
@@ -154,6 +165,72 @@ export async function wait(
     await sleep(10);
   }
 }
+export async function waitMany(
+  handles: string[],
+  options: { any?: boolean; timeout?: number } = {},
+  dir = ensureState(),
+): Promise<{ records: SessionRecord[]; exitCode: number }> {
+  if (handles.length === 0) throw failure(2, "Expected at least one handle");
+  for (const handle of handles) requireRecord(dir, handle);
+  const timeout = options.timeout ?? Infinity;
+  const any = options.any ?? false;
+  const deadline = Date.now() + timeout * 1000;
+  for (;;) {
+    const records = handles.map((handle) => status(handle, dir));
+    const finished = records.filter((record) => record.status !== "running");
+    if ((any && finished.length > 0) || (!any && finished.length === records.length)) {
+      return { records, exitCode: finished.some((record) => record.status === "failed") ? 1 : 0 };
+    }
+    if (Date.now() >= deadline) return { records, exitCode: 10 };
+    await sleep(10);
+  }
+}
+export async function cancel(
+  handle: string,
+  env: NodeJS.ProcessEnv = process.env,
+  dir = ensureState(),
+): Promise<SessionRecord> {
+  const current = status(handle, dir);
+  if (current.status !== "running") return current;
+  const pid = current.pid;
+  const startToken = current.processStart;
+  const grace = milliseconds(env, "CASM_KILL_GRACE_MS", 5000);
+  if (pid !== null && processMatches(pid, startToken)) signalGroup(pid, "SIGTERM");
+  const deadline = Date.now() + grace + 2000;
+  while (Date.now() < deadline) {
+    const latest = readRecord(dir, current.casmId);
+    if (latest.status !== "running" && !processMatches(pid, startToken)) return latest;
+    await sleep(10);
+  }
+  if (pid !== null && processMatches(pid, startToken)) {
+    signalGroup(pid, "SIGKILL");
+    const killDeadline = Date.now() + 500;
+    while (Date.now() < killDeadline && processMatches(pid, startToken)) await sleep(10);
+  }
+  const release = acquireLock(dir, current.aliases[0]!);
+  try {
+    const latest = readRecord(dir, current.casmId);
+    if (latest.status !== "running") return latest;
+    snapshot(latest, env);
+    const finishedAt = new Date().toISOString();
+    latest.status = "failed";
+    latest.reason = "cancelled";
+    latest.finishedAt = finishedAt;
+    latest.turns.push({
+      status: "failed",
+      result: null,
+      reason: "cancelled",
+      startedAt: latest.turnStartedAt ?? latest.startedAt,
+      finishedAt,
+      promptSha256: hashPrompt(latest.prompt),
+      promptFirstLine: firstLineOfPrompt(latest.prompt),
+    });
+    saveRecord(dir, latest);
+    return latest;
+  } finally {
+    release();
+  }
+}
 export async function start(
   options: SpawnOptions,
   env: NodeJS.ProcessEnv = process.env,
@@ -211,6 +288,7 @@ export async function start(
     timeout: options.timeout ?? 1800,
     startedAt: now,
     finishedAt: null,
+    lastOutputAt: null,
     turnStartedAt: now,
     prompt: options.prompt,
     resume: false,
@@ -267,6 +345,7 @@ export async function resume(
       schemaVersion: Math.max(record.schemaVersion, SCHEMA_VERSION),
       startedAt: record.startedAt ?? now,
       finishedAt: null,
+      lastOutputAt: null,
       turnStartedAt: now,
       prompt,
       timeout,

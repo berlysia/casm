@@ -55,6 +55,7 @@ function record(): SessionRecord {
     timeout: 1,
     startedAt: "2026-11-30T00:00:00.000Z",
     finishedAt: null,
+    lastOutputAt: null,
     turnStartedAt: "2026-11-30T00:00:00.000Z",
     prompt: "hi",
     resume: false,
@@ -178,6 +179,7 @@ test("legacy pre-C1 records backfill schemaVersion 0 and null fields; prompt has
     assert.equal(loaded.effort, null);
     assert.equal(loaded.startedAt, null);
     assert.equal(loaded.finishedAt, null);
+    assert.equal(loaded.lastOutputAt, null);
     assert.equal(loaded.turnStartedAt, null);
     assert.deepEqual(loaded.turns, [
       {
