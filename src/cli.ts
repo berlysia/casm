@@ -3,22 +3,30 @@
 import { readFileSync } from "node:fs";
 import { getAdapter } from "./adapters/index.ts";
 import { isAccess } from "./board.ts";
+import { prune } from "./worktree.ts";
+import type { WorkerMode } from "./worktree.ts";
 import type { Agent } from "./handle.ts";
 import { worker } from "./proc.ts";
 import { resume, sessions, sessionOutput, start, status, wait } from "./run.ts";
-import { errorMessage, failure } from "./state.ts";
+import { ensureState, errorMessage, failure } from "./state.ts";
 import { send } from "./send.ts";
 
 const USAGE = `usage: casm <command> [options]
 
 commands:
-  spawn <agent> [--write] [--board rw|write|none] [--cwd <dir>] [--model <m>] [--timeout <s>] [--background] -- <prompt|->
+  spawn <agent> [--read-only|--in-place] [--board rw|write|none] [--cwd <dir>] [--model <m>] [--timeout <s>] [--background] -- <prompt|->
   resume <handle> [--timeout <s>] -- <prompt|->
   status <handle>
   ls [--json]
   wait <handle> [--timeout <s>]
   send <target> [--from <handle>] [--via live|mailbox] -- <message|->
+  prune [--days <n>]
   whoami
+
+By default a worker writes in a git worktree and branch of its own (casm/<id>), made from HEAD of
+the repository at --cwd; casm commits each turn there. --read-only reads --cwd as is (shareable by
+many workers); --in-place writes in --cwd itself, which must be a worktree root (--write is the old
+name). prune removes worktrees of workers finished more than --days (default 7) ago; branches stay.
 
 agents: claude codex agy opencode grok`;
 
@@ -81,10 +89,17 @@ registerCommand("spawn", async (args) => {
   const parsed = argumentsFor(
     args,
     ["--cwd", "--model", "--timeout", "--board"],
-    ["--write", "--background"],
+    ["--write", "--in-place", "--read-only", "--background"],
     true,
   );
   const agent = one(parsed);
+  const picked = ["--read-only", "--in-place", "--write"].filter((flag) => parsed.flags.has(flag));
+  if (picked.length > 1) throw failure(2, `Choose one of: ${picked.join(", ")}`);
+  const mode: WorkerMode = parsed.flags.has("--read-only")
+    ? "read-only"
+    : picked.length === 1
+      ? "in-place"
+      : "worktree";
   getAdapter(agent);
   const board = parsed.values["--board"];
   if (board !== undefined && !isAccess(board))
@@ -92,7 +107,7 @@ registerCommand("spawn", async (args) => {
   const record = await start({
     agent: agent as Agent,
     prompt: parsed.text!,
-    write: parsed.flags.has("--write"),
+    mode,
     cwd: parsed.values["--cwd"] ?? process.cwd(),
     ...(parsed.values["--model"] === undefined ? {} : { model: parsed.values["--model"] }),
     timeout: seconds(parsed.values["--timeout"], 1800),
@@ -140,6 +155,17 @@ registerCommand("send", async (args) => {
   json(result.output);
   if (result.reason !== null) process.stderr.write(`casm: ${result.reason}\n`);
   return result.exitCode;
+});
+registerCommand("prune", async (args) => {
+  const parsed = argumentsFor(args, ["--days"], []);
+  if (parsed.positionals.length !== 0) throw failure(2, "prune takes no positional arguments");
+  const raw = parsed.values["--days"] ?? "7";
+  const days = Number(raw);
+  if (!Number.isFinite(days) || days < 0) throw failure(2, "--days must be a number >= 0");
+  const dir = ensureState();
+  const pruned = prune(dir, sessions(dir), days, process.env);
+  json(pruned);
+  return pruned.some((entry) => entry.error !== null) ? 1 : 0;
 });
 registerCommand("whoami", async (args) => {
   if (args.length !== 0) throw failure(2, "whoami takes no arguments");

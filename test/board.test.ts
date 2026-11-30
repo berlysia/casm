@@ -54,6 +54,9 @@ function parentRecord(dir: string, board: BoardState | null, agent: "claude" | "
     resume: false,
     turns: [],
     board,
+    mode: "read-only",
+    worktree: null,
+    workerHome: null,
   };
   saveRecord(dir, record);
   return record.aliases[0]!;

@@ -14,6 +14,7 @@ test("exact spawn and resume argv, tools, model and prompt preservation", () => 
     write: false,
     nativeId: null,
     model: null,
+    instructions: "worker role",
   };
   assert.deepEqual(claude.argv(options), [
     "-p",
@@ -30,12 +31,15 @@ test("exact spawn and resume argv, tools, model and prompt preservation", () => 
     "Read,Grep,Glob",
     "--allowedTools",
     "Read,Grep,Glob",
+    "--append-system-prompt",
+    "worker role",
     "--",
     options.prompt,
   ]);
   assert.deepEqual(codex.argv(options), [
     "exec",
     "--json",
+    "--ignore-rules",
     "-s",
     "read-only",
     "--",
@@ -46,6 +50,7 @@ test("exact spawn and resume argv, tools, model and prompt preservation", () => 
     "resume",
     "abc",
     "--json",
+    "--ignore-rules",
     "-c",
     'sandbox_mode="workspace-write"',
     "-m",
@@ -116,6 +121,7 @@ test("synthetic fixture parsing, last message and failure paths", () => {
     write: false,
     nativeId: null,
     model: null,
+    instructions: "worker role",
   });
   assert.deepEqual(promptLikeFlag.slice(-2), ["--", "--help"]);
   assert.equal(
@@ -150,9 +156,9 @@ test("capabilities separate supported paths from enabled paths; write is allowed
   assert.deepEqual(codex.capabilities.enabled, { live: true, mailbox: false });
   // Verified on Linux (0.166.0) and macOS (0.167.1) for Codex; Claude verified on macOS
   // (2.1.332) with --restricted + sandbox while Linux stays unverified pending re-check.
-  assert.equal(codex.capabilities.writeConfined.linux.verifiedVersion, "codex-cli 0.166.0");
+  assert.equal(codex.capabilities.writeConfined.linux.verifiedVersion, "codex-cli 0.172.0");
   assert.equal(codex.capabilities.writeConfined.darwin.verifiedVersion, "codex-cli 0.167.1");
-  assert.equal(claude.capabilities.writeConfined.linux.verifiedVersion, null);
+  assert.equal(claude.capabilities.writeConfined.linux.verifiedVersion, "2.1.332 (Claude Code)");
   assert.equal(claude.capabilities.writeConfined.darwin.verifiedVersion, "2.1.332 (Claude Code)");
   assert.equal(getAdapter("claude"), claude);
   assert.equal(getAdapter("codex"), codex);

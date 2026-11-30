@@ -5,7 +5,7 @@ import { effectiveAccess, inheritedTaint, noBoard, readDigest, resolveBoard } fr
 import type { BoardAccess, BoardState } from "./board.ts";
 import { parseHandle } from "./handle.ts";
 import type { Agent } from "./handle.ts";
-import { launchWorker, sleep, verifyWrite } from "./proc.ts";
+import { launchWorker, sleep, verifyVersion, verifyWrite } from "./proc.ts";
 import {
   acquireLock,
   ensureState,
@@ -18,10 +18,14 @@ import {
   saveRecord,
 } from "./state.ts";
 import type { SessionRecord } from "./state.ts";
+import { createWorktree } from "./worktree.ts";
+import type { WorkerMode, Worktree } from "./worktree.ts";
 
 export type SpawnOptions = {
   agent: Agent;
   prompt: string;
+  // Without mode: write=true is in-place, otherwise read-only. The CLI defaults to worktree.
+  mode?: WorkerMode;
   write?: boolean;
   cwd?: string;
   model?: string;
@@ -38,6 +42,8 @@ export type SessionOutput = {
   result: string | null;
   reason: string | null;
   board: BoardState | null;
+  mode: WorkerMode;
+  worktree: Worktree | null;
 };
 export function sessionOutput(record: SessionRecord): SessionOutput {
   return {
@@ -49,6 +55,8 @@ export function sessionOutput(record: SessionRecord): SessionOutput {
     result: record.result,
     reason: record.reason,
     board: record.board,
+    mode: record.mode,
+    worktree: record.worktree,
   };
 }
 function depth(env: NodeJS.ProcessEnv): number {
@@ -109,19 +117,23 @@ export async function start(
 ): Promise<SessionRecord> {
   const childDepth = depth(env);
   const adapter = getAdapter(options.agent);
-  const cwd = resolve(options.cwd ?? process.cwd());
-  if (options.write) verifyWrite(adapter, cwd, env);
+  const mode: WorkerMode = options.mode ?? (options.write ? "in-place" : "read-only");
+  const requested = resolve(options.cwd ?? process.cwd());
+  if (mode === "in-place") verifyWrite(adapter, requested, env);
+  if (mode === "worktree") verifyVersion(adapter, env);
   const board: BoardState = {
     ...noBoard(),
     access: effectiveAccess(options.board ?? "none", env, dir),
   };
   if (board.access !== "none") {
-    const resolved = resolveBoard(env, cwd);
+    const resolved = resolveBoard(env, requested);
     board.id = resolved.id;
     board.tainted = resolved.callerTainted || inheritedTaint(env, dir);
   }
   const casmId = randomUUID();
   const handle = `${options.agent}:casm-${casmId}`;
+  const worktree = mode === "worktree" ? createWorktree(dir, requested, casmId, env) : null;
+  const cwd = worktree?.path ?? requested;
   const release = acquireLock(dir, handle);
   const record: SessionRecord = {
     casmId,
@@ -138,13 +150,16 @@ export async function start(
     reason: null,
     outputFile: join(dir, `${casmId}.stdout`),
     errorFile: join(dir, `${casmId}.stderr`),
-    write: options.write ?? false,
+    write: mode !== "read-only",
     model: options.model ?? null,
     timeout: options.timeout ?? 1800,
     prompt: options.prompt,
     resume: false,
     turns: [],
     board,
+    mode,
+    worktree,
+    workerHome: options.agent === "codex" ? join(dir, "codex-home") : null,
   };
   try {
     saveRecord(dir, record);
@@ -168,6 +183,11 @@ export async function resume(
     const record = readRecord(dir, existing.casmId);
     if (record.status === "running") throw failure(4, `Session is running: ${handle}`);
     if (record.nativeId === null) throw failure(2, `Session has no nativeId: ${handle}`);
+    if (record.worktree?.removed)
+      throw failure(
+        2,
+        `The worker's worktree was pruned (branch ${record.worktree.branch} remains): ${handle}`,
+      );
     const childDepth = depth(env);
     if (record.write) verifyWrite(getAdapter(record.agent), record.cwd, env);
     const board: BoardState = record.board ?? noBoard();

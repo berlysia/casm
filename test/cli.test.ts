@@ -9,7 +9,11 @@ test(
   async () => {
     const box = sandbox();
     try {
-      const spawned = await cli(box.env, ["spawn", "claude", "--", "-"], "hello from stdin");
+      const spawned = await cli(
+        box.env,
+        ["spawn", "claude", "--read-only", "--", "-"],
+        "hello from stdin",
+      );
       assert.equal(spawned.code, 0, spawned.stderr);
       const session = JSON.parse(spawned.stdout) as SessionOutput;
       assert.equal(session.status, "done");
@@ -43,6 +47,8 @@ test(
         ["spawn", "claude", "--bad", "--", "hi"],
         ["status", "codex:..%2Fetc"],
         ["spawn", "claude", "--timeout", "0", "--", "hi"],
+        ["spawn", "claude", "--read-only", "--in-place", "--", "hi"],
+        ["prune", "--days", "-1"],
       ]) {
         const result = await cli(box.env, args);
         assert.equal(result.code, 2, result.stderr);

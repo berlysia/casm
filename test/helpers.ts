@@ -23,6 +23,7 @@ export type FakeLog = {
   cwd: string;
   pid: number;
   board: { AGENT_BOARD?: string; CASM_BOARD?: string; CASM_BOARD_ACCESS?: string };
+  codexHome?: string;
 };
 export type BoardLog = { command: string; args: string[]; board?: string; cwd: string };
 export function sandbox(extra: NodeJS.ProcessEnv = {}, withoutBoard = false) {
