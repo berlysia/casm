@@ -81,11 +81,16 @@ export function effectiveAccess(
   return access;
 }
 
-function unavailable(reason: string): Error {
-  return failure(
-    11,
-    `agent-board unavailable: ${reason}; run chezmoi apply to update agent-board (needs digest and relay)`,
-  );
+const UPDATE_HINT = "run chezmoi apply to install or update agent-board (needs digest and relay)";
+// `agent-board id` needs the caller's session id, so outside a Claude Code or Codex session it fails
+// even when agent-board is current; only a missing command earns the update hint there.
+const SESSION_HINT =
+  "run casm from inside a Claude Code or Codex session, or pass the board with AGENT_BOARD=<id>";
+function unavailable(reason: string, hint = UPDATE_HINT): Error {
+  return failure(11, `agent-board unavailable: ${reason}; ${hint}`);
+}
+function isMissingCommand(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException).code === "ENOENT";
 }
 function callSync(args: string[], env: NodeJS.ProcessEnv, cwd: string): string {
   return execFileSync(COMMAND, args, {
@@ -128,7 +133,10 @@ export function resolveBoard(
   try {
     if (!id) id = callSync(["id"], env, cwd).trim();
   } catch (error) {
-    throw unavailable(`agent-board id failed: ${stderrOf(error)}`);
+    throw unavailable(
+      `agent-board id failed: ${stderrOf(error)}`,
+      isMissingCommand(error) ? UPDATE_HINT : SESSION_HINT,
+    );
   }
   if (!id) throw unavailable("agent-board id printed nothing");
   try {
