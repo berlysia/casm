@@ -105,7 +105,7 @@ test(
 );
 
 test("an opencode worker writes only once its version is verified", async () => {
-  const box = sandbox({ ...IDENTITY, FAKE_VERSION: "2.2.4" });
+  const box = sandbox({ ...IDENTITY, FAKE_VERSION: "opencode v2.2.4" });
   try {
     const repo = join(box.root, "repo");
     mkdirSync(repo);
@@ -136,10 +136,10 @@ test(
   { timeout: 10000 },
   async (t) => {
     if (process.platform !== "linux") return t.skip("bwrap is Linux only");
-    const box = sandbox({ ...IDENTITY, FAKE_VERSION: "2.2.5", FAKE_WRITE: "out.txt" });
+    const box = sandbox({ ...IDENTITY, FAKE_VERSION: "opencode v2.2.5", FAKE_WRITE: "out.txt" });
     const confined = opencode.capabilities.writeConfined.linux;
     const saved = confined.verifiedVersion;
-    confined.verifiedVersion = "2.2.5";
+    confined.verifiedVersion = "opencode v2.2.5";
     try {
       mkdirSync(join(box.root, ".ssh"));
       writeFileSync(join(box.root, ".netrc"), "machine x\n");

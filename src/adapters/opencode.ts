@@ -51,7 +51,7 @@ export const opencode: Adapter = {
     // version pins the argv and JSON shape (v2.2.5 sources, dotfiles' mise pin). macOS (sandbox-exec)
     // stays unlisted until it is checked on a Mac.
     writeConfined: {
-      linux: { verifiedVersion: "2.2.5" },
+      linux: { verifiedVersion: "opencode v2.2.5" },
       darwin: { verifiedVersion: null },
     },
   },
