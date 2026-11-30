@@ -127,6 +127,24 @@ export function ensureState(dir = stateDirectory()): string {
   }
   return dir;
 }
+export function ensurePrivateSubdir(dir: string, name: string): string {
+  const subdir = join(ensureState(dir), name);
+  const verify = (): string => {
+    const stat = lstatSync(subdir);
+    if (stat.isSymbolicLink() || !stat.isDirectory() || (stat.mode & 0o077) !== 0) {
+      throw failure(3, `Unsafe ${name} directory: ${subdir}`);
+    }
+    return subdir;
+  };
+  try {
+    return verify();
+  } catch (error) {
+    if (!isMissing(error as NodeJS.ErrnoException)) rethrow(error as Error);
+    mkdirSync(subdir, { mode: 0o700 });
+    chmodSync(subdir, 0o700);
+    return verify();
+  }
+}
 function uuid(value: string): string {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) {
     throw failure(2, "Invalid casmId");

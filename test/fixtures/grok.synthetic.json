@@ -1,0 +1,5 @@
+{
+  "sessionId": "grok-test-1",
+  "result": "grok hello",
+  "isError": false
+}

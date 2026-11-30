@@ -3,24 +3,32 @@
 import { readFileSync } from "node:fs";
 import { getAdapter } from "./adapters/index.ts";
 import { isAccess } from "./board.ts";
+import { whoami } from "./envelope.ts";
+import { parseHandle } from "./handle.ts";
+import type { Agent } from "./handle.ts";
+import { peers } from "./peers.ts";
+import { worker } from "./proc.ts";
+import { buildRequestId, remoteRpc } from "./remote.ts";
+import { resume, sessions, sessionOutput, start, status, wait } from "./run.ts";
+import type { SessionOutput } from "./run.ts";
+import { send } from "./send.ts";
+import { runServe } from "./serve.ts";
+import { SCHEMA_VERSION, ensureState, errorMessage, failure } from "./state.ts";
 import { prune } from "./worktree.ts";
 import type { WorkerMode } from "./worktree.ts";
-import type { Agent } from "./handle.ts";
-import { worker } from "./proc.ts";
-import { resume, sessions, sessionOutput, start, status, wait } from "./run.ts";
-import { ensureState, errorMessage, failure } from "./state.ts";
-import { send } from "./send.ts";
 
 const USAGE = `usage: casm <command> [options]
 
 commands:
-  spawn <agent> [--read-only|--in-place] [--board rw|write|none] [--cwd <dir>] [--model <m>] [--effort <e>] [--timeout <s>] [--background] -- <prompt|->
-  resume <handle> [--timeout <s>] -- <prompt|->
-  status <handle>
+  spawn <agent> [--read-only|--in-place] [--board rw|write|none] [--cwd <dir>] [--model <m>] [--effort <e>] [--timeout <s>] [--background] [--device <id>] [--reply-timeout <s>] [--request-id <id>] -- <prompt|->
+  resume <handle> [--timeout <s>] [--reply-timeout <s>] [--request-id <id>] -- <prompt|->
+  status <handle> [--reply-timeout <s>]
   ls [--json]
-  wait <handle> [--timeout <s>]
-  send <target> [--from <handle>] [--via live|mailbox] -- <message|->
+  wait <handle> [--timeout <s>] [--reply-timeout <s>]
+  send <target> [--from <handle>] [--via live|mailbox] [--wait <s>] [--reply-timeout <s>] [--request-id <id>] -- <message|->
   prune [--days <n>]
+  peers [--json]
+  serve [--poll-ms <ms>]
   whoami
 
 By default a worker writes in a git worktree and branch of its own (casm/<id>), made from HEAD of
@@ -85,10 +93,55 @@ function one(args: Arguments): string {
 function json(value: object): void {
   process.stdout.write(`${JSON.stringify(value)}\n`);
 }
+function remoteTimeoutOutput(requestId: string, reason: string, mode: WorkerMode = "read-only") {
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    handle: `unknown:${requestId}`,
+    aliases: [],
+    agent: "unknown",
+    nativeId: null,
+    status: "unknown",
+    result: null,
+    reason,
+    cwd: "",
+    model: null,
+    effort: null,
+    startedAt: null,
+    finishedAt: null,
+    turns: [],
+    board: null,
+    mode,
+    worktree: null,
+    requestId,
+  };
+}
+function withDevicePrefix(output: SessionOutput, device: string): SessionOutput {
+  return {
+    ...output,
+    handle: `${device}/${output.handle}`,
+    aliases: output.aliases.map((alias) => `${device}/${alias}`),
+  };
+}
+function remoteDepth(env: NodeJS.ProcessEnv): number {
+  const current = Number(env.CASM_DEPTH ?? "0");
+  if (!Number.isSafeInteger(current) || current < 0) {
+    throw failure(6, "Invalid CASM_DEPTH");
+  }
+  return current;
+}
 registerCommand("spawn", async (args) => {
   const parsed = argumentsFor(
     args,
-    ["--cwd", "--model", "--effort", "--timeout", "--board"],
+    [
+      "--cwd",
+      "--model",
+      "--effort",
+      "--timeout",
+      "--board",
+      "--device",
+      "--reply-timeout",
+      "--request-id",
+    ],
     ["--write", "--in-place", "--read-only", "--background"],
     true,
   );
@@ -104,6 +157,48 @@ registerCommand("spawn", async (args) => {
   const board = parsed.values["--board"];
   if (board !== undefined && !isAccess(board))
     throw failure(2, "--board must be rw, write or none");
+  const workerTimeout = seconds(parsed.values["--timeout"], 1800);
+  const device = parsed.values["--device"];
+  if (device !== undefined) {
+    if (parsed.flags.has("--background"))
+      throw failure(2, "--background cannot be used with --device");
+    if (board !== undefined && board !== "none")
+      throw failure(2, "--board cannot be used with --device");
+    const replyTimeout = seconds(parsed.values["--reply-timeout"], 60);
+    const requestId = buildRequestId(parsed.values["--request-id"]);
+    const cwd = parsed.values["--cwd"] ?? process.cwd();
+    const rpc = await remoteRpc(
+      device,
+      {
+        protocol: 1,
+        requestId,
+        op: "spawn",
+        agent: agent as Agent,
+        prompt: parsed.text!,
+        cwd,
+        mode,
+        write: mode !== "read-only",
+        ...(parsed.values["--model"] === undefined ? {} : { model: parsed.values["--model"] }),
+        ...(parsed.values["--effort"] === undefined ? {} : { effort: parsed.values["--effort"] }),
+        workerTimeout,
+        deadline: Date.now() + replyTimeout * 1000,
+        from: whoami(process.env) ?? "unknown",
+        depth: remoteDepth(process.env),
+      },
+      replyTimeout,
+      process.env,
+    );
+    if (rpc.timedOut) {
+      json(remoteTimeoutOutput(requestId, "remote spawn reply timed out; not retried", mode));
+      return 8;
+    }
+    if (!rpc.response.ok) {
+      throw failure(rpc.response.exitCode ?? 1, rpc.response.error ?? "remote spawn rejected");
+    }
+    const output = rpc.response.result as SessionOutput;
+    json(withDevicePrefix(output, device));
+    return rpc.response.exitCode ?? (output.status === "failed" ? 1 : 0);
+  }
   const record = await start({
     agent: agent as Agent,
     prompt: parsed.text!,
@@ -111,7 +206,7 @@ registerCommand("spawn", async (args) => {
     cwd: parsed.values["--cwd"] ?? process.cwd(),
     ...(parsed.values["--model"] === undefined ? {} : { model: parsed.values["--model"] }),
     ...(parsed.values["--effort"] === undefined ? {} : { effort: parsed.values["--effort"] }),
-    timeout: seconds(parsed.values["--timeout"], 1800),
+    timeout: workerTimeout,
     background: parsed.flags.has("--background"),
     ...(board === undefined ? {} : { board }),
   });
@@ -119,13 +214,77 @@ registerCommand("spawn", async (args) => {
   return record.status === "failed" ? 1 : 0;
 });
 registerCommand("resume", async (args) => {
-  const parsed = argumentsFor(args, ["--timeout"], [], true);
-  const record = await resume(one(parsed), parsed.text!, seconds(parsed.values["--timeout"], 1800));
+  const parsed = argumentsFor(args, ["--timeout", "--reply-timeout", "--request-id"], [], true);
+  const handle = one(parsed);
+  const target = parseHandle(handle);
+  const workerTimeout = seconds(parsed.values["--timeout"], 1800);
+  if (target.device !== null && !("kind" in target)) {
+    const replyTimeout = seconds(parsed.values["--reply-timeout"], 60);
+    const requestId = buildRequestId(parsed.values["--request-id"]);
+    const rpc = await remoteRpc(
+      target.device,
+      {
+        protocol: 1,
+        requestId,
+        op: "resume",
+        targetHandle: `${target.agent}:${target.nativeId}`,
+        prompt: parsed.text!,
+        workerTimeout,
+        deadline: Date.now() + replyTimeout * 1000,
+        from: whoami(process.env) ?? "unknown",
+        depth: remoteDepth(process.env),
+      },
+      replyTimeout,
+      process.env,
+    );
+    if (rpc.timedOut) {
+      json(remoteTimeoutOutput(requestId, "remote resume reply timed out; not retried"));
+      return 8;
+    }
+    if (!rpc.response.ok) {
+      throw failure(rpc.response.exitCode ?? 1, rpc.response.error ?? "remote resume rejected");
+    }
+    const output = rpc.response.result as SessionOutput;
+    json(withDevicePrefix(output, target.device));
+    return rpc.response.exitCode ?? (output.status === "done" ? 0 : 1);
+  }
+  const record = await resume(handle, parsed.text!, workerTimeout);
   json(sessionOutput(record));
   return record.status === "done" ? 0 : 1;
 });
 registerCommand("status", async (args) => {
-  json(sessionOutput(status(one(argumentsFor(args, [], [])))));
+  const parsed = argumentsFor(args, ["--reply-timeout"], []);
+  const handle = one(parsed);
+  const target = parseHandle(handle);
+  if (target.device !== null && !("kind" in target)) {
+    const replyTimeout = seconds(parsed.values["--reply-timeout"], 60);
+    const requestId = buildRequestId();
+    const rpc = await remoteRpc(
+      target.device,
+      {
+        protocol: 1,
+        requestId,
+        op: "status",
+        targetHandle: `${target.agent}:${target.nativeId}`,
+        deadline: Date.now() + replyTimeout * 1000,
+        from: whoami(process.env) ?? "unknown",
+        depth: remoteDepth(process.env),
+      },
+      replyTimeout,
+      process.env,
+    );
+    if (rpc.timedOut) {
+      json(remoteTimeoutOutput(requestId, "remote status reply timed out; not retried"));
+      return 8;
+    }
+    if (!rpc.response.ok) {
+      throw failure(rpc.response.exitCode ?? 1, rpc.response.error ?? "remote status rejected");
+    }
+    const output = rpc.response.result as SessionOutput;
+    json(withDevicePrefix(output, target.device));
+    return 0;
+  }
+  json(sessionOutput(status(handle)));
   return 0;
 });
 registerCommand("ls", async (args) => {
@@ -137,21 +296,69 @@ registerCommand("ls", async (args) => {
   return 0;
 });
 registerCommand("wait", async (args) => {
-  const parsed = argumentsFor(args, ["--timeout"], []);
-  const result = await wait(one(parsed), seconds(parsed.values["--timeout"], Infinity));
+  const parsed = argumentsFor(args, ["--timeout", "--reply-timeout"], []);
+  const handle = one(parsed);
+  const target = parseHandle(handle);
+  const waitTimeout = seconds(parsed.values["--timeout"], Infinity);
+  if (target.device !== null && !("kind" in target)) {
+    const replyTimeout = seconds(parsed.values["--reply-timeout"], 60);
+    const requestId = buildRequestId();
+    const rpc = await remoteRpc(
+      target.device,
+      {
+        protocol: 1,
+        requestId,
+        op: "wait",
+        targetHandle: `${target.agent}:${target.nativeId}`,
+        ...(Number.isFinite(waitTimeout) ? { workerTimeout: waitTimeout } : {}),
+        deadline: Date.now() + replyTimeout * 1000,
+        from: whoami(process.env) ?? "unknown",
+        depth: remoteDepth(process.env),
+      },
+      replyTimeout,
+      process.env,
+    );
+    if (rpc.timedOut) {
+      json(remoteTimeoutOutput(requestId, "remote wait reply timed out; not retried"));
+      return 8;
+    }
+    if (!rpc.response.ok) {
+      throw failure(rpc.response.exitCode ?? 1, rpc.response.error ?? "remote wait rejected");
+    }
+    const output = rpc.response.result as SessionOutput;
+    json(withDevicePrefix(output, target.device));
+    return rpc.response.exitCode ?? (output.status === "done" ? 0 : 1);
+  }
+  const result = await wait(handle, waitTimeout);
   json(sessionOutput(result.record));
   return result.exitCode;
 });
 registerCommand("send", async (args) => {
-  const parsed = argumentsFor(args, ["--from", "--via"], [], true);
+  const parsed = argumentsFor(
+    args,
+    ["--from", "--via", "--wait", "--reply-timeout", "--request-id"],
+    [],
+    true,
+  );
   const via = parsed.values["--via"];
   if (via !== undefined && via !== "live" && via !== "mailbox")
     throw failure(2, "--via must be live or mailbox");
+  const waitSec =
+    parsed.values["--wait"] === undefined ? undefined : seconds(parsed.values["--wait"], 20);
+  const replyTimeout =
+    parsed.values["--reply-timeout"] === undefined
+      ? undefined
+      : seconds(parsed.values["--reply-timeout"], 60);
   const result = await send({
     target: one(parsed),
     message: parsed.text!,
     ...(via === undefined ? {} : { via }),
     ...(parsed.values["--from"] === undefined ? {} : { from: parsed.values["--from"] }),
+    ...(waitSec === undefined ? {} : { wait: waitSec }),
+    ...(replyTimeout === undefined ? {} : { replyTimeout }),
+    ...(parsed.values["--request-id"] === undefined
+      ? {}
+      : { requestId: parsed.values["--request-id"] }),
   });
   json(result.output);
   if (result.reason !== null) process.stderr.write(`casm: ${result.reason}\n`);
@@ -168,10 +375,40 @@ registerCommand("prune", async (args) => {
   json(pruned);
   return pruned.some((entry) => entry.error !== null) ? 1 : 0;
 });
+registerCommand("peers", async (args) => {
+  const parsed = argumentsFor(args, [], ["--json"]);
+  if (parsed.positionals.length !== 0) throw failure(2, "peers takes no positional arguments");
+  const list = await peers(process.env);
+  if (parsed.flags.has("--json")) json(list);
+  else {
+    for (const dev of list) {
+      const label = dev.label ? ` (${dev.label})` : "";
+      for (const s of dev.tfSessions) {
+        process.stdout.write(`${s.handle}\t${s.kind}\t${s.state}${label}\n`);
+      }
+      for (const h of dev.casmHandles) {
+        process.stdout.write(`${h}\tcasm\tlocal-record${label}\n`);
+      }
+    }
+  }
+  return 0;
+});
+registerCommand("serve", async (args) => {
+  const parsed = argumentsFor(args, ["--poll-ms"], []);
+  if (parsed.positionals.length !== 0) throw failure(2, "serve takes no positional arguments");
+  const pollMs =
+    parsed.values["--poll-ms"] === undefined ? 500 : Number(parsed.values["--poll-ms"]);
+  if (!Number.isFinite(pollMs) || pollMs <= 0) {
+    throw failure(2, "--poll-ms must be positive milliseconds");
+  }
+  await runServe({ pollMs }, process.env);
+  return 0;
+});
 registerCommand("whoami", async (args) => {
   if (args.length !== 0) throw failure(2, "whoami takes no arguments");
-  if (process.env.CASM_SELF === undefined) throw failure(9, "CASM_SELF is not set");
-  process.stdout.write(`${process.env.CASM_SELF}\n`);
+  const self = whoami(process.env);
+  if (self === null) throw failure(9, "Cannot determine current session handle (set CASM_SELF)");
+  process.stdout.write(`${self}\n`);
   return 0;
 });
 

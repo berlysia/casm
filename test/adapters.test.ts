@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { claude } from "../src/adapters/claude.ts";
 import { codex } from "../src/adapters/codex.ts";
+import { grok } from "../src/adapters/grok.ts";
 import { getAdapter } from "../src/adapters/index.ts";
 import { opencode } from "../src/adapters/opencode.ts";
 
@@ -168,9 +169,12 @@ test("real CLI outputs recorded on Linux parse to ID, result and status", () => 
 });
 test("capabilities separate supported paths from enabled paths; write is allowed only where verified", () => {
   assert.deepEqual(claude.capabilities.supports, { live: false, mailbox: true });
-  assert.deepEqual(claude.capabilities.enabled, { live: false, mailbox: false });
+  assert.deepEqual(claude.capabilities.enabled, { live: false, mailbox: true });
   assert.deepEqual(codex.capabilities.supports, { live: true, mailbox: true });
-  assert.deepEqual(codex.capabilities.enabled, { live: true, mailbox: false });
+  assert.deepEqual(codex.capabilities.enabled, { live: true, mailbox: true });
+  assert.deepEqual(opencode.capabilities.enabled, { live: true, mailbox: true });
+  assert.deepEqual(grok.capabilities.supports, { live: true, mailbox: false });
+  assert.deepEqual(grok.capabilities.enabled, { live: true, mailbox: false });
   // Verified on Linux (0.166.0) and macOS (0.167.1) for Codex; Claude verified on macOS
   // (2.1.332) with --restricted + sandbox while Linux stays unverified pending re-check.
   assert.equal(codex.capabilities.writeConfined.linux.verifiedVersion, "codex-cli 0.172.0");
@@ -180,9 +184,56 @@ test("capabilities separate supported paths from enabled paths; write is allowed
   assert.deepEqual(claude.capabilities.efforts, ["low", "medium", "high", "xhigh", "max"]);
   assert.deepEqual(codex.capabilities.efforts, ["low", "medium", "high", "xhigh", "max"]);
   assert.deepEqual(opencode.capabilities.efforts, []);
+  assert.deepEqual(grok.capabilities.efforts, []);
   assert.equal(getAdapter("claude"), claude);
   assert.equal(getAdapter("codex"), codex);
-  assert.throws(() => getAdapter("agy"), /plan-3/);
+  assert.equal(getAdapter("opencode"), opencode);
+  assert.equal(getAdapter("grok"), grok);
+  assert.throws(() => getAdapter("agy"), /frozen/);
+});
+test("grok argv, parse, events and synthetic fixture", () => {
+  const opts = {
+    prompt: "inspect",
+    write: false,
+    nativeId: null,
+    model: null,
+    instructions: "worker role",
+  };
+  assert.deepEqual(grok.argv(opts), [
+    "-p",
+    "--output-format",
+    "json",
+    "--sandbox",
+    "read-only",
+    "--",
+    "inspect",
+  ]);
+  assert.deepEqual(grok.argv({ ...opts, write: true, nativeId: "g-1", model: "grok-code" }), [
+    "-p",
+    "--output-format",
+    "json",
+    "--sandbox",
+    "workspace",
+    "-r",
+    "g-1",
+    "--model",
+    "grok-code",
+    "--",
+    "inspect",
+  ]);
+  const grokFixture = read("grok.synthetic.json");
+  assert.deepEqual(grok.parse(grokFixture, 0), {
+    nativeId: "grok-test-1",
+    result: "grok hello",
+    status: "done",
+    reason: null,
+  });
+  assert.deepEqual(grok.events(grokFixture), {
+    nativeId: "grok-test-1",
+    tools: null,
+    toolUses: [],
+    texts: ["grok hello"],
+  });
 });
 test("claude stream-json from 2.1.332 parses and yields tool_use, text and init events", () => {
   // claude 2.1.332 -p --output-format stream-json --verbose --restricted --tools Read,Glob,

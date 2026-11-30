@@ -55,12 +55,19 @@ export function signalGroup(pid: number, signal: NodeJS.Signals): boolean {
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
-    if (
-      process.platform === "darwin" &&
-      (error as NodeJS.ErrnoException).code === "EPERM" &&
-      processStart(pid) === null
-    )
-      return false;
+    if (process.platform === "darwin" && (error as NodeJS.ErrnoException).code === "EPERM") {
+      if (processStart(pid) === null) return false;
+      const stat = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
+        encoding: "utf8",
+      }).stdout.trim();
+      if (stat === "" || stat.startsWith("Z")) return false;
+      try {
+        process.kill(pid, signal);
+        return true;
+      } catch (inner) {
+        if ((inner as NodeJS.ErrnoException).code === "ESRCH") return false;
+      }
+    }
     rethrow(error as Error);
   }
 }

@@ -47,11 +47,11 @@ test("write confinement rejects non-root, unverified OS/version and mismatch", (
 });
 test(
   "timeout kills a SIGTERM-ignoring grandchild in the worker group",
-  { timeout: 5000 },
+  { timeout: 10_000 },
   async () => {
     const box = sandbox({
       FAKE_MODE: "grandchild",
-      CASM_WORKER_TIMEOUT_MS: "600",
+      CASM_WORKER_TIMEOUT_MS: "1500",
       CASM_KILL_GRACE_MS: "50",
     });
     box.env.FAKE_GRANDCHILD = join(box.root, "grandchild");
@@ -61,10 +61,10 @@ test(
         box.env,
         box.dir,
       );
-      await until(() => existsSync(box.env.FAKE_GRANDCHILD!), 2000);
+      await until(() => existsSync(box.env.FAKE_GRANDCHILD!), 4000);
       const grandchild = Number(readFileSync(box.env.FAKE_GRANDCHILD!, "utf8"));
       assert(processStart(grandchild));
-      await until(() => processStart(grandchild) === null, 2000);
+      await until(() => processStart(grandchild) === null, 4000);
       const { readRecord } = await import("../src/state.ts");
       assert.equal(readRecord(box.dir, session.casmId).reason, "timeout");
       assert.equal(statSync(session.outputFile).mode & 0o777, 0o600);

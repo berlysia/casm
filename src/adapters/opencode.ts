@@ -46,7 +46,7 @@ export const opencode: Adapter = {
   command: "opencode",
   capabilities: {
     supports: { live: true, mailbox: true },
-    enabled: { live: false, mailbox: false },
+    enabled: { live: true, mailbox: true },
     // Every write goes through the OS sandbox around the opencode process, so the boundary is bwrap's
     // (checked 2026-11-30 with a shell under the same bwrapArgs, bubblewrap 0.9.0: README). The
     // version pins the argv and JSON shape (v2.2.5 sources, dotfiles' mise pin). macOS (sandbox-exec)
