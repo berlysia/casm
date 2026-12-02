@@ -82,10 +82,12 @@ export function verifyWrite(adapter: Adapter, cwd: string, env: NodeJS.ProcessEn
   if (git.status !== 0 || realpathSync(cwd) !== realpathSync(git.stdout.trim())) {
     throw failure(5, `--in-place requires a git worktree root: ${cwd}`);
   }
-  verifyVersion(adapter, env);
+  verifyWriteConfined(adapter);
 }
-// Writing is allowed only for an agent/OS pair whose sandbox was checked at this exact version.
-export function verifyVersion(adapter: Adapter, env: NodeJS.ProcessEnv): void {
+// Writing is allowed only for an agent/OS pair whose sandbox has been checked.
+// The CLI version is not compared: agents update every few days, and an exact match
+// blocked every write after each update. verifiedVersion records which release was checked.
+export function verifyWriteConfined(adapter: Adapter): void {
   const platform = process.platform;
   const verified =
     platform === "linux" || platform === "darwin"
@@ -93,18 +95,6 @@ export function verifyVersion(adapter: Adapter, env: NodeJS.ProcessEnv): void {
       : null;
   if (verified === null)
     throw failure(5, `writing: 未確認 (${adapter.command}, ${platform}); use --read-only`);
-  const version = spawnSync(adapter.command, ["--version"], {
-    shell: false,
-    env: adapter.command === "agy" ? agyEnv(env) : env,
-    encoding: "utf8",
-  });
-  const actual =
-    version.stdout?.trim() || version.error?.message || version.stderr?.trim() || "unavailable";
-  if (version.status !== 0 || actual !== verified)
-    throw failure(
-      5,
-      `writing: version mismatch: verified=${verified}, actual=${actual}; use --read-only`,
-    );
 }
 
 export async function launchWorker(

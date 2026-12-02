@@ -105,8 +105,12 @@ test(
   },
 );
 
-test("an opencode worker writes only once its version is verified", async () => {
+test("an opencode worker writes only on an OS whose sandbox is checked", async () => {
   const box = sandbox({ ...IDENTITY, FAKE_VERSION: "opencode v2.2.4" });
+  const confined =
+    opencode.capabilities.writeConfined[process.platform === "darwin" ? "darwin" : "linux"];
+  const saved = confined.verifiedVersion;
+  confined.verifiedVersion = null;
   try {
     const repo = join(box.root, "repo");
     mkdirSync(repo);
@@ -115,19 +119,18 @@ test("an opencode worker writes only once its version is verified", async () => 
       ["commit", "-q", "--allow-empty", "-m", "base"],
     ])
       spawnSync("git", ["-C", repo, ...args], { env: { ...process.env, ...IDENTITY } });
-    const run = await cli(box.env, [
-      "spawn",
-      "opencode",
-      "--model",
-      MODEL,
-      "--cwd",
-      repo,
-      "--",
-      "x",
-    ]);
-    assert.equal(run.code, 5);
-    assert.match(run.stderr, /--read-only/);
+    // In-process start: the cli() helper runs a child process that would not see the
+    // nulled verifiedVersion above.
+    await assert.rejects(
+      start(
+        { agent: "opencode", mode: "worktree", model: MODEL, cwd: repo, prompt: "x" },
+        box.env,
+        box.dir,
+      ),
+      { exitCode: 5 },
+    );
   } finally {
+    confined.verifiedVersion = saved;
     box.cleanup();
   }
 });
