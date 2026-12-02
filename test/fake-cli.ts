@@ -6,6 +6,22 @@ import { basename } from "node:path";
 const cmd = basename(process.argv[1]!);
 const args = process.argv.slice(2);
 if (args.includes("--version")) {
+  if (process.env.FAKE_VERSION_LOG) {
+    appendFileSync(
+      process.env.FAKE_VERSION_LOG,
+      `${JSON.stringify({
+        command: cmd,
+        args,
+        secret: process.env.FAKE_API_TOKEN,
+        casmApiToken: process.env.CASM_API_TOKEN,
+        casmSecret: process.env.CASM_SECRET,
+        antigravityKeys: Object.keys(process.env)
+          .filter((key) => key.startsWith("ANTIGRAVITY_"))
+          .toSorted(),
+        normalVar: process.env.FAKE_NORMAL_VAR,
+      })}\n`,
+    );
+  }
   console.log(process.env.FAKE_VERSION || "1.0.1");
   process.exit(0);
 }
@@ -13,7 +29,31 @@ const logEntry = (extraArgs?: string[]) => {
   if (process.env.FAKE_LOG)
     appendFileSync(
       process.env.FAKE_LOG,
-      `${JSON.stringify({ command: cmd, args: extraArgs ?? args, self: process.env.CASM_SELF, parent: process.env.CASM_PARENT, depth: process.env.CASM_DEPTH, cwd: process.cwd(), pid: process.pid, board: { AGENT_BOARD: process.env.AGENT_BOARD, CASM_BOARD: process.env.CASM_BOARD, CASM_BOARD_ACCESS: process.env.CASM_BOARD_ACCESS }, codexHome: process.env.CODEX_HOME, configHome: process.env.XDG_CONFIG_HOME, disableClaude: process.env.OPENCODE_DISABLE_CLAUDE_CODE, secret: process.env.FAKE_API_TOKEN })}\n`,
+      `${JSON.stringify({
+        command: cmd,
+        args: extraArgs ?? args,
+        self: process.env.CASM_SELF,
+        parent: process.env.CASM_PARENT,
+        depth: process.env.CASM_DEPTH,
+        cwd: process.cwd(),
+        pid: process.pid,
+        board: {
+          AGENT_BOARD: process.env.AGENT_BOARD,
+          CASM_BOARD: process.env.CASM_BOARD,
+          CASM_BOARD_ACCESS: process.env.CASM_BOARD_ACCESS,
+        },
+        codexHome: process.env.CODEX_HOME,
+        configHome: process.env.XDG_CONFIG_HOME,
+        disableClaude: process.env.OPENCODE_DISABLE_CLAUDE_CODE,
+        secret: process.env.FAKE_API_TOKEN,
+        antigravityKeys: Object.keys(process.env)
+          .filter((key) => key.startsWith("ANTIGRAVITY_"))
+          .toSorted(),
+        normalVar: process.env.FAKE_NORMAL_VAR,
+        casmApiToken: process.env.CASM_API_TOKEN,
+        casmSecret: process.env.CASM_SECRET,
+        casmBoardAccess: process.env.CASM_BOARD_ACCESS,
+      })}\n`,
     );
 };
 const mode = process.env.FAKE_MODE || "ok";
@@ -146,6 +186,47 @@ if (cmd.startsWith("torifune")) {
             JSON.stringify({ type: "result", session_id: nativeId, result, is_error: false }),
           );
           if (process.env.FAKE_HANG_AFTER) setInterval(() => {}, 1000);
+        } else if (cmd.startsWith("agy")) {
+          const convIdx = args.indexOf("--conversation");
+          const agyId =
+            convIdx >= 0 ? args[convIdx + 1]! : process.env.FAKE_NATIVE_ID || "native-test";
+          const pArg = args.find((value) => value.startsWith("-p="));
+          const agyText = process.env.FAKE_AGY_RESPONSE ?? (pArg ? pArg.slice(3) : result);
+          if (process.env.FAKE_WRITE) writeFileSync(process.env.FAKE_WRITE, `${agyText}\n`);
+          console.log(
+            JSON.stringify({
+              event: "init",
+              conversation_id: agyId,
+              init: {
+                tools: JSON.parse(process.env.FAKE_TOOLS || '["view_file"]'),
+              },
+            }),
+          );
+          if (process.env.FAKE_AGY_HANG_AFTER_INIT === "1") {
+            setInterval(() => {}, 1000);
+            return;
+          }
+          for (const event of JSON.parse(process.env.FAKE_EVENTS || "[]") as object[])
+            console.log(JSON.stringify(event));
+          if (process.env.FAKE_AGY_OMIT_RESULT !== "1") {
+            console.log(
+              JSON.stringify({
+                event: "result",
+                result: {
+                  conversation_id: agyId,
+                  status: process.env.FAKE_AGY_STATUS || "SUCCESS",
+                  response: agyText,
+                  ...(process.env.FAKE_AGY_ERROR ? { error: process.env.FAKE_AGY_ERROR } : {}),
+                  ...(process.env.FAKE_AGY_DENIED
+                    ? { denied_actions: JSON.parse(process.env.FAKE_AGY_DENIED) }
+                    : {}),
+                },
+              }),
+            );
+          }
+          if (process.env.FAKE_AGY_EXIT) {
+            process.exitCode = Number(process.env.FAKE_AGY_EXIT);
+          }
         } else {
           console.log(JSON.stringify({ type: "thread.started", thread_id: nativeId }));
           console.log(

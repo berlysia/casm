@@ -1,7 +1,7 @@
 # casm
 
 casm は、coding agent の CLI を worker として起動・再開し、セッションや torifune 参加者へメッセージを送る CLI です。
-現在は Claude Code・Codex・OpenCode（OpenCode Go のモデルのみ）・Grok の起動・再開（`agy` は凍結中）、live / mailbox / `@<participant>` 送信、および `peers` / `serve` による端末間ルーティングに対応しています。
+現在は Claude Code・Codex・Antigravity（`agy`）・OpenCode（Go モデル限定）・Grok の起動と再開、送信や端末間ルーティングに対応しています。`agy` は `live` と `mailbox` 送信の対象外です。
 Node.js 24.12 以降の型除去で TypeScript を直接実行します。build と実行時の外部依存は不要です。
 
 ## 起動
@@ -14,9 +14,10 @@ node src/cli.ts --help
 node src/cli.ts spawn claude -- "このディレクトリを調べて"
 node src/cli.ts spawn codex --model example-model --background -- "要点をまとめて"
 node src/cli.ts spawn opencode --model opencode-go/deepseek-v4.1-flash#high -- "foo() を直して"
+node src/cli.ts spawn agy --model gemini-4-carbon-low -- "変更点を確認して"
 ```
 
-実行する `claude`・`codex`・`opencode`・`grok` は PATH から選ばれます。
+実行する `claude`・`codex`・`agy`・`opencode`・`grok` は PATH から選ばれます。
 各 CLI の認証は事前に済ませてください。worker の起動はプロンプトを各 provider へ送ります。
 何を送ってよいかは、casm を呼ぶ人または agent が判断します。
 
@@ -133,7 +134,7 @@ node src/cli.ts send peer-device/codex:example-native-id --reply-timeout 60 -- "
 
 宛先に応じて次の経路を使います。
 
-- **ローカルのセッション宛て（`<agent>:<id>`）**: 有効な `live`、`mailbox` の順に試します。`--via` 指定時はその経路のみを試します。`agy` の起動・再開・送信は凍結中です。
+- **ローカルのセッション宛て（`<agent>:<id>`）**: 有効な `live`、`mailbox` の順に試します。`--via` 指定時はその経路のみを試します。`agy` は両経路とも未実装のため `send` 対象外です（追加指示には `casm resume` を使用してください）。
   - `live`: Codex（`codex queue --thread <nativeId> --message <本文>`）、OpenCode（`CASM_OPENCODE_SERVER` / `OPENCODE_SERVER` への `POST /api/session/<id>/prompt`）、Grok（`grok agent --leader stdio` ACP JSON-RPC）。`--resume` への自動切り替えは行いません。
   - `mailbox`: torifune device daemon の Unix socket（`/v1`）へ送ります。起動時に `/v1/health` の protocol version を検証します。Grok は `enabled.mailbox: false` のため対象外です。
   - native ID 未取得の `casm-` handle には、live 送信も mailbox 送信も行えません。
@@ -148,7 +149,8 @@ queue が正常終了すると `accepted` を返します。`accepted` は「キ
 macOS の `codex-cli 0.167.1` では、開いている対話中の Codex セッションへ `casm send codex:<id> -- ...` を送ると終了コード 0・`{"route":"live","state":"accepted",...}` が返り、対話側へ即時に届くことを確認しました。OpenCode HTTP と Grok ACP の live 送信および `@participant` / `peers` / `serve` は偽サーバー・偽 CLI で検証済みで、実機 daemon / 2 端末間での疎通確認は今後の確認対象です。
 10秒の期限切れ、接続断、CLI / RPC のタイムアウトでは `unknown` と終了コード8を返し、自動では再送しません。
 
-送信元は `--from`、`CASM_SELF`、agent 固有環境変数（`GROK_SESSION_ID`・`CLAUDE_SESSION_ID`・`CODEX_THREAD_ID`・`AGY_CONVERSATION_ID`・`OPENCODE_SESSION_ID`）、`unknown` の順に決まります。
+送信元は `--from`、`CASM_SELF`、agent 固有環境変数、`unknown` の順に決まります。対象は `GROK_SESSION_ID`・`CLAUDE_SESSION_ID`・`CODEX_THREAD_ID` です。さらに `ANTIGRAVITY_CONVERSATION_ID` と `OPENCODE_SESSION_ID` も見ます。
+旧変数 `AGY_CONVERSATION_ID` はフォールバックなしで廃止しました。既存の環境設定で旧変数名を使っている場合は、`ANTIGRAVITY_CONVERSATION_ID` へ置き換えてください。
 本文の前には次の1行を付けます。
 
 ```text
@@ -198,6 +200,15 @@ OpenCode の worker が受け付けるのは、OpenCode Go のモデル（`--mod
   - 資格情報の置き場（`~/.ssh`・`~/.aws`・`~/.gnupg`・`~/.config/gh`・`~/.claude`・`~/.codex`・`~/.netrc` など。一覧は `src/sandbox.ts` の `HIDDEN_HOME_PATHS`）、casm の記録、agent-board の保存先、`XDG_RUNTIME_DIR` は、空に見えるか読めません。
 - 作業場の件の段階は、claude と同じく出力の道具の呼び出しから決めます。`webfetch`・`websearch`・`codesearch`、`curl`・`wget`・`gh` で始まる bash を呼んだ worker の件は段階 2 です。
 
+### Antigravity（`agy`）の worker
+
+- 起動は `agy --output-format stream-json --disable-slash-commands --settings ... -p=<本文>` です。再開時は `--conversation <id>` を付け、役割文の付加は初回ターンのみ行います。
+- `--read-only` では `permissions.deny` に 11 種（`write_file(*)`・`command(*)`・`unsandboxed(*)` 等）を置きます。書込み時は `permissions.allow` に 3 規則を許し、`--dangerously-skip-permissions` は使いません。
+- `agy --version` の確認と起動の両方で、秘密変数と `ANTIGRAVITY_*` 変数を環境から除きます。`CASM_*` も制御用 6 変数（`CASM_SELF` 等）だけを残します。
+- Linux では両モードを `bwrap` で隔離します。対象は `~/.gemini`・`~/.agents`・`HIDDEN_HOME_PATHS`・`XDG_RUNTIME_DIR` です。worker 状態は `~/.gemini/antigravity-cli` へ bind し、`antigravity-oauth-token` を読取専用で重ねる構成です。
+- `/` は読取専用 bind となるため、隠蔽対象外のホストファイルは読めます。また `antigravity-oauth-token` は両モードで読取専用 bind されます。通信も開いたままのため、書込みモードは信頼済みの brief に限って使い、作業場の段階は常に 2 とします。
+- macOS では書込み境界が未確認（`writeConfined.darwin = null`）のため書込みモードは終了コード 5 で拒否します。macOS の `--read-only` は OS sandbox なしで実行され、ホーム隔離と deny 動作は未検証です。
+
 ## 権限と制約
 
 Claude は `--restricted`、`--strict-mcp-config`、`--permission-mode dontAsk`、sandbox を有効にする設定で起動します。読み取り専用では `--tools Read,Grep,Glob` / `--allowedTools Read,Grep,Glob` です。
@@ -206,7 +217,7 @@ Codex は読み取り専用では `read-only`、書き込みでは `workspace-wr
 書き込み（既定と `--in-place`）を許すには、agent と OS ごとの `writeConfined.verifiedVersion` が設定され、実行時の `--version` の出力と一致する必要があります。一致しなければ終了コード 5 で止め、`--read-only` を案内します。
 `--in-place` では、さらに cwd の realpath が git worktree の最上位と一致しなければ拒否します。
 確認対象は、worktree 外で書ける場所が一時ディレクトリと CLI のセッション保存先に限られ、設定ファイルと hook を変更できないことです。
-確認済みとして登録している組み合わせは、Linux の Codex（`codex-cli 0.172.0`）、macOS の Codex（`codex-cli 0.167.1`）、Linux と macOS の Claude（`2.1.332 (Claude Code)`）、Linux の OpenCode（`opencode v2.2.5`）です。
+確認済みとして登録している組み合わせを次に示します。Linux は `codex-cli 0.172.0`・`2.1.332 (Claude Code)`・`agy 1.5.21`・`opencode v2.2.5` です。macOS は `codex-cli 0.167.1` と `2.1.332 (Claude Code)` です。
 
 - Codex（Linux）: `codex sandbox` で、worktree の外（一時ディレクトリではない場所）への直接・symlink 経由・相対パスの書き込みと、`~/.codex/config.toml` への追記が、OS に拒否されました（EROFS）。一時ディレクトリ（`/tmp`）には書き込めます。
 - Codex（macOS）: `codex exec -s workspace-write` および `exec resume -c sandbox_mode="workspace-write"` で、worktree 内への書き込みは通り、worktree 外への絶対・相対・symlink 経由の書き込み、`~/.codex/casm-probe-test.txt`、およびシェル経由の `~/.codex/config.toml` への追記がすべて `operation not permitted` で拒否されました。なお `--ignore-user-config` を付けない場合、`codex` CLI 自体は作業ディレクトリの `[projects."..."]` trust 項目を `~/.codex/config.toml` に記録します。
@@ -215,6 +226,8 @@ Codex は読み取り専用では `read-only`、書き込みでは `workspace-wr
 - Claude（Linux, 2.1.332）: cloud のコンテナ（Ubuntu 24.04、bubblewrap 0.9）で、上の macOS と同じ起動引数で確かめました。worktree の中への Write と Bash は通り、worktree の外への Bash（絶対・`../`・`$HOME`）は OS の sandbox に `Read-only file system` で、外への Write（絶対・外向き symlink）は `--restricted` に、`.git/` への Write・Bash と symlink 経由の Bash は `dontAsk` に拒否されました。Claude Code の sandbox は `/tmp/claude` で始まる場所を一時ディレクトリとして書き込みを許し、文字列の前方一致で `/tmp/claude-0/...` なども書けます。一時ディレクトリへの書き込みは上の基準の範囲内です。`~/.claude/settings.json` への書き込みと、bubblewrap が無い環境での振る舞いは未確認です（以前の確認で `--setting-sources user` では利用者の hook が先に止めたため未確認だった件は、`--restricted` で解消しました）。
 
 - OpenCode（Linux, 2.2.5）: opencode の書き込みはすべて、外側の bwrap を通ります。そこで、cloud のコンテナ（bubblewrap 0.9.0）で、casm と同じ `bwrapArgs` の中の shell から 14 項目を試しました。書けたのは worktree・opencode のデータの場所・`/tmp` だけです。home の他の場所、`/etc`、casm の設定、worktree からの外向き symlink への書き込みは拒否されました。`~/.ssh`・`~/.config/gh`・`~/.netrc`・casm の記録は読めませんでした。版は argv と JSON の形（v2.2.5 のソース、dotfiles の mise の固定）を表します。opencode 本体を sandbox の中で動かす確認は、利用者の WSL で行います。macOS の `sandbox-exec` は未確認なので登録していません。
+
+- Antigravity（Linux, `1.5.21`）: 最小マウント `bwrap` の中で実機確認しました。`spawn --read-only` では `write_file` と `command` が `TOOL_ERROR` で拒否され、ファイルも作られません。書込み時は 3 規則で作成・編集・`git`・`rm` と Turn 2 `resume` が通り、worktree へ commit が記録されました。ホスト側の `.ssh`・`history.jsonl`・`conversation_summaries.db`・`settings.json`・`hooks.json` は `bwrap` 内から不可視です。worktree 外への書き込みも OS に拒否されました。macOS は `--read-only` を含め実機未確認です。
 
 casm は claude・codex の外側に sandbox を重ねません。それらの読み取り範囲は、各 CLI の sandbox が許す範囲に及びます。
 worker が worktree 外の秘密を読み、結果や provider に渡すことは casm では防げません。
@@ -284,7 +297,8 @@ Codex の対話セッションへの live 送信は、macOS（`codex-cli 0.167.1
 
 ## 残りの実機・環境確認
 
-コード上の実装（plan-1 〜 plan-5）は完了しています（`agy` の worker 実行は凍結中）。実環境では以下が未確認・手動導入待ちです。
+コード上の実装（plan-1 〜 plan-5 と `agy` adapter）は完了しています。実環境では以下が未確認・手動導入待ちです。
 
 - torifune のローカル導入（`pnpm run setup`）および Mac / WSL 2 台間での端末登録を済ませた上での mailbox・`@participant`・`peers`・`serve` 疎通確認。
 - OpenCode の macOS `sandbox-exec` 実機確認・データ領域外への書き込み不在確認、および OpenCode HTTP / Grok ACP live 送信・Grok 書き込み境界（本 Mac には `grok` 未導入）の実機確認。
+- Antigravity（`agy`）の macOS 実機確認（`sandbox-exec` 境界と `--read-only` deny）と `live` / `mailbox` 送信対応。

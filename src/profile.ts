@@ -133,3 +133,31 @@ export function withoutSecrets(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     if (!SECRET_NAME.test(name) || name.startsWith("CASM_")) next[name] = value;
   return next;
 }
+
+export const AGY_ALLOWED_CASM_ENV = new Set([
+  "CASM_SELF",
+  "CASM_PARENT",
+  "CASM_DEPTH",
+  "CASM_MAX_DEPTH",
+  "CASM_BOARD",
+  "CASM_BOARD_ACCESS",
+]);
+
+/** Create or repair the per-worker antigravity-cli state directory (mode 0o700). */
+export function prepareAgyStateDir(dir: string, casmId: string): string {
+  const stateDir = join(dir, "agy-state", casmId);
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  chmodSync(stateDir, 0o700);
+  return stateDir;
+}
+
+/** Strip secrets, host ANTIGRAVITY_* vars, and non-allowlisted CASM_* vars before agy execution. */
+export function agyEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const next: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(withoutSecrets(env))) {
+    if (name.startsWith("ANTIGRAVITY_")) continue;
+    if (name.startsWith("CASM_") && !AGY_ALLOWED_CASM_ENV.has(name)) continue;
+    next[name] = value;
+  }
+  return next;
+}

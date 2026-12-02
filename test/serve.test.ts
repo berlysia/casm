@@ -325,3 +325,70 @@ test(
     assert.match(rDayCap.error!, /maxPerDay/);
   },
 );
+
+test(
+  "serve strips ANTIGRAVITY_CONVERSATION_ID on anonymous req.from=unknown send",
+  { timeout: 8000 },
+  async (t) => {
+    const box = sandbox({ ANTIGRAVITY_CONVERSATION_ID: "c1" });
+    t.after(() => box.cleanup());
+    const daemon = await startFakeTorifune(box.env.TORIFUNE_DEVICE_HOME!);
+    t.after(() => daemon.close());
+
+    const { whoami } = await import("../src/envelope.ts");
+    assert.equal(whoami(box.env), "agy:c1");
+
+    const serveSess = await registerSession(
+      {
+        kind: "casm-serve",
+        version: "1",
+        installationId: "casm-serve",
+        nativeSessionId: "casm-serve",
+        instanceId: "s-anon",
+        displayName: "casm serve",
+        state: "running",
+      },
+      box.env,
+    );
+    const repo = join(box.root, "repo");
+    mkdirSync(repo, { recursive: true });
+    initGitRepo(repo, box.env);
+    mkdirSync(box.dir, { recursive: true, mode: 0o700 });
+    writeFileSync(
+      join(box.dir, "serve.json"),
+      JSON.stringify({
+        allowedDevices: ["dev-allowed"],
+        allowedOps: ["send"],
+        allowedAgents: ["codex"],
+        allowedCwdRoots: [repo],
+        allowWrite: false,
+      }),
+      { mode: 0o600 },
+    );
+
+    const localRec = await start(
+      { agent: "codex", prompt: "seed", write: false, cwd: repo },
+      box.env,
+      box.dir,
+    );
+    const rAnon = await sendToServe(
+      daemon,
+      serveSess.id,
+      "dev-allowed",
+      makeReq({
+        requestId: "r-anon-agy",
+        op: "send",
+        targetHandle: `codex:${localRec.nativeId!}`,
+        message: "ping",
+        from: "unknown",
+      }),
+      box.dir,
+      box.env,
+    );
+    assert.equal(rAnon.ok, true);
+    assert.equal(rAnon.exitCode, 0);
+    const queueLog = box.logs().at(-1)!;
+    assert.equal(queueLog.args[0], "queue");
+    assert.match(queueLog.args.at(-1)!, /^\[casm\] from=unknown（/);
+  },
+);

@@ -29,12 +29,14 @@ import {
 } from "./state.ts";
 import type { SessionRecord } from "./state.ts";
 import {
+  agyEnv,
+  prepareAgyStateDir,
   prepareCodexHome,
   prepareOpencodeConfig,
   withoutSecrets,
   workerInstructions,
 } from "./profile.ts";
-import { homeOf, opencodeStateDirs, sandboxed } from "./sandbox.ts";
+import { agySandboxPlan, homeOf, opencodeStateDirs, sandboxed } from "./sandbox.ts";
 import type { Launch } from "./sandbox.ts";
 import { snapshot } from "./worktree.ts";
 
@@ -93,7 +95,7 @@ export function verifyVersion(adapter: Adapter, env: NodeJS.ProcessEnv): void {
     throw failure(5, `writing: 未確認 (${adapter.command}, ${platform}); use --read-only`);
   const version = spawnSync(adapter.command, ["--version"], {
     shell: false,
-    env,
+    env: adapter.command === "agy" ? agyEnv(env) : env,
     encoding: "utf8",
   });
   const actual =
@@ -254,6 +256,23 @@ export async function worker(dir: string, id: string): Promise<void> {
         adapter.command,
         argv,
       );
+  } else if (record.agent === "agy") {
+    env = agyEnv(env);
+    if (process.platform === "linux") {
+      const agyStateDir = prepareAgyStateDir(dir, record.casmId);
+      launch = sandboxed(
+        agySandboxPlan(
+          homeOf(process.env),
+          dir,
+          agyStateDir,
+          record.cwd,
+          record.write,
+          process.env,
+        ),
+        adapter.command,
+        argv,
+      );
+    }
   }
   if (boardActive) saveRecord(dir, record);
   const root = boardRoot(process.env);
@@ -275,7 +294,7 @@ export async function worker(dir: string, id: string): Promise<void> {
   };
   // Lines are read in output order, so a tool_use seen before a candidate taints that candidate.
   const onLine = (line: string): void => {
-    if (!boardActive || line.trim() === "") return;
+    if (line.trim() === "" || (!boardActive && record.agent !== "agy")) return;
     let event;
     try {
       event = adapter.events(line);
@@ -284,6 +303,7 @@ export async function worker(dir: string, id: string): Promise<void> {
       rethrow(error as Error);
     }
     rememberId(event.nativeId);
+    if (!boardActive) return;
     if (!board.tainted && !alwaysTainted(record.agent) && taints(event, root)) {
       board.tainted = true;
       saveRecord(dir, record);
