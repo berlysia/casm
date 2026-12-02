@@ -39,8 +39,8 @@ test("write confinement rejects non-root, unverified OS/version and mismatch", (
         },
       },
     };
-    assert.throws(() => verifyWrite(verified, box.root, box.env), /1\.0\.0.*1\.0\.1/);
-    verifyWrite(verified, realpathSync(box.root), { ...box.env, FAKE_VERSION: "1.0.0" });
+    // A CLI newer than the checked release still writes: the version is not pinned.
+    verifyWrite(verified, realpathSync(box.root), { ...box.env, FAKE_VERSION: "1.0.1" });
   } finally {
     box.cleanup();
   }

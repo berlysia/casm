@@ -214,10 +214,11 @@ OpenCode の worker が受け付けるのは、OpenCode Go のモデル（`--mod
 Claude は `--restricted`、`--strict-mcp-config`、`--permission-mode dontAsk`、sandbox を有効にする設定で起動します。読み取り専用では `--tools Read,Grep,Glob` / `--allowedTools Read,Grep,Glob` です。
 Codex は読み取り専用では `read-only`、書き込みでは `workspace-write` の sandbox で起動します。
 
-書き込み（既定と `--in-place`）を許すには、agent と OS ごとの `writeConfined.verifiedVersion` が設定され、実行時の `--version` の出力と一致する必要があります。一致しなければ終了コード 5 で止め、`--read-only` を案内します。
+書き込み（既定と `--in-place`）を許すには、agent と OS ごとの `writeConfined.verifiedVersion` が設定されている必要があります。設定されていなければ終了コード 5 で止め、`--read-only` を案内します。
+実行時の CLI の版は照合しません。agent の CLI は数日おきに更新され、版の一致を求めると更新のたびに書き込みが止まるためです。`verifiedVersion` は、書き込み境界を確認したときの版の記録です。
 `--in-place` では、さらに cwd の realpath が git worktree の最上位と一致しなければ拒否します。
 確認対象は、worktree 外で書ける場所が一時ディレクトリと CLI のセッション保存先に限られ、設定ファイルと hook を変更できないことです。
-確認済みとして登録している組み合わせを次に示します。Linux は `codex-cli 0.172.0`・`2.1.332 (Claude Code)`・`agy 1.5.21`・`opencode v2.2.5` です。macOS は `codex-cli 0.167.1` と `2.1.332 (Claude Code)` です。
+書き込み境界を確認したときの版を次に示します。Linux は `codex-cli 0.172.0`・`2.1.332 (Claude Code)`・`agy 1.5.21`・`opencode v2.2.5` です。macOS は `codex-cli 0.167.1` と `2.1.332 (Claude Code)` です。
 
 - Codex（Linux）: `codex sandbox` で、worktree の外（一時ディレクトリではない場所）への直接・symlink 経由・相対パスの書き込みと、`~/.codex/config.toml` への追記が、OS に拒否されました（EROFS）。一時ディレクトリ（`/tmp`）には書き込めます。
 - Codex（macOS）: `codex exec -s workspace-write` および `exec resume -c sandbox_mode="workspace-write"` で、worktree 内への書き込みは通り、worktree 外への絶対・相対・symlink 経由の書き込み、`~/.codex/casm-probe-test.txt`、およびシェル経由の `~/.codex/config.toml` への追記がすべて `operation not permitted` で拒否されました。なお `--ignore-user-config` を付けない場合、`codex` CLI 自体は作業ディレクトリの `[projects."..."]` trust 項目を `~/.codex/config.toml` に記録します。

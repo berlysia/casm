@@ -121,51 +121,28 @@ test("parallel default workers get separate worktrees", { timeout: 10000 }, asyn
   }
 });
 
-test(
-  "a writing worker needs a git repository and a verified version",
-  { timeout: 5000 },
-  async () => {
-    const box = sandbox({ ...IDENTITY, FAKE_VERSION: CODEX_VERSION });
-    try {
-      const plain = join(box.root, "plain");
-      mkdirSync(plain);
-      const outside = await cli(box.env, ["spawn", "codex", "--cwd", plain, "--", "hi"]);
-      assert.equal(outside.code, 5);
-      assert.match(outside.stderr, /--read-only/);
-      const caller = repo(box.root);
-      const mismatch = await cli({ ...box.env, FAKE_VERSION: "0.0.0" }, [
-        "spawn",
-        "codex",
-        "--cwd",
-        caller,
-        "--",
-        "hi",
-      ]);
-      assert.equal(mismatch.code, 5);
-      assert.match(mismatch.stderr, /version mismatch.*--read-only/);
-      assert.equal(existsSync(join(box.dir, "worktrees")), false);
-      assert.equal(box.logs().length, 0);
-      // --read-only runs in --cwd as is, with no worktree, even outside a repository.
-      const read = await cli(box.env, [
-        "spawn",
-        "codex",
-        "--read-only",
-        "--cwd",
-        plain,
-        "--",
-        "hi",
-      ]);
-      assert.equal(read.code, 0, read.stderr);
-      const session = JSON.parse(read.stdout) as SessionOutput;
-      assert.equal(session.mode, "read-only");
-      assert.equal(session.worktree, null);
-      assert.equal(box.logs()[0]!.cwd, plain);
-      assert(box.logs()[0]!.args.includes("read-only"));
-    } finally {
-      box.cleanup();
-    }
-  },
-);
+test("a writing worker needs a git repository", { timeout: 5000 }, async () => {
+  const box = sandbox({ ...IDENTITY, FAKE_VERSION: CODEX_VERSION });
+  try {
+    const plain = join(box.root, "plain");
+    mkdirSync(plain);
+    const outside = await cli(box.env, ["spawn", "codex", "--cwd", plain, "--", "hi"]);
+    assert.equal(outside.code, 5);
+    assert.match(outside.stderr, /--read-only/);
+    assert.equal(existsSync(join(box.dir, "worktrees")), false);
+    assert.equal(box.logs().length, 0);
+    // --read-only runs in --cwd as is, with no worktree, even outside a repository.
+    const read = await cli(box.env, ["spawn", "codex", "--read-only", "--cwd", plain, "--", "hi"]);
+    assert.equal(read.code, 0, read.stderr);
+    const session = JSON.parse(read.stdout) as SessionOutput;
+    assert.equal(session.mode, "read-only");
+    assert.equal(session.worktree, null);
+    assert.equal(box.logs()[0]!.cwd, plain);
+    assert(box.logs()[0]!.args.includes("read-only"));
+  } finally {
+    box.cleanup();
+  }
+});
 
 test(
   "codex workers get a CODEX_HOME of their own that shares only auth.json",

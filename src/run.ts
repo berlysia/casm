@@ -11,7 +11,7 @@ import {
   milliseconds,
   signalGroup,
   sleep,
-  verifyVersion,
+  verifyWriteConfined,
   verifyWrite,
 } from "./proc.ts";
 import {
@@ -250,7 +250,7 @@ export async function start(
   const mode: WorkerMode = options.mode ?? (options.write ? "in-place" : "read-only");
   const requested = resolve(options.cwd ?? process.cwd());
   if (mode === "in-place") verifyWrite(adapter, requested, env);
-  if (mode === "worktree") verifyVersion(adapter, env);
+  if (mode === "worktree") verifyWriteConfined(adapter);
   const board: BoardState = {
     ...noBoard(),
     access: effectiveAccess(options.board ?? "none", env, dir),

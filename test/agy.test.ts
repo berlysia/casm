@@ -184,7 +184,7 @@ test("agyEnv strips secrets, all ANTIGRAVITY_* keys, and secret-named CASM_* whi
 });
 
 test(
-  "agy worker strips ANTIGRAVITY_* and secrets in read-only, write, and verifyVersion --version runs",
+  "agy worker strips ANTIGRAVITY_* and secrets in read-only and write runs",
   { timeout: 10000 },
   async () => {
     const box = sandbox({
@@ -232,14 +232,8 @@ test(
         assert.equal(wrOut.status, "done");
         assert.equal(wrOut.worktree?.commits, 1);
         assert.equal(box.logs().length, 2);
-        assert.equal(box.versionLogs().length, 1);
-        const vLog = box.versionLogs()[0]!;
-        assert.equal(vLog.command, "agy");
-        assert.equal(vLog.secret, undefined);
-        assert.equal(vLog.casmApiToken, undefined);
-        assert.equal(vLog.casmSecret, undefined);
-        assert.deepEqual(vLog.antigravityKeys, []);
-        assert.equal(vLog.normalVar, "visible-var");
+        // Writing does not run `agy --version`: the CLI version is not pinned.
+        assert.equal(box.versionLogs().length, 0);
       } else {
         assert.equal(wrRun.code, 5, wrRun.stderr);
         assert.match(wrRun.stderr, /--read-only/);
@@ -420,18 +414,18 @@ test(
 );
 
 test(
-  "agy rejects mismatched version with exit 5 and refuses casm send while live/mailbox are disabled",
+  "agy writes with a CLI newer than the checked release and refuses casm send while live/mailbox are disabled",
   { timeout: 10000 },
   async () => {
-    const box = sandbox({ FAKE_VERSION: "1.5.20", FAKE_NATIVE_ID: "agy-v1" });
+    const box = sandbox({ ...GIT_IDENTITY, FAKE_VERSION: "1.5.99", FAKE_NATIVE_ID: "agy-v1" });
     try {
       const repo = join(box.root, "repo");
       mkdirSync(repo);
       initGitRepo(repo, box.env);
 
-      const mismatch = await cli(box.env, ["spawn", "agy", "--cwd", repo, "--", "edit"]);
-      assert.equal(mismatch.code, 5);
-      assert.match(mismatch.stderr, /--read-only/);
+      const newer = await cli(box.env, ["spawn", "agy", "--cwd", repo, "--", "edit"]);
+      if (process.platform === "linux") assert.equal(newer.code, 0, newer.stderr);
+      else assert.equal(newer.code, 5);
 
       const sent = await cli(box.env, ["send", "agy:abc", "--", "hi"]);
       assert.notEqual(sent.code, 0);
