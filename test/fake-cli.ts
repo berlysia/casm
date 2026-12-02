@@ -53,6 +53,7 @@ const logEntry = (extraArgs?: string[]) => {
         casmApiToken: process.env.CASM_API_TOKEN,
         casmSecret: process.env.CASM_SECRET,
         casmBoardAccess: process.env.CASM_BOARD_ACCESS,
+        torifuneBin: process.env.CASM_TORIFUNE_BIN,
       })}\n`,
     );
 };
@@ -110,6 +111,26 @@ if (cmd.startsWith("torifune")) {
       }
     }
   });
+} else if (cmd.startsWith("claude") && args[0] === "--bg") {
+  // casm open: the test controls what the real CLI would print and how it exits.
+  logEntry();
+  process.stdout.write(process.env.FAKE_CLAUDE_BG_STDOUT ?? "");
+  process.stderr.write(process.env.FAKE_CLAUDE_BG_STDERR ?? "");
+  process.exitCode = Number(process.env.FAKE_CLAUDE_BG_EXIT ?? "0");
+} else if (cmd.startsWith("claude") && args[0] === "agents") {
+  logEntry();
+  const agentsMode = process.env.FAKE_AGENTS_MODE;
+  if (agentsMode === "hang") setInterval(() => {}, 1000);
+  else if (agentsMode === "exit1") process.exitCode = 1;
+  else {
+    let text = "[]";
+    try {
+      if (process.env.FAKE_AGENTS_FILE) text = readFileSync(process.env.FAKE_AGENTS_FILE, "utf8");
+    } catch {
+      // No file yet: the session is not listed.
+    }
+    process.stdout.write(text);
+  }
 } else if (args[0] === "queue") {
   logEntry();
   if (mode === "hang" || mode === "queue-hang") setInterval(() => {}, 1000);

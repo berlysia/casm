@@ -104,6 +104,12 @@ export function rethrow(error: Error): never {
 export function isMissing(error: NodeJS.ErrnoException): boolean {
   return error.code === "ENOENT";
 }
+// Shared by send and open: an unparsable or negative CASM_DEPTH is a caller error (6).
+export function currentDepth(env: NodeJS.ProcessEnv): number {
+  const current = Number(env.CASM_DEPTH ?? "0");
+  if (!Number.isSafeInteger(current) || current < 0) throw failure(6, "Invalid CASM_DEPTH");
+  return current;
+}
 export function stateDirectory(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.XDG_STATE_HOME || join(env.HOME || homedir(), ".local", "state"), "casm");
 }
@@ -181,7 +187,7 @@ export function saveRecord(dir: string, record: SessionRecord): void {
   }
   atomicWrite(recordPath(dir, record.casmId), `${JSON.stringify(record)}\n`);
 }
-function privateRead(path: string): string {
+export function privateRead(path: string): string {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     if ((fstatSync(fd).mode & 0o077) !== 0)

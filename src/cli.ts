@@ -5,6 +5,14 @@ import { getAdapter } from "./adapters/index.ts";
 import { isAccess } from "./board.ts";
 import { whoami } from "./envelope.ts";
 import { parseHandle } from "./handle.ts";
+import {
+  assertOpenDepth,
+  listOpen,
+  lookupOpen,
+  openClaude,
+  openOutputFor,
+  refuseOpenHandle,
+} from "./open.ts";
 import type { Agent } from "./handle.ts";
 import { peers } from "./peers.ts";
 import { worker } from "./proc.ts";
@@ -13,7 +21,7 @@ import { cancel, resume, sessions, sessionOutput, start, status, wait, waitMany 
 import type { SessionOutput } from "./run.ts";
 import { send } from "./send.ts";
 import { runServe } from "./serve.ts";
-import { SCHEMA_VERSION, ensureState, errorMessage, failure } from "./state.ts";
+import { SCHEMA_VERSION, currentDepth, ensureState, errorMessage, failure } from "./state.ts";
 import { prune } from "./worktree.ts";
 import type { WorkerMode } from "./worktree.ts";
 
@@ -23,6 +31,7 @@ commands:
   spawn <agent> [--read-only|--in-place] [--board rw|write|none] [--cwd <dir>] [--model <m>] [--effort <e>] [--timeout <s>] [--background] [--device <id>] [--reply-timeout <s>] [--request-id <id>] -- <prompt|->
   resume <handle> [--timeout <s>] [--reply-timeout <s>] [--request-id <id>] -- <prompt|->
   status <handle> [--reply-timeout <s>]
+  open claude [--cwd <dir>] [--model <m>] -- <prompt|->
   ls [--json]
   wait <handle>... [--any] [--timeout <s>] [--reply-timeout <s>]
   cancel <handle>
@@ -124,13 +133,6 @@ function withDevicePrefix(output: SessionOutput, device: string): SessionOutput 
     aliases: output.aliases.map((alias) => `${device}/${alias}`),
   };
 }
-function remoteDepth(env: NodeJS.ProcessEnv): number {
-  const current = Number(env.CASM_DEPTH ?? "0");
-  if (!Number.isSafeInteger(current) || current < 0) {
-    throw failure(6, "Invalid CASM_DEPTH");
-  }
-  return current;
-}
 registerCommand("spawn", async (args) => {
   const parsed = argumentsFor(
     args,
@@ -185,7 +187,7 @@ registerCommand("spawn", async (args) => {
         workerTimeout,
         deadline: Date.now() + replyTimeout * 1000,
         from: whoami(process.env) ?? "unknown",
-        depth: remoteDepth(process.env),
+        depth: currentDepth(process.env),
       },
       replyTimeout,
       process.env,
@@ -215,9 +217,29 @@ registerCommand("spawn", async (args) => {
   json(sessionOutput(record));
   return record.status === "failed" ? 1 : 0;
 });
+registerCommand("open", async (args) => {
+  assertOpenDepth(process.env);
+  const parsed = argumentsFor(args, ["--cwd", "--model", "--device"], [], true);
+  const result = await openClaude({
+    agent: one(parsed),
+    prompt: parsed.text!,
+    ...(parsed.values["--cwd"] === undefined ? {} : { cwd: parsed.values["--cwd"] }),
+    ...(parsed.values["--model"] === undefined ? {} : { model: parsed.values["--model"] }),
+    ...(parsed.values["--device"] === undefined ? {} : { device: parsed.values["--device"] }),
+  });
+  json(result.output);
+  if (result.notice !== null) process.stderr.write(`casm: ${result.notice}\n`);
+  return result.exitCode;
+});
+// Open sessions live outside the worker records; only local handles can name one.
+function openFor(handle: string) {
+  const target = parseHandle(handle);
+  return target.device === null && !("kind" in target) ? lookupOpen(handle) : null;
+}
 registerCommand("resume", async (args) => {
   const parsed = argumentsFor(args, ["--timeout", "--reply-timeout", "--request-id"], [], true);
   const handle = one(parsed);
+  if (openFor(handle) !== null) refuseOpenHandle();
   const target = parseHandle(handle);
   const workerTimeout = seconds(parsed.values["--timeout"], 1800);
   if (target.device !== null && !("kind" in target)) {
@@ -234,7 +256,7 @@ registerCommand("resume", async (args) => {
         workerTimeout,
         deadline: Date.now() + replyTimeout * 1000,
         from: whoami(process.env) ?? "unknown",
-        depth: remoteDepth(process.env),
+        depth: currentDepth(process.env),
       },
       replyTimeout,
       process.env,
@@ -257,6 +279,11 @@ registerCommand("resume", async (args) => {
 registerCommand("status", async (args) => {
   const parsed = argumentsFor(args, ["--reply-timeout"], []);
   const handle = one(parsed);
+  const open = openFor(handle);
+  if (open !== null) {
+    json(await openOutputFor(open, process.env));
+    return 0;
+  }
   const target = parseHandle(handle);
   if (target.device !== null && !("kind" in target)) {
     const replyTimeout = seconds(parsed.values["--reply-timeout"], 60);
@@ -270,7 +297,7 @@ registerCommand("status", async (args) => {
         targetHandle: `${target.agent}:${target.nativeId}`,
         deadline: Date.now() + replyTimeout * 1000,
         from: whoami(process.env) ?? "unknown",
-        depth: remoteDepth(process.env),
+        depth: currentDepth(process.env),
       },
       replyTimeout,
       process.env,
@@ -292,14 +319,23 @@ registerCommand("status", async (args) => {
 registerCommand("ls", async (args) => {
   const parsed = argumentsFor(args, [], ["--json"]);
   if (parsed.positionals.length !== 0) throw failure(2, "ls takes no positional arguments");
-  const records = sessions().map(sessionOutput);
-  if (parsed.flags.has("--json")) json(records);
-  else for (const record of records) process.stdout.write(`${record.handle}\t${record.status}\n`);
+  const workers = sessions().map((record) => ({ ...sessionOutput(record), kind: "worker" }));
+  const opens = await listOpen(ensureState(), process.env);
+  if (parsed.flags.has("--json")) json([...workers, ...opens]);
+  else {
+    for (const record of workers) process.stdout.write(`${record.handle}\t${record.status}\n`);
+    // JSON.stringify keeps tabs and newlines in a cwd from breaking rows and columns.
+    for (const open of opens)
+      process.stdout.write(
+        `${open.displayName}\t${open.status}\t${open.agent}\t${JSON.stringify(open.cwd)}\n`,
+      );
+  }
   return 0;
 });
 registerCommand("wait", async (args) => {
   const parsed = argumentsFor(args, ["--timeout", "--reply-timeout"], ["--any"]);
   if (parsed.positionals.length === 0) throw failure(2, "Expected at least one handle");
+  for (const handle of parsed.positionals) if (openFor(handle) !== null) refuseOpenHandle();
   const waitTimeout = seconds(parsed.values["--timeout"], Infinity);
   if (parsed.positionals.length === 1) {
     const handle = parsed.positionals[0]!;
@@ -317,7 +353,7 @@ registerCommand("wait", async (args) => {
           ...(Number.isFinite(waitTimeout) ? { workerTimeout: waitTimeout } : {}),
           deadline: Date.now() + replyTimeout * 1000,
           from: whoami(process.env) ?? "unknown",
-          depth: remoteDepth(process.env),
+          depth: currentDepth(process.env),
         },
         replyTimeout,
         process.env,
@@ -345,7 +381,9 @@ registerCommand("wait", async (args) => {
   return result.exitCode;
 });
 registerCommand("cancel", async (args) => {
-  const record = await cancel(one(argumentsFor(args, [], [])));
+  const handle = one(argumentsFor(args, [], []));
+  if (openFor(handle) !== null) refuseOpenHandle();
+  const record = await cancel(handle);
   json(sessionOutput(record));
   return 0;
 });

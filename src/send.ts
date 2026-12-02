@@ -15,7 +15,8 @@ import {
 } from "./mailbox.ts";
 import { milliseconds, signalGroup } from "./proc.ts";
 import { buildRequestId, remoteRpc } from "./remote.ts";
-import { ensureState, errorMessage, failure, findRecord } from "./state.ts";
+import { findOpenRecord } from "./open-state.ts";
+import { currentDepth, ensureState, errorMessage, failure, findRecord } from "./state.ts";
 import type { SessionRecord } from "./state.ts";
 
 export type Route = "live" | "mailbox" | "participant";
@@ -482,10 +483,7 @@ export async function send(
   if (target.device !== null) {
     const replyTimeout = options.replyTimeout ?? 60;
     const requestId = buildRequestId(options.requestId);
-    const currentDepth = Number(env.CASM_DEPTH ?? "0");
-    if (!Number.isSafeInteger(currentDepth) || currentDepth < 0) {
-      throw failure(6, "Invalid CASM_DEPTH");
-    }
+    const depth = currentDepth(env);
     const rpc = await remoteRpc(
       target.device,
       {
@@ -496,7 +494,7 @@ export async function send(
         message: options.message,
         from,
         deadline: Date.now() + replyTimeout * 1000,
-        depth: currentDepth,
+        depth,
       },
       replyTimeout,
       env,
@@ -519,6 +517,24 @@ export async function send(
     };
   }
 
+  const open = findOpenRecord(dir, options.target);
+  if (open !== null) {
+    if (open.schemaVersion > 1)
+      throw failure(3, `Unsupported open record schemaVersion ${open.schemaVersion}`);
+    if (options.via === "live")
+      throw failure(7, `live: not supported for open sessions (${options.target})`);
+    const attempt = await tryMailbox(
+      target.agent,
+      open.nativeId,
+      from,
+      envelope(options.message, from),
+      randomUUID(),
+      env,
+      timeout,
+    );
+    if (attempt.available) return attempt.result;
+    throw failure(7, attempt.reason);
+  }
   getAdapter(target.agent);
   const record = findRecord(dir, options.target);
   const nativeId =

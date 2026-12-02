@@ -33,6 +33,7 @@ export type FakeLog = {
   casmApiToken?: string;
   casmSecret?: string;
   casmBoardAccess?: string;
+  torifuneBin?: string;
 };
 export type VersionLog = {
   command: string;

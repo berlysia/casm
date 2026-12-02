@@ -23,18 +23,19 @@ node src/cli.ts spawn agy --model gemini-4-carbon-low -- "変更点を確認し�
 
 ## コマンド
 
-| コマンド                                                                                                                                                                                                               | 動作                                                                                    |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `spawn <agent> [--read-only\|--in-place] [--board rw\|write\|none] [--cwd <dir>] [--model <m>] [--effort <e>] [--timeout <s>] [--background] [--device <id>] [--reply-timeout <s>] [--request-id <id>] -- <prompt\|->` | 新しい worker を起動します（`--device` で他端末 `casm serve` 経由の起動も可）。         |
-| `resume <handle> [--timeout <s>] [--reply-timeout <s>] [--request-id <id>] -- <prompt\|->`                                                                                                                             | 保存済みセッションに1ターン追加します。                                                 |
-| `status <handle> [--reply-timeout <s>]`                                                                                                                                                                                | セッションの状態を JSON で出します（`<deviceId>/` 付きリモート照会も可）。              |
-| `ls [--json]`                                                                                                                                                                                                          | handle と状態をタブで区切って一覧にします。`--json` では配列を出します。                |
-| `wait <handle> [--timeout <s>] [--reply-timeout <s>]`                                                                                                                                                                  | 完了を待ち、状態を JSON で出します（`<deviceId>/` 付きリモート待機も可）。              |
-| `send <target> [--from <handle>] [--via live\|mailbox] [--wait <s>] [--reply-timeout <s>] [--request-id <id>] -- <message\|->`                                                                                         | live / mailbox / `@<participant>` / リモート `casm serve` 経由でメッセージを送ります。  |
-| `prune [--days <n>]`                                                                                                                                                                                                   | 完了から `--days`（既定 7）日経った worker の worktree を消します。ブランチは残します。 |
-| `peers [--json]`                                                                                                                                                                                                       | torifune のピア端末、`tf:` セッション、live な `casm serve` の handle を出します。      |
-| `serve [--poll-ms <ms>]`                                                                                                                                                                                               | `serve.json` の許可ポリシーに従い、他端末からの要求を待ち受けます。                     |
-| `whoami`                                                                                                                                                                                                               | `CASM_SELF` または agent 固有環境変数から自身の handle を出します。                     |
+| コマンド                                                                                                                                                                                                               | 動作                                                                                     |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `spawn <agent> [--read-only\|--in-place] [--board rw\|write\|none] [--cwd <dir>] [--model <m>] [--effort <e>] [--timeout <s>] [--background] [--device <id>] [--reply-timeout <s>] [--request-id <id>] -- <prompt\|->` | 新しい worker を起動します（`--device` で他端末 `casm serve` 経由の起動も可）。          |
+| `open claude [--cwd <dir>] [--model <m>] -- <prompt\|->`                                                                                                                                                               | 利用者の設定のまま Claude Code のバックグラウンドセッションを立てます（`claude --bg`）。 |
+| `resume <handle> [--timeout <s>] [--reply-timeout <s>] [--request-id <id>] -- <prompt\|->`                                                                                                                             | 保存済みセッションに1ターン追加します。                                                  |
+| `status <handle> [--reply-timeout <s>]`                                                                                                                                                                                | セッションの状態を JSON で出します（`<deviceId>/` 付きリモート照会も可）。               |
+| `ls [--json]`                                                                                                                                                                                                          | handle と状態をタブで区切って一覧にします。`--json` では配列を出します。                 |
+| `wait <handle> [--timeout <s>] [--reply-timeout <s>]`                                                                                                                                                                  | 完了を待ち、状態を JSON で出します（`<deviceId>/` 付きリモート待機も可）。               |
+| `send <target> [--from <handle>] [--via live\|mailbox] [--wait <s>] [--reply-timeout <s>] [--request-id <id>] -- <message\|->`                                                                                         | live / mailbox / `@<participant>` / リモート `casm serve` 経由でメッセージを送ります。   |
+| `prune [--days <n>]`                                                                                                                                                                                                   | 完了から `--days`（既定 7）日経った worker の worktree を消します。ブランチは残します。  |
+| `peers [--json]`                                                                                                                                                                                                       | torifune のピア端末、`tf:` セッション、live な `casm serve` の handle を出します。       |
+| `serve [--poll-ms <ms>]`                                                                                                                                                                                               | `serve.json` の許可ポリシーに従い、他端末からの要求を待ち受けます。                      |
+| `whoami`                                                                                                                                                                                                               | `CASM_SELF` または agent 固有環境変数から自身の handle を出します。                      |
 
 prompt と message に `-` を渡すと、本文を標準入力から読みます。
 本文全体を `--` の後ろの1引数として渡してください。casm は shell を介さずに子プロセスを起動します。
@@ -105,6 +106,21 @@ native ID がまだなければ、返された `casm-` handle で完了を待て
 レコード名は UUID、handle の索引キーは SHA-256 です。更新には一時ファイルと rename を使います。
 レコードにはプロンプト、結果、ターン履歴を保存し、CLI の標準出力と標準エラーも同じディレクトリに残します。
 `board` の欄の無い古いレコードは `board: null` で出します。
+
+### open（利用者設定のままのセッション）
+
+`open` は sandbox・専用 HOME・worktree なしで、利用者の設定のまま別 agent のセッションを立てます。
+現在は `open claude` だけが使えます（`open codex|agy` と `--device` は終了コード 2）。確認した版は Claude Code 2.1.334（Linux）です。
+
+- worker の中からは使えません。`CASM_DEPTH` が 1 以上なら終了コード 6 です。この検査は環境変数に頼る柵であり、境界ではありません。`env -u CASM_DEPTH` で外せます。worker を止める実際の境界は、worker の sandbox（read-only の bwrap、専用 HOME）です。
+- 手元の `open` は冪等ではありません。同じ本文で2回実行すると、セッションが2つ立ちます。
+- 本文は `claude --bg -- <prompt>` の引数として渡します。100 KiB を超える本文は終了コード 2 です。子の環境からは、worker 由来の `CASM_DEPTH`・`CASM_MAX_DEPTH`・`CASM_SELF`・`CASM_PARENT`・`CASM_BOARD`・`CASM_BOARD_ACCESS`・`CASM_ENV` を除きます。
+- cwd が Claude に trust されていないと、終了コード 12 になりレコードは作りません。その cwd で一度 `claude` を起動して trust してください。
+- 起動後に `claude agents --json` で session ID を引きます。10 秒以内に引けないと終了コード 12 で、`handle: null`・`status: "unknown"` のレコードが残ります。このレコードは後から更新しません。`claude agents` で確かめ、`claude stop <bgId>` で止めてください。
+- `ls --json` の open の要素は `kind: "open"` です。`kind` が無い要素は worker とみなしてください。人が読む `ls` では、open の行は `名前 状態 agent cwd` の4列で、cwd は JSON 文字列として出します。
+- 状態は `live`・`gone`・`unknown` です。`status <handle>` は同じ形の JSON を出します。`wait`・`resume`・`cancel` は open の handle を受け付けず、終了コード 2 です。
+- open の Claude への `send` は mailbox の次ターン配送だけです。`--via live` は終了コード 7 です。
+- 止めるには `claude stop <bgId>` を使います。bgId は `open` の stderr と、`ls` の `claude-bg:<bgId>` に出ます。
 
 ### 作業場（agent-board）
 
@@ -248,20 +264,21 @@ casm の OpenCode の worker は `delegation offload` の入口を通りませ�
 
 ### 終了コード
 
-| コード | 意味                                                                    |
-| ------ | ----------------------------------------------------------------------- |
-| 0      | 起動・照会・送信が成功しました。`status` と `ls` は照会成功を表します。 |
-| 1      | worker が失敗したか、その他の実行エラーが発生しました。                 |
-| 2      | 引数・handle が不正、レコードが不在、または未実装の操作です。           |
-| 3      | 状態の保存先が安全な条件を満たしません。                                |
-| 4      | ロック競合、または実行中の resume です。                                |
-| 5      | 書き込み境界、バージョン、cwd の検査に失敗しました。                    |
-| 6      | 深さの上限を超えたか、深さの値が不正です。                              |
-| 7      | 指定先への送信経路を使用できません。                                    |
-| 8      | live 送信の受理が不明です。                                             |
-| 9      | whoami に必要な `CASM_SELF` がありません。                              |
-| 10     | wait の期限が切れ、worker は実行を続けています。                        |
-| 11     | `--board rw\|write` に必要な `agent-board` を使えません。               |
+| コード | 意味                                                                         |
+| ------ | ---------------------------------------------------------------------------- |
+| 0      | 起動・照会・送信が成功しました。`status` と `ls` は照会成功を表します。      |
+| 1      | worker が失敗したか、その他の実行エラーが発生しました。                      |
+| 2      | 引数・handle が不正、レコードが不在、または未実装の操作です。                |
+| 3      | 状態の保存先が安全な条件を満たしません。                                     |
+| 4      | ロック競合、または実行中の resume です。                                     |
+| 5      | 書き込み境界、バージョン、cwd の検査に失敗しました。                         |
+| 6      | 深さの上限を超えたか、深さの値が不正です。                                   |
+| 7      | 指定先への送信経路を使用できません。                                         |
+| 8      | live 送信の受理が不明です。                                                  |
+| 9      | whoami に必要な `CASM_SELF` がありません。                                   |
+| 10     | wait の期限が切れ、worker は実行を続けています。                             |
+| 11     | `--board rw\|write` に必要な `agent-board` を使えません。                    |
+| 12     | `open` で CLI を起動できないか、起動したセッションの ID を引けませんでした。 |
 
 ## 開発時の確認
 

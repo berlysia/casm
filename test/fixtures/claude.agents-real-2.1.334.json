@@ -1,0 +1,17 @@
+{
+  "claudeVersion": "2.1.334",
+  "bgStdout": "backgrounded · 535a434b\n  claude agents             list sessions\n  claude attach 535a434b    open in this terminal\n  claude logs 535a434b      show recent output\n  claude stop 535a434b      stop this session\n",
+  "agents": [
+    {
+      "pid": 12345,
+      "id": "535a434b",
+      "cwd": "/tmp/casm-fixture/project",
+      "kind": "background",
+      "startedAt": 1796241881796,
+      "sessionId": "535a434b-1e8e-40db-9add-270bff9c6d6a",
+      "name": "fixture prompt",
+      "status": "busy",
+      "state": "working"
+    }
+  ]
+}
