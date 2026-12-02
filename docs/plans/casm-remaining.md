@@ -25,6 +25,15 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
 - **Antigravity（`agy`）の残り確認**: Linux `1.5.21` は最小 `bwrap` で確認済み。macOS の `sandbox-exec` 隔離・`--read-only` deny 実機確認と `live` / `mailbox` 対応が残る。`AGY_CONVERSATION_ID` 利用者は `ANTIGRAVITY_CONVERSATION_ID` へ移行が必要。
 - **作業中の記憶の段 2 の判断（項目 8）**: codex Web 検索検出、実行中 worker への `queue`、親への taint 伝播方針。
 
+## 見送った欠陥（実害が出たら判断し直す）
+
+- **board.test.ts の resume を含むテストが全体実行でまれに落ちる**: `rw prepends tier-1 entries…` が、WSL2 で `pnpm run test` を約 25 回実行したうち 1 回だけ落ちた。失敗メッセージは取れていない。このテストは `resume(…, 5, …)` で worker に 5 秒の期限を与えるので、並列の負荷で期限を越えた可能性がある（仮説）。
+  - 見立て（本体）: 最悪の場合は、テストが偶発的に赤くなり再実行が要る。条件は、全ファイルを並列で流して CPU が詰まること。頻度は 25 回に 1 回程度（観測値）。
+  - 見立て（sonnet）: 最悪の場合は、偽の赤で再実行の手間が増える。条件は、並列の負荷で fake worker が 5 秒を越えること。頻度は約 4%（95% 区間はおよそ 0.1〜20%）。
+  - 取り返せない／気づけない: 該当しない（赤くなり、再実行で通る）。深刻度が高い: 該当しない。通常の使い方で頻繁: 該当しない（境界線上）。
+  - 次に落ちたら失敗メッセージを取り、期限が原因なら resume の期限を延ばすか `CASM_WORKER_TIMEOUT_MS` を上げる。
+- **既存のテストファイルの時間の上限超過**: 1 ファイル 3 秒の上限を、`board.test.ts`（6.8 秒）・`run.test.ts`（3.8 秒）・`worktree.test.ts`（3.2 秒）が超えている（2026-12-03 に単独で測定）。全体は 10.9 秒（中央値、3 回）で、目標の 10 秒を少し超える。分割するか、プロセス起動を関数呼び出しに置き換えると縮む。
+
 ## 実装済みの範囲
 
 - 作業中の記憶の段 2（2026-11-29）: `spawn --board rw|write|none`、worker の発言の `@agent-board` 行の relay、段階の判定（claude は stream-json の tool_use、codex は常に段階 2）、`rw` の worker へのプロンプトの前の注入、`status`・`ls` の `board` 欄。claude worker の出力は `--output-format stream-json --verbose` になった。設計は dotfiles の `docs/plans/agent-working-memory.md`。
