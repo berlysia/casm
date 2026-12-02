@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { agy } from "../src/adapters/agy.ts";
 import { claude } from "../src/adapters/claude.ts";
 import { codex } from "../src/adapters/codex.ts";
 import { grok } from "../src/adapters/grok.ts";
@@ -185,11 +186,16 @@ test("capabilities separate supported paths from enabled paths; write is allowed
   assert.deepEqual(codex.capabilities.efforts, ["low", "medium", "high", "xhigh", "max"]);
   assert.deepEqual(opencode.capabilities.efforts, []);
   assert.deepEqual(grok.capabilities.efforts, []);
+  assert.deepEqual(agy.capabilities.efforts, ["low", "medium", "high", "xhigh", "max"]);
+  assert.deepEqual(agy.capabilities.supports, { live: false, mailbox: false });
+  assert.deepEqual(agy.capabilities.enabled, { live: false, mailbox: false });
+  assert.equal(agy.capabilities.writeConfined.linux.verifiedVersion, "1.5.21");
+  assert.equal(agy.capabilities.writeConfined.darwin.verifiedVersion, null);
   assert.equal(getAdapter("claude"), claude);
   assert.equal(getAdapter("codex"), codex);
   assert.equal(getAdapter("opencode"), opencode);
   assert.equal(getAdapter("grok"), grok);
-  assert.throws(() => getAdapter("agy"), /frozen/);
+  assert.equal(getAdapter("agy"), agy);
 });
 test("grok argv, parse, events and synthetic fixture", () => {
   const opts = {
@@ -266,4 +272,22 @@ test("claude stream-json from 2.1.332 parses and yields tool_use, text and init 
     ).texts,
     ["x"],
   );
+});
+test("agy real-1.5.21 stream-json parses init, tool step_update and result", () => {
+  const output = read("agy.real-1.5.21.jsonl");
+  assert.deepEqual(agy.parse(output, 0), {
+    nativeId: "11111111-2222-3333-4444-555555555555",
+    result: "Created a.txt.\nDONE\n",
+    status: "done",
+    reason: null,
+  });
+  const events = output
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => agy.events(line));
+  assert.deepEqual(events[0]!.tools, ["view_file", "write_file", "edit_file", "run_command"]);
+  assert.equal(events[0]!.nativeId, "11111111-2222-3333-4444-555555555555");
+  assert.equal(events[2]!.toolUses[0]!.name, "write_file");
+  assert.deepEqual(events[4]!.texts, []);
+  assert.deepEqual(events.at(-1)!.texts, ["Created a.txt.\nDONE\n"]);
 });

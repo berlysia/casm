@@ -33,6 +33,7 @@ export const HIDDEN_HOME_PATHS = [
   ".pypirc",
 ];
 
+export type BindMount = { source: string; target: string; readonly?: boolean };
 export type SandboxPlan = {
   home: string;
   // Writable directories (created before the sandbox starts).
@@ -42,6 +43,8 @@ export type SandboxPlan = {
   exposedWritable: string[];
   // Absolute paths hidden in addition to HIDDEN_HOME_PATHS (XDG_RUNTIME_DIR: ssh and gpg agents).
   hiddenExtra: string[];
+  // Explicit source->target bind overlays applied in order after base hides and exposes.
+  mounts?: readonly BindMount[];
 };
 export type Launch = { command: string; args: string[] };
 
@@ -99,7 +102,47 @@ export function bwrapArgs(plan: SandboxPlan, argv: string[], command: string): s
   // Later mounts sit on top of the hidden ones, so the worktree and config stay reachable.
   for (const path of plan.exposedReadOnly) args.push("--ro-bind", path, path);
   for (const path of [...plan.writable, ...plan.exposedWritable]) args.push("--bind", path, path);
+  for (const mount of plan.mounts ?? [])
+    args.push(mount.readonly ? "--ro-bind" : "--bind", mount.source, mount.target);
   return [...args, "--", command, ...argv];
+}
+
+function overlapsPath(a: string, b: string): boolean {
+  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+}
+
+export function agySandboxPlan(
+  home: string,
+  dir: string,
+  agyStateDir: string,
+  cwd: string,
+  write: boolean,
+  env: NodeJS.ProcessEnv,
+): SandboxPlan {
+  const agyHome = join(home, ".gemini", "antigravity-cli");
+  const oauthToken = join(agyHome, "antigravity-oauth-token");
+  const worktreesDir = join(dir, "worktrees");
+  const hiddenExtra = [
+    join(home, ".agents"),
+    ...(env.XDG_RUNTIME_DIR ? [env.XDG_RUNTIME_DIR] : []),
+  ];
+  const hidden = [...HIDDEN_HOME_PATHS.map((relative) => join(home, relative)), ...hiddenExtra];
+  const inWorktrees = cwd === worktreesDir || cwd.startsWith(`${worktreesDir}/`);
+  const safeTmpCwd =
+    cwd.startsWith("/tmp/") &&
+    !overlapsPath(cwd, dir) &&
+    !hidden.some((path) => overlapsPath(cwd, path));
+  const mounts: BindMount[] = [{ source: agyStateDir, target: agyHome }];
+  if (existsSync(oauthToken))
+    mounts.push({ source: oauthToken, target: oauthToken, readonly: true });
+  return {
+    home,
+    writable: [],
+    exposedReadOnly: !write && (inWorktrees || safeTmpCwd) ? [cwd] : [],
+    exposedWritable: write ? [cwd] : [],
+    hiddenExtra,
+    mounts,
+  };
 }
 
 function sbplString(path: string): string {

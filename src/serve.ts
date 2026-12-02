@@ -364,7 +364,7 @@ async function executeAuthorizedRequest(
             GROK_SESSION_ID: undefined,
             CLAUDE_SESSION_ID: undefined,
             CODEX_THREAD_ID: undefined,
-            AGY_CONVERSATION_ID: undefined,
+            ANTIGRAVITY_CONVERSATION_ID: undefined,
             OPENCODE_SESSION_ID: undefined,
           }
         : env;

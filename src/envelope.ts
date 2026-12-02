@@ -4,7 +4,7 @@ const ENV_CLUES: readonly [key: string, agent: string][] = [
   ["GROK_SESSION_ID", "grok"],
   ["CLAUDE_SESSION_ID", "claude"],
   ["CODEX_THREAD_ID", "codex"],
-  ["AGY_CONVERSATION_ID", "agy"],
+  ["ANTIGRAVITY_CONVERSATION_ID", "agy"],
   ["OPENCODE_SESSION_ID", "opencode"],
 ];
 

@@ -144,7 +144,8 @@ test("whoami outputs CASM_SELF, agent clues, or exits 9", { timeout: 5000 }, asy
     assert.equal(whoami({ GROK_SESSION_ID: "g1" }), "grok:g1");
     assert.equal(whoami({ CLAUDE_SESSION_ID: "c1" }), "claude:c1");
     assert.equal(whoami({ CODEX_THREAD_ID: "t1" }), "codex:t1");
-    assert.equal(whoami({ AGY_CONVERSATION_ID: "a1" }), "agy:a1");
+    assert.equal(whoami({ ANTIGRAVITY_CONVERSATION_ID: "a1" }), "agy:a1");
+    assert.equal(whoami({ AGY_CONVERSATION_ID: "a1" }), null);
     assert.equal(whoami({ OPENCODE_SESSION_ID: "o1" }), "opencode:o1");
     assert.equal(sender(undefined, { GROK_SESSION_ID: "g1" }), "grok:g1");
     assert.equal(sender("codex:explicit", { GROK_SESSION_ID: "g1" }), "codex:explicit");
