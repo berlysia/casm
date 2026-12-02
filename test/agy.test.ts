@@ -217,7 +217,7 @@ test(
       assert.equal(roOut.status, "done");
       assert.equal(roOut.handle, "agy:agy-env-1");
 
-      // 2. Write (default worktree) run with version check + file write + commit
+      // 2. Write (default worktree) run: executes on verified Linux, refuses with exit 5 on unverified OS (macOS)
       const wrRun = await cli({ ...box.env, FAKE_WRITE: "out.txt" }, [
         "spawn",
         "agy",
@@ -226,13 +226,27 @@ test(
         "--",
         "write task",
       ]);
-      assert.equal(wrRun.code, 0, wrRun.stderr);
-      const wrOut = JSON.parse(wrRun.stdout) as ReturnType<typeof sessionOutput>;
-      assert.equal(wrOut.status, "done");
-      assert.equal(wrOut.worktree?.commits, 1);
+      if (process.platform === "linux") {
+        assert.equal(wrRun.code, 0, wrRun.stderr);
+        const wrOut = JSON.parse(wrRun.stdout) as ReturnType<typeof sessionOutput>;
+        assert.equal(wrOut.status, "done");
+        assert.equal(wrOut.worktree?.commits, 1);
+        assert.equal(box.logs().length, 2);
+        assert.equal(box.versionLogs().length, 1);
+        const vLog = box.versionLogs()[0]!;
+        assert.equal(vLog.command, "agy");
+        assert.equal(vLog.secret, undefined);
+        assert.equal(vLog.casmApiToken, undefined);
+        assert.equal(vLog.casmSecret, undefined);
+        assert.deepEqual(vLog.antigravityKeys, []);
+        assert.equal(vLog.normalVar, "visible-var");
+      } else {
+        assert.equal(wrRun.code, 5, wrRun.stderr);
+        assert.match(wrRun.stderr, /--read-only/);
+        assert.equal(box.logs().length, 1);
+      }
 
-      // Both worker runs + agy --version received zero secrets and zero ANTIGRAVITY_* keys
-      assert.equal(box.logs().length, 2);
+      // All executed worker runs received zero secrets and zero ANTIGRAVITY_* keys
       for (const entry of box.logs()) {
         assert.equal(entry.secret, undefined);
         assert.equal(entry.casmApiToken, undefined);
@@ -241,14 +255,6 @@ test(
         assert.equal(entry.normalVar, "visible-var");
         assert.equal(entry.self.startsWith("agy:casm-"), true);
       }
-      assert.equal(box.versionLogs().length, 1);
-      const vLog = box.versionLogs()[0]!;
-      assert.equal(vLog.command, "agy");
-      assert.equal(vLog.secret, undefined);
-      assert.equal(vLog.casmApiToken, undefined);
-      assert.equal(vLog.casmSecret, undefined);
-      assert.deepEqual(vLog.antigravityKeys, []);
-      assert.equal(vLog.normalVar, "visible-var");
     } finally {
       box.cleanup();
     }
