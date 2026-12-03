@@ -36,7 +36,17 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
   - 見立て（本体）: 最悪の場合は、上限を「serve の数 - 1」回ぶん超える。頻度は 1000 回に 1 回より少ない。
   - 見立て（sonnet）: 最悪の場合は同じ（加算が 1 回失われて少なく数えることもある）。頻度は 1 万回に 1 回以下。1 プロセスの中では交錯しない。
   - 取り返せない／気づけない: 該当しない。深刻度が高い: 該当しない。通常の使い方で頻繁: 該当しない。
-- **`test/worktree.test.ts` の「parallel default workers get separate worktrees」が、全体実行で 16 回に 1 回、`Unexpected end of JSON input` で落ちた**: 原因は未調査。見立てと 3 条件の判定は、原因が分かってから付ける。
+- **`test/worktree.test.ts` の「parallel default workers get separate worktrees」が、全体実行で 16 回に 1 回、`Unexpected end of JSON input` で落ちた**: 原因は未調査。見立てと 3 条件の判定は、原因が分かってから付ける。2026-12-03 に macOS（ファイルを 1 つずつ流したとき）でも 1 回落ちた。
+- **`test/codex-appserver.test.ts` の「no Upgrade answer … within a second on a 200 ms budget」が、手元の全体実行（WSL2）で 21 回に 1 回落ちた**（所要 419 ms、失敗の文面は取れていない）。macOS の全体実行 5 回と ubuntu の CI では落ちていない。
+  - 見立て（本体）: 最悪の場合は、全体のテストが 1 回赤くなり再実行が要る。製品の挙動には影響しない。条件は、全体の並列実行で CPU が詰まること。頻度は約 5%。
+  - 見立て（sonnet）: 最悪の場合は同じ。末尾の 30 ms 待ちの後の `quiet.closed` の検査が、close の検知に間に合わなかったと推測する。頻度は全体の並列実行で約 21 回に 1 回。
+  - 取り返せない／気づけない: 該当しない。深刻度が高い: 該当しない。通常の使い方で頻繁: 該当しない。
+  - 次に落ちたら、assert に文面を付けて原因を確定する。
+- **`test/resume-lock.test.ts` の「20 fresh sessions」が、手元の全体実行（WSL2）で 21 回に 1 回落ちた**（読み込み時に始めた start と resume の連鎖の Promise が、すでに reject していた）。10 本の worker の同時起動が、`src/proc.ts` の起動待ち（5 秒の固定値）を超えたとみられる。
+  - 見立て（本体）: 最悪の場合は、全体のテストが 1 回赤くなる。条件は、全体の並列実行中に worker の起動が重なること。頻度は約 5%。
+  - 見立て（sonnet）: 製品で起きた場合も、start は終了コード 1 と `failed` のレコードで失敗が見え、子プロセスは kill される。通常の使い方（同時起動が少ない）では 1000 回に 1 回未満と見積もる。
+  - 取り返せない／気づけない: 該当しない。深刻度が高い: 該当しない。通常の使い方で頻繁: 該当しない。
+  - 次に落ちたら、`chains.catch(() => {})` で捨てている reject の内容を残して原因を確定する。
 
 ## open の残り
 
