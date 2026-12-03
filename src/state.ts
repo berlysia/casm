@@ -90,9 +90,13 @@ export function firstLineOfPrompt(prompt: string, maxBytes = PROMPT_FIRST_LINE_M
   }
   return out;
 }
-export type Failure = Error & { exitCode: number };
-export function failure(exitCode: number, message: string): Failure {
-  return Object.assign(new Error(message), { exitCode });
+// `lock` classifies acquireLock failures so callers never parse the message to decide on a retry.
+export type LockState = "held" | "initializing" | "contention";
+export type Failure = Error & { exitCode: number; lock?: LockState };
+export function failure(exitCode: number, message: string, lock?: LockState): Failure {
+  const error: Failure = Object.assign(new Error(message), { exitCode });
+  if (lock !== undefined) error.lock = lock;
+  return error;
 }
 export function errorMessage(error: Error | string): string {
   return error instanceof Error ? error.message : String(error);
@@ -277,7 +281,8 @@ export function processMatches(pid: number | null, start: string | null): boolea
   return processStart(pid) === start;
 }
 type Owner = { pid: number; start: string | null; token: string };
-export function acquireLock(dir: string, handle: string): () => void {
+// quiet: a held lock is thrown without the stderr line rethrow() writes, for callers that retry.
+export function acquireLock(dir: string, handle: string, quiet = false): () => void {
   const path = join(ensureState(dir), `lock-${handleKey(handle)}`);
   const owner: Owner = { pid: process.pid, start: processStart(process.pid), token: randomUUID() };
   for (let attempt = 0; attempt < 8; attempt++) {
@@ -305,15 +310,17 @@ export function acquireLock(dir: string, handle: string): () => void {
       try {
         const stat = lstatSync(path);
         const prior = JSON.parse(privateRead(path)) as Owner;
-        if (processMatches(prior.pid, prior.start)) throw failure(4, `Session locked: ${handle}`);
+        if (processMatches(prior.pid, prior.start))
+          throw failure(4, `Session locked: ${handle}`, "held");
         const current = lstatSync(path);
         if (current.ino === stat.ino && current.dev === stat.dev) unlinkSync(path);
       } catch (readError) {
         if (readError instanceof SyntaxError)
-          throw failure(4, `Session lock is being initialized: ${handle}`);
+          throw failure(4, `Session lock is being initialized: ${handle}`, "initializing");
+        if (quiet && (readError as Failure).lock === "held") throw readError;
         if (!isMissing(readError as NodeJS.ErrnoException)) rethrow(readError as Error);
       }
     }
   }
-  throw failure(4, `Session lock contention: ${handle}`);
+  throw failure(4, `Session lock contention: ${handle}`, "contention");
 }

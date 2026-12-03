@@ -588,6 +588,8 @@ async function executeAuthorizedRequest(
           CASM_SELF: req.from === "unknown" ? undefined : req.from,
         },
         dir,
+        // The lock wait must not carry a request past its deadline into starting a worker.
+        req.deadline,
       );
       return {
         protocol: 1,

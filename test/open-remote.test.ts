@@ -8,11 +8,12 @@ import type { OpenResult } from "../src/open.ts";
 import { pollServeOnce } from "../src/serve.ts";
 import { ensureState } from "../src/state.ts";
 import { startFakeTorifune } from "./fake-torifune.ts";
+import { codexBox } from "./fake-appserver.ts";
 import { cli, sandbox } from "./helpers.ts";
 
 // The peer's serve runs in this process: every RPC the CLI sends is pushed into the serve inbox
 // and polled once, so the whole request/response path is real except openSession.
-async function fixture(t: TestContext, options: { deliver?: boolean } = {}) {
+async function fixture(t: TestContext, options: { deliver?: boolean; realOpen?: boolean } = {}) {
   const box = sandbox({ CASM_REMOTE_POLL_MS: "5" });
   t.after(() => box.cleanup());
   const requests: Record<string, unknown>[] = [];
@@ -72,7 +73,14 @@ async function fixture(t: TestContext, options: { deliver?: boolean } = {}) {
           exitCode: 0,
           notice: null,
         });
-        void pollServeOnce(serveId, box.dir, box.env, { activeSpawns: 0 }, { openSession });
+        // realOpen runs the real openSession, which reaches a fake codex daemon through CODEX_HOME.
+        void pollServeOnce(
+          serveId,
+          box.dir,
+          box.env,
+          { activeSpawns: 0 },
+          options.realOpen === true ? {} : { openSession },
+        );
       },
     },
   );
@@ -173,4 +181,23 @@ test("CASM_DEPTH=1 -> 6, no request is sent", async (t) => {
   ]);
   assert.equal(result.code, 6);
   assert.equal(f.requests.length, 0);
+});
+
+test("stdin prompt via -- -: the daemon's turn/start text has exactly one [casm] from= line, then the body", async (t) => {
+  const f = await fixture(t, { realOpen: true });
+  const x = await codexBox();
+  t.after(() => x.done());
+  Object.assign(f.box.env, {
+    CODEX_HOME: x.box.env.CODEX_HOME,
+    CASM_CODEX_RPC_TIMEOUT_MS: x.box.env.CASM_CODEX_RPC_TIMEOUT_MS,
+  });
+  const result = await cli(f.box.env, [...f.base, "--cwd", f.box.root, "--", "-"], "line1\nline2");
+  assert.equal(result.code, 0, result.stderr);
+  const turn = x.daemon.received.find((item) => item.method === "turn/start")?.params as {
+    input: { text: string }[];
+  };
+  const text = turn.input[0]!.text;
+  assert.equal(text.split("\n").filter((line) => line.startsWith("[casm] from=")).length, 1);
+  assert.ok(text.startsWith("[casm] from="));
+  assert.ok(text.endsWith("\nline1\nline2"), JSON.stringify(text));
 });

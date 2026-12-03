@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
-import { realpathSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:net";
+import { join } from "node:path";
 import { test } from "node:test";
 import { lookupOpen, openSession, openStatus } from "../src/open.ts";
 import type { OpenOutput } from "../src/open-state.ts";
@@ -164,6 +174,43 @@ test("T2: CASM_DEPTH of 1 exits 6 and never connects", async () => {
       { exitCode: 6 },
     );
     assert.equal(x.daemon.connections, 0);
+  } finally {
+    await x.done();
+  }
+});
+test("T2: a 0775 ancestor of CODEX_HOME exits 3 over the CLI and names the ancestor and the check", async () => {
+  const x = await codexBox();
+  try {
+    chmodSync(x.box.root, 0o775);
+    const result = await cli(x.box.env, ["open", "codex", "--cwd", x.box.root, "--", "hi"]);
+    assert.equal(result.code, 3, result.stderr);
+    assert.ok(result.stderr.includes(x.box.root), result.stderr);
+    assert.match(result.stderr, /permission check/);
+    assert.equal(x.daemon.connections, 0);
+  } finally {
+    await x.done();
+  }
+});
+test("T2: a resolved socket path over 108 bytes exits 12 over the CLI without a stack trace", async () => {
+  const x = await codexBox();
+  try {
+    await x.daemon.stop();
+    // A socket inode keeps its type when renamed, so the deep path passes the socket check while
+    // no listener could ever bind there.
+    const short = join(x.box.root, "s.sock");
+    const server = createServer();
+    await new Promise<void>((resolve) => server.listen(short, resolve));
+    const deepDirectory = join(x.box.root, "d".repeat(100));
+    mkdirSync(deepDirectory, { mode: 0o700 });
+    const deep = join(deepDirectory, "daemon.sock");
+    renameSync(short, deep);
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(x.socketPath, { force: true });
+    symlinkSync(deep, x.socketPath);
+    assert.ok(Buffer.byteLength(deep) > 108);
+    const result = await cli(x.box.env, ["open", "codex", "--cwd", x.box.root, "--", "hi"]);
+    assert.equal(result.code, 12, result.stderr);
+    assert.doesNotMatch(result.stderr, /^\s+at /m);
   } finally {
     await x.done();
   }

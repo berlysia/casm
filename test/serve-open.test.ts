@@ -265,6 +265,45 @@ test("maxPerDay 1 with two opens (different requestIds) -> first 0, second 5", a
   assert.equal(f.opens.length, 1);
 });
 
+test("maxPerDay 1 after a spawn already counted today -> op open is 5, openSession not called", async (t) => {
+  const f = await fixture(t);
+  initGitRepo(f.root, f.box.env);
+  f.savePolicy({
+    ...f.policy,
+    allowedOps: [...basePolicy.allowedOps, "spawn"],
+    maxPerDay: 1,
+  });
+  const spawned = await f.call(
+    f.request({ op: "spawn", agent: "codex", prompt: "task", write: false }),
+    "devA",
+  );
+  assert.equal(spawned.exitCode, 0, spawned.error);
+  assert.equal((await f.call(f.request())).exitCode, 5);
+  assert.equal(f.opens.length, 0);
+});
+
+test("maxConcurrent 1 with activeSpawns 1 -> op open is 0 and openSession is called", async (t) => {
+  const f = await fixture(t);
+  f.savePolicy({ ...f.policy, maxConcurrent: 1 });
+  const req = f.request();
+  const before = f.daemon.sentMessages.length;
+  f.daemon.pushInbox(f.session.id, f.message(req, "devB"));
+  await pollServeOnce(f.session.id, f.box.dir, f.box.env, { activeSpawns: 1 }, f.deps);
+  const reply = JSON.parse((f.daemon.sentMessages[before] as { body: string }).body) as {
+    exitCode: number;
+  };
+  assert.equal(reply.exitCode, 0);
+  assert.equal(f.opens.length, 1);
+});
+
+test("allowOpen: null in serve.json -> loadServePolicy gives null and op open is 5", async (t) => {
+  const f = await fixture(t);
+  f.savePolicy({ ...f.policy, allowOpen: null });
+  assert.equal(loadServePolicy(f.box.dir)!.allowOpen, null);
+  assert.equal((await f.call(f.request())).exitCode, 5);
+  assert.equal(f.opens.length, 0);
+});
+
 test("same requestId handled twice at once with a 300 ms openSession -> one call, results 0 and 8", async (t) => {
   const f = await fixture(t);
   const req = f.request({ requestId: "simultaneous" });

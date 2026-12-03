@@ -25,11 +25,12 @@ import {
   processMatches,
   processStart,
   readRecord,
+  rethrow,
   saveRecord,
   SCHEMA_VERSION,
 } from "./state.ts";
 import type { Adapter } from "./adapters/types.ts";
-import type { SessionRecord } from "./state.ts";
+import type { Failure, SessionRecord } from "./state.ts";
 import { createWorktree, snapshot } from "./worktree.ts";
 import type { WorkerMode, Worktree } from "./worktree.ts";
 
@@ -306,17 +307,55 @@ export async function start(
     release();
   }
 }
+// A worker saves its final record before it closes its files and drops the lock, so a resume that
+// follows wait() can meet a lock whose owner is only finishing. Unlike milliseconds(), 0 is valid
+// (no waiting) and the value is capped so a typo cannot hang a resume.
+function lockSettleMs(env: NodeJS.ProcessEnv): number {
+  const raw = env.CASM_LOCK_SETTLE_MS;
+  if (raw === undefined) return 2000;
+  const value = Number(raw);
+  if (raw.trim() === "" || !Number.isInteger(value) || value < 0 || value > 10000)
+    throw failure(2, "Invalid CASM_LOCK_SETTLE_MS");
+  return value;
+}
+// Why not reorder the worker (unlock, then save): a resume arriving in between would see running
+// and fail with the same exit 4. Only a held lock on a record that is no longer running is waited
+// out; initializing and contention failures are not about a finishing worker.
+async function acquireResumeLock(
+  dir: string,
+  existing: SessionRecord,
+  settleMs: number,
+  notAfter: number | undefined,
+): Promise<() => void> {
+  const until = Math.min(Date.now() + settleMs, notAfter ?? Infinity);
+  for (;;) {
+    try {
+      return acquireLock(dir, existing.aliases[0]!, true);
+    } catch (error) {
+      if ((error as Failure).lock !== "held") throw error;
+      if (readRecord(dir, existing.casmId).status === "running")
+        throw failure(4, `Session is running: ${existing.aliases[0]}`);
+      // Giving up prints the one stderr line a plain acquireLock failure prints.
+      if (Date.now() >= until) rethrow(error as Error);
+      await sleep(10);
+    }
+  }
+}
 export async function resume(
   handle: string,
   prompt: string,
   timeout = 1800,
   env: NodeJS.ProcessEnv = process.env,
   dir = ensureState(),
+  notAfter?: number,
 ): Promise<SessionRecord> {
+  const settleMs = lockSettleMs(env);
   const existing = requireRecord(dir, handle);
   if (existing.status === "running") throw failure(4, `Session is running: ${handle}`);
-  const release = acquireLock(dir, existing.aliases[0]!);
+  const release = await acquireResumeLock(dir, existing, settleMs, notAfter);
   try {
+    if (notAfter !== undefined && Date.now() > notAfter)
+      throw failure(5, "Request deadline exceeded");
     const record = readRecord(dir, existing.casmId);
     if (record.status === "running") throw failure(4, `Session is running: ${handle}`);
     if (record.nativeId === null) throw failure(2, `Session has no nativeId: ${handle}`);
