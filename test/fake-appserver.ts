@@ -77,6 +77,19 @@ export type FakeOptions = {
   onReady?: (ctx: Ctx) => void;
 };
 
+// Rejects on a listen error (EINVAL for a path over the unix socket limit, 104 bytes on macOS) so
+// the caller's cleanup still runs; a bare `listen(path, resolve)` never settles and the servers
+// opened before it keep the test file's process alive.
+export function listenOn(server: Server, path: string): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(path, () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+}
+
 export async function startFakeAppServer(options: FakeOptions): Promise<FakeAppServer> {
   const state: FakeAppServer = {
     path: options.socketPath,
@@ -184,10 +197,7 @@ export async function startFakeAppServer(options: FakeOptions): Promise<FakeAppS
       readFrames();
     });
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(options.socketPath, resolve);
-  });
+  await listenOn(server, options.socketPath);
   state.stop = async () => {
     for (const socket of sockets) socket.destroy();
     await new Promise<void>((resolve) => server.close(() => resolve()));

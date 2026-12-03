@@ -309,8 +309,13 @@ test(
         box.env,
         box.dir,
       );
-      await until(() => existsSync(box.env.FAKE_GRANDCHILD!), 2000);
-      const grandchild = Number(readFileSync(box.env.FAKE_GRANDCHILD!, "utf8"));
+      // writeFileSync creates the file before it writes the pid, so wait for the content too.
+      const readGrandchild = (): number =>
+        existsSync(box.env.FAKE_GRANDCHILD!)
+          ? Number(readFileSync(box.env.FAKE_GRANDCHILD!, "utf8"))
+          : 0;
+      await until(() => readGrandchild() > 0, 2000);
+      const grandchild = readGrandchild();
       assert(Number.isSafeInteger(grandchild) && grandchild > 0);
       const stopped = await cancel(running.aliases[0]!, box.env, box.dir);
       await until(() => processStart(grandchild) === null, 2000);

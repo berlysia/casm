@@ -11,18 +11,19 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import type { Server } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { checkCodexSocket, connectCodex } from "../src/codex-appserver.ts";
 import type { Connection } from "../src/codex-appserver.ts";
 import { rpcBudget } from "../src/open-codex.ts";
 import { until } from "./helpers.ts";
-import { codexHome, startFakeAppServer } from "./fake-appserver.ts";
+import { codexHome, listenOn, startFakeAppServer } from "./fake-appserver.ts";
 import type { FakeAppServer, Handler } from "./fake-appserver.ts";
 
+// Under /tmp, not os.tmpdir(): on macOS tmpdir() is /var/folders/<..>/T/, and the sockets these
+// tests bind below it exceed the 104 byte unix socket path limit.
 function scratch(): { root: string; cleanup: () => void } {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "casm-codex-")));
+  const root = realpathSync(mkdtempSync(join("/tmp", "casm-codex-")));
   return { root, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 async function withDaemon(
@@ -257,7 +258,11 @@ test("T1: continuation frames over 16 MiB in total fail, and a masked server fra
       },
     }),
     async (daemon) => {
-      const connection = asConnection(await connectCodex(daemon.path, options));
+      // 20 MiB crosses the socket before the limit trips; under a parallel run on macOS that took
+      // over the shared 2 s budget. The check ends when the limit trips, so a wide budget is free.
+      const connection = asConnection(
+        await connectCodex(daemon.path, { ...options, budgetMs: 10_000 }),
+      );
       assert.deepEqual(await connection.request("thread/read", {}), { ok: false, kind: "closed" });
     },
   );
@@ -295,7 +300,7 @@ async function withLayout(
     const target = join(targetDir, "s.sock");
     const server = createServer();
     servers.push(server);
-    await new Promise<void>((resolve) => server.listen(target, resolve));
+    await listenOn(server, target);
     const link = join(directory, "app-server-control.sock");
     symlinkSync(target, link);
     return { root, env: { HOME: join(root, "nohome"), CODEX_HOME: home }, link, target };
@@ -327,7 +332,7 @@ test("T1: socket check: a link to a private socket is ok and resolves to the tar
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const server = createServer();
     const socket = join(directory, "app-server-control.sock");
-    await new Promise<void>((resolve) => server.listen(socket, resolve));
+    await listenOn(server, socket);
     try {
       assert.deepEqual(checkCodexSocket({ HOME: root, CODEX_HOME: directHome }), {
         kind: "ok",
@@ -419,7 +424,7 @@ test("T1: socket check: ENOTDIR, a root-owned sticky parent and an open ancestor
     mkdirSync(join(home, "app-server-control"), { recursive: true, mode: 0o700 });
     const target = join("/tmp", `casm-check-${process.pid}.sock`);
     const server = createServer();
-    await new Promise<void>((resolve) => server.listen(target, resolve));
+    await listenOn(server, target);
     try {
       symlinkSync(target, join(home, "app-server-control", "app-server-control.sock"));
       const verdict = checkCodexSocket({ HOME: root, CODEX_HOME: home });
@@ -442,7 +447,7 @@ test("T1: socket check: relative CODEX_HOME is unsafe; empty or unset means ~/.c
     mkdirSync(dotCodex, { recursive: true, mode: 0o700 });
     const server = createServer();
     const socket = join(dotCodex, "app-server-control.sock");
-    await new Promise<void>((resolve) => server.listen(socket, resolve));
+    await listenOn(server, socket);
     try {
       for (const home of [{ CODEX_HOME: "" }, {}])
         assert.deepEqual(checkCodexSocket({ HOME: root, ...home }), { kind: "ok", path: socket });

@@ -97,8 +97,14 @@ const codexRecord = (): OpenRecord =>
 const hasScript = spawnSync("sh", ["-c", "command -v script"], { stdio: "ignore" }).status === 0;
 // Runs the CLI with stderr on a pseudo-terminal, as a person typing in a terminal would.
 async function underPty(env: NodeJS.ProcessEnv, args: string[]): Promise<number | null> {
-  const command = [process.execPath, cliPath, ...args].map((a) => `'${a}'`).join(" ");
-  const child = spawn("script", ["-qec", command, "/dev/null"], {
+  const argv = [process.execPath, cliPath, ...args];
+  // util-linux script takes the command as one -c string; BSD script (macOS) takes it as
+  // arguments after the file. -e returns the command's exit status in both.
+  const scriptArgs =
+    process.platform === "darwin"
+      ? ["-qe", "/dev/null", ...argv]
+      : ["-qec", argv.map((a) => `'${a}'`).join(" "), "/dev/null"];
+  const child = spawn("script", scriptArgs, {
     env: { ...env, PATH: `${env.PATH}:/usr/bin:/bin` },
     stdio: ["ignore", "pipe", "pipe"],
   });

@@ -14,7 +14,7 @@ import { test } from "node:test";
 import { lookupOpen, openSession, openStatus } from "../src/open.ts";
 import type { OpenOutput } from "../src/open-state.ts";
 import { cli } from "./helpers.ts";
-import { THREAD_ID, codexBox } from "./fake-appserver.ts";
+import { THREAD_ID, codexBox, listenOn } from "./fake-appserver.ts";
 
 const params = (
   daemon: { received: Array<{ method?: string; params?: unknown }> },
@@ -199,7 +199,7 @@ test("T2: a resolved socket path over 108 bytes exits 12 over the CLI without a 
     // no listener could ever bind there.
     const short = join(x.box.root, "s.sock");
     const server = createServer();
-    await new Promise<void>((resolve) => server.listen(short, resolve));
+    await listenOn(server, short);
     const deepDirectory = join(x.box.root, "d".repeat(100));
     mkdirSync(deepDirectory, { mode: 0o700 });
     const deep = join(deepDirectory, "daemon.sock");
