@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { openClaude } from "../src/open.ts";
+import { openSession } from "../src/open.ts";
 import type { OpenOutput } from "../src/open-state.ts";
 import { cli } from "./helpers.ts";
 import { openBox } from "./open-helpers.ts";
@@ -13,12 +13,12 @@ test("T2: CASM_DEPTH of 1, abc or -1 exits 6 and starts nothing; depth wins over
     arrange();
     for (const depth of ["1", "abc", "-1"])
       await assert.rejects(
-        openClaude({ agent: "claude", prompt: "hi" }, { ...box.env, CASM_DEPTH: depth }, box.dir),
+        openSession({ agent: "claude", prompt: "hi" }, { ...box.env, CASM_DEPTH: depth }, box.dir),
         { exitCode: 6 },
         depth,
       );
     await assert.rejects(
-      openClaude(
+      openSession(
         { agent: "claude", prompt: "hi", device: "x" },
         { ...box.env, CASM_DEPTH: "1" },
         box.dir,
@@ -35,17 +35,17 @@ test("T2: CASM_DEPTH of 1, abc or -1 exits 6 and starts nothing; depth wins over
     box.cleanup();
   }
 });
-test("T2: codex, --device and bad --model exit 2", async () => {
+test("T2: agy, --device and bad --model exit 2", async () => {
   const { box, arrange, launches } = openBox();
   try {
     arrange();
     for (const options of [
-      { agent: "codex", prompt: "hi" },
+      { agent: "agy", prompt: "hi" },
       { agent: "claude", prompt: "hi", device: "x" },
       { agent: "claude", prompt: "hi", model: "-x" },
       { agent: "claude", prompt: "hi", model: "a b" },
     ])
-      await assert.rejects(openClaude(options, box.env, box.dir), { exitCode: 2 });
+      await assert.rejects(openSession(options, box.env, box.dir), { exitCode: 2 });
     assert.equal((await cli(box.env, ["open", "claude", "--model=-x", "--", "hi"])).code, 2);
     assert.equal(launches().length, 0);
   } finally {

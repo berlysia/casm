@@ -15,6 +15,7 @@ import {
 } from "./mailbox.ts";
 import { milliseconds, signalGroup } from "./proc.ts";
 import { buildRequestId, remoteRpc } from "./remote.ts";
+import { sendToOpen } from "./open.ts";
 import { findOpenRecord } from "./open-state.ts";
 import { currentDepth, ensureState, errorMessage, failure, findRecord } from "./state.ts";
 import type { SessionRecord } from "./state.ts";
@@ -521,6 +522,11 @@ export async function send(
   if (open !== null) {
     if (open.schemaVersion > 1)
       throw failure(3, `Unsupported open record schemaVersion ${open.schemaVersion}`);
+    if (open.host.type === "codex-daemon") {
+      if (options.via === "mailbox")
+        throw failure(7, `mailbox: not supported for codex open sessions (${options.target})`);
+      return await sendToOpen(open, envelope(options.message, from), env);
+    }
     if (options.via === "live")
       throw failure(7, `live: not supported for open sessions (${options.target})`);
     const attempt = await tryMailbox(

@@ -1,0 +1,7 @@
+{"case":"read-missing","method":"thread/read","id":2,"error":{"code":-32600,"message":"thread not loaded: 00000000-0000-0000-0000-000000000002"}}
+{"case":"unsubscribe-other-connection","method":"thread/unsubscribe","id":3,"result":{"status":"notSubscribed"}}
+{"case":"read-idle","method":"thread/read","id":4,"threadStatus":"idle"}
+{"case":"archive","method":"thread/archive","id":2,"result":{}}
+{"case":"read-archived","method":"thread/read","id":3,"threadStatus":"notLoaded"}
+{"case":"resume-archived","method":"thread/resume","id":2,"error":{"code":-32600,"message":"session 00000000-0000-0000-0000-000000000001 is archived. Run `codex unarchive 00000000-0000-0000-0000-000000000001` to unarchive it first."}}
+{"case":"turns-list-newest-first-after-steer","method":"thread/turns/list","id":2,"turnStatuses":["completed","completed","completed"]}

@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import { realpathSync, writeFileSync } from "node:fs";
+import { test } from "node:test";
+import { lookupOpen, openSession, openStatus } from "../src/open.ts";
+import type { OpenOutput } from "../src/open-state.ts";
+import { cli } from "./helpers.ts";
+import { THREAD_ID, codexBox } from "./fake-appserver.ts";
+
+const params = (
+  daemon: { received: Array<{ method?: string; params?: unknown }> },
+  method: string,
+) => daemon.received.find((message) => message.method === method)?.params;
+
+test("T2: open codex over the CLI starts a thread with only cwd and model, then the turn", async () => {
+  const x = await codexBox();
+  try {
+    const result = await cli(x.box.env, [
+      "open",
+      "codex",
+      "--model",
+      "gpt-x",
+      "--cwd",
+      x.box.root,
+      "--",
+      "hi",
+    ]);
+    assert.equal(result.code, 0, result.stderr);
+    const output = JSON.parse(result.stdout) as OpenOutput;
+    assert.equal(output.handle, `codex:${THREAD_ID}`);
+    assert.equal(output.status, "live");
+    assert.deepEqual(output.host, { type: "codex-daemon", socket: x.socketPath });
+    // No approvalPolicy or sandbox: the daemon's own defaults apply.
+    assert.deepEqual(params(x.daemon, "thread/start"), { cwd: x.box.root, model: "gpt-x" });
+    assert.deepEqual(params(x.daemon, "turn/start"), {
+      threadId: THREAD_ID,
+      input: [{ type: "text", text: "hi" }],
+    });
+    assert.equal(x.recordCount(), 1);
+    // The handle resolves: status finds the thread through the index.
+    const saved = lookupOpen(`codex:${THREAD_ID}`, x.box.dir)!;
+    assert.equal(await openStatus(saved, x.box.env), "live");
+  } finally {
+    await x.done();
+  }
+});
+test("T2: without --cwd the thread starts in the realpath of the caller's cwd", async () => {
+  const x = await codexBox();
+  try {
+    const result = await openSession({ agent: "codex", prompt: "hi" }, x.box.env, x.box.dir);
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(params(x.daemon, "thread/start"), { cwd: realpathSync(process.cwd()) });
+  } finally {
+    await x.done();
+  }
+});
+test("T2: no socket exits 12 with the daemon start hint and writes no record", async () => {
+  const x = await codexBox();
+  try {
+    await x.daemon.stop();
+    await assert.rejects(openSession({ agent: "codex", prompt: "hi" }, x.box.env, x.box.dir), {
+      exitCode: 12,
+      message: /codex app-server daemon start/,
+    });
+    assert.equal(x.recordCount(), 0);
+  } finally {
+    await x.done();
+  }
+});
+test("T2: a regular file at the socket path exits 3", async () => {
+  const x = await codexBox();
+  try {
+    await x.daemon.stop();
+    writeFileSync(x.socketPath, "");
+    await assert.rejects(openSession({ agent: "codex", prompt: "hi" }, x.box.env, x.box.dir), {
+      exitCode: 3,
+    });
+    assert.equal(x.recordCount(), 0);
+  } finally {
+    await x.done();
+  }
+});
+test("T2: a failing turn/start keeps the record, exits 12 and reports unknown", async () => {
+  const x = await codexBox({ "turn/start": (m, c) => c.fail(m.id, -32000, "busy") });
+  try {
+    const result = await openSession({ agent: "codex", prompt: "hi" }, x.box.env, x.box.dir);
+    assert.equal(result.exitCode, 12);
+    assert.equal(result.output.status, "unknown");
+    assert.equal(result.output.handle, `codex:${THREAD_ID}`);
+    assert.match(result.notice!, /first instruction is unconfirmed/);
+    assert.equal(x.recordCount(), 1);
+  } finally {
+    await x.done();
+  }
+});
+test("T2: thread/start failing or silent exits 12 without a record; silence says a thread may exist", async () => {
+  const failing = await codexBox({ "thread/start": (m, c) => c.fail(m.id, -32000, "no") });
+  try {
+    await assert.rejects(
+      openSession({ agent: "codex", prompt: "hi" }, failing.box.env, failing.box.dir),
+      (error: Error & { exitCode: number }) =>
+        error.exitCode === 12 && !/may have been created/.test(error.message),
+    );
+    assert.equal(failing.recordCount(), 0);
+  } finally {
+    await failing.done();
+  }
+  const silent = await codexBox({ "thread/start": () => {} }, {}, 200);
+  try {
+    await assert.rejects(
+      openSession({ agent: "codex", prompt: "hi" }, silent.box.env, silent.box.dir),
+      { exitCode: 12, message: /may have been created/ },
+    );
+    assert.equal(silent.recordCount(), 0);
+  } finally {
+    await silent.done();
+  }
+});
+test("T2: a thread id such as ../x is refused with 12 and no record", async () => {
+  const x = await codexBox({
+    "thread/start": (m, c) => c.reply(m.id, { thread: { id: "../x" } }),
+  });
+  try {
+    await assert.rejects(openSession({ agent: "codex", prompt: "hi" }, x.box.env, x.box.dir), {
+      exitCode: 12,
+      message: /may have been created/,
+    });
+    assert.equal(x.recordCount(), 0);
+    assert.equal(x.daemon.methods().includes("turn/start"), false);
+  } finally {
+    await x.done();
+  }
+});
+test("T2: control characters in a daemon error never reach the message raw", async () => {
+  const x = await codexBox({
+    "thread/start": (m, c) => c.fail(m.id, -32000, "\u001b]0;pwn\u0007"),
+  });
+  try {
+    await assert.rejects(
+      openSession({ agent: "codex", prompt: "hi" }, x.box.env, x.box.dir),
+      (error: Error) => {
+        assert.ok(
+          ![...error.message].some((ch) => ch.charCodeAt(0) < 0x20 || ch === "\u007f"),
+          "no raw control characters",
+        );
+        assert.match(error.message, /pwn/);
+        return true;
+      },
+    );
+  } finally {
+    await x.done();
+  }
+});
+test("T2: CASM_DEPTH of 1 exits 6 and never connects", async () => {
+  const x = await codexBox();
+  try {
+    await assert.rejects(
+      openSession({ agent: "codex", prompt: "hi" }, { ...x.box.env, CASM_DEPTH: "1" }, x.box.dir),
+      { exitCode: 6 },
+    );
+    assert.equal(x.daemon.connections, 0);
+  } finally {
+    await x.done();
+  }
+});

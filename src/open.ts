@@ -4,7 +4,8 @@ import { realpathSync, statSync } from "node:fs";
 import { agents as knownAgents, validId } from "./handle.ts";
 import type { Agent } from "./handle.ts";
 import { findOpenRecord, listOpenRecords, openOutput, saveOpenRecord } from "./open-state.ts";
-import type { OpenOutput, OpenRecord, OpenStatus } from "./open-state.ts";
+import { codexStatusResolver, openCodex, sendCodex } from "./open-codex.ts";
+import type { OpenOutput, OpenRecord, OpenSendResult, OpenStatus } from "./open-state.ts";
 import { milliseconds, sleep } from "./proc.ts";
 import {
   SCHEMA_VERSION,
@@ -154,23 +155,34 @@ function statusTimeout(env: NodeJS.ProcessEnv): number {
   return milliseconds(env, "CASM_OPEN_STATUS_TIMEOUT_MS", 5000);
 }
 
-function statusResolver(env: NodeJS.ProcessEnv): (record: OpenRecord) => Promise<OpenStatus> {
+type StatusResolver = { resolve(record: OpenRecord): Promise<OpenStatus>; close(): void };
+function statusResolver(env: NodeJS.ProcessEnv): StatusResolver {
   // One `claude agents` call serves every Claude row; none is made when no row needs it.
   let snapshot: Promise<AgentsResult> | null = null;
-  return async (record) => {
-    if (record.schemaVersion !== 1) return "unknown";
-    if (record.host.type !== "claude-bg") return "unknown";
-    if (record.nativeId === null) return "unknown";
-    snapshot ??= claudeAgents(env, statusTimeout(env));
-    const result = await snapshot;
-    if (!result.ok) return "unknown";
-    return result.items.some((item) => field(item, "sessionId") === record.nativeId)
-      ? "live"
-      : "gone";
+  const codex = codexStatusResolver(env);
+  return {
+    async resolve(record) {
+      if (record.schemaVersion !== 1) return "unknown";
+      if (record.host.type === "codex-daemon") return await codex.resolve(record);
+      if (record.host.type !== "claude-bg") return "unknown";
+      if (record.nativeId === null) return "unknown";
+      snapshot ??= claudeAgents(env, statusTimeout(env));
+      const result = await snapshot;
+      if (!result.ok) return "unknown";
+      return result.items.some((item) => field(item, "sessionId") === record.nativeId)
+        ? "live"
+        : "gone";
+    },
+    close: () => codex.close(),
   };
 }
 export async function openStatus(record: OpenRecord, env: NodeJS.ProcessEnv): Promise<OpenStatus> {
-  return await statusResolver(env)(record);
+  const resolver = statusResolver(env);
+  try {
+    return await resolver.resolve(record);
+  } finally {
+    resolver.close();
+  }
 }
 export async function openOutputFor(record: OpenRecord, env: NodeJS.ProcessEnv) {
   return openOutput(record, await openStatus(record, env));
@@ -179,11 +191,24 @@ export async function listOpen(
   dir: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<OpenOutput[]> {
-  const resolve = statusResolver(env);
+  const resolver = statusResolver(env);
   const records = listOpenRecords(dir);
-  return await Promise.all(
-    records.map(async (record) => openOutput(record, await resolve(record))),
-  );
+  try {
+    return await Promise.all(
+      records.map(async (record) => openOutput(record, await resolver.resolve(record))),
+    );
+  } finally {
+    resolver.close();
+  }
+}
+// Live delivery to an open session. The caller (send.ts) has already wrapped body in the envelope.
+export async function sendToOpen(
+  record: OpenRecord,
+  body: string,
+  env: NodeJS.ProcessEnv,
+): Promise<OpenSendResult> {
+  if (record.host.type === "codex-daemon") return await sendCodex(record, body, env);
+  throw failure(7, `live: not supported for ${record.agent} open sessions`);
 }
 export function lookupOpen(handle: string, dir = ensureState()): OpenRecord | null {
   return findOpenRecord(dir, handle);
@@ -192,10 +217,10 @@ export function refuseOpenHandle(): never {
   throw failure(2, "open sessions are not supported by wait/resume/cancel");
 }
 
-function validate(options: OpenOptions): { agent: Agent; cwd: string } {
+function validate(options: OpenOptions): { agent: "claude" | "codex"; cwd: string } {
   if (!(knownAgents as readonly string[]).includes(options.agent))
     throw failure(2, `Unknown agent: ${options.agent}`);
-  if (options.agent !== "claude")
+  if (options.agent !== "claude" && options.agent !== "codex")
     throw failure(2, `casm open ${options.agent} is not yet supported`);
   if (options.device !== undefined) throw failure(2, "--device is not yet supported for open");
   if (options.model !== undefined && !MODEL_PATTERN.test(options.model))
@@ -211,7 +236,7 @@ function validate(options: OpenOptions): { agent: Agent; cwd: string } {
   if (options.prompt === "") throw failure(2, "Prompt is empty");
   if (Buffer.byteLength(options.prompt, "utf8") > MAX_PROMPT_BYTES)
     throw failure(2, "Prompt exceeds 100 KiB");
-  return { agent: "claude", cwd };
+  return { agent: options.agent, cwd };
 }
 function bgIdFrom(stdout: string): string | null {
   let found: string | null = null;
@@ -224,13 +249,32 @@ function bgIdFrom(stdout: string): string | null {
 
 export type OpenResult = { output: OpenOutput; exitCode: number; notice: string | null };
 
-export async function openClaude(
+export async function openSession(
   options: OpenOptions,
   env: NodeJS.ProcessEnv = process.env,
   dir = ensureState(),
 ): Promise<OpenResult> {
   assertOpenDepth(env);
   const { agent, cwd } = validate(options);
+  if (agent === "codex")
+    return await openCodex(
+      {
+        prompt: options.prompt,
+        cwd,
+        ...(options.model === undefined ? {} : { model: options.model }),
+      },
+      env,
+      dir,
+    );
+  return await openClaude(options, agent, cwd, env, dir);
+}
+async function openClaude(
+  options: OpenOptions,
+  agent: Agent,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  dir: string,
+): Promise<OpenResult> {
   const started = await capture(
     "claude",
     [

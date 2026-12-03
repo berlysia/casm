@@ -38,6 +38,12 @@ export type OpenRecord = {
   origin: { device: string; from: string } | null;
 };
 export type OpenStatus = "live" | "gone" | "unknown";
+// Same shape as send.ts's SendResult, defined here so open.ts never imports send.ts.
+export type OpenSendResult = {
+  output: { route: "live"; state: "accepted" | "unknown"; messageId: string };
+  exitCode: number;
+  reason: string | null;
+};
 export type OpenOutput = {
   schemaVersion: number;
   kind: "open";

@@ -9,7 +9,7 @@ import {
   assertOpenDepth,
   listOpen,
   lookupOpen,
-  openClaude,
+  openSession,
   openOutputFor,
   refuseOpenHandle,
 } from "./open.ts";
@@ -31,7 +31,7 @@ commands:
   spawn <agent> [--read-only|--in-place] [--board rw|write|none] [--cwd <dir>] [--model <m>] [--effort <e>] [--timeout <s>] [--background] [--device <id>] [--reply-timeout <s>] [--request-id <id>] -- <prompt|->
   resume <handle> [--timeout <s>] [--reply-timeout <s>] [--request-id <id>] -- <prompt|->
   status <handle> [--reply-timeout <s>]
-  open claude [--cwd <dir>] [--model <m>] -- <prompt|->
+  open <claude|codex> [--cwd <dir>] [--model <m>] -- <prompt|->
   ls [--json]
   wait <handle>... [--any] [--timeout <s>] [--reply-timeout <s>]
   cancel <handle>
@@ -220,7 +220,7 @@ registerCommand("spawn", async (args) => {
 registerCommand("open", async (args) => {
   assertOpenDepth(process.env);
   const parsed = argumentsFor(args, ["--cwd", "--model", "--device"], [], true);
-  const result = await openClaude({
+  const result = await openSession({
     agent: one(parsed),
     prompt: parsed.text!,
     ...(parsed.values["--cwd"] === undefined ? {} : { cwd: parsed.values["--cwd"] }),
