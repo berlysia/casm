@@ -223,6 +223,7 @@ registerCommand("open", async (args) => {
   const result = await openSession({
     agent: one(parsed),
     prompt: parsed.text!,
+    origin: { kind: "local-cli", terminal: process.stderr.isTTY === true },
     ...(parsed.values["--cwd"] === undefined ? {} : { cwd: parsed.values["--cwd"] }),
     ...(parsed.values["--model"] === undefined ? {} : { model: parsed.values["--model"] }),
     ...(parsed.values["--device"] === undefined ? {} : { device: parsed.values["--device"] }),
@@ -406,6 +407,7 @@ registerCommand("send", async (args) => {
   const result = await send({
     target: one(parsed),
     message: parsed.text!,
+    origin: { kind: "local-cli", terminal: process.stderr.isTTY === true },
     ...(via === undefined ? {} : { via }),
     ...(parsed.values["--from"] === undefined ? {} : { from: parsed.values["--from"] }),
     ...(waitSec === undefined ? {} : { wait: waitSec }),

@@ -33,7 +33,13 @@ test("T2: open codex over the CLI starts a thread with only cwd and model, then 
     assert.deepEqual(params(x.daemon, "thread/start"), { cwd: x.box.root, model: "gpt-x" });
     assert.deepEqual(params(x.daemon, "turn/start"), {
       threadId: THREAD_ID,
-      input: [{ type: "text", text: "hi" }],
+      // The child's stderr is a pipe, so the local-agent mark is the first line (O11).
+      input: [
+        {
+          type: "text",
+          text: "[casm] from=local-agent（この機械の利用者の agent セッション・自己申告）\nhi",
+        },
+      ],
     });
     assert.equal(x.recordCount(), 1);
     // The handle resolves: status finds the thread through the index.

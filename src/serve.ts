@@ -237,6 +237,9 @@ async function executeAuthorizedRequest(
   dir: string,
   env: NodeJS.ProcessEnv,
   state: ServeRuntimeState,
+  // The authenticated sender from the transport, never a field of req.
+  device: string,
+  sendFn: typeof send = send,
 ): Promise<ServeResponse> {
   const maxDepth = Number(env.CASM_MAX_DEPTH ?? "2");
   if (
@@ -368,10 +371,11 @@ async function executeAuthorizedRequest(
             OPENCODE_SESSION_ID: undefined,
           }
         : env;
-    const res = await send(
+    const res = await sendFn(
       {
         target: req.targetHandle,
         message: req.message,
+        origin: { kind: "serve", device },
         ...(req.from === "unknown" ? {} : { from: req.from }),
       },
       sendEnv,
@@ -587,6 +591,7 @@ export async function handleServeMessage(
   dir: string,
   env: NodeJS.ProcessEnv,
   state: ServeRuntimeState,
+  sendFn: typeof send = send,
 ): Promise<void> {
   let req: ServeRequest;
   try {
@@ -655,7 +660,15 @@ export async function handleServeMessage(
         exitCode: 5,
       };
     } else {
-      response = await executeAuthorizedRequest(req, policy, dir, env, state);
+      response = await executeAuthorizedRequest(
+        req,
+        policy,
+        dir,
+        env,
+        state,
+        message.from.deviceId,
+        sendFn,
+      );
     }
   } catch (error) {
     const code =
@@ -681,11 +694,12 @@ export async function pollServeOnce(
   dir: string,
   env: NodeJS.ProcessEnv,
   state: ServeRuntimeState,
+  sendFn: typeof send = send,
 ): Promise<number> {
   const inbox = await getInbox(serveSessionId, env);
   let count = 0;
   for (const msg of inbox) {
-    await handleServeMessage(msg, serveSessionId, dir, env, state);
+    await handleServeMessage(msg, serveSessionId, dir, env, state, sendFn);
     count++;
   }
   return count;

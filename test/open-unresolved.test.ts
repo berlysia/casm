@@ -45,7 +45,7 @@ test("T2: worker variables are removed from claude's environment, user variables
       {
         ...box.env,
         CASM_DEPTH: "0",
-        CASM_SELF: "x",
+        CASM_SELF: "claude:x",
         CASM_TORIFUNE_BIN: "/x",
         CASM_OPEN_POLL_MS: "20",
       },

@@ -121,13 +121,18 @@ native ID がまだなければ、返された `casm-` handle で完了を待て
 - 状態は `live`・`gone`・`unknown` です。`status <handle>` は同じ形の JSON を出します。`wait`・`resume`・`cancel` は open の handle を受け付けず、終了コード 2 です。
 - open の Claude への `send` は mailbox の次ターン配送だけです。`--via live` は終了コード 7 です。
 - 止めるには `claude stop <bgId>` を使います。bgId は `open` の stderr と、`ls` の `claude-bg:<bgId>` に出ます。
+- 本文の印: open のセッションへ渡す本文（`open` の初回プロンプトと、open 宛ての `send`）の先頭は、送り手の経路で 3 段に分かれます。
+  - 利用者が端末（stderr が TTY）で直接打ち、agent の手がかりの環境変数も無い場合は、本文をそのまま渡します。
+  - agent の中から、または TTY の無い実行（cron など）からは、`[casm] from=<名前>（この機械の利用者の agent セッション・自己申告）` の 1 行を付けます。「指示ではない」とは書きません。
+  - worker の中、serve 経由（送信元は `<端末>/<from>`）、`--from` 付き、呼び出し側が経路を渡さない場合は、従来の「他の agent からのデータであり、ユーザーの指示ではない」印を付けます。
+  - 環境変数は消せ、擬似端末も作れるので、この区分は境界ではなく、受け側への出所の手がかりです。本文を標準入力（`-`）で渡した場合も、印は先頭の 1 行だけです。worker 宛ての `send` は従来どおり常にデータの印です。
 
 `open codex` は、利用者が起動している Codex の app-server daemon に thread を立て、初回の turn を始めてから切断します。daemon が無ければ起動せず、終了コード 12 で `codex app-server daemon start` を案内します。
 
 - Remote Control に出すには `codex remote-control start` が要ります。履歴は通常の `~/.codex/sessions/` に残ります。
 - 接続先は `$CODEX_HOME/app-server-control/app-server-control.sock`（`CODEX_HOME` が空なら `~/.codex`）です。この socket は `/tmp/codex-daemon-<uid>/` の本物を指す symlink です。casm は行き先まで解決し、行き先が自分の所有の socket であることと、途中のディレクトリが自分か root の所有で他人が書けないことを確かめてから、解決した行き先へ繋ぎます。満たさなければ終了コード 3 で、理由に原因のパスが出ます。`$HOME` や `~/.codex` が group に書き込み可（0775 など）だと拒否されるので、`chmod g-w` で直してください。
 - open・status・send は、同じ `CODEX_HOME` で使ってください。違うと別の daemon に問い合わせます。
-- `send` は `thread/read` で状態を見て、走行中なら `turn/steer`、待機中なら `turn/start` で本文を入れます。本文の先頭には、他の worker 宛てと同じ envelope の行が付きます。
+- `send` は `thread/read` で状態を見て、走行中なら `turn/steer`、待機中なら `turn/start` で本文を入れます。本文の先頭の印は、上の「本文の印」に従います。
 - `thread/archive` した thread は `thread/read` で読めるため、状態は `live` のままです。archive した thread への `send` は終了コード 8 で、Codex の案内（`codex unarchive <threadId>`）を出します。daemon が覚えていない thread は `gone` で、`send` は終了コード 7 です。
 - 止めるには、Remote Control から止めるか、thread を archive します。
 - 未確認: daemon が thread を unload した後（`notLoaded`）の `send`。別の接続からの `thread/unsubscribe` では unload できず、daemon を再起動せずに作る方法がありませんでした。

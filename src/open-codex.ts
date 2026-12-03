@@ -67,7 +67,8 @@ async function openConnection(env: NodeJS.ProcessEnv): Promise<Opened> {
 }
 
 export async function openCodex(
-  options: { prompt: string; cwd: string; model?: string },
+  // prompt is the user's text (hashed for the record); body is what the session receives.
+  options: { prompt: string; body: string; cwd: string; model?: string },
   env: NodeJS.ProcessEnv,
   dir: string,
 ): Promise<OpenResult> {
@@ -114,7 +115,7 @@ export async function openCodex(
     }
     const turn = await connection.request("turn/start", {
       threadId,
-      input: [{ type: "text", text: options.prompt }],
+      input: [{ type: "text", text: options.body }],
     });
     if (!turn.ok)
       return {

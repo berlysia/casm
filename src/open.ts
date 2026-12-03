@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
+import { markOpenBody } from "./envelope.ts";
+import type { Origin } from "./envelope.ts";
 import { agents as knownAgents, validId } from "./handle.ts";
 import type { Agent } from "./handle.ts";
 import { findOpenRecord, listOpenRecords, openOutput, saveOpenRecord } from "./open-state.ts";
@@ -43,6 +45,7 @@ export type OpenOptions = {
   cwd?: string;
   model?: string;
   device?: string;
+  origin?: Origin;
 };
 type Captured = {
   code: number | null;
@@ -201,7 +204,8 @@ export async function listOpen(
     resolver.close();
   }
 }
-// Live delivery to an open session. The caller (send.ts) has already wrapped body in the envelope.
+// Live delivery to an open session. The caller (send.ts) has already applied the O11 mark
+// (none / local-agent / data, by route) to body; the first prompt gets the same mark in openSession.
 export async function sendToOpen(
   record: OpenRecord,
   body: string,
@@ -260,6 +264,7 @@ export async function openSession(
     return await openCodex(
       {
         prompt: options.prompt,
+        body: markOpenBody(options.prompt, { origin: options.origin, from: undefined, env }),
         cwd,
         ...(options.model === undefined ? {} : { model: options.model }),
       },
@@ -281,7 +286,7 @@ async function openClaude(
       "--bg",
       ...(options.model === undefined ? [] : ["--model", options.model]),
       "--",
-      options.prompt,
+      markOpenBody(options.prompt, { origin: options.origin, from: undefined, env }),
     ],
     { env: childEnv(env), cwd, timeoutMs: milliseconds(env, "CASM_OPEN_START_TIMEOUT_MS", 60_000) },
   );

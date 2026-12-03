@@ -7,6 +7,9 @@ import type { OpenOutput } from "../src/open-state.ts";
 import { cli } from "./helpers.ts";
 import { openBox } from "./open-helpers.ts";
 
+const LOCAL_AGENT_MARK =
+  "[casm] from=local-agent（この機械の利用者の agent セッション・自己申告）\n";
+
 test("T2: CASM_DEPTH of 1, abc or -1 exits 6 and starts nothing; depth wins over --device", async () => {
   const { box, arrange, launches } = openBox();
   try {
@@ -57,10 +60,17 @@ test("T2: the prompt follows -- verbatim, with and without --model", async () =>
   try {
     arrange();
     assert.equal((await cli(box.env, ["open", "claude", "--", "--help"])).code, 0);
-    assert.deepEqual(launches()[0]!.args, ["--bg", "--", "--help"]);
+    // The child's stderr is a pipe, so the local-agent mark is the first line (O11).
+    assert.deepEqual(launches()[0]!.args, ["--bg", "--", `${LOCAL_AGENT_MARK}--help`]);
     arrange("beefbeef");
     assert.equal((await cli(box.env, ["open", "claude", "--model", "sonnet", "--", "hi"])).code, 0);
-    assert.deepEqual(launches()[1]!.args, ["--bg", "--model", "sonnet", "--", "hi"]);
+    assert.deepEqual(launches()[1]!.args, [
+      "--bg",
+      "--model",
+      "sonnet",
+      "--",
+      `${LOCAL_AGENT_MARK}hi`,
+    ]);
   } finally {
     box.cleanup();
   }
@@ -71,7 +81,7 @@ test("T2: stdin prompt is passed as one argument", async () => {
     arrange();
     const result = await cli(box.env, ["open", "claude", "--", "-"], "a\n--help");
     assert.equal(result.code, 0, result.stderr);
-    assert.equal(launches()[0]!.args.at(-1), "a\n--help");
+    assert.equal(launches()[0]!.args.at(-1), `${LOCAL_AGENT_MARK}a\n--help`);
   } finally {
     box.cleanup();
   }

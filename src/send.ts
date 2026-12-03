@@ -4,7 +4,8 @@ import { accessSync, constants } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { getAdapter } from "./adapters/index.ts";
-import { envelope, sender } from "./envelope.ts";
+import { envelope, markOpenBody, sender } from "./envelope.ts";
+import type { Origin } from "./envelope.ts";
 import { parseHandle } from "./handle.ts";
 import type { Agent } from "./handle.ts";
 import {
@@ -35,8 +36,19 @@ export type SendOptions = {
   wait?: number;
   replyTimeout?: number;
   requestId?: string;
+  origin?: Origin;
 };
 export type SendResult = { output: SendOutput; exitCode: number; reason: string | null };
+
+// options.from is passed raw: the resolved sender is always defined inside an agent's environment
+// and would downgrade every agent send to the data mark.
+function openBody(options: SendOptions, env: NodeJS.ProcessEnv): string {
+  return markOpenBody(options.message, {
+    origin: options.origin,
+    from: options.from,
+    env,
+  });
+}
 
 function findExecutable(name: string, pathEnv: string | undefined): string | null {
   for (const dir of (pathEnv ?? "").split(delimiter)) {
@@ -525,7 +537,7 @@ export async function send(
     if (open.host.type === "codex-daemon") {
       if (options.via === "mailbox")
         throw failure(7, `mailbox: not supported for codex open sessions (${options.target})`);
-      return await sendToOpen(open, envelope(options.message, from), env);
+      return await sendToOpen(open, openBody(options, env), env);
     }
     if (options.via === "live")
       throw failure(7, `live: not supported for open sessions (${options.target})`);
@@ -533,7 +545,7 @@ export async function send(
       target.agent,
       open.nativeId,
       from,
-      envelope(options.message, from),
+      openBody(options, env),
       randomUUID(),
       env,
       timeout,
