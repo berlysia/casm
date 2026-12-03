@@ -58,21 +58,30 @@ after(async () => {
   if (sharedSession !== null) (await sharedSession).box.cleanup();
   (await chains.catch(() => null))?.box.cleanup();
 });
-// Started at load so its ~2 s of process launches overlap the waiting tests; the 3 s file budget
-// does not fit them in sequence.
+// Started at load so its process launches overlap the waiting tests; the 3 s file budget does not
+// fit them in sequence. This checks the real start-then-resume path; the owner-exits test above is
+// what reliably catches a missing settle wait. Batched because twenty workers starting together
+// missed the fixed 5 s worker startup limit on a loaded CI runner.
+const CHAINS = 20;
+const CHAIN_BATCH = 10;
 const chains = (async () => {
   const box = sandbox();
-  const outcomes = await Promise.all(
-    Array.from({ length: 20 }, async (_, index) => {
-      const first = await start(
-        { agent: "codex", prompt: `p${index}`, cwd: box.root },
-        box.env,
-        box.dir,
-      );
-      const second = await resume(first.aliases[0]!, `q${index}`, 5, box.env, box.dir);
-      return { first: first.status, second: second.status };
-    }),
-  );
+  const outcomes: Array<{ first: string; second: string }> = [];
+  for (let offset = 0; offset < CHAINS; offset += CHAIN_BATCH) {
+    const batch = await Promise.all(
+      Array.from({ length: CHAIN_BATCH }, async (_, step) => {
+        const index = offset + step;
+        const first = await start(
+          { agent: "codex", prompt: `p${index}`, cwd: box.root },
+          box.env,
+          box.dir,
+        );
+        const second = await resume(first.aliases[0]!, `q${index}`, 5, box.env, box.dir);
+        return { first: first.status, second: second.status };
+      }),
+    );
+    outcomes.push(...batch);
+  }
   return { box, outcomes };
 })();
 chains.catch(() => {});
@@ -102,7 +111,9 @@ test("done record, owner exits after 200 ms: resume waits, then succeeds and the
     rmSync(owner.path, { force: true });
   });
   const began = Date.now();
-  const pending = resume(alias, "again", 1, box.env, box.dir);
+  // The worker budget only bounds the fake CLI run, which returns at once; 1 s ran out on a loaded
+  // CI runner.
+  const pending = resume(alias, "again", 10, box.env, box.dir);
   await sleep(100);
   assert.equal(ownerExited, false);
   assert.equal(box.logs().length, launched);
