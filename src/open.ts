@@ -52,6 +52,7 @@ export type OpenOptions = {
   model?: string;
   device?: string;
   origin?: Origin;
+  from?: string;
 };
 type Captured = {
   code: number | null;
@@ -276,8 +277,9 @@ export async function openSession(
     return await openCodex(
       {
         prompt: options.prompt,
-        body: markOpenBody(options.prompt, { origin: options.origin, from: undefined, env }),
+        body: markOpenBody(options.prompt, { origin: options.origin, from: options.from, env }),
         cwd,
+        origin: recordOrigin(options),
         ...(options.model === undefined ? {} : { model: options.model }),
       },
       env,
@@ -285,6 +287,11 @@ export async function openSession(
     );
   if (agent === "agy") return await openAgy(options, cwd, env, dir);
   return await openClaude(options, agent, cwd, env, dir);
+}
+function recordOrigin(options: OpenOptions): { device: string; from: string } | null {
+  return options.origin?.kind === "serve"
+    ? { device: options.origin.device, from: options.from ?? "unknown" }
+    : null;
 }
 function agyTimeout(env: NodeJS.ProcessEnv): number {
   const raw = env.CASM_OPEN_AGY_TIMEOUT_MS;
@@ -303,7 +310,7 @@ async function openAgy(
     dir,
     casmId,
     cwd,
-    body: markOpenBody(options.prompt, { origin: options.origin, from: undefined, env }),
+    body: markOpenBody(options.prompt, { origin: options.origin, from: options.from, env }),
     ...(options.model === undefined ? {} : { model: options.model }),
     env: childEnv(env),
     timeoutMs: agyTimeout(env),
@@ -325,7 +332,7 @@ async function openAgy(
     createdAt: Date.now(),
     promptSha256: hashPrompt(options.prompt),
     promptFirstLine: firstLineOfPrompt(options.prompt),
-    origin: null,
+    origin: recordOrigin(options),
   };
   try {
     saveOpenRecord(dir, record, true);
@@ -355,7 +362,7 @@ async function openClaude(
       "--bg",
       ...(options.model === undefined ? [] : ["--model", options.model]),
       "--",
-      markOpenBody(options.prompt, { origin: options.origin, from: undefined, env }),
+      markOpenBody(options.prompt, { origin: options.origin, from: options.from, env }),
     ],
     { env: childEnv(env), cwd, timeoutMs: milliseconds(env, "CASM_OPEN_START_TIMEOUT_MS", 60_000) },
   );
@@ -383,7 +390,7 @@ async function openClaude(
     createdAt: Date.now(),
     promptSha256: hashPrompt(options.prompt),
     promptFirstLine: firstLineOfPrompt(options.prompt),
-    origin: null,
+    origin: recordOrigin(options),
   };
   // Saved before the lookup so a casm that dies mid-lookup still leaves a trace of the session.
   saveOpenRecord(dir, record, false);

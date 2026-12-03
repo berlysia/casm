@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { getAdapter } from "./adapters/index.ts";
 import { isAccess } from "./board.ts";
-import { whoami } from "./envelope.ts";
+import { sender, whoami } from "./envelope.ts";
 import { parseHandle } from "./handle.ts";
 import {
   assertOpenDepth,
@@ -20,6 +20,7 @@ import { worker } from "./proc.ts";
 import { buildRequestId, remoteRpc } from "./remote.ts";
 import { cancel, resume, sessions, sessionOutput, start, status, wait, waitMany } from "./run.ts";
 import type { SessionOutput } from "./run.ts";
+import type { OpenOutput } from "./open-state.ts";
 import { send } from "./send.ts";
 import { runServe } from "./serve.ts";
 import { SCHEMA_VERSION, currentDepth, ensureState, errorMessage, failure } from "./state.ts";
@@ -32,8 +33,8 @@ commands:
   spawn <agent> [--read-only|--in-place] [--board rw|write|none] [--cwd <dir>] [--model <m>] [--effort <e>] [--timeout <s>] [--background] [--device <id>] [--reply-timeout <s>] [--request-id <id>] -- <prompt|->
   resume <handle> [--timeout <s>] [--reply-timeout <s>] [--request-id <id>] -- <prompt|->
   status <handle> [--reply-timeout <s>]
-  open <claude|codex|agy> [--cwd <dir>] [--model <m>] -- <prompt|->
-  ls [--json]
+  open <claude|codex|agy> [--cwd <dir>] [--model <m>] [--device <id>] [--reply-timeout <s>] [--request-id <id>] -- <prompt|->
+  ls [--json] [--device <id>]
   wait <handle>... [--any] [--timeout <s>] [--reply-timeout <s>]
   cancel <handle>
   send <target> [--from <handle>] [--via live|mailbox] [--wait <s>] [--reply-timeout <s>] [--request-id <id>] -- <message|->
@@ -197,6 +198,7 @@ registerCommand("spawn", async (args) => {
       json(remoteTimeoutOutput(requestId, "remote spawn reply timed out; not retried", mode));
       return 8;
     }
+    if (rpc.response.recovery) process.stderr.write(`casm: ${rpc.response.recovery}\n`);
     if (!rpc.response.ok) {
       throw failure(rpc.response.exitCode ?? 1, rpc.response.error ?? "remote spawn rejected");
     }
@@ -220,9 +222,63 @@ registerCommand("spawn", async (args) => {
 });
 registerCommand("open", async (args) => {
   assertOpenDepth(process.env);
-  const parsed = argumentsFor(args, ["--cwd", "--model", "--device"], [], true);
+  const parsed = argumentsFor(
+    args,
+    ["--cwd", "--model", "--device", "--reply-timeout", "--request-id"],
+    [],
+    true,
+  );
+  const agent = one(parsed);
+  const device = parsed.values["--device"];
+  if (device !== undefined) {
+    if (!["claude", "codex", "agy"].includes(agent))
+      throw failure(2, `Unsupported open agent: ${agent}`);
+    const model = parsed.values["--model"];
+    if (model !== undefined && (!/^[A-Za-z0-9._:/-]+$/.test(model) || model.startsWith("-")))
+      throw failure(2, "Invalid --model");
+    const prompt = parsed.text!;
+    if (prompt === "") throw failure(2, "Prompt is empty");
+    if (Buffer.byteLength(prompt, "utf8") > 100 * 1024) throw failure(2, "Prompt exceeds 100 KiB");
+    const cwd = parsed.values["--cwd"];
+    if (cwd === undefined) throw failure(2, "--cwd is required for remote open");
+    const replyTimeout = seconds(parsed.values["--reply-timeout"], 60);
+    const requestId = buildRequestId(parsed.values["--request-id"]);
+    const rpc = await remoteRpc(
+      device,
+      {
+        protocol: 1,
+        requestId,
+        op: "open",
+        agent: agent as Agent,
+        prompt,
+        cwd,
+        ...(model === undefined ? {} : { model }),
+        deadline: Date.now() + replyTimeout * 1000,
+        from: whoami(process.env) ?? "unknown",
+        depth: currentDepth(process.env),
+      },
+      replyTimeout,
+      process.env,
+    );
+    if (rpc.timedOut) {
+      json({ requestId, state: "unknown" });
+      process.stderr.write("casm: retry with the same --request-id to use the saved response\n");
+      return 8;
+    }
+    if (rpc.response.recovery) process.stderr.write(`casm: ${rpc.response.recovery}\n`);
+    if (!rpc.response.ok)
+      throw failure(rpc.response.exitCode ?? 1, rpc.response.error ?? "remote open rejected");
+    const output = rpc.response.result as OpenOutput;
+    json({
+      ...output,
+      handle: output.handle === null ? null : `${device}/${output.handle}`,
+      displayName: `${device}/${output.displayName}`,
+    });
+    if (rpc.response.error) process.stderr.write(`casm: ${rpc.response.error}\n`);
+    return rpc.response.exitCode ?? 0;
+  }
   const result = await openSession({
-    agent: one(parsed),
+    agent,
     prompt: parsed.text!,
     origin: { kind: "local-cli", terminal: process.stderr.isTTY === true },
     ...(parsed.values["--cwd"] === undefined ? {} : { cwd: parsed.values["--cwd"] }),
@@ -267,6 +323,7 @@ registerCommand("resume", async (args) => {
       json(remoteTimeoutOutput(requestId, "remote resume reply timed out; not retried"));
       return 8;
     }
+    if (rpc.response.recovery) process.stderr.write(`casm: ${rpc.response.recovery}\n`);
     if (!rpc.response.ok) {
       throw failure(rpc.response.exitCode ?? 1, rpc.response.error ?? "remote resume rejected");
     }
@@ -308,19 +365,62 @@ registerCommand("status", async (args) => {
       json(remoteTimeoutOutput(requestId, "remote status reply timed out; not retried"));
       return 8;
     }
+    if (rpc.response.recovery) process.stderr.write(`casm: ${rpc.response.recovery}\n`);
     if (!rpc.response.ok) {
       throw failure(rpc.response.exitCode ?? 1, rpc.response.error ?? "remote status rejected");
     }
-    const output = rpc.response.result as SessionOutput;
-    json(withDevicePrefix(output, target.device));
+    const output = rpc.response.result as SessionOutput | OpenOutput;
+    if ("kind" in output && output.kind === "open")
+      json({
+        ...output,
+        handle: output.handle === null ? null : `${target.device}/${output.handle}`,
+        displayName: `${target.device}/${output.displayName}`,
+      });
+    else json(withDevicePrefix(output as SessionOutput, target.device));
     return 0;
   }
   json(sessionOutput(status(handle)));
   return 0;
 });
 registerCommand("ls", async (args) => {
-  const parsed = argumentsFor(args, [], ["--json"]);
+  const parsed = argumentsFor(args, ["--device"], ["--json"]);
   if (parsed.positionals.length !== 0) throw failure(2, "ls takes no positional arguments");
+  const device = parsed.values["--device"];
+  if (device !== undefined) {
+    const requestId = buildRequestId();
+    const rpc = await remoteRpc(
+      device,
+      {
+        protocol: 1,
+        requestId,
+        op: "list",
+        deadline: Date.now() + 60_000,
+        from: whoami(process.env) ?? "unknown",
+        depth: currentDepth(process.env),
+      },
+      60,
+      process.env,
+    );
+    if (rpc.timedOut) {
+      json({ requestId, state: "unknown" });
+      return 8;
+    }
+    if (rpc.response.recovery) process.stderr.write(`casm: ${rpc.response.recovery}\n`);
+    if (!rpc.response.ok)
+      throw failure(rpc.response.exitCode ?? 1, rpc.response.error ?? "remote list rejected");
+    const rows = (rpc.response.result as (SessionOutput | OpenOutput)[]).map((row) =>
+      "kind" in row && row.kind === "open"
+        ? {
+            ...row,
+            handle: row.handle === null ? null : `${device}/${row.handle}`,
+            displayName: `${device}/${row.displayName}`,
+          }
+        : withDevicePrefix(row as SessionOutput, device),
+    );
+    if (parsed.flags.has("--json")) json(rows);
+    else for (const row of rows) process.stdout.write(`${row.handle}\t${row.status}\n`);
+    return rpc.response.exitCode ?? 0;
+  }
   const workers = sessions().map((record) => ({ ...sessionOutput(record), kind: "worker" }));
   const opens = await listOpen(ensureState(), process.env);
   if (parsed.flags.has("--json")) json([...workers, ...opens]);
@@ -405,8 +505,41 @@ registerCommand("send", async (args) => {
     parsed.values["--reply-timeout"] === undefined
       ? undefined
       : seconds(parsed.values["--reply-timeout"], 60);
+  const targetHandle = one(parsed);
+  const target = targetHandle.startsWith("@") ? null : parseHandle(targetHandle);
+  if (target !== null && !("kind" in target) && target.device !== null) {
+    const timeout = replyTimeout ?? 60;
+    const requestId = buildRequestId(parsed.values["--request-id"]);
+    const rpc = await remoteRpc(
+      target.device,
+      {
+        protocol: 1,
+        requestId,
+        op: "send",
+        targetHandle: `${target.agent}:${target.nativeId}`,
+        message: parsed.text!,
+        from: sender(parsed.values["--from"], process.env),
+        deadline: Date.now() + timeout * 1000,
+        depth: currentDepth(process.env),
+      },
+      timeout,
+      process.env,
+    );
+    if (rpc.timedOut) {
+      json({ route: "mailbox", state: "unknown", messageId: requestId });
+      process.stderr.write(
+        "casm: remote send reply timed out; acceptance is unknown; not retried\n",
+      );
+      return 8;
+    }
+    if (rpc.response.recovery) process.stderr.write(`casm: ${rpc.response.recovery}\n`);
+    if (!rpc.response.ok)
+      throw failure(rpc.response.exitCode ?? 1, rpc.response.error ?? "remote send rejected");
+    json(rpc.response.result as object);
+    return rpc.response.exitCode ?? 0;
+  }
   const result = await send({
-    target: one(parsed),
+    target: targetHandle,
     message: parsed.text!,
     origin: { kind: "local-cli", terminal: process.stderr.isTTY === true },
     ...(via === undefined ? {} : { via }),

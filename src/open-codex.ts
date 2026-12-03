@@ -68,7 +68,13 @@ async function openConnection(env: NodeJS.ProcessEnv): Promise<Opened> {
 
 export async function openCodex(
   // prompt is the user's text (hashed for the record); body is what the session receives.
-  options: { prompt: string; body: string; cwd: string; model?: string },
+  options: {
+    prompt: string;
+    body: string;
+    cwd: string;
+    model?: string;
+    origin?: { device: string; from: string } | null;
+  },
   env: NodeJS.ProcessEnv,
   dir: string,
 ): Promise<OpenResult> {
@@ -105,7 +111,7 @@ export async function openCodex(
       createdAt: Date.now(),
       promptSha256: hashPrompt(options.prompt),
       promptFirstLine: firstLineOfPrompt(options.prompt),
-      origin: null,
+      origin: options.origin ?? null,
     };
     try {
       saveOpenRecord(dir, record, true);

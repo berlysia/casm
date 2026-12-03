@@ -327,7 +327,7 @@ test("T2: serve passes the authenticated device as origin, not one from the requ
       reason: null,
     };
   };
-  await pollServeOnce(serveSess.id, box.dir, box.env, { activeSpawns: 0 }, fake);
+  await pollServeOnce(serveSess.id, box.dir, box.env, { activeSpawns: 0 }, { send: fake });
   assert.equal(seen.length, 1);
   assert.deepEqual(seen[0]!.origin, { kind: "serve", device: "devB" });
 });

@@ -1,5 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  fsyncSync,
+  linkSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join, sep } from "node:path";
 import { getAdapter } from "./adapters/index.ts";
 import { agents, parseHandle, validId } from "./handle.ts";
@@ -12,6 +23,7 @@ import {
   replyMessage,
   updateSession,
 } from "./mailbox.ts";
+import { listOpen, lookupOpen, openOutputFor, openSession } from "./open.ts";
 import { sleep } from "./proc.ts";
 import { resume, sessionOutput, sessions, start, status, wait } from "./run.ts";
 import { send } from "./send.ts";
@@ -27,9 +39,14 @@ import {
 import { isMode } from "./worktree.ts";
 import type { WorkerMode } from "./worktree.ts";
 
-export type ServeOp = "spawn" | "resume" | "send" | "status" | "wait" | "list";
+export type ServeOp = "spawn" | "resume" | "send" | "status" | "wait" | "list" | "open";
 
 export type ServePolicy = {
+  allowOpen: {
+    devices: string[];
+    agents: ("claude" | "codex" | "agy")[];
+    cwdRoots: string[];
+  } | null;
   allowedDevices: string[];
   allowedOps: ServeOp[];
   allowedAgents: Agent[];
@@ -66,7 +83,10 @@ export type ServeResponse = {
   result?: unknown;
   error?: string;
   exitCode?: number;
+  recovery?: string;
 };
+
+export type ServeDeps = { send?: typeof send; openSession?: typeof openSession };
 
 export type ServeRuntimeState = {
   activeSpawns: number;
@@ -140,7 +160,23 @@ export function loadServePolicy(dir = ensureState()): ServePolicy | null {
   ) {
     throw failure(3, "serve.json: maxConcurrent and maxPerDay must be positive integers");
   }
+  let allowOpen: ServePolicy["allowOpen"] = null;
+  if (obj.allowOpen != null) {
+    if (typeof obj.allowOpen !== "object" || Array.isArray(obj.allowOpen))
+      throw failure(3, "serve.json: allowOpen must be an object");
+    const value = obj.allowOpen as Record<string, unknown>;
+    const devices = stringArray(value.devices, "allowOpen.devices");
+    const openAgents = stringArray(value.agents, "allowOpen.agents");
+    if (!openAgents.every((a) => a === "claude" || a === "codex" || a === "agy"))
+      throw failure(3, "serve.json: allowOpen.agents contains invalid agent");
+    allowOpen = {
+      devices,
+      agents: openAgents as ("claude" | "codex" | "agy")[],
+      cwdRoots: stringArray(value.cwdRoots, "allowOpen.cwdRoots"),
+    };
+  }
   return {
+    allowOpen,
     allowedDevices,
     allowedOps,
     allowedAgents,
@@ -151,38 +187,68 @@ export function loadServePolicy(dir = ensureState()): ServePolicy | null {
   };
 }
 
-function requestStorePath(dir: string, requestId: string): string {
+function requestStorePath(dir: string, device: string, requestId: string): string {
   const reqDir = ensurePrivateSubdir(dir, "serve-requests");
-  const key = createHash("sha256").update(requestId).digest("hex");
+  const key = createHash("sha256")
+    .update(device + "\0" + requestId)
+    .digest("hex");
   return join(reqDir, `${key}.json`);
 }
 
-function readSavedResponse(dir: string, requestId: string): ServeResponse | null {
-  const path = requestStorePath(dir, requestId);
+type StoredRequest = { fingerprint?: string; response?: ServeResponse };
+function readSavedResponse(path: string): StoredRequest | null {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   } catch (error) {
     if (isMissing(error as NodeJS.ErrnoException)) return null;
-    throw error;
+    return {};
   }
   try {
-    const parsed = JSON.parse(readFileSync(fd, "utf8")) as {
-      requestId?: string;
-      response?: ServeResponse;
-    };
-    if (parsed.requestId === requestId && parsed.response) return parsed.response;
-    return null;
+    const value: unknown = JSON.parse(readFileSync(fd, "utf8"));
+    return value !== null && typeof value === "object" ? (value as StoredRequest) : {};
+  } catch {
+    return {};
   } finally {
     closeSync(fd);
   }
 }
-
-function saveResponse(dir: string, requestId: string, response: ServeResponse): void {
-  atomicWrite(
-    requestStorePath(dir, requestId),
-    JSON.stringify({ requestId, createdAt: Date.now(), response }),
-  );
+function reserveRequest(path: string, requestId: string, fingerprint: string): boolean {
+  const temp = `${path}.${randomUUID()}.tmp`;
+  let fd: number | undefined;
+  try {
+    fd = openSync(temp, "wx", 0o600);
+    writeFileSync(
+      fd,
+      JSON.stringify({ requestId, fingerprint, state: "running", createdAt: Date.now() }),
+    );
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    try {
+      linkSync(temp, path);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw error;
+    }
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+    // Why not rethrow: a throw here would replace the reservation outcome (a taken link or EEXIST).
+    try {
+      unlinkSync(temp);
+    } catch {
+      /* the temp file is either gone or harmless garbage */
+    }
+  }
+}
+function saveResponse(
+  path: string,
+  requestId: string,
+  fingerprint: string,
+  response: ServeResponse,
+): void {
+  atomicWrite(path, JSON.stringify({ requestId, fingerprint, createdAt: Date.now(), response }));
 }
 
 function todayKey(): string {
@@ -239,8 +305,51 @@ async function executeAuthorizedRequest(
   state: ServeRuntimeState,
   // The authenticated sender from the transport, never a field of req.
   device: string,
-  sendFn: typeof send = send,
+  deps: ServeDeps = {},
 ): Promise<ServeResponse> {
+  const openAllowed = policy.allowOpen !== null && policy.allowOpen.devices.includes(device);
+  const workerAllowed =
+    policy.allowedDevices.includes(device) && policy.allowedOps.includes(req.op);
+  const denied = (error: string, exitCode = 5): ServeResponse => ({
+    protocol: 1,
+    requestId: req.requestId,
+    ok: false,
+    error,
+    exitCode,
+  });
+  if (req.op === "open") {
+    if (!openAllowed || policy.allowOpen === null) return denied("Device not allowed to open");
+    if (!Number.isSafeInteger(req.depth) || req.depth !== 0) return denied("Invalid open depth", 6);
+    if (!policy.allowOpen.agents.includes(req.agent as "claude" | "codex" | "agy"))
+      return denied(`Agent not allowed: ${String(req.agent)}`);
+    if (typeof req.prompt !== "string" || req.prompt === "" || typeof req.cwd !== "string")
+      return denied("prompt and cwd are required", 2);
+    const cwd = isAllowedCwd(req.cwd, policy.allowOpen.cwdRoots);
+    if (cwd === null) return denied(`cwd not in allowOpen.cwdRoots: ${req.cwd}`);
+    if (readDailyCount(dir) >= policy.maxPerDay)
+      return denied(`maxPerDay (${policy.maxPerDay}) exceeded`);
+    incrementDailyCount(dir);
+    const result = await (deps.openSession ?? openSession)(
+      {
+        agent: req.agent!,
+        prompt: req.prompt,
+        cwd,
+        ...(req.model === undefined ? {} : { model: req.model }),
+        origin: { kind: "serve", device },
+        ...(req.from === "unknown" ? {} : { from: req.from }),
+      },
+      env,
+      dir,
+    );
+    return {
+      protocol: 1,
+      requestId: req.requestId,
+      ok: true,
+      result: result.output,
+      exitCode: result.exitCode,
+      ...(result.notice === null ? {} : { error: result.notice }),
+    };
+  }
   const maxDepth = Number(env.CASM_MAX_DEPTH ?? "2");
   if (
     !Number.isSafeInteger(req.depth) ||
@@ -256,7 +365,10 @@ async function executeAuthorizedRequest(
       exitCode: 6,
     };
   }
-  if (!policy.allowedOps.includes(req.op)) {
+  if (
+    !workerAllowed &&
+    !(openAllowed && (req.op === "status" || req.op === "send" || req.op === "list"))
+  ) {
     return {
       protocol: 1,
       requestId: req.requestId,
@@ -270,7 +382,10 @@ async function executeAuthorizedRequest(
       protocol: 1,
       requestId: req.requestId,
       ok: true,
-      result: sessions(dir).map(sessionOutput),
+      result: [
+        ...(workerAllowed ? sessions(dir).map(sessionOutput) : []),
+        ...(openAllowed ? (await listOpen(dir, env)).filter((item) => item.handle !== null) : []),
+      ],
       exitCode: 0,
     };
   }
@@ -294,6 +409,22 @@ async function executeAuthorizedRequest(
         exitCode: 2,
       };
     }
+    const openRecord = lookupOpen(req.targetHandle, dir);
+    const workerRecord = findRecord(dir, req.targetHandle);
+    if (openRecord !== null && workerRecord !== null) return denied("ambiguous handle", 2);
+    if (openRecord !== null) {
+      if (req.op === "wait")
+        return denied("open sessions are not supported by wait/resume/cancel", 2);
+      if (!openAllowed) return denied("Device not allowed to access open sessions");
+      return {
+        protocol: 1,
+        requestId: req.requestId,
+        ok: true,
+        result: await openOutputFor(openRecord, env),
+        exitCode: 0,
+      };
+    }
+    if (!workerAllowed) return denied("Device not allowed to access workers");
     if (findRecord(dir, req.targetHandle) === null) {
       return {
         protocol: 1,
@@ -341,23 +472,20 @@ async function executeAuthorizedRequest(
         exitCode: 2,
       };
     }
-    if (!policy.allowedAgents.includes(parsed.agent)) {
-      return {
-        protocol: 1,
-        requestId: req.requestId,
-        ok: false,
-        error: `Agent not allowed: ${parsed.agent}`,
-        exitCode: 5,
-      };
-    }
-    if (findRecord(dir, req.targetHandle) === null) {
-      return {
-        protocol: 1,
-        requestId: req.requestId,
-        ok: false,
-        error: `Session not found: ${req.targetHandle}`,
-        exitCode: 2,
-      };
+    const openRecord = lookupOpen(req.targetHandle, dir);
+    const workerRecord = findRecord(dir, req.targetHandle);
+    if (openRecord !== null && workerRecord !== null) return denied("ambiguous handle", 2);
+    if (openRecord !== null) {
+      if (
+        !openAllowed ||
+        !policy.allowOpen?.agents.includes(openRecord.agent as "claude" | "codex" | "agy")
+      )
+        return denied(`Agent not allowed: ${openRecord.agent}`);
+    } else {
+      if (!workerAllowed) return denied("Device not allowed to access workers");
+      if (!policy.allowedAgents.includes(parsed.agent))
+        return denied(`Agent not allowed: ${parsed.agent}`);
+      if (workerRecord === null) return denied(`Session not found: ${req.targetHandle}`, 2);
     }
     const sendEnv =
       req.from === "unknown"
@@ -371,7 +499,7 @@ async function executeAuthorizedRequest(
             OPENCODE_SESSION_ID: undefined,
           }
         : env;
-    const res = await sendFn(
+    const res = await (deps.send ?? send)(
       {
         target: req.targetHandle,
         message: req.message,
@@ -399,6 +527,8 @@ async function executeAuthorizedRequest(
         exitCode: 2,
       };
     }
+    if (lookupOpen(req.targetHandle, dir) !== null)
+      return denied("open sessions are not supported by wait/resume/cancel", 2);
     const existing = findRecord(dir, req.targetHandle);
     if (existing === null) {
       return {
@@ -591,7 +721,7 @@ export async function handleServeMessage(
   dir: string,
   env: NodeJS.ProcessEnv,
   state: ServeRuntimeState,
-  sendFn: typeof send = send,
+  deps: ServeDeps = {},
 ): Promise<void> {
   let req: ServeRequest;
   try {
@@ -621,16 +751,15 @@ export async function handleServeMessage(
     return;
   }
 
-  const saved = readSavedResponse(dir, req.requestId);
-  if (saved !== null) {
-    await replyMessage(serveSessionId, message.message, JSON.stringify(saved), randomUUID(), env);
-    await ackMessage(serveSessionId, message.message, env);
-    return;
-  }
-
   let response: ServeResponse;
+  let reservedPath: string | null = null;
+  const fingerprint = createHash("sha256")
+    .update(JSON.stringify([req.op, req.agent, req.targetHandle, req.prompt, req.cwd, req.model]))
+    .digest("hex");
   try {
     const policy = loadServePolicy(dir);
+    const device = message.from.deviceId;
+    const openAllowed = policy?.allowOpen?.devices.includes(device) === true;
     if (policy === null) {
       response = {
         protocol: 1,
@@ -639,36 +768,57 @@ export async function handleServeMessage(
         error: "serve.json is missing; all remote requests denied",
         exitCode: 3,
       };
-    } else if (!policy.allowedDevices.includes(message.from.deviceId)) {
-      response = {
-        protocol: 1,
-        requestId: req.requestId,
-        ok: false,
-        error: `Device not in allowedDevices: ${message.from.deviceId}`,
-        exitCode: 5,
-      };
     } else if (
-      typeof req.deadline !== "number" ||
-      !Number.isFinite(req.deadline) ||
-      Date.now() > req.deadline
+      !policy.allowedDevices.includes(device) &&
+      !(openAllowed && ["open", "status", "send", "list"].includes(req.op))
     ) {
       response = {
         protocol: 1,
         requestId: req.requestId,
         ok: false,
-        error: "Request deadline exceeded",
+        error: `Device not in allowedDevices: ${device}`,
         exitCode: 5,
       };
     } else {
-      response = await executeAuthorizedRequest(
-        req,
-        policy,
-        dir,
-        env,
-        state,
-        message.from.deviceId,
-        sendFn,
-      );
+      const path = requestStorePath(dir, device, req.requestId);
+      let saved = readSavedResponse(path);
+      if (saved === null && reserveRequest(path, req.requestId, fingerprint)) reservedPath = path;
+      else if (saved === null) saved = readSavedResponse(path) ?? {};
+      if (reservedPath === null) {
+        if (saved?.fingerprint !== undefined && saved.fingerprint !== fingerprint)
+          response = {
+            protocol: 1,
+            requestId: req.requestId,
+            ok: false,
+            exitCode: 2,
+            error: "requestId reused with a different request",
+          };
+        else if (saved?.response) response = saved.response;
+        else
+          response = {
+            protocol: 1,
+            requestId: req.requestId,
+            ok: false,
+            exitCode: 8,
+            error: "previous execution result is unknown; not retried",
+            recovery:
+              "check the device's sessions with casm ls --device <id>, then retry with a new --request-id",
+          };
+      } else if (
+        typeof req.deadline !== "number" ||
+        !Number.isFinite(req.deadline) ||
+        Date.now() > req.deadline
+      ) {
+        response = {
+          protocol: 1,
+          requestId: req.requestId,
+          ok: false,
+          error: "Request deadline exceeded",
+          exitCode: 5,
+        };
+      } else {
+        response = await executeAuthorizedRequest(req, policy, dir, env, state, device, deps);
+      }
     }
   } catch (error) {
     const code =
@@ -683,8 +833,21 @@ export async function handleServeMessage(
       exitCode: code,
     };
   }
-
-  saveResponse(dir, req.requestId, response);
+  if (reservedPath !== null) {
+    try {
+      saveResponse(reservedPath, req.requestId, fingerprint, response);
+    } catch {
+      response = {
+        protocol: 1,
+        requestId: req.requestId,
+        ok: false,
+        exitCode: 8,
+        error: "previous execution result is unknown; not retried",
+        recovery:
+          "check the device's sessions with casm ls --device <id>, then retry with a new --request-id",
+      };
+    }
+  }
   await replyMessage(serveSessionId, message.message, JSON.stringify(response), randomUUID(), env);
   await ackMessage(serveSessionId, message.message, env);
 }
@@ -694,12 +857,12 @@ export async function pollServeOnce(
   dir: string,
   env: NodeJS.ProcessEnv,
   state: ServeRuntimeState,
-  sendFn: typeof send = send,
+  deps: ServeDeps = {},
 ): Promise<number> {
   const inbox = await getInbox(serveSessionId, env);
   let count = 0;
   for (const msg of inbox) {
-    await handleServeMessage(msg, serveSessionId, dir, env, state, sendFn);
+    await handleServeMessage(msg, serveSessionId, dir, env, state, deps);
     count++;
   }
   return count;
