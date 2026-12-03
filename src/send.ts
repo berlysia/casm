@@ -534,6 +534,11 @@ export async function send(
   if (open !== null) {
     if (open.schemaVersion > 1)
       throw failure(3, `Unsupported open record schemaVersion ${open.schemaVersion}`);
+    if (open.host.type === "agy-host") {
+      if (options.via === "mailbox")
+        throw failure(7, `mailbox: not supported for agy open sessions (${options.target})`);
+      return await sendToOpen(open, openBody(options, env), env, dir);
+    }
     if (open.host.type === "codex-daemon") {
       if (options.via === "mailbox")
         throw failure(7, `mailbox: not supported for codex open sessions (${options.target})`);

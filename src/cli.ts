@@ -14,6 +14,7 @@ import {
   refuseOpenHandle,
 } from "./open.ts";
 import type { Agent } from "./handle.ts";
+import { runAgyHost } from "./open-agy-host.ts";
 import { peers } from "./peers.ts";
 import { worker } from "./proc.ts";
 import { buildRequestId, remoteRpc } from "./remote.ts";
@@ -31,7 +32,7 @@ commands:
   spawn <agent> [--read-only|--in-place] [--board rw|write|none] [--cwd <dir>] [--model <m>] [--effort <e>] [--timeout <s>] [--background] [--device <id>] [--reply-timeout <s>] [--request-id <id>] -- <prompt|->
   resume <handle> [--timeout <s>] [--reply-timeout <s>] [--request-id <id>] -- <prompt|->
   status <handle> [--reply-timeout <s>]
-  open <claude|codex> [--cwd <dir>] [--model <m>] -- <prompt|->
+  open <claude|codex|agy> [--cwd <dir>] [--model <m>] -- <prompt|->
   ls [--json]
   wait <handle>... [--any] [--timeout <s>] [--reply-timeout <s>]
   cancel <handle>
@@ -501,6 +502,16 @@ if (import.meta.main) {
       } catch (error) {
         process.send?.({ error: errorMessage(error as Error), exitCode: 1 });
         process.stderr.write(`casm worker: ${errorMessage(error as Error)}\n`);
+        process.exitCode = 1;
+        process.disconnect?.();
+      }
+    });
+  } else if (process.argv[2] === "__open-agy-host" && process.send !== undefined) {
+    process.once("message", async (request) => {
+      try {
+        await runAgyHost(process.argv[3]!, process.argv[4]!, request);
+      } catch (error) {
+        process.send?.({ error: errorMessage(error as Error) });
         process.exitCode = 1;
         process.disconnect?.();
       }

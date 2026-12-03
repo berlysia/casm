@@ -43,7 +43,8 @@ test("T2: agy, --device and bad --model exit 2", async () => {
   try {
     arrange();
     for (const options of [
-      { agent: "agy", prompt: "hi" },
+      { agent: "agy", prompt: "hi", device: "x" },
+      { agent: "agy", prompt: "hi", model: "-x" },
       { agent: "claude", prompt: "hi", device: "x" },
       { agent: "claude", prompt: "hi", model: "-x" },
       { agent: "claude", prompt: "hi", model: "a b" },

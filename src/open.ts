@@ -1,11 +1,13 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { realpathSync, statSync } from "node:fs";
+import { realpathSync, statSync, unlinkSync } from "node:fs";
+import { join } from "node:path";
 import { markOpenBody } from "./envelope.ts";
 import type { Origin } from "./envelope.ts";
 import { agents as knownAgents, validId } from "./handle.ts";
 import type { Agent } from "./handle.ts";
 import { findOpenRecord, listOpenRecords, openOutput, saveOpenRecord } from "./open-state.ts";
+import { sendToAgyHost, startAgyHost } from "./open-agy-host.ts";
 import { codexStatusResolver, openCodex, sendCodex } from "./open-codex.ts";
 import type { OpenOutput, OpenRecord, OpenSendResult, OpenStatus } from "./open-state.ts";
 import { milliseconds, sleep } from "./proc.ts";
@@ -16,6 +18,9 @@ import {
   failure,
   firstLineOfPrompt,
   hashPrompt,
+  processMatches,
+  recordPath,
+  stateDirectory,
 } from "./state.ts";
 
 const MAX_PROMPT_BYTES = 100 * 1024;
@@ -37,6 +42,7 @@ const OPEN_TUNING_ENV = [
   "CASM_OPEN_RESOLVE_MS",
   "CASM_OPEN_STATUS_TIMEOUT_MS",
   "CASM_OPEN_START_TIMEOUT_MS",
+  "CASM_OPEN_AGY_TIMEOUT_MS",
 ];
 
 export type OpenOptions = {
@@ -167,6 +173,10 @@ function statusResolver(env: NodeJS.ProcessEnv): StatusResolver {
     async resolve(record) {
       if (record.schemaVersion !== 1) return "unknown";
       if (record.host.type === "codex-daemon") return await codex.resolve(record);
+      if (record.host.type === "agy-host") {
+        if (record.host.processStart === null) return "unknown";
+        return processMatches(record.host.pid, record.host.processStart) ? "live" : "gone";
+      }
       if (record.host.type !== "claude-bg") return "unknown";
       if (record.nativeId === null) return "unknown";
       snapshot ??= claudeAgents(env, statusTimeout(env));
@@ -210,8 +220,10 @@ export async function sendToOpen(
   record: OpenRecord,
   body: string,
   env: NodeJS.ProcessEnv,
+  dir = stateDirectory(env),
 ): Promise<OpenSendResult> {
   if (record.host.type === "codex-daemon") return await sendCodex(record, body, env);
+  if (record.host.type === "agy-host") return await sendToAgyHost(record, body, env, dir);
   throw failure(7, `live: not supported for ${record.agent} open sessions`);
 }
 export function lookupOpen(handle: string, dir = ensureState()): OpenRecord | null {
@@ -221,10 +233,10 @@ export function refuseOpenHandle(): never {
   throw failure(2, "open sessions are not supported by wait/resume/cancel");
 }
 
-function validate(options: OpenOptions): { agent: "claude" | "codex"; cwd: string } {
+function validate(options: OpenOptions): { agent: "claude" | "codex" | "agy"; cwd: string } {
   if (!(knownAgents as readonly string[]).includes(options.agent))
     throw failure(2, `Unknown agent: ${options.agent}`);
-  if (options.agent !== "claude" && options.agent !== "codex")
+  if (options.agent !== "claude" && options.agent !== "codex" && options.agent !== "agy")
     throw failure(2, `casm open ${options.agent} is not yet supported`);
   if (options.device !== undefined) throw failure(2, "--device is not yet supported for open");
   if (options.model !== undefined && !MODEL_PATTERN.test(options.model))
@@ -271,7 +283,64 @@ export async function openSession(
       env,
       dir,
     );
+  if (agent === "agy") return await openAgy(options, cwd, env, dir);
   return await openClaude(options, agent, cwd, env, dir);
+}
+function agyTimeout(env: NodeJS.ProcessEnv): number {
+  const raw = env.CASM_OPEN_AGY_TIMEOUT_MS;
+  if (raw === undefined || !/^[1-9][0-9]*$/.test(raw)) return 60_000;
+  const value = Number(raw);
+  return Number.isSafeInteger(value) ? value : 60_000;
+}
+async function openAgy(
+  options: OpenOptions,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  dir: string,
+): Promise<OpenResult> {
+  const casmId = randomUUID();
+  const started = await startAgyHost({
+    dir,
+    casmId,
+    cwd,
+    body: markOpenBody(options.prompt, { origin: options.origin, from: undefined, env }),
+    ...(options.model === undefined ? {} : { model: options.model }),
+    env: childEnv(env),
+    timeoutMs: agyTimeout(env),
+  });
+  if (started.kind === "failed")
+    throw failure(
+      12,
+      `agy host failed: ${started.reason}; log tail: ${JSON.stringify(started.logTail)}`,
+    );
+  const record: OpenRecord = {
+    schemaVersion: SCHEMA_VERSION,
+    kind: "open",
+    casmId,
+    agent: "agy",
+    nativeId: started.conversationId,
+    aliases: [`agy:${started.conversationId}`],
+    cwd,
+    host: started.host,
+    createdAt: Date.now(),
+    promptSha256: hashPrompt(options.prompt),
+    promptFirstLine: firstLineOfPrompt(options.prompt),
+    origin: null,
+  };
+  try {
+    saveOpenRecord(dir, record, true);
+  } catch (error) {
+    started.abort();
+    // The record file may be written before the index fails; a record of a stopped host is noise.
+    try {
+      unlinkSync(recordPath(join(dir, "open"), casmId));
+    } catch {
+      // Not written.
+    }
+    throw error;
+  }
+  started.acknowledge();
+  return { output: openOutput(record, "live"), exitCode: 0, notice: null };
 }
 async function openClaude(
   options: OpenOptions,
