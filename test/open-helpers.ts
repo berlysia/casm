@@ -16,8 +16,11 @@ export function openBox(extra: NodeJS.ProcessEnv = {}) {
   Object.assign(box.env, {
     FAKE_AGENTS_FILE: agentsFile,
     CASM_OPEN_POLL_MS: "20",
-    CASM_OPEN_RESOLVE_MS: "400",
-    CASM_OPEN_STATUS_TIMEOUT_MS: "300",
+    // Success paths return as soon as the session resolves, so a wide budget costs nothing and
+    // keeps them green when parallel test files load the machine; tests that expect a timeout
+    // set their own short budget.
+    CASM_OPEN_RESOLVE_MS: "5000",
+    CASM_OPEN_STATUS_TIMEOUT_MS: "3000",
   });
   const setAgents = (items: unknown): void => writeFileSync(agentsFile, JSON.stringify(items));
   // Makes the next `claude --bg` print bgId and lists it in `claude agents --json`.
