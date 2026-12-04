@@ -35,16 +35,15 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
 
 ## 見送った欠陥（実害が出たら判断し直す）
 
-- **既存のテストファイルの時間の上限超過**: 1 ファイル 3 秒の上限を、`board.test.ts`（6.8 秒）・`run.test.ts`（3.8 秒）・`worktree.test.ts`（3.2 秒）が超えている（2026-12-03 に単独で測定）。全体は約 15 秒（2026-12-03、serve 経由の open と resume のロック待ちのテストを足した後）で、目標の 10 秒を超え、上限の 1 分には収まる。分割するか、プロセス起動を関数呼び出しに置き換えると縮む。
-- **agy の制御 socket を接続前に lstat しない**（`src/open-agy-host.ts` の `sendToAgyHost`）: `<state>/s/`（利用者専用の 0700 のディレクトリ）の socket を、利用者と同じ uid のプロセスが置き換えると、本文がそちらへ届く。そのプロセスは既に state のすべてを読み書きできる。
-  - 見立て（本体）: 最悪の場合は、本文が置き換えられた socket へ届く。条件は、同じ uid のプロセスが socket を置き換えること。頻度は通常の使い方でほぼ 0。
-  - 見立て（sonnet）: 最悪の場合は同じ。頻度は 1 万回に 1 回よりずっと少ない。古い socket は接続の失敗になり気づける。
+- **全体のテストの時間が目標の 10 秒を超える**: 2026-12-04 に、1 ファイル 3 秒を超えていた `board`・`run`・`worktree` のテストを分割し、どのファイルも単独 3 回の中央値が 3.0 秒以下になった（最も長いのは `resume-lock.test.ts` の 2.97 秒）。全体は 32 回の中央値 15.3 秒・最大 16.4 秒（runner の単調時計の値）で、上限の 1 分には収まる。残りを縮めるには、プロセス起動を関数呼び出しに置き換える。
+- **壁時計が前へ飛ぶ端末で、casm の期限が早く切れる**（`src/run.ts` の wait・cancel の猶予・resume のロック待ち、`src/open.ts` の open の解決）: 期限は `Date.now()` で計算している。2026-12-04 に、この WSL2 で `Date.now()` が約 32 秒ごとに +1.58〜1.77 秒飛ぶことを `performance.now()` との差で測った。テストは単調時計で測るように直した。
+  - 見立て（本体）: 最悪の場合は、wait が約 1.8 秒早く終了コード 10 で返る、open の解決が早く 12 で終わる、cancel で worker が早く kill される。期限が数分なら影響は 1% 未満で、終了コードと stderr で気づける。
+  - 見立て（sonnet）: 同じ。cancel の猶予の短縮が 5 秒超の終了処理と重なるのは 500 回に 1 回未満、open の解決で重なるのは 1000 回に 1 回未満。同じプロセスの中の期限は `performance.now()` に替えられ、別プロセスから渡る `notAfter` は壁時計のまま残す。
   - 取り返せない／気づけない: 該当しない。深刻度が高い: 該当しない。通常の使い方で頻繁: 該当しない。
-- **同じ state で serve を 2 つ動かすと `maxPerDay` を超え得る**（`src/serve.ts` の op `open` と spawn）:
+- **同じ state で serve を 2 つ動かすと `maxPerDay` と `maxConcurrent` を超え得る**（`src/serve.ts` の op `open` と spawn）: `maxConcurrent` も、同時に動く数を数える `activeSpawns`（`src/serve.ts:91`）がプロセスの中の値なので、serve の数だけ上限を超え得る。
   - 見立て（本体）: 最悪の場合は、上限を「serve の数 - 1」回ぶん超える。頻度は 1000 回に 1 回より少ない。
   - 見立て（sonnet）: 最悪の場合は同じ（加算が 1 回失われて少なく数えることもある）。頻度は 1 万回に 1 回以下。1 プロセスの中では交錯しない。
   - 取り返せない／気づけない: 該当しない。深刻度が高い: 該当しない。通常の使い方で頻繁: 該当しない。
-- **`test/worktree.test.ts` の「parallel default workers get separate worktrees」が、全体実行で 16 回に 1 回、`Unexpected end of JSON input` で落ちた**: 原因は未調査。見立てと 3 条件の判定は、原因が分かってから付ける。2026-12-03 に macOS（ファイルを 1 つずつ流したとき）でも 1 回落ちた。
 - **`test/codex-appserver.test.ts` の「no Upgrade answer … within a second on a 200 ms budget」が、手元の全体実行（WSL2）で 21 回に 1 回落ちた**（所要 419 ms、失敗の文面は取れていない）。macOS の全体実行 5 回と ubuntu の CI では落ちていない。
   - 見立て（本体）: 最悪の場合は、全体のテストが 1 回赤くなり再実行が要る。製品の挙動には影響しない。条件は、全体の並列実行で CPU が詰まること。頻度は約 5%。
   - 見立て（sonnet）: 最悪の場合は同じ。末尾の 30 ms 待ちの後の `quiet.closed` の検査が、close の検知に間に合わなかったと推測する。頻度は全体の並列実行で約 21 回に 1 回。
@@ -55,6 +54,16 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
   - 見立て（sonnet）: 製品で起きた場合も、start は終了コード 1 と `failed` のレコードで失敗が見え、子プロセスは kill される。通常の使い方（同時起動が少ない）では 1000 回に 1 回未満と見積もる。
   - 取り返せない／気づけない: 該当しない。深刻度が高い: 該当しない。通常の使い方で頻繁: 該当しない。
   - 次に落ちたら、`chains.catch(() => {})` で捨てている reject の内容を残して原因を確定する。
+- **未知の status のレコードとロックが重なると、resume がロックの期限まで待って失敗する**（`src/state.ts:204` の `readRecord` は status を検証しない。`src/run.ts:336` は `running` 以外を待てる状態として扱う）:
+  - 見立て（本体）: 最悪の場合は、resume が既定 2 秒（最大 10 秒）待ってから「Session is running」でなくロックの失敗で終わる。条件は、running・done・failed 以外の status のレコードと、保持中のロックが同時に在ること。casm はレコードを一時ファイルと rename で書くので、通常の使い方ではほぼ 0。
+  - 見立て（sonnet）: 同じ。頻度は 1 万回に 1 回未満（版の混在か手で編集した state だけが元になる）。ロックが空いていれば未知の status でも resume が進む点も同じ欠けとして挙げた。
+  - 取り返せない／気づけない: 該当しない（終了コードと 1 行のエラーで見える）。深刻度が高い: 該当しない。通常の使い方で頻繁: 該当しない。
+- **Codex の socket の検査で、socket 自体の所有者の検査をテストが守っていない**: 他 uid を渡すテストは、ディレクトリの所有者の検査で先に止まる。ディレクトリは自分の所有で socket だけが他人の所有という配置は、`checkCodexSocket` に socket の uid を差し込む口が無いため一般ユーザーのテストでは作れない。検査の実装（`src/codex-appserver.ts:80-81`）は在る。
+
+## 範囲の外とした前提
+
+- **state のディレクトリの親は検査しない**: `ensureState`（`src/state.ts:120`）は state 自身の種別と mode だけを見る。`XDG_STATE_HOME` を他人が書ける sticky でない場所に置くと、他 uid が state ごと置き換えられる。agy の制御 socket の検査（自分以外の uid の socket を拒否する）も、この親が他 uid から書き換えられないことを前提にする。利用者は 2026-12-04 にこの前提を受け入れた。
+- **`test/worktree.test.ts` の「parallel default workers get separate worktrees」が、全体実行で 16 回に 1 回、`Unexpected end of JSON input` で落ちた**（2026-12-03 まで。同日に macOS でファイルを 1 つずつ流したときにも 1 回）: その後、2026-12-04 までの計 185 回の全体実行で再現しなかった。原因は未調査。見立てと 3 条件の判定は、再現して原因が分かってから付ける。
 
 ## open の残り
 

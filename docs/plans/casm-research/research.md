@@ -30,6 +30,7 @@
 - 共通プロトコルはない。ACP サーバーは agy / grok / opencode のみ、Claude / Codex は非対応。A2A はどれも非対応。
 - 無人 worker の安全側の権限: Claude `--permission-mode dontAsk` + `--allowedTools`、Codex `-s read-only` / `workspace-write`、agy `--sandbox` / `--mode plan`、grok `--sandbox` + `--tools`/`--deny`、opencode は `--auto` + 明示 deny（sandbox flag なし）。
 - 未確認（実機で 1 回ずつ試す必要がある点）: TUI で開いているセッションに別プロセスから headless resume した場合の挙動（分岐・競合・無視）。
+- Codex の daemon の制御 socket（`CODEX_HOME` の `app-server-control/app-server-control.sock`）は symlink で、casm は行き先を解決してから、行き先が socket で自分の uid の所有であることを検査する（`src/codex-appserver.ts:79-81`）。
 
 ## 観察 2: torifune（report-torifune.md）
 
