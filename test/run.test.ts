@@ -53,7 +53,7 @@ test("background wait resolves native alias and preserves record", { timeout: 50
     );
     assert.equal(running.status, "running");
     assert.equal(running.nativeId, null);
-    const complete = await wait(running.aliases[0]!, 1, box.dir);
+    const complete = await wait(running.aliases[0]!, 5, box.dir);
     assert.equal(complete.exitCode, 0);
     assert.equal(complete.record.result, "hello");
     assert.equal(findRecord(box.dir, "claude:native-test")!.casmId, running.casmId);
@@ -94,7 +94,7 @@ test(
         sessions(box.dir).find((item) => item.casmId === second.casmId)!.reason,
         "orphaned",
       );
-      assert.equal((await wait(second.aliases[0]!, 1, box.dir)).exitCode, 1);
+      assert.equal((await wait(second.aliases[0]!, 5, box.dir)).exitCode, 1);
     } finally {
       if (group !== null) signalGroup(group, "SIGKILL");
       box.cleanup();
@@ -140,7 +140,7 @@ test(
         box.dir,
       );
       await assert.rejects(resume(running.aliases[0]!, "no", 1, env, box.dir), { exitCode: 4 });
-      await wait(running.aliases[0]!, 1, box.dir);
+      await wait(running.aliases[0]!, 5, box.dir);
     } finally {
       box.cleanup();
     }

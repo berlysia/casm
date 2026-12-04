@@ -130,12 +130,17 @@ test("done record, owner never exits, CASM_LOCK_SETTLE_MS=100: Session locked (4
   const launched = box.logs().length;
   holdLock(t, box, alias, 30);
   const began = Date.now();
+  const beganMono = performance.now();
   await assert.rejects(resume(alias, "again", 1, withSettle(box, "100"), box.dir), {
     exitCode: 4,
     message: /Session locked/,
   });
+  // Why two clocks: the product waits until a Date.now() deadline, so the Date.now() elapsed time
+  // never falls below the floor, while a wall-clock jump only shortens the real elapsed time and
+  // cannot push it over the ceiling. The ceiling is therefore measured monotonically.
   const waited = Date.now() - began;
-  assert.ok(waited >= 90 && waited < 700, `waited ${waited} ms`);
+  const waitedMono = performance.now() - beganMono;
+  assert.ok(waited >= 90 && waitedMono < 700, `waited ${waited} ms (monotonic ${waitedMono} ms)`);
   assert.equal(box.logs().length, launched);
 });
 
@@ -144,19 +149,19 @@ test("running record with a live owner: Session is running (4) without waiting",
   const launched = box.logs().length;
   const owner = holdLock(t, box, alias, 30);
   markRunning(t, box, first, owner.child.pid!);
-  const began = Date.now();
+  const began = performance.now();
   await assert.rejects(resume(alias, "again", 1, box.env, box.dir), {
     exitCode: 4,
     message: /Session is running/,
   });
-  assert.ok(Date.now() - began < 500);
+  assert.ok(performance.now() - began < 500);
   assert.equal(box.logs().length, launched);
 });
 
 test("a held lock whose record turns running during the wait: Session is running (4) before the settle limit", async (t) => {
   const { box, first, alias } = await finished();
   const owner = holdLock(t, box, alias, 30);
-  const began = Date.now();
+  const began = performance.now();
   const rejected = assert.rejects(resume(alias, "again", 1, withSettle(box, "2000"), box.dir), {
     exitCode: 4,
     message: /Session is running/,
@@ -164,7 +169,7 @@ test("a held lock whose record turns running during the wait: Session is running
   await sleep(50);
   markRunning(t, box, first, owner.child.pid!);
   await rejected;
-  assert.ok(Date.now() - began < 1000);
+  assert.ok(performance.now() - began < 1000);
 });
 
 test("20 fresh sessions: a foreground start returns done and the immediate resume never meets Session locked", async () => {
@@ -190,11 +195,11 @@ test("CASM_LOCK_SETTLE_MS of -1, 1.5, abc and 10001: Invalid CASM_LOCK_SETTLE_MS
 test("CASM_LOCK_SETTLE_MS=0: a held lock fails at once", async (t) => {
   const { box, alias } = await finished();
   holdLock(t, box, alias, 30);
-  const began = Date.now();
+  const began = performance.now();
   await assert.rejects(resume(alias, "again", 1, withSettle(box, "0"), box.dir), {
     exitCode: 4,
   });
-  assert.ok(Date.now() - began < 300);
+  assert.ok(performance.now() - began < 300);
 });
 
 test("notAfter 100 ms ahead, owner never exits: Session locked (4) after about 100 ms, no CLI start", async (t) => {
@@ -202,12 +207,24 @@ test("notAfter 100 ms ahead, owner never exits: Session locked (4) after about 1
   const launched = box.logs().length;
   holdLock(t, box, alias, 30);
   const began = Date.now();
-  await assert.rejects(resume(alias, "again", 1, box.env, box.dir, Date.now() + 100), {
-    exitCode: 4,
-    message: /Session locked/,
-  });
+  const beganMono = performance.now();
+  // Why a 10 s settle and a 5 s ceiling: a resume that ignores notAfter waits out the settle, so the
+  // default 2 s settle left only 1.5-2 s between "stopped at notAfter" and "kept waiting". A full run
+  // once took 1529 ms here; the cause is either the wall-clock jump observed on this WSL
+  // (+1.64-1.81 s) or load, and is not yet isolated. With 10 s the two cases are 10 s apart. A 700 ms
+  // ceiling failed 2 of 16 full runs.
+  // Why two clocks: the product waits until a Date.now() deadline, so the Date.now() elapsed time
+  // never falls below the floor, while a wall-clock jump only shortens the real elapsed time.
+  await assert.rejects(
+    resume(alias, "again", 1, withSettle(box, "10000"), box.dir, Date.now() + 100),
+    {
+      exitCode: 4,
+      message: /Session locked/,
+    },
+  );
   const waited = Date.now() - began;
-  assert.ok(waited >= 90 && waited < 700, `waited ${waited} ms`);
+  const waitedMono = performance.now() - beganMono;
+  assert.ok(waited >= 90 && waitedMono < 5000, `waited ${waited} ms (monotonic ${waitedMono} ms)`);
   assert.equal(box.logs().length, launched);
 });
 

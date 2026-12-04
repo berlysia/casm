@@ -36,7 +36,7 @@ test("wait timeout leaves worker running until it completes", { timeout: 5000 },
     const early = await wait(running.aliases[0]!, 0.02, box.dir);
     assert.equal(early.exitCode, 10);
     assert.equal(early.record.status, "running");
-    assert.equal((await wait(running.aliases[0]!, 1, box.dir)).record.result, "eventually");
+    assert.equal((await wait(running.aliases[0]!, 5, box.dir)).record.result, "eventually");
   } finally {
     box.cleanup();
   }

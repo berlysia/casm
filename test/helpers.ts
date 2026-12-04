@@ -175,9 +175,9 @@ export async function cli(
   });
 }
 export async function until(predicate: () => boolean, timeout = 600): Promise<void> {
-  const deadline = Date.now() + timeout;
+  const deadline = performance.now() + timeout;
   while (!predicate()) {
-    if (Date.now() >= deadline) throw new Error("Test condition timed out");
+    if (performance.now() >= deadline) throw new Error("Test condition timed out");
     await sleep(5);
   }
 }

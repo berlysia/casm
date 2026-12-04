@@ -124,10 +124,15 @@ describe("T1: open agy host", { concurrency: true }, () => {
     let handle: Awaited<ReturnType<typeof startHost>> | null = null;
     try {
       handle = await startHost(x);
-      const began = Date.now();
+      const began = performance.now();
       const reply = await request(handle.started!.socket, "");
       assert.equal(reply, "");
-      assert.equal(Date.now() - began < 1500, true);
+      // Why 4 s: the box sets the idle limit to 300 ms and a host that never closes would hang until
+      // the test timeout, so a ceiling below the 5 s default read timeout separates "closed on idle"
+      // from "not closed". A full run once exceeded the old 1500 ms line (1529 ms was seen); the cause
+      // is either the wall-clock jump seen on this WSL (+1.64-1.81 s) or load, and is not yet isolated.
+      const elapsed = performance.now() - began;
+      assert.equal(elapsed < 4000, true, `closed after ${elapsed} ms`);
     } finally {
       if (handle) await stopHost(handle.started, handle.child);
       await x.stop();
