@@ -16,7 +16,7 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
    - **plan-4**: `torifune` CLI を介した `@<participant>` 宛て `send [--wait <s>]`。
    - **plan-5**: `casm peers [--json]`、`casm serve [--poll-ms <ms>]`（`serve.json` の fail-closed ポリシー・日次/同時実行上限・deadline・depth・`requestId` 冪等性）、別端末向けの `spawn --device` / `resume` / `status` / `wait` / `send` と `<deviceId>/tf:<id>` 配送（`relayed` / `stored`）。
 7. **OpenCode Go の worker（実装: 2026-11-30、利用者の WSL で確認済み: 2026-11-30）**: 計画は利用者が 2026-11-30 に承認した（dotfiles のプロジェクト共有フォルダ `casm-opencode/plan.md` 第 2 版、決定 1〜5 とも推奨案）。利用者の判断で、bash と Web の拒否は無料モデルの入口（`delegation offload`）だけに残し、OpenCode Go では許す。書き込みは bwrap / sandbox-exec の中で行い、資格情報の置き場を隠す。Linux の境界は cloud のコンテナで shell により確かめ、`opencode v2.2.5` を登録した（最初は `2.2.5` と書き、利用者の WSL で `--version` の出力と合わずに止まった）。利用者の WSL では、続けて 2 つの失敗を直した。常駐の `opencode serve` がターンを受け取って casm の agent を知らずに止まったため、どのターンも `--standalone` で起動するようにした。その後、bwrap の中の opencode が worktree の README に 1 行足し（`commits: 1`）、`--session` での resume も同じセッションで答えた。残る確認: macOS の sandbox-exec、データの場所以外に書く所が無いことの実機での観察。
-8. **作業中の記憶の段 2 の残り**: codex の worker の `--json` から Web 検索の呼び出しを見分けられるかを実機で確かめ、見分けられれば codex の件を段階 2 に固定する決定を改める。実行中の worker へ新しい件を届けるか（codex の `queue`）を決める。印の付いた worker の結果を受け取った親に印を付けるかを、使ってから決める（codex の worker を使うたびに親が段階 2 になるため）。
+8. **作業中の記憶の段 2 の残り**: codex の worker の `--json` は Web 検索を `web_search` の事象として出すことを 2026-12-04 に確かめた（「実機確認の結果」）。その事象で段階を決める案に切り替えるかを決める（今は常に段階 2）。実行中の worker へ新しい件を届けるか（codex の `queue`）を決める。印の付いた worker の結果を受け取った親に印を付けるかを、使ってから決める（codex の worker を使うたびに親が段階 2 になるため）。
 
 9. **プロジェクト（調整役とスレッド）の段 1・2（実装: 2026-12-05、実機確認待ち）**: 設計は dotfiles のプロジェクト共有フォルダ `casm-project/`（spec と plan-1〜3、利用者が 2026-12-05 に承認）。実機（cloud のコンテナと利用者の WSL）で次を確かめる。`say` で調整役に頼み、調整役が codex のスレッドを立て、スレッドの ask が調整役に報告され、人が `answer` で続ける。CLI ごとに @casm 行の拒否の割合を数え、役割文を直す。Linux の claude・codex・opencode・agy の worker の中から `casm answer` と `events.jsonl` への直接の追記がどちらも失敗することを確かめ、README の確認記録に足す。鍵つきロックの再試行（10 ms × 300）を、8 並列の追記の所要時間で確定する。段 2（記憶、棚、依存、route、ターン中の取り込み、compact）も 2026-12-05 に実装した。実機で次を確かめる。2026-12-06 に利用者の WSL で段 1・2 を確かめた（調整役の起動、カード、`--after`、compact、router、worker からの書き込みと `answer` の拒否）。codex の `input_tokens` はセッションの合計だったので usage を返さないようにした。codex の taint を item で判定するように変えたので、実機で `web_search` の item の形を確かめる。claude の stream-json の `assistant` 行に `usage` が載る版。opencode・agy の sandbox の中から記憶と棚が読めて、状態ディレクトリの他の場所が読めないこと。dotfiles の `delegation casm-route` を router にしたときの往復。
 
@@ -29,9 +29,29 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
 ## 残りの実機・環境確認
 
 - **torifune 導入と 2 台端末確認**: この端末には `~/.local/state/torifune/device/` が未導入（`pnpm run setup` 待ち）。WSL と Mac の 2 台で端末登録を済ませた上で、実機 daemon / CLI による mailbox・`@participant`・`peers`・`serve` 疎通と、`torifune` 側の `VERIFIED_HARNESS_VERSIONS`（Claude `2.1.332` / Codex `0.166.0`）追記を行う。
-- **OpenCode / Grok の実機確認**: OpenCode の macOS `sandbox-exec` とデータ領域外への書き込み不在確認、OpenCode HTTP / Grok ACP live 送信、および Grok 書き込み境界確認（本 Mac には `grok` 未導入）。
+- **OpenCode の実機確認**: OpenCode の macOS `sandbox-exec` とデータ領域外への書き込み不在確認、OpenCode HTTP の live 送信。2026-12-04 は OpenCode Go の契約が無効で、worker が「An active OpenCode Go subscription is required」で止まり観察できなかった。契約が戻ったら確かめ直す。Grok の live 送信と書き込み境界は下の「実機確認の結果」に記録した。
 - **Antigravity（`agy`）の残り確認**: Linux `1.5.21` は最小 `bwrap` で確認済み。macOS の `sandbox-exec` 隔離・`--read-only` deny 実機確認と `live` / `mailbox` 対応が残る。`AGY_CONVERSATION_ID` 利用者は `ANTIGRAVITY_CONVERSATION_ID` へ移行が必要。
 - **作業中の記憶の段 2 の判断（項目 8）**: codex Web 検索検出、実行中 worker への `queue`、親への taint 伝播方針。
+
+## 実機確認の結果（2026-12-04、利用者の WSL）
+
+結果は「期待どおり」「違う」「観察できなかった」の 3 つで書く。版は claude 2.1.332、codex-cli 0.172.0、agy 1.5.21、grok 1.0.92 である。
+
+- **書き込みありの worker の sandbox から `env -u CASM_DEPTH casm open`**: どの場合も open の行・claude のセッション・Codex の thread は増えなかった（codex の worker 自身の thread 1 件を除く）。
+  - codex の worker から `open claude`: 期待どおり。終了コード 12、`EPERM`。
+  - codex の worker から `open codex`: 違う。終了コード 12 で止まったが、理由は sandbox の拒否ではない。worker 専用の `CODEX_HOME` に daemon の socket が無く、「app-server is not running」になった。
+  - codex の worker で `CODEX_HOME=$HOME/.codex` に戻して `open codex`: 期待どおり。終了コード 3、realpath が `EACCES`。
+  - claude の worker から `open claude`: 期待どおり。終了コード 12、`~/.claude/jobs` が `EROFS`。
+  - claude の worker から `open codex`: 期待どおり。終了コード 3、sandbox の中では `/home` の所有者が別の uid に見え、所有者の検査で止まった。
+  - agy の worker から `open claude` と `open codex`: 期待どおり。どちらも終了コード 3、sandbox の中で state のディレクトリの mode が安全でないと見え「Unsafe state directory」で止まった。
+  - opencode の worker の 2 件: 観察できなかった（OpenCode Go の契約が無効）。
+- **Codex の daemon が unload した thread への送信**: 期待どおり。open から約 1 分で 2 つの thread とも `notLoaded` になった。`casm send` は終了コード 0・`accepted` で返り、`thread/read` で読み戻した最後のユーザーのターンに本文が envelope つきで入っていた。`thread/read`・`thread/resume`・`turn/start` の応答の形は `test/fixtures/codex.appserver-unloaded-real-0.172.0.jsonl` に残し、テストで読む。
+- **Grok の live 送信**: 違う。`casm send grok:<id> --via live` は終了コード 8、state `unknown`、「Invalid params」で終わり、本文は届かなかった。casm は ACP の `session/load` に `sessionId` だけを渡すが（`src/send.ts` の `sendGrokLive`）、grok 1.0.92 は `mcpServers` と `cwd` を必須にしている。`{"mcpServers":[],"cwd":<dir>}` を足すと `session/load` は通った。利用者は 2026-12-04 に、この送信を直すと決めた（spec の改訂として別に承認を取る）。
+- **OpenCode の live 送信**: 観察できなかった（OpenCode Go の契約が無効）。
+- **Grok の書き込みの境界**（`--sandbox workspace --always-approve`、一時 HOME）: 違う。casm の注記（`src/adapters/grok.ts`）は「`~/.grok` の設定と hook へ書ける」だが、grok 1.0.92 は `HOME` の `.grok` を読み取り専用にしていた（`Grok's own files in … are read-only in this sandbox, but for its worktrees and workspaces folders and this session's commands folder`）。worktree の中には書け、worktree の外（`/tmp` 以外）は `EACCES` で拒否された。shell 経由でも grok の組み込みの道具でも同じだった。`/tmp` は README のとおり書ける。`casm spawn grok -- hi`（書き込みあり）は終了コード 5 で止まり、shim の grok は起動されなかった。利用者の `~/.grok` は確認の前後で、常駐の leader が書くログと認証の更新の他は変わらなかった。
+  - casm は grok に `--always-approve` を渡していない。headless の grok は承認を求められないため、書き込みの道具をそもそも実行しない（`permission required: … a headless run cannot ask for approval`）。
+  - 利用者は 2026-12-04 に、grok の書き込みは登録しないまま残すと決めた。登録するには、`writeConfined` に版を入れることに加え、承認を省いて道具を実行させる設計の判断が要る。注記は実測に合わせて書き換える。grok のメジャー版かマイナー版が上がったら、この境界を確かめ直す。
+- **codex の `--json` からの Web 検索の見分け**: 違う。codex 0.172.0 の `--json` は、Web 検索を `item.started` と `item.completed` の `type: "web_search"`（`action.type: "search"` と検索語つき）として出した。rollout にも検索の記録があった。casm は「codex は Web 検索を見せない」という前提で codex の worker を常に段階 2 にしている（`src/board.ts:348`）。利用者は 2026-12-04 に、常に段階 2 のままにし、`web_search` の事象で見分ける案は残件とすると決めた。
 
 ## 見送った欠陥（実害が出たら判断し直す）
 
@@ -67,8 +87,7 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
 
 ## open の残り
 
-- 実機での未確認: 書き込みありの各 worker の sandbox から `env -u CASM_DEPTH casm open` が止まるか。Codex の worker が `CODEX_HOME` を `~/.codex` に戻したときに daemon の socket へ届くか。opencode の worker（OpenCode Go の契約が要る）。読み取りだけの結果（2026-12-03）: Claude はシェルのツールが無く止まる、agy は利用者の拒否ルールで止まる、Codex の `open claude` は sandbox が `EPERM` で止める、Codex の `open codex` は専用の `CODEX_HOME` のため daemon が見えず 12 で止まる。
-- 実機での未確認: Codex の daemon が unload した thread への `thread/read` と `turn/start`（spec の「実装後に実機で確かめる事項」の 3 点目）。
+- 書き込みありの worker の sandbox から `casm open` が止まるかは、2026-12-04 に確かめた（下の「実機確認の結果」）。opencode の worker だけは OpenCode Go の契約が無効で観察できなかった。
 - 2 端末の間で serve 経由の open を通すこと。
 - 本当の境界に要る「利用者がその場にいる確認」（端末での確認入力、生体認証で開くキーチェーン）。
 
