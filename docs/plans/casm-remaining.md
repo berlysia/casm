@@ -29,7 +29,7 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
 ## 残りの実機・環境確認
 
 - **torifune 導入と 2 台端末確認**: この端末には `~/.local/state/torifune/device/` が未導入（`pnpm run setup` 待ち）。WSL と Mac の 2 台で端末登録を済ませた上で、実機 daemon / CLI による mailbox・`@participant`・`peers`・`serve` 疎通と、`torifune` 側の `VERIFIED_HARNESS_VERSIONS`（Claude `2.1.332` / Codex `0.166.0`）追記を行う。
-- **OpenCode の実機確認**: OpenCode の macOS `sandbox-exec` とデータ領域外への書き込み不在確認、OpenCode HTTP の live 送信。2026-12-04 は OpenCode Go の契約が無効で、worker が「An active OpenCode Go subscription is required」で止まり観察できなかった。契約が戻ったら確かめ直す。Grok の live 送信と書き込み境界は下の「実機確認の結果」に記録した。
+- **OpenCode の実機確認は扱わない**: 利用者は 2026-12-04 に OpenCode Go を解約した。OpenCode の macOS `sandbox-exec` の境界、データ領域外への書き込みが無いことの確認、OpenCode HTTP の live 送信は確かめないまま残し、macOS の書き込みも登録しない。Grok の live 送信と書き込み境界は下の「実機確認の結果」に記録した。
 - **Antigravity（`agy`）の残り確認**: Linux `1.5.21` は最小 `bwrap` で確認済み。macOS の `sandbox-exec` 隔離・`--read-only` deny 実機確認と `live` / `mailbox` 対応が残る。`AGY_CONVERSATION_ID` 利用者は `ANTIGRAVITY_CONVERSATION_ID` へ移行が必要。
 - **作業中の記憶の段 2 の判断（項目 8）**: codex Web 検索検出、実行中 worker への `queue`、親への taint 伝播方針。
 
@@ -44,10 +44,10 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
   - claude の worker から `open claude`: 期待どおり。終了コード 12、`~/.claude/jobs` が `EROFS`。
   - claude の worker から `open codex`: 期待どおり。終了コード 3、sandbox の中では `/home` の所有者が別の uid に見え、所有者の検査で止まった。
   - agy の worker から `open claude` と `open codex`: 期待どおり。どちらも終了コード 3、sandbox の中で state のディレクトリの mode が安全でないと見え「Unsafe state directory」で止まった。
-  - opencode の worker の 2 件: 観察できなかった（OpenCode Go の契約が無効）。
+  - opencode の worker の 2 件: 観察できなかった（OpenCode Go の契約が無効だった。その後、利用者が解約したので扱わない）。
 - **Codex の daemon が unload した thread への送信**: 期待どおり。open から約 1 分で 2 つの thread とも `notLoaded` になった。`casm send` は終了コード 0・`accepted` で返り、`thread/read` で読み戻した最後のユーザーのターンに本文が envelope つきで入っていた。`thread/read`・`thread/resume`・`turn/start` の応答の形は `test/fixtures/codex.appserver-unloaded-real-0.172.0.jsonl` に残し、テストで読む。
 - **Grok の live 送信**: 違う。`casm send grok:<id> --via live` は終了コード 8、state `unknown`、「Invalid params」で終わり、本文は届かなかった。casm は ACP の `session/load` に `sessionId` だけを渡すが（`src/send.ts` の `sendGrokLive`）、grok 1.0.92 は `mcpServers` と `cwd` を必須にしている。`{"mcpServers":[],"cwd":<dir>}` を足すと `session/load` は通った。利用者は 2026-12-04 に、この送信を直すと決めた（spec の改訂として別に承認を取る）。
-- **OpenCode の live 送信**: 観察できなかった（OpenCode Go の契約が無効）。
+- **OpenCode の live 送信**: 観察できなかった（OpenCode Go の契約が無効だった。その後、利用者が解約したので扱わない）。
 - **Grok の書き込みの境界**（`--sandbox workspace --always-approve`、一時 HOME）: 違う。casm の注記（`src/adapters/grok.ts`）は「`~/.grok` の設定と hook へ書ける」だが、grok 1.0.92 は `HOME` の `.grok` を読み取り専用にしていた（`Grok's own files in … are read-only in this sandbox, but for its worktrees and workspaces folders and this session's commands folder`）。worktree の中には書け、worktree の外（`/tmp` 以外）は `EACCES` で拒否された。shell 経由でも grok の組み込みの道具でも同じだった。`/tmp` は README のとおり書ける。`casm spawn grok -- hi`（書き込みあり）は終了コード 5 で止まり、shim の grok は起動されなかった。利用者の `~/.grok` は確認の前後で、常駐の leader が書くログと認証の更新の他は変わらなかった。
   - casm は grok に `--always-approve` を渡していない。headless の grok は承認を求められないため、書き込みの道具をそもそも実行しない（`permission required: … a headless run cannot ask for approval`）。
   - 利用者は 2026-12-04 に、grok の書き込みは登録しないまま残すと決めた。登録するには、`writeConfined` に版を入れることに加え、承認を省いて道具を実行させる設計の判断が要る。注記は実測に合わせて書き換える。grok のメジャー版かマイナー版が上がったら、この境界を確かめ直す。
@@ -87,7 +87,7 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
 
 ## open の残り
 
-- 書き込みありの worker の sandbox から `casm open` が止まるかは、2026-12-04 に確かめた（下の「実機確認の結果」）。opencode の worker だけは OpenCode Go の契約が無効で観察できなかった。
+- 書き込みありの worker の sandbox から `casm open` が止まるかは、2026-12-04 に確かめた（下の「実機確認の結果」）。opencode の worker は確かめていない（OpenCode Go を解約したため扱わない）。
 - 2 端末の間で serve 経由の open を通すこと。
 - 本当の境界に要る「利用者がその場にいる確認」（端末での確認入力、生体認証で開くキーチェーン）。
 
