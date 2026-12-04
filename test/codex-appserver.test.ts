@@ -402,7 +402,12 @@ test("T1: socket check: another uid is refused even in the real layout", async (
     const other = (process.getuid?.() ?? 0) + 1;
     const verdict = checkCodexSocket(real.env, other);
     assert.equal(verdict.kind, "unsafe");
-    assert.ok(verdict.kind === "unsafe" && /owner/.test(verdict.reason));
+    assert.ok(verdict.kind === "unsafe" && verdict.reason.startsWith("owner check:"));
+    // The first owner check is on the app-server-control directory.
+    assert.ok(
+      verdict.kind === "unsafe" &&
+        verdict.reason.includes(join(real.env.CODEX_HOME as string, "app-server-control")),
+    );
   });
 });
 test("T1: socket check: CODEX_HOME may be a symlink to a private directory", async () => {

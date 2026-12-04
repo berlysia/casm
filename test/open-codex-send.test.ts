@@ -176,7 +176,8 @@ test("T3: a failing turn/steer exits 8 and turn/start is not called", async () =
       state: "unknown",
       messageId: result.output.messageId,
     });
-    assert.equal(sent(x.daemon).includes("turn/start"), false);
+    assert.equal(sent(x.daemon).filter((m) => m === "turn/steer").length, 1);
+    assert.equal(sent(x.daemon).filter((m) => m === "turn/start").length, 0);
   } finally {
     await x.done();
   }
