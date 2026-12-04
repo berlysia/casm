@@ -22,6 +22,34 @@ export function readCodexFixture(): FixtureRow[] {
     .map((line) => JSON.parse(line) as FixtureRow);
 }
 
+// A daemon that unloaded the thread (codex-cli 0.172.0): thread/read says notLoaded, thread/resume
+// loads it, and turn/start is then accepted. `<thread>` in params stands for the real thread id.
+export const CODEX_UNLOADED_FIXTURE = new URL(
+  "./fixtures/codex.appserver-unloaded-real-0.172.0.jsonl",
+  import.meta.url,
+);
+
+export type UnloadedRow = {
+  case: string;
+  method: string;
+  id: number;
+  params: Record<string, unknown>;
+  result: Record<string, unknown>;
+};
+
+export function readUnloadedCodexFixture(): UnloadedRow[] {
+  return readFileSync(CODEX_UNLOADED_FIXTURE, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as UnloadedRow);
+}
+
+export function unloadedRow(name: string): UnloadedRow {
+  const row = readUnloadedCodexFixture().find((r) => r.case === name);
+  if (row === undefined) throw new Error(`unloaded fixture has no ${name} row`);
+  return row;
+}
+
 // The error the real daemon gave for a thread that does not exist, retargeted to `threadId`.
 export function realMissingError(threadId: string): { code: number; message: string } {
   const row = readCodexFixture().find((r) => r.case === "read-missing");
