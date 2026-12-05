@@ -45,7 +45,10 @@ test("answer wakes the blocked thread once", async () => {
     assert.deepEqual(await runHub(box.dir, box.env, hubOnce), { woke: 1 });
     await settle(box.dir);
     const body = prompts(box).at(-1)!;
-    assert.match(body, /\[seq \d+\] \[casm hub\] カード c-\d+ に人が 2 を選んだ/);
+    assert.match(
+      body,
+      /\[seq \d+\] \[casm hub\] カード c-\d+ で人が選択肢 2（1 から数える。ask の options\[1\]）を選んだ/,
+    );
     assert.match(body, /^> B/m);
     assert.deepEqual(await runHub(box.dir, box.env, hubOnce), { woke: 0 });
     assert.equal(box.logs().length, 2);

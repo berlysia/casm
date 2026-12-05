@@ -467,3 +467,9 @@ test("startWeb serves only connections the peer check lets in", async () => {
     box.cleanup();
   }
 });
+
+test("the page marks the recommended option by its 0-based index, as the ledger stores it", () => {
+  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
+  assert.doesNotMatch(app, /number === card\.recommended/);
+  assert.match(app, /index === card\.recommended/);
+});

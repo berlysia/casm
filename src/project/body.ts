@@ -63,7 +63,7 @@ export function eventBody(
   if (event.kind === "card.answered") {
     const card = cards.get(event.card as string);
     return {
-      text: `${head} [casm hub] カード ${String(event.card)} に人が ${String(event.option)} を選んだ\n${quote(`${String(event.label)}${card === undefined ? "" : `（問い: ${card.question}）`}`)}`,
+      text: `${head} [casm hub] カード ${String(event.card)} で人が選択肢 ${String(event.option)}（1 から数える。ask の options[${Number(event.option) - 1}]）を選んだ\n${quote(`${String(event.label)}${card === undefined ? "" : `（問い: ${card.question}）`}`)}`,
       tainted: false,
     };
   }
