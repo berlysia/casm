@@ -19,6 +19,14 @@ export function isHuman(env: NodeJS.ProcessEnv, tty: Tty, bodyOnStdin = false): 
   if (agentMarked(env)) return false;
   return tty.stderr && (bodyOnStdin || tty.stdin);
 }
+const WORKER_MARKERS = ["CASM_DEPTH", "CASM_SELF", "CASM_PARENT"];
+// The person's own interactive session (Claude Code, Codex, ...) speaks for them: any agent
+// session that is not a casm worker. The person chose this over gating on agent-board's taint.
+export function vouchedBySession(env: NodeJS.ProcessEnv): boolean {
+  return (
+    agentMarked(env) && !WORKER_MARKERS.some((key) => env[key] !== undefined && env[key] !== "")
+  );
+}
 // Who sent a message that did not pass the person check: an agent session when its marks show,
 // otherwise a process without a terminal (a pipe, a script).
 function agentFrom(env: NodeJS.ProcessEnv): string {
@@ -97,6 +105,7 @@ export function send(
   if (view.state === "done" || view.state === "failed")
     throw failure(2, `Thread is ${view.state}; start a new thread`);
   const origin = originOf(env, tty, bodyOnStdin);
+  const vouched = origin === "agent" && vouchedBySession(env);
   return appendEvents(dir, project, (events) => {
     if (closedOrFailed(events, thread)) throw failure(2, `Thread is closed: ${thread}`);
     return [
@@ -106,6 +115,7 @@ export function send(
         thread,
         text,
         from: origin === "human" ? "human" : agentFrom(env),
+        ...(vouched ? { vouched: true } : {}),
       },
     ];
   })[0]!;
@@ -121,6 +131,7 @@ export function say(
   checkMessage(text);
   readEvents(dir, project);
   const origin = originOf(env, tty, bodyOnStdin);
+  const vouched = origin === "agent" && vouchedBySession(env);
   return appendEvents(dir, project, () => [
     {
       kind: "message",
@@ -128,6 +139,7 @@ export function say(
       thread: COORD,
       text,
       from: origin === "human" ? "human" : agentFrom(env),
+      ...(vouched ? { vouched: true } : {}),
     },
   ])[0]!;
 }

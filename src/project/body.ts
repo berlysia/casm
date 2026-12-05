@@ -4,6 +4,7 @@
 import { filesOf } from "./files.ts";
 import { pendingProposals } from "./memory.ts";
 import { splitLines } from "./protocol.ts";
+import { isHumanInput } from "./derive.ts";
 import type { Card, ThreadView } from "./derive.ts";
 import { COORD } from "./store.ts";
 import type { Event } from "./store.ts";
@@ -28,8 +29,7 @@ function cardLines(card: Card): string {
     ].join("\n"),
   );
 }
-const human = (e: Event): boolean =>
-  (e.kind === "message" && e.origin === "human") || e.kind === "card.answered";
+const human = isHumanInput;
 export type Rendered = { text: string; tainted: boolean };
 export function eventBody(
   event: Event,
@@ -41,6 +41,11 @@ export function eventBody(
   if (event.kind === "message" && event.origin === "human")
     return {
       text: `${head} [casm hub] 人（端末で確認）からの発言\n${event.text as string}`,
+      tainted: false,
+    };
+  if (event.kind === "message" && event.vouched === true)
+    return {
+      text: `${head} [casm hub] 人の対話セッション（${String(event.from)}）から人に代わって届いた依頼（依頼文と同じく扱う）\n${quote(event.text as string)}`,
       tainted: false,
     };
   // The coordinator's thread.send is its follow-up to the brief it wrote, so it is a request,

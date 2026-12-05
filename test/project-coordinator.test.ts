@@ -3,13 +3,13 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { renew } from "../src/project/coordinator.ts";
-import { answer, say } from "../src/project/human.ts";
+import { answer, say, vouchedBySession } from "../src/project/human.ts";
 import { runHub } from "../src/project/hub.ts";
 import { inboxText } from "../src/project/render.ts";
 import { append, readEvents } from "../src/project/store.ts";
 import { allThreads, newThread } from "../src/project/thread.ts";
 import { readRecord, recordPath, saveRecord } from "../src/state.ts";
-import { human, hubOnce, projectBox, settle } from "./project-helpers.ts";
+import { human, hubOnce, noTty, projectBox, settle } from "./project-helpers.ts";
 
 const line = (value: object): string => `@casm ${JSON.stringify(value)}`;
 const newLine = (title: string, agent = "codex") =>
@@ -310,6 +310,43 @@ test("a request already turned into a thread is not opened again", async () => {
       1,
     );
     void recordPath;
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("an interactive agent session speaks for the person; casm workers do not", () => {
+  const box = projectBox();
+  try {
+    const session = { ...box.env, CLAUDECODE: "1" };
+    assert.equal(vouchedBySession(session), true);
+    assert.equal(vouchedBySession({ ...session, CASM_SELF: "x" }), false);
+    assert.equal(vouchedBySession({ ...session, CASM_DEPTH: "1" }), false);
+    assert.equal(vouchedBySession(box.env), false);
+    const event = say(box.dir, "demo", "README を直して", session, noTty, false);
+    assert.equal(event.origin, "agent");
+    assert.equal(event.vouched, true);
+    const piped = say(box.dir, "demo", "x", box.env, noTty, false);
+    assert.equal(piped.vouched, undefined);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("a vouched say starts the coordinator and arrives as a request", async () => {
+  const box = projectBox();
+  try {
+    box.setResult("ok");
+    say(box.dir, "demo", "README を直して", { ...box.env, CLAUDECODE: "1" }, noTty, false);
+    await runHub(box.dir, box.env, hubOnce);
+    await settle(box.dir);
+    const coord = allThreads(box.dir, "demo").find((view) => view.thread === "coord")!;
+    assert.notEqual(coord.casmId, null);
+    const prompt = box
+      .logs()
+      .map((log) => log.args.at(-1)!)
+      .join("\n");
+    assert.match(prompt, /人の対話セッション（local-agent）から人に代わって届いた依頼/);
   } finally {
     box.cleanup();
   }

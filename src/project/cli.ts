@@ -6,6 +6,7 @@ import { renew } from "./coordinator.ts";
 import { answer, close, originOf, requireHuman, say, send } from "./human.ts";
 import type { Tty } from "./human.ts";
 import { runHub } from "./hub.ts";
+import { watch } from "./watch.ts";
 import {
   inboxJson,
   inboxText,
@@ -90,6 +91,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   say <project> -- <message|->
   answer <project> <card> <number>   (person only)
   inbox <project> [--json]
+  watch <project>   (keeps the inbox on screen; the person answers cards there)
   hub run [--project <p>] [--once] [--max-concurrent <n>]
   coordinator renew <project>   (person only)
   memory read <project> [<topic>]
@@ -200,7 +202,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         tty(),
         parsed.stdinBody,
       );
-      json({ seq: event.seq, origin: event.origin });
+      json({ seq: event.seq, origin: event.origin, vouched: event.vouched === true });
       return 0;
     }
     if (sub === "list") {
@@ -239,7 +241,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     const [project] = positionals(parsed, 1, "casm say <project> -- <message|->");
     checkName(project!);
     const event = say(ensureState(), project!, parsed.text!, process.env, tty(), parsed.stdinBody);
-    json({ seq: event.seq, origin: event.origin });
+    json({ seq: event.seq, origin: event.origin, vouched: event.vouched === true });
     return 0;
   },
   answer: async (args) => {
@@ -259,6 +261,19 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     if (parsed.flags.has("--json")) json(inboxJson(list, events));
     else process.stdout.write(inboxText(project!, list, events, readConfig(dir, project!)));
     return 0;
+  },
+  watch: async (args) => {
+    const parsed = parse(args, [], []);
+    const [project] = positionals(parsed, 1, "casm watch <project>");
+    checkName(project!);
+    const ms = Number(process.env.CASM_WATCH_MS);
+    return await watch(
+      ensureState(),
+      project!,
+      process.env,
+      tty(),
+      Number.isFinite(ms) && ms > 0 ? ms : 1000,
+    );
   },
   hub: async (args) => {
     const [sub, ...rest] = args;
