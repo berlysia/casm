@@ -260,6 +260,7 @@ function recordClosed(
     const routed = events.find(
       (e) => e.kind === "thread.routed" && created !== undefined && e.about === created.requestSeq,
     );
+    const request = routed === undefined ? undefined : events.find((e) => e.seq === routed.about);
     const casmId = typeof created?.casmId === "string" ? created.casmId : null;
     const record = casmId === null ? null : lookup(casmId);
     const outcome = recordOutcome(
@@ -268,13 +269,11 @@ function recordClosed(
         project,
         thread,
         agent: created?.agent ?? null,
-        model: routed?.model ?? null,
-        workKind:
-          routed === undefined
-            ? null
-            : (events.find((e) => e.seq === routed.about)?.workKind ?? null),
-        size:
-          routed === undefined ? null : (events.find((e) => e.seq === routed.about)?.size ?? null),
+        model: record?.model ?? routed?.model ?? null,
+        effort: record?.effort ?? routed?.effort ?? null,
+        // kind and size come from an auto request; a thread opened by name has neither.
+        kind: request?.workKind ?? null,
+        size: request?.size ?? null,
         verdict: closed.verdict,
         turns: record?.turns.length ?? null,
       },

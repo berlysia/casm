@@ -124,7 +124,10 @@ test("a closed thread with a verdict is recorded once", async () => {
     await runHub(box.dir, box.env, hubOnce);
     const lines = readFileSync(join(box.root, "rec.log"), "utf8").trim().split("\n");
     assert.equal(lines.length, 1);
-    assert.equal(JSON.parse(lines[0]!).verdict, "adopted");
+    const sent = JSON.parse(lines[0]!);
+    assert.equal(sent.verdict, "adopted");
+    assert.equal(sent.agent, "codex");
+    assert.equal(sent.kind, null);
     assert.equal(kinds(box, "recorder.done").length, 1);
     configure(box, { recorder: { command: script(box, "bad", "", 3) } });
     const second = await newThread(box.dir, box.env, {
