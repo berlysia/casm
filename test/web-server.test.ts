@@ -17,8 +17,8 @@ import {
   listCredentials,
   revokeCredential,
 } from "../src/project/web/credentials.ts";
-import { peerUid } from "../src/project/web/peer.ts";
-import { createWebHandler } from "../src/project/web/server.ts";
+import { macPeerOwner, peerUid } from "../src/project/web/peer.ts";
+import { createWebHandler, startWeb } from "../src/project/web/server.ts";
 import { projectBox } from "./project-helpers.ts";
 import { SoftAuthenticator } from "./soft-authenticator.ts";
 
@@ -400,4 +400,70 @@ test("the events stream says when the ledger changed", async () => {
 test("the page script never writes HTML", () => {
   const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
   assert.doesNotMatch(app, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+});
+
+const run =
+  (stdout: string, status = 0) =>
+  async () => ({ status, stdout });
+
+test("macOS: a connection from a process of the user's own uid is found with lsof", async () => {
+  // casm web on 7417; the peer connects from 54321. lsof lists both ends of the pair.
+  const listing = [
+    "p100",
+    "u501",
+    "f20",
+    "n127.0.0.1:7417->127.0.0.1:54321",
+    "p200",
+    "u501",
+    "f5",
+    "n127.0.0.1:54321->127.0.0.1:7417",
+  ].join("\n");
+  assert.equal(await macPeerOwner(54321, 7417, 501, run(listing)), "self");
+  // The peer belongs to root (visible) or is not visible at all: another user.
+  assert.equal(
+    await macPeerOwner(54321, 7417, 501, run(listing.replace("p200\nu501", "p200\nu0"))),
+    "other",
+  );
+  assert.equal(
+    await macPeerOwner(54321, 7417, 501, run("p100\nu501\nf20\nn127.0.0.1:7417->127.0.0.1:54321")),
+    "other",
+  );
+  assert.equal(await macPeerOwner(54321, 7417, 501, run("", 1)), "other");
+  await assert.rejects(macPeerOwner(54321, 7417, 501, run("", 2)));
+});
+
+const getProjects = (port: number) =>
+  new Promise<number | string>((resolve) => {
+    const req = request(
+      { host: "127.0.0.1", port, path: "/api/projects", headers: good },
+      (res) => {
+        res.resume();
+        resolve(res.statusCode!);
+      },
+    );
+    req.on("error", (error: NodeJS.ErrnoException) => resolve(error.code ?? "error"));
+    req.end();
+  });
+
+test("startWeb serves only connections the peer check lets in", async () => {
+  const box = projectBox();
+  try {
+    for (const [allow, expected] of [
+      [true, 200],
+      [false, "ECONNRESET"],
+    ] as const) {
+      const server = await startWeb(
+        box.dir,
+        { ...config, port: 0 },
+        { allowPeer: async () => allow },
+      );
+      try {
+        assert.equal(await getProjects(server.port), expected);
+      } finally {
+        await server.close();
+      }
+    }
+  } finally {
+    box.cleanup();
+  }
 });

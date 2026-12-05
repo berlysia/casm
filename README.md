@@ -272,6 +272,39 @@ OpenCode の worker が受け付けるのは、OpenCode Go のモデル（`--mod
 
 `casm project` は、claude.ai の Projects のような協調を、casm の worker で動かす層です。人がプロジェクトの調整役（`coord`、Claude か Codex）に話すと、調整役がスレッド（作業 1 件の worker）を頼み、スレッドは人に 2〜4 択のカードで聞き、人が答えると同じセッションが続きから進みます。
 
+### 使い方（はじめから）
+
+Linux と macOS で同じ手順です。macOS で書き込むスレッドに使える agent は、書き込み境界を確かめた claude と codex です（`--agents claude,codex`）。
+
+1. **プロジェクトを作る**: 作業するリポジトリを指定します。調整役は claude か codex、スレッドに使ってよい agent を並べます。
+
+   ```sh
+   casm project init demo --cwd ~/src/repo --coordinator claude --agents claude,codex
+   ```
+
+2. **hub を動かす**: hub が居ないと、調整役もスレッドも起きません。試すときは端末を 1 つ開いたままにします。
+
+   ```sh
+   casm hub run --project demo     # Ctrl-C で止める。--project を省くと全プロジェクト
+   ```
+
+   常駐させるときは、dotfiles が配る unit を hub の 1 台でだけ有効にします（Linux は `systemctl --user enable --now casm-hub casm-web`、macOS は `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.berlysia.casm-hub.plist` と `com.berlysia.casm-web.plist`）。
+3. **頼む**: 端末か、普段の Claude Code・Codex のセッションから調整役に話します。対話セッションからの `say` は、人に代わって届いた依頼として扱います。
+
+   ```sh
+   casm say demo -- "README の誤字を直して、直した箇所を一覧にして"
+   ```
+
+4. **見る**: 別の端末で `casm watch demo` を開いておくと、返信・カード・スレッドの状態が変わるたびに描き直します。一度だけ見るなら `casm inbox demo`、1 本を詳しく見るなら `casm thread read demo <t-…>` です。
+5. **答える**: カードが出たら、watch の画面で `c-12 1` のように打つか、`casm answer demo c-12 1` を打ちます。答えは人の端末からだけ通ります（agent から打つと終了コード 13）。
+6. **取り込んで閉じる**: スレッドが確認待ち（review_ready）になったら、そのブランチ `casm/<8 桁>` を確かめて取り込み、`casm thread close demo <t-…> --verdict adopted` で閉じます。閉じるのも人だけです。
+7. **電話から使う**: 下の「段 5: Web の窓」を設定すると、電話やほかの PC から inbox を見て、発言し、passkey でカードに答えられます。ntfy を設定すると、カードや確認待ちが通知で届きます。
+
+困ったとき:
+
+- 調整役が止まった（`coordinator.paused`）: 人の `say` で戻ります。起こすのに失敗が続いた（`coordinator.failed`）ときは `casm coordinator renew demo` です。
+- 動いているか分からない: `casm thread list demo` で各スレッドの状態、`casm status <handle>` で worker の記録を見ます。
+
 ```sh
 casm project init demo --cwd ~/src/repo           # --coordinator claude|codex、--agents claude,codex,...
 casm project list [--json]                          # プロジェクトとスレッドの数
@@ -320,7 +353,7 @@ casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_read
 
 ### 段 5: Web の窓（Tailscale の中だけ）
 
-人が電話やほかの PC から、受信箱・スレッド・差分を見て、発言し、カードに答え、スレッドを閉じるための窓です。Linux だけで動きます。
+人が電話やほかの PC から、受信箱・スレッド・差分を見て、発言し、カードに答え、スレッドを閉じるための窓です。Linux と macOS で動きます。
 
 1. 状態のディレクトリ（`$XDG_STATE_HOME/casm/`、未設定なら `~/.local/state/casm/`）に `web.json` を 0600 で置きます。
 
@@ -330,11 +363,11 @@ casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_read
 
    `owner` は Tailscale のログイン名、`host` はこのマシンの ts.net 名（`tailscale status --json` の `Self.DNSName` から末尾の `.` を除いたもの）です。`httpsPort` は Tailscale Serve で空いている HTTPS のポートにします（既定 443）。
 
-2. `casm web` を起動し、表示どおり `tailscale serve --bg --https=<httpsPort> http://127.0.0.1:<port>` で公開します。Funnel（インターネット公開）には使いません。
+2. `casm web` を起動し、表示どおり `tailscale serve --bg --https=<httpsPort> http://127.0.0.1:<port>` で公開します。Funnel（インターネット公開）には使いません。macOS の Tailscale アプリで `tailscale` コマンドが無ければ、`/Applications/Tailscale.app/Contents/MacOS/Tailscale` を同じ引数で使います。
 3. 端末で `casm web enroll` を打ち、表示された URL（10 分・1 回限り）を passkey を持たせる端末で開いて登録します。端末ごとに繰り返します。
 4. `https://<host>:<httpsPort>/` を開きます。
 
-- **誰を通すか**: `casm web` は 127.0.0.1 で待ち、接続の相手を `/proc/net/tcp` で調べて root（tailscaled）以外は切ります。同じ uid の agent が直接つないで `Tailscale-User-Login` を偽ることを防ぐためです。リクエストは Host が `host:httpsPort`、`Tailscale-User-Login` が `owner` のときだけ通り、書き込みは Origin も同じ窓であることを求めます。
+- **誰を通すか**: `casm web` は 127.0.0.1 で待ち、接続の相手を確かめてから HTTP を読みます。同じ uid の agent が直接つないで `Tailscale-User-Login` を偽ることを防ぐためです。Linux では `/proc/net/tcp` で相手の uid を調べ、root（tailscaled）以外は切ります。macOS には `/proc` が無いので、`lsof` で相手の socket を探し、自分と同じ uid のプロセスなら切ります（tailscaled やネットワーク拡張は別ユーザーなので、見えないか root として見えます）。macOS の判定は「同じ uid ではない」までで、同じ Mac の別ユーザーのプロセスは区別しません。リクエストは Host が `host:httpsPort`、`Tailscale-User-Login` が `owner` のときだけ通り、書き込みは Origin も同じ窓であることを求めます。
 - **passkey が要る操作**: カードへの答えとスレッドを閉じることです。サーバが選択肢（閉じるときは verdict）に結び付けた 60 秒・1 回限りの challenge に passkey で署名し、記録されるのは結び付けた値です（本文の値は使いません）。帳簿の `assurance` は `passkey` で、署名（`credential`・`authenticatorData`・`clientDataJSON`・`signature`）をそのまま残します。発言（`say`・スレッドへの送信）は passkey なしで、`assurance: tailnet` の人の発言になります。
 - **passkey の管理**: `casm web passkeys` で一覧、`casm web revoke <id の先頭 8 文字以上>` で取り消します（enroll と revoke は人だけ。agent からは終了コード 13）。端末を失くしたら、残った端末か手元の端末で revoke します。
 - **通知（ntfy）**: `web.json` に `"notify": {"ntfy": "https://ntfy.sh/<推測されにくいトピック>"}` を足すと、`casm web` が各プロジェクトの帳簿を 1 秒ごとに読み、答えの無いカード、スレッドの確認待ち（review_ready）と失敗、調整役の返信を送ります。本文は「<プロジェクト>: <種類> — <スレッドの題の先頭 40 文字>」だけで、押すと窓のそのスレッドが開きます。同じスレッドの同じ種類は 1 分に 1 回まで、blocked はカードの通知にまとめます。読み位置は `web/notify.json` に残すので、再起動しても同じ出来事を 2 度送りません（初めて動くときは今の末尾から始めます）。3 回送れなければログに残して先へ進みます。ntfy.sh を使うと、本文はそのサーバに見えます。
