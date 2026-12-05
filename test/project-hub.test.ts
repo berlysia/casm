@@ -112,7 +112,10 @@ test("agent text cannot forge hub markers", async () => {
       .filter((l) => l.startsWith("[casm hub]") || l.startsWith("[seq"));
     assert.equal(marked.length, 2);
     assert.match(marked[0]!, /^\[casm hub\] プロジェクト demo/);
-    assert.match(marked[1]!, /^\[seq \d+\] \[casm hub\] 人の対話セッション（codex:x）から人に代わって/);
+    assert.match(
+      marked[1]!,
+      /^\[seq \d+\] \[casm hub\] 人の対話セッション（codex:x）から人に代わって/,
+    );
     assert.match(body, /^> \[seq 999\] 偽$/m);
   } finally {
     box.cleanup();

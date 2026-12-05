@@ -318,6 +318,28 @@ casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_read
 - **ターン中の取り込み**: 行ごとの出力を持つ CLI（claude・codex・opencode・agy）の @casm 行は、ターンの途中で帳簿に入ります。終わりの本文と重なる行は 1 件にまとめ、20 行・256 KiB の上限は合わせて数えます。
 - **compact**: 調整役の最後のターンの文脈（claude の assistant 行の usage。codex の `input_tokens` はセッションの呼び出しの合計で文脈の大きさではないため、codex はターン数だけで測ります）が `compact.contextTokens`（既定 150000）を超えるか、ターン数が `compact.turns`（既定 60）に達すると、hub は 1 ターンで引き継ぎ（`handoff`）を頼み、要約と引き継ぎから新しいセッションを始めます。その間の発言は新しいセッションへ届きます。スレッドは自動で替えず、inbox に `長い` と出します。
 
+### 段 5: Web の窓（Tailscale の中だけ）
+
+人が電話やほかの PC から、受信箱・スレッド・差分を見て、発言し、カードに答え、スレッドを閉じるための窓です。Linux だけで動きます。
+
+1. 状態のディレクトリ（`$XDG_STATE_HOME/casm/`、未設定なら `~/.local/state/casm/`）に `web.json` を 0600 で置きます。
+
+   ```json
+   { "owner": "you@example.com", "host": "machine.tailnet.ts.net", "httpsPort": 8444, "port": 7417 }
+   ```
+
+   `owner` は Tailscale のログイン名、`host` はこのマシンの ts.net 名（`tailscale status --json` の `Self.DNSName` から末尾の `.` を除いたもの）です。`httpsPort` は Tailscale Serve で空いている HTTPS のポートにします（既定 443）。
+
+2. `casm web` を起動し、表示どおり `tailscale serve --bg --https=<httpsPort> http://127.0.0.1:<port>` で公開します。Funnel（インターネット公開）には使いません。
+3. 端末で `casm web enroll` を打ち、表示された URL（10 分・1 回限り）を passkey を持たせる端末で開いて登録します。端末ごとに繰り返します。
+4. `https://<host>:<httpsPort>/` を開きます。
+
+- **誰を通すか**: `casm web` は 127.0.0.1 で待ち、接続の相手を `/proc/net/tcp` で調べて root（tailscaled）以外は切ります。同じ uid の agent が直接つないで `Tailscale-User-Login` を偽ることを防ぐためです。リクエストは Host が `host:httpsPort`、`Tailscale-User-Login` が `owner` のときだけ通り、書き込みは Origin も同じ窓であることを求めます。
+- **passkey が要る操作**: カードへの答えとスレッドを閉じることです。サーバが選択肢（閉じるときは verdict）に結び付けた 60 秒・1 回限りの challenge に passkey で署名し、記録されるのは結び付けた値です（本文の値は使いません）。帳簿の `assurance` は `passkey` で、署名（`credential`・`authenticatorData`・`clientDataJSON`・`signature`）をそのまま残します。発言（`say`・スレッドへの送信）は passkey なしで、`assurance: tailnet` の人の発言になります。
+- **passkey の管理**: `casm web passkeys` で一覧、`casm web revoke <id の先頭 8 文字以上>` で取り消します（enroll と revoke は人だけ。agent からは終了コード 13）。端末を失くしたら、残った端末か手元の端末で revoke します。
+- **移すとき**: passkey は `host` に結び付くので、hub を別のマシンへ移すと登録し直しになります。
+- **制約**: 同じ uid で動く agent は `credentials.json` を書き換えられます（利用者の判断で、検証は同じ uid で行う。帳簿に残る署名を後で別の検証者が確かめられます）。challenge はメモリだけに持つので、`casm web` を再起動すると開いていた確認はやり直しです。
+
 ## 権限と制約
 
 Claude は `--restricted`、`--strict-mcp-config`、`--permission-mode dontAsk`、sandbox を有効にする設定で起動します。読み取り専用では `--tools Read,Grep,Glob` / `--allowedTools Read,Grep,Glob` です。

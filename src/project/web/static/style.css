@@ -1,0 +1,91 @@
+:root {
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+}
+body {
+  margin: 0 auto;
+  max-width: 52rem;
+  padding: 0 1rem 4rem;
+}
+header {
+  position: sticky;
+  top: 0;
+  padding: 0.6rem 0;
+  background: Canvas;
+  border-bottom: 1px solid color-mix(in srgb, CanvasText 15%, transparent);
+}
+header a {
+  font-weight: 700;
+  text-decoration: none;
+  color: inherit;
+}
+h2 {
+  font-size: 1.05rem;
+  margin: 1.4rem 0 0.4rem;
+}
+.muted {
+  opacity: 0.65;
+}
+.card,
+.item {
+  border: 1px solid color-mix(in srgb, CanvasText 20%, transparent);
+  border-radius: 0.5rem;
+  padding: 0.6rem 0.8rem;
+  margin: 0.5rem 0;
+}
+.card {
+  border-color: #c80;
+}
+.reply {
+  white-space: pre-wrap;
+  border-left: 3px solid color-mix(in srgb, CanvasText 30%, transparent);
+  padding-left: 0.6rem;
+  margin: 0.4rem 0;
+}
+.marks span {
+  font-size: 0.8rem;
+  border-radius: 0.3rem;
+  padding: 0 0.3rem;
+  margin-right: 0.3rem;
+  background: color-mix(in srgb, CanvasText 10%, transparent);
+}
+button {
+  font: inherit;
+  padding: 0.5rem 0.8rem;
+  margin: 0.25rem 0.25rem 0.25rem 0;
+  border-radius: 0.4rem;
+  border: 1px solid color-mix(in srgb, CanvasText 30%, transparent);
+  background: Canvas;
+  color: CanvasText;
+}
+button.recommended {
+  border-width: 2px;
+  font-weight: 600;
+}
+textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  min-height: 5rem;
+}
+pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.85rem;
+  background: color-mix(in srgb, CanvasText 6%, transparent);
+  padding: 0.6rem;
+  border-radius: 0.4rem;
+  overflow-x: auto;
+}
+#status {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 0.5rem 1rem;
+  background: Canvas;
+}
+#status:empty {
+  display: none;
+}

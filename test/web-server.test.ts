@@ -1,0 +1,403 @@
+import assert from "node:assert/strict";
+import { createServer, request } from "node:http";
+import type { Server } from "node:http";
+import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { appendEvents, readEvents } from "../src/project/store.ts";
+import { inboxJson } from "../src/project/render.ts";
+import { allThreads } from "../src/project/thread.ts";
+import { checkRequest, Forbidden } from "../src/project/web/auth.ts";
+import type { WebConfig } from "../src/project/web/config.ts";
+import {
+  consumeEnrollToken,
+  createEnrollToken,
+  ENROLL_TTL_MS,
+  enrollTokenLive,
+  listCredentials,
+  revokeCredential,
+} from "../src/project/web/credentials.ts";
+import { peerUid } from "../src/project/web/peer.ts";
+import { createWebHandler } from "../src/project/web/server.ts";
+import { projectBox } from "./project-helpers.ts";
+import { SoftAuthenticator } from "./soft-authenticator.ts";
+
+const HOST = "hub.tail0000.ts.net";
+const OWNER = "me@example.com";
+const config: WebConfig = {
+  owner: OWNER,
+  host: HOST,
+  httpsPort: 8444,
+  port: 0,
+  notify: { ntfy: null },
+};
+const ORIGIN = `https://${HOST}:8444`;
+const T = "t-0123abcd";
+const good = { host: `${HOST}:8444`, "tailscale-user-login": OWNER, origin: ORIGIN };
+
+test("checkRequest lets the owner in through Serve and refuses everything else", () => {
+  assert.equal(
+    checkRequest("GET", { host: `${HOST}:8444`, "tailscale-user-login": OWNER }, config),
+    OWNER,
+  );
+  assert.equal(checkRequest("POST", { ...good, "sec-fetch-site": "same-origin" }, config), OWNER);
+  for (const headers of [
+    { ...good, host: "127.0.0.1:7417" },
+    { ...good, host: HOST },
+    { ...good, "tailscale-user-login": "other@example.com" },
+    { host: good.host, origin: ORIGIN },
+    { ...good, "tailscale-user-login": [OWNER, OWNER] as unknown as string },
+  ])
+    assert.throws(() => checkRequest("GET", headers, config), Forbidden, JSON.stringify(headers));
+  for (const headers of [
+    { ...good, origin: "https://evil.example" },
+    { host: good.host, "tailscale-user-login": OWNER },
+    { ...good, "sec-fetch-site": "cross-site" },
+  ])
+    assert.throws(() => checkRequest("POST", headers, config), Forbidden, JSON.stringify(headers));
+  const on443 = { ...config, httpsPort: 443 };
+  assert.equal(checkRequest("GET", { host: HOST, "tailscale-user-login": OWNER }, on443), OWNER);
+  assert.equal(
+    checkRequest("GET", { host: `${HOST}:443`, "tailscale-user-login": OWNER }, on443),
+    OWNER,
+  );
+});
+
+test("peerUid reads the owner of the other end from /proc/net/tcp and tcp6", () => {
+  const header =
+    "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
+  const tcp = `${header}   0: 0100007F:1CF9 0100007F:D431 01 00000000:00000000 00:00000000 00000000  1000        0 1 1\n`;
+  const tcp6 = `${header}   0: 0000000000000000FFFF00000100007F:D431 0000000000000000FFFF00000100007F:1CF9 01 00000000:00000000 00:00000000 00000000     0        0 2 1\n`;
+  const read = (path: string): string => (path.endsWith("6") ? tcp6 : tcp);
+  // casm web is on 0x1CF9 (7417); tailscaled connects from 0xD431 (54321).
+  assert.equal(peerUid(0xd431, 0x1cf9, read), 0);
+  assert.equal(peerUid(0x1cf9, 0xd431, read), 1000);
+  assert.equal(peerUid(1, 2, read), null);
+  assert.equal(
+    peerUid(1, 2, () => {
+      throw new Error("no proc");
+    }),
+    null,
+  );
+});
+
+test("enroll tokens: only the hash is kept, 0600, single use, and they expire", () => {
+  const box = projectBox();
+  try {
+    const now = Date.now();
+    const token = createEnrollToken(box.dir, now);
+    const path = join(box.dir, "web", "enroll.json");
+    assert.equal(readFileSync(path, "utf8").includes(token), false);
+    assert.equal(statSync(path).mode & 0o777, 0o600);
+    assert.equal(enrollTokenLive(box.dir, token, now), true);
+    assert.equal(enrollTokenLive(box.dir, "other", now), false);
+    assert.equal(enrollTokenLive(box.dir, token, now + ENROLL_TTL_MS + 1), false);
+    assert.equal(consumeEnrollToken(box.dir, token, now + ENROLL_TTL_MS + 1), false);
+    const second = createEnrollToken(box.dir, now);
+    assert.equal(consumeEnrollToken(box.dir, second, now), true);
+    assert.equal(consumeEnrollToken(box.dir, second, now), false);
+  } finally {
+    box.cleanup();
+  }
+});
+
+// A running window on an ephemeral port plus a soft passkey enrolled through it.
+async function windowBox() {
+  const box = projectBox();
+  const server: Server = createServer(createWebHandler(box.dir, config));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number }).port;
+  const call = (
+    method: string,
+    path: string,
+    body?: unknown,
+    headers: Record<string, string> = good,
+  ): Promise<{ status: number; json: any; text: string; headers: Record<string, unknown> }> =>
+    new Promise((resolve, reject) => {
+      const data = body === undefined ? undefined : JSON.stringify(body);
+      const req = request(
+        {
+          host: "127.0.0.1",
+          port,
+          method,
+          path,
+          headers: {
+            ...headers,
+            ...(data === undefined ? {} : { "content-type": "application/json" }),
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (c: Buffer) => chunks.push(c));
+          res.on("end", () => {
+            const text = Buffer.concat(chunks).toString("utf8");
+            let json: unknown = null;
+            try {
+              json = JSON.parse(text);
+            } catch {}
+            resolve({ status: res.statusCode!, json, text, headers: res.headers });
+          });
+        },
+      );
+      req.on("error", reject);
+      req.end(data);
+    });
+  const passkey = new SoftAuthenticator(HOST, ORIGIN);
+  const enroll = async (auth = passkey) => {
+    const token = createEnrollToken(box.dir);
+    const options = await call("POST", "/api/enroll/options", { token });
+    assert.equal(options.status, 200, options.text);
+    const done = await call("POST", "/api/enroll", {
+      token,
+      name: "phone",
+      credential: auth.register(options.json.challenge),
+    });
+    return done;
+  };
+  const close = async (): Promise<void> => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    box.cleanup();
+  };
+  return { box, port, call, passkey, enroll, close };
+}
+function seedCard(dir: string): string {
+  const [, ask] = appendEvents(dir, "demo", () => [
+    {
+      kind: "thread.created",
+      origin: "human",
+      thread: T,
+      casmId: "00000000-0000-4000-8000-000000000001",
+      handle: "codex:casm-00000000-0000-4000-8000-000000000001",
+      title: "t",
+      agent: "codex",
+    },
+    {
+      kind: "ask",
+      origin: "agent",
+      thread: T,
+      casmId: "00000000-0000-4000-8000-000000000001",
+      turn: 1,
+      question: "q",
+      options: [
+        { label: "はい", consequence: "x" },
+        { label: "いいえ", consequence: "y" },
+      ],
+      recommended: 0,
+    },
+  ]);
+  return `c-${ask!.seq}`;
+}
+
+test("the window refuses requests that did not come through Serve as the owner", async () => {
+  const w = await windowBox();
+  try {
+    assert.equal(
+      (await w.call("GET", "/api/projects", undefined, { host: "127.0.0.1" })).status,
+      403,
+    );
+    assert.equal(
+      (
+        await w.call(
+          "POST",
+          "/api/p/demo/say",
+          { text: "x" },
+          { host: good.host, "tailscale-user-login": OWNER },
+        )
+      ).status,
+      403,
+    );
+    assert.equal((await w.call("GET", "/api/nothing")).status, 404);
+  } finally {
+    await w.close();
+  }
+});
+
+test("reads match the CLI views and the page ships a CSP", async () => {
+  const w = await windowBox();
+  try {
+    seedCard(w.box.dir);
+    const inbox = await w.call("GET", "/api/p/demo/inbox");
+    assert.deepEqual(
+      inbox.json,
+      JSON.parse(
+        JSON.stringify(inboxJson(allThreads(w.box.dir, "demo"), readEvents(w.box.dir, "demo"))),
+      ),
+    );
+    const projects = await w.call("GET", "/api/projects");
+    assert.deepEqual(projects.json, [{ name: "demo", threads: 1, open: 1, cards: 1 }]);
+    const thread = await w.call("GET", `/api/p/demo/threads/${T}`);
+    assert.equal(thread.status, 200);
+    assert.equal(thread.json.diff, null);
+    const page = await w.call("GET", "/");
+    assert.match(String(page.headers["content-security-policy"]), /script-src 'self'/);
+    assert.equal((await w.call("GET", "/api/p/..%2f..%2fetc/inbox")).status, 400);
+  } finally {
+    await w.close();
+  }
+});
+
+test("say from the web is the person's message, confirmed by the tailnet login", async () => {
+  const w = await windowBox();
+  try {
+    const said = await w.call("POST", "/api/p/demo/say", { text: "hello" });
+    assert.equal(said.status, 200, said.text);
+    const event = readEvents(w.box.dir, "demo").at(-1)!;
+    assert.equal(event.origin, "human");
+    assert.equal(event.assurance, "tailnet");
+    assert.equal(event.by, OWNER);
+    assert.equal(event.text, "hello");
+  } finally {
+    await w.close();
+  }
+});
+
+test("enrolling needs a live token, once", async () => {
+  const w = await windowBox();
+  try {
+    const done = await w.enroll();
+    assert.equal(done.status, 200, done.text);
+    assert.equal(listCredentials(w.box.dir).length, 1);
+    assert.equal((await w.call("POST", "/api/enroll/options", { token: "nope" })).status, 403);
+    const token = createEnrollToken(w.box.dir);
+    const options = await w.call("POST", "/api/enroll/options", { token });
+    const other = new SoftAuthenticator(HOST, ORIGIN);
+    const wrongToken = await w.call("POST", "/api/enroll", {
+      token: "nope",
+      credential: other.register(options.json.challenge),
+    });
+    assert.equal(wrongToken.status, 400);
+    assert.equal(listCredentials(w.box.dir).length, 1);
+    assert.equal(revokeCredential(w.box.dir, w.passkey.credentialId.slice(0, 8)).length, 1);
+    assert.equal(listCredentials(w.box.dir).length, 0);
+  } finally {
+    await w.close();
+  }
+});
+
+test("a card answer needs a passkey over a challenge bound to that option", async () => {
+  const w = await windowBox();
+  try {
+    await w.enroll();
+    const card = seedCard(w.box.dir);
+    const challenge = await w.call("POST", `/api/p/demo/cards/${card}/challenge`, { option: 2 });
+    assert.equal(challenge.status, 200, challenge.text);
+    // No passkey, then a passkey that is not registered: refused.
+    assert.equal((await w.call("POST", `/api/p/demo/cards/${card}/answer`, {})).status, 400);
+    const stranger = new SoftAuthenticator(HOST, ORIGIN);
+    assert.equal(
+      (
+        await w.call("POST", `/api/p/demo/cards/${card}/answer`, {
+          option: 1,
+          credential: stranger.assert(challenge.json.challenge),
+        })
+      ).status,
+      400,
+    );
+    // The body's option is ignored: the bound option (2) is recorded.
+    const answered = await w.call("POST", `/api/p/demo/cards/${card}/answer`, {
+      option: 1,
+      credential: w.passkey.assert(challenge.json.challenge),
+    });
+    assert.equal(answered.status, 200, answered.text);
+    assert.equal(answered.json.label, "いいえ");
+    const event = readEvents(w.box.dir, "demo").at(-1)!;
+    assert.equal(event.kind, "card.answered");
+    assert.equal(event.assurance, "passkey");
+    assert.equal(event.by, OWNER);
+    assert.equal(event.credential, w.passkey.credentialId);
+    for (const field of ["authenticatorData", "clientDataJSON", "signature"])
+      assert.equal(typeof event[field], "string");
+    // The same challenge again: refused.
+    const again = await w.call("POST", `/api/p/demo/cards/${card}/answer`, {
+      credential: w.passkey.assert(challenge.json.challenge),
+    });
+    assert.equal(again.status, 400);
+  } finally {
+    await w.close();
+  }
+});
+
+test("a challenge for one card does not answer another, nor a close", async () => {
+  const w = await windowBox();
+  try {
+    await w.enroll();
+    const card = seedCard(w.box.dir);
+    const closeChallenge = await w.call("POST", `/api/p/demo/threads/${T}/close-challenge`, {});
+    assert.equal(closeChallenge.status, 200, closeChallenge.text);
+    const misuse = await w.call("POST", `/api/p/demo/cards/${card}/answer`, {
+      credential: w.passkey.assert(closeChallenge.json.challenge),
+    });
+    assert.equal(misuse.status, 400);
+    assert.equal(readEvents(w.box.dir, "demo").at(-1)!.kind, "ask");
+    const closed = await w.call("POST", `/api/p/demo/threads/${T}/close`, {
+      credential: w.passkey.assert(closeChallenge.json.challenge),
+    });
+    assert.equal(closed.status, 200, closed.text);
+    const event = readEvents(w.box.dir, "demo").at(-1)!;
+    assert.equal(event.kind, "thread.closed");
+    assert.equal(event.assurance, "passkey");
+  } finally {
+    await w.close();
+  }
+});
+
+test("of two answers racing on one card, one is recorded", async () => {
+  const w = await windowBox();
+  try {
+    await w.enroll();
+    const card = seedCard(w.box.dir);
+    const [a, b] = await Promise.all([
+      w.call("POST", `/api/p/demo/cards/${card}/challenge`, { option: 1 }),
+      w.call("POST", `/api/p/demo/cards/${card}/challenge`, { option: 2 }),
+    ]);
+    const results = await Promise.all([
+      w.call("POST", `/api/p/demo/cards/${card}/answer`, {
+        credential: w.passkey.assert(a.json.challenge),
+      }),
+      w.call("POST", `/api/p/demo/cards/${card}/answer`, {
+        credential: w.passkey.assert(b.json.challenge),
+      }),
+    ]);
+    assert.deepEqual(results.map((r) => r.status).toSorted(), [200, 400]);
+    assert.equal(readEvents(w.box.dir, "demo").filter((e) => e.kind === "card.answered").length, 1);
+  } finally {
+    await w.close();
+  }
+});
+
+test("the events stream says when the ledger changed", async () => {
+  const w = await windowBox();
+  try {
+    const seen = await new Promise<string>((resolve, reject) => {
+      let text = "";
+      const req = request(
+        { host: "127.0.0.1", port: w.port, path: "/api/p/demo/events", headers: good },
+        (res) => {
+          assert.equal(res.headers["content-type"], "text/event-stream");
+          res.on("data", (chunk: Buffer) => {
+            text += chunk.toString("utf8");
+            if (text.includes("retry:") && !text.includes("said")) {
+              text += "said";
+              void w.call("POST", "/api/p/demo/say", { text: "ping" });
+            }
+            if (text.includes("event: changed")) {
+              req.destroy();
+              resolve(text);
+            }
+          });
+        },
+      );
+      req.on("error", (error) => (text.includes("event: changed") ? undefined : reject(error)));
+      req.end();
+    });
+    assert.match(seen, /event: changed\ndata: \d+/);
+  } finally {
+    await w.close();
+  }
+});
+
+test("the page script never writes HTML", () => {
+  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
+  assert.doesNotMatch(app, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+});

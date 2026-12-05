@@ -4,6 +4,7 @@
 import { AGENT_HINTS, localAgentName } from "../envelope.ts";
 import { failure } from "../state.ts";
 import { cardsOf, visible } from "./derive.ts";
+import type { Card } from "./derive.ts";
 import { textProblem } from "./protocol.ts";
 import { appendEvents, checkCard, checkThread, COORD, readEvents } from "./store.ts";
 import type { Event, Origin } from "./store.ts";
@@ -43,6 +44,12 @@ export function checkMessage(text: string): string {
   return text;
 }
 
+// How the person was confirmed, and what to keep with the record (stage 5 keeps the passkey
+// assertion so a later verifier can check it again).
+export type Proof = { assurance: "tty" | "passkey" | "tailnet"; [key: string]: unknown };
+// Runs inside the ledger lock, after the card checks and before the append; throws to refuse.
+export type CardCheck = (card: Card) => void;
+
 export function answer(
   dir: string,
   project: string,
@@ -51,22 +58,33 @@ export function answer(
   env: NodeJS.ProcessEnv,
   tty: Tty,
 ): { card: string; option: number; label: string } {
+  parseAnswer(cardId, choice);
+  requireHuman(env, tty, "answer");
+  return recordAnswer(dir, project, cardId, choice, { assurance: "tty" });
+}
+function parseAnswer(cardId: string, choice: string): { seq: number; option: number } {
   const seq = checkCard(cardId);
   if (!/^[1-9]$/.test(choice)) throw failure(2, "Option must be a number from 1");
-  const option = Number(choice);
-  requireHuman(env, tty, "answer");
+  return { seq, option: Number(choice) };
+}
+export function recordAnswer(
+  dir: string,
+  project: string,
+  cardId: string,
+  choice: string,
+  proof: Proof,
+  check?: CardCheck,
+): { card: string; option: number; label: string } {
+  const { seq, option } = parseAnswer(cardId, choice);
   let label = "";
   appendEvents(dir, project, (events) => {
-    const cards = cardsOf(visible(events));
-    const card = cards.get(cardId);
-    if (card === undefined || card.seq !== seq) throw failure(2, `Card not found: ${cardId}`);
-    if (card.answered !== null) throw failure(2, `Card already answered: ${cardId}`);
+    const card = findCard(events, cardId, seq);
     if (option > card.options.length) throw failure(2, `Option out of range: ${option}`);
-    if (closedOrFailed(events, card.thread))
-      throw failure(2, `The card's thread is closed: ${cardId}`);
+    check?.(card);
     label = card.options[option - 1]!.label;
     return [
       {
+        ...proof,
         kind: "card.answered",
         origin: "human",
         thread: card.thread,
@@ -74,11 +92,19 @@ export function answer(
         option,
         label,
         cardSha256: card.cardSha256,
-        assurance: "tty",
       },
     ];
   });
   return { card: cardId, option, label };
+}
+// An open card on a thread that is still open, or a refusal (exit 2).
+export function findCard(events: Event[], cardId: string, seq = checkCard(cardId)): Card {
+  const card = cardsOf(visible(events)).get(cardId);
+  if (card === undefined || card.seq !== seq) throw failure(2, `Card not found: ${cardId}`);
+  if (card.answered !== null) throw failure(2, `Card already answered: ${cardId}`);
+  if (closedOrFailed(events, card.thread))
+    throw failure(2, `The card's thread is closed: ${cardId}`);
+  return card;
 }
 function closedOrFailed(events: Event[], thread: string): boolean {
   return events.some(
@@ -88,6 +114,27 @@ function closedOrFailed(events: Event[], thread: string): boolean {
 
 export function originOf(env: NodeJS.ProcessEnv, tty: Tty, bodyOnStdin: boolean): Origin {
   return isHuman(env, tty, bodyOnStdin) ? "human" : "agent";
+}
+// The person's message from the web (stage 5): origin human, confirmed by the tailnet identity.
+export function recordMessage(
+  dir: string,
+  project: string,
+  thread: string,
+  text: string,
+  proof: Proof,
+): Event {
+  checkThread(thread);
+  checkMessage(text);
+  if (thread !== COORD) {
+    const view = threadView(dir, project, thread);
+    if (view.state === "done" || view.state === "failed")
+      throw failure(2, `Thread is ${view.state}; start a new thread`);
+  } else readEvents(dir, project);
+  return appendEvents(dir, project, (events) => {
+    if (thread !== COORD && closedOrFailed(events, thread))
+      throw failure(2, `Thread is closed: ${thread}`);
+    return [{ ...proof, kind: "message", origin: "human", thread, text, from: "human" }];
+  })[0]!;
 }
 export function send(
   dir: string,
@@ -152,22 +199,37 @@ export function close(
   env: NodeJS.ProcessEnv,
   tty: Tty,
 ): Event {
+  checkClose(thread, verdict);
+  requireHuman(env, tty, "thread close");
+  return recordClose(dir, project, thread, verdict, { assurance: "tty" });
+}
+export function checkClose(thread: string, verdict: string | undefined): void {
   checkThread(thread);
   if (thread === COORD) throw failure(2, "The coordinator is not closed; use coordinator renew");
   if (verdict !== undefined && !(VERDICTS as readonly string[]).includes(verdict))
     throw failure(2, `--verdict must be one of: ${VERDICTS.join(", ")}`);
-  requireHuman(env, tty, "thread close");
+}
+export function recordClose(
+  dir: string,
+  project: string,
+  thread: string,
+  verdict: string | undefined,
+  proof: Proof,
+  check?: () => void,
+): Event {
+  checkClose(thread, verdict);
   threadView(dir, project, thread);
   return appendEvents(dir, project, (events) => {
     if (events.some((e) => e.thread === thread && e.kind === "thread.closed"))
       throw failure(2, `Thread already closed: ${thread}`);
+    check?.();
     return [
       {
+        ...proof,
         kind: "thread.closed",
         origin: "human",
         thread,
         ...(verdict === undefined ? {} : { verdict }),
-        assurance: "tty",
       },
     ];
   })[0]!;
