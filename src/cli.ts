@@ -23,6 +23,7 @@ import type { SessionOutput } from "./run.ts";
 import type { OpenOutput } from "./open-state.ts";
 import { send } from "./send.ts";
 import { runServe } from "./serve.ts";
+import { CLOUD_AGENT, cloudTurn } from "./cloud.ts";
 import { SCHEMA_VERSION, currentDepth, ensureState, errorMessage, failure } from "./state.ts";
 import { prune } from "./worktree.ts";
 import { PROJECT_USAGE, projectCommands } from "./project/cli.ts";
@@ -32,7 +33,8 @@ const USAGE = `usage: casm <command> [options]
 
 commands:
   spawn <agent> [--read-only|--in-place] [--board rw|write|none] [--cwd <dir>] [--model <m>] [--effort <e>] [--timeout <s>] [--background] [--device <id>] [--reply-timeout <s>] [--request-id <id>] -- <prompt|->
-  resume <handle> [--timeout <s>] [--reply-timeout <s>] [--request-id <id>] -- <prompt|->
+  resume <handle> [--timeout <s>] [--background] [--reply-timeout <s>] [--request-id <id>] -- <prompt|->
+  resume <claude-cloud handle> --collect [--timeout <s>] [--background]
   status <handle> [--reply-timeout <s>]
   open <claude|codex|agy> [--cwd <dir>] [--model <m>] [--device <id>] [--reply-timeout <s>] [--request-id <id>] -- <prompt|->
   ls [--json] [--device <id>]
@@ -50,7 +52,11 @@ the repository at --cwd; casm commits each turn there. --read-only reads --cwd a
 many workers); --in-place writes in --cwd itself, which must be a worktree root (--write is the old
 name). prune removes worktrees of workers finished more than --days (default 7) ago; branches stay.
 
-agents: claude codex agy opencode grok`;
+claude-cloud runs a Claude Code cloud session (claude --cloud, started under script(1)); a turn
+ends when the session pushes .casm/<id>/turn-<k>.json to a claude/* branch. Timeout and cancel stop
+only casm's wait; resume --collect waits again for the last turn's file.
+
+agents: claude codex agy opencode grok claude-cloud`;
 
 type Command = (args: string[]) => Promise<number>;
 
@@ -155,6 +161,12 @@ registerCommand("spawn", async (args) => {
   );
   const agent = one(parsed);
   const picked = ["--read-only", "--in-place", "--write"].filter((flag) => parsed.flags.has(flag));
+  if (agent === CLOUD_AGENT) {
+    if (picked.length > 0)
+      throw failure(2, `claude-cloud writes on its own cloud branch; drop ${picked.join(", ")}`);
+    if (parsed.values["--device"] !== undefined)
+      throw failure(2, "--device is not supported for claude-cloud");
+  }
   if (picked.length > 1) throw failure(2, `Choose one of: ${picked.join(", ")}`);
   const mode: WorkerMode = parsed.flags.has("--read-only")
     ? "read-only"
@@ -297,7 +309,14 @@ function openFor(handle: string) {
   return target.device === null && !("kind" in target) ? lookupOpen(handle) : null;
 }
 registerCommand("resume", async (args) => {
-  const parsed = argumentsFor(args, ["--timeout", "--reply-timeout", "--request-id"], [], true);
+  const collect = args.includes("--collect");
+  const parsed = argumentsFor(
+    args,
+    ["--timeout", "--reply-timeout", "--request-id"],
+    ["--background", "--collect"],
+    !collect,
+  );
+  if (collect && parsed.text !== null) throw failure(2, "--collect takes no prompt");
   const handle = one(parsed);
   if (openFor(handle) !== null) refuseOpenHandle();
   const target = parseHandle(handle);
@@ -333,9 +352,18 @@ registerCommand("resume", async (args) => {
     json(withDevicePrefix(output, target.device));
     return rpc.response.exitCode ?? (output.status === "done" ? 0 : 1);
   }
-  const record = await resume(handle, parsed.text!, workerTimeout);
+  const record = await resume(
+    handle,
+    parsed.text ?? "",
+    workerTimeout,
+    process.env,
+    undefined,
+    undefined,
+    parsed.flags.has("--background"),
+    collect,
+  );
   json(sessionOutput(record));
-  return record.status === "done" ? 0 : 1;
+  return record.status === "done" || record.status === "running" ? 0 : 1;
 });
 registerCommand("status", async (args) => {
   const parsed = argumentsFor(args, ["--reply-timeout"], []);
@@ -643,6 +671,13 @@ if (import.meta.main) {
         process.disconnect?.();
       }
     });
+  } else if (process.argv[2] === "__cloud-turn") {
+    try {
+      await cloudTurn(process.env);
+    } catch (error) {
+      process.stderr.write(`casm cloud: ${errorMessage(error as Error)}\n`);
+      process.exitCode = 1;
+    }
   } else if (process.argv[2] === "__open-agy-host" && process.send !== undefined) {
     process.once("message", async (request) => {
       try {

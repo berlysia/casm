@@ -1,7 +1,7 @@
 # casm
 
 casm は、coding agent の CLI を worker として起動・再開し、セッションや torifune 参加者へメッセージを送る CLI です。
-現在は Claude Code・Codex・Antigravity（`agy`）・OpenCode（Go モデル限定）・Grok の起動と再開、送信や端末間ルーティングに対応しています。`agy` は `live` と `mailbox` 送信の対象外です。
+現在は Claude Code・Codex・Antigravity（`agy`）・OpenCode（Go モデル限定）・Grok と Claude Code のクラウドセッション（`claude-cloud`）の起動と再開、送信や端末間ルーティングに対応しています。`agy` は `live` と `mailbox` 送信の対象外です。
 Node.js 24.12 以降の型除去で TypeScript を直接実行します。build と実行時の外部依存は不要です。
 
 ## 起動
@@ -148,6 +148,27 @@ native ID がまだなければ、返された `casm-` handle で完了を待て
 - ターンの最中に送った本文は、走行中のターンの後の次のターンとして処理されます（agy 1.5.22 の実機で確認）。
 - agy の標準出力と標準エラーは `<状態ディレクトリ>/open/<casmId>.log`（0600）に追記します。10 MiB を超えると末尾 5 MiB だけを残して書き直します。ログに書けなくなっても agy は止めません。
 - 同じ socket への同時接続は 4 本まで、1 要求は 256 KiB までです。5 秒以内に 1 行が届かない接続は閉じます。
+
+### claude-cloud（Claude Code のクラウドセッション）
+
+`casm spawn claude-cloud -- <依頼>` は、手元ではなく claude.ai のクラウドセッションで作業させます。`--cwd` の checkout の `origin`（github.com）を、今のブランチで clone したセッションが立ちます。
+
+```sh
+node src/cli.ts spawn claude-cloud --cwd ~/repo --background -- "flaky な試験を直して"
+node src/cli.ts wait claude-cloud:session_01…              # result と cloud.branch を出す
+node src/cli.ts resume claude-cloud:session_01… -- "続けて README も直して"
+node src/cli.ts resume claude-cloud:session_01… --collect   # 期限切れのターンの結果を待ち直す
+```
+
+- 前提: claude.ai のサインイン（`claude auth login`、30 日ごとに要更新）、repository への Claude GitHub App、Claude が信頼済みの cwd、push 済みのブランチ（未 push なら CLI の `Branch … is not on GitHub` の行が `cloud.startedFrom` に残り、押してある commit から始まります）。
+- 作成: `claude --cloud` は端末が無いと拒否するので、`script(1)` の疑似端末の中で起動し、出力の `https://claude.ai/code/session_…` から handle `claude-cloud:<session ID>` を作ります。本文は環境変数で渡し、shell には通しません。60 秒（`CASM_CLOUD_CREATE_MS`）で打ち切ります。未信頼の cwd は信頼の確認画面で止まるため、理由に案内を出して `failed` にします。
+- ターンの終わり: クラウドのセッションは CLI にターンの本文を返しません（`claude -p --cloud <id>` は受け付けの `{ok,session_id,url}` だけ）。casm は本文の末尾に「最後に `.casm/<casmId>/turn-<k>.json`（`{"turn":k,"status":"done|failed","result":"…"}`）を書いて commit し、`claude/` で始まる作業ブランチへ push する」を足し、20 秒（`CASM_CLOUD_POLL_MS`）ごとに `git ls-remote` でそのファイルを探します。見つけた時点でターンが終わり、`result` はファイルの `result` です。作成前からあって動いていないブランチと、`claude/` 以外のブランチは見ません。最初にファイルを見つけたブランチが `cloud.branch` になり、以後のターンはそこだけを見ます。取得は状態ディレクトリの `cloud-git/<casmId>`（bare repository）へ fetch し、呼び出し元の checkout は触りません。
+- 成果: コードは `cloud.branch` にあります（`git fetch origin <branch>`）。PR は claude.ai から作るか、続きの指示で頼みます。`.casm/` のファイルはブランチに残るので、PR の前に消すよう本文で伝えています。`claude --teleport` は手元の checkout を切り替えるため使いません。
+- 期限と取り消し: `--timeout`（既定 1800 秒）の期限切れと `cancel` は casm の待機だけを止め、クラウドのセッションは動き続けます（理由に明記）。止めるには claude.ai から止めます。期限切れの後に届いた結果は `resume --collect` で受け取れます（新しいターンとして記録します）。
+- 使えない指定: `--read-only`・`--in-place`・`--write`（書き込みは常にクラウドのブランチ、`mode` は `cloud`）、`--model`・`--effort`、`--board rw|write`、`--device`、100 KiB を超える本文は終了コード 2 です。
+- 外の内容: クラウドの中で何を読んだかは casm から見えないため、作業場の段階と project の印は常に「外を読んだ」扱いです。
+- casm project: `project init --agents` と `thread new` で `claude-cloud` を選べます。`@casm` 行はターンの終わりに turn ファイルの `result` から取り込みます（ターン中の取り込みはありません）。project の付録は本文の先頭に付けます。
+- 確認した版: Claude Code 2.1.335（Linux、WSL）。casm から spawn・turn ファイルでの終了・resume・cancel・未信頼の cwd の拒否まで実機で確かめました。macOS の `script` の形には対応していますが実機は未確認です。ブランチ名が `claude/` で始まることは実機の 2 例で確かめたものです。
 
 ### 作業場（agent-board）
 

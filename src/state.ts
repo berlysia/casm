@@ -20,6 +20,7 @@ import { dirname, join } from "node:path";
 import { parseHandle } from "./handle.ts";
 import type { Agent } from "./handle.ts";
 import type { BoardState } from "./board.ts";
+import type { CloudState } from "./cloud.ts";
 import type { WorkerMode, Worktree } from "./worktree.ts";
 
 export const SCHEMA_VERSION = 1;
@@ -72,6 +73,8 @@ export type SessionRecord = {
   workerHome: string | null;
   // The project thread this worker runs (casm project); null outside a project and in older records.
   project: ProjectBinding | null;
+  // claude-cloud only; null for other agents and older records.
+  cloud: CloudState | null;
 };
 export type ProjectBinding = { name: string; thread: string; role: "thread" | "coordinator" };
 
@@ -228,6 +231,7 @@ export function readRecord(dir: string, id: string): SessionRecord {
   record.worktree ??= null;
   record.workerHome ??= null;
   record.project ??= null;
+  record.cloud ??= null;
   return record;
 }
 export function findRecord(dir: string, handle: string): SessionRecord | null {

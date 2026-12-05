@@ -20,6 +20,12 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
 
 9. **プロジェクト（調整役とスレッド）の段 1・2（実装: 2026-12-05、実機確認待ち）**: 設計は dotfiles のプロジェクト共有フォルダ `casm-project/`（spec と plan-1〜3、利用者が 2026-12-05 に承認）。実機（cloud のコンテナと利用者の WSL）で次を確かめる。`say` で調整役に頼み、調整役が codex のスレッドを立て、スレッドの ask が調整役に報告され、人が `answer` で続ける。CLI ごとに @casm 行の拒否の割合を数え、役割文を直す。Linux の claude・codex・opencode・agy の worker の中から `casm answer` と `events.jsonl` への直接の追記がどちらも失敗することを確かめ、README の確認記録に足す。鍵つきロックの再試行（10 ms × 300）を、8 並列の追記の所要時間で確定する。段 2（記憶、棚、依存、route、ターン中の取り込み、compact）も 2026-12-05 に実装した。実機で次を確かめる。2026-12-06 に利用者の WSL で段 1・2 を確かめた（調整役の起動、カード、`--after`、compact、router、worker からの書き込みと `answer` の拒否）。codex の `input_tokens` はセッションの合計だったので usage を返さないようにした。codex の taint を item で判定するように変えたので、実機で `web_search` の item の形を確かめる。claude の stream-json の `assistant` 行に `usage` が載る版。opencode・agy の sandbox の中から記憶と棚が読めて、状態ディレクトリの他の場所が読めないこと。dotfiles の `delegation casm-route` を router にしたときの往復。
 
+10. **各社のクラウドセッション（実装: 2026-12-06）**: 設計は dotfiles のプロジェクト共有フォルダ `casm-cloud/`（spec と plan-1・2、利用者が 2026-12-06 に承認）。`claude-cloud` を足した。残り:
+
+- **codex-cloud**: 安定版 0.174.0 の `codex cloud exec`（投げて終わる形）は main と 0.176 alpha で消え、`codex exec --cloud [--env <id>]` が手元の exec と同じ JSONL を流して 1 ターン待つ形に変わった。次版が安定版で出るか、利用者の safe-chain の日数制限を越えたら、実機で出来事の形・`--env` の要否・成果の戻し方（`apply` が無い）を確かめ、`codex-cloud` adapter（`exec --cloud --json`、`-s` と sandbox の `-c` を付けない、常に外を読んだ扱い）を足す。
+- **macOS**: `script -q /dev/null <argv>` の形での作成。
+- **未確認の挙動**: 回収済みの VM（無操作で止まったセッション）への `claude -p --cloud` で作業が再開するか。ブランチ名が常に `claude/` で始まるか（2 例のみ）。
+
 ## 残りの実機・環境確認
 
 - **torifune 導入と 2 台端末確認**: この端末には `~/.local/state/torifune/device/` が未導入（`pnpm run setup` 待ち）。WSL と Mac の 2 台で端末登録を済ませた上で、実機 daemon / CLI による mailbox・`@participant`・`peers`・`serve` 疎通と、`torifune` 側の `VERIFIED_HARNESS_VERSIONS`（Claude `2.1.332` / Codex `0.166.0`）追記を行う。

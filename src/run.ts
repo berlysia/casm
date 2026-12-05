@@ -31,6 +31,8 @@ import {
 } from "./state.ts";
 import type { Adapter } from "./adapters/types.ts";
 import type { Failure, ProjectBinding, SessionRecord } from "./state.ts";
+import { CLOUD_AGENT, MAX_CLOUD_PROMPT_BYTES } from "./cloud.ts";
+import type { CloudState } from "./cloud.ts";
 import { createWorktree, snapshot } from "./worktree.ts";
 import type { WorkerMode, Worktree } from "./worktree.ts";
 
@@ -77,7 +79,24 @@ export type SessionOutput = {
   board: BoardState | null;
   mode: WorkerMode;
   worktree: Worktree | null;
+  cloud: CloudOutput | null;
 };
+export type CloudOutput = Pick<
+  CloudState,
+  "remote" | "branch" | "sessionUrl" | "startedFrom" | "turn" | "received"
+>;
+function cloudOutput(cloud: CloudState | null): CloudOutput | null {
+  if (cloud === null) return null;
+  const { remote, branch, sessionUrl, startedFrom, turn, received } = cloud;
+  return { remote, branch, sessionUrl, startedFrom, turn, received };
+}
+// claude-cloud: casm only stops waiting; the cloud session itself keeps running.
+export function cancelReason(record: SessionRecord): string {
+  if (record.agent !== CLOUD_AGENT) return "cancelled";
+  return record.nativeId === null
+    ? "cancelled during creation; a cloud session may exist (see claude.ai/code)"
+    : "cancelled; the cloud session keeps running";
+}
 export function sessionOutput(record: SessionRecord): SessionOutput {
   return {
     schemaVersion: record.schemaVersion,
@@ -105,6 +124,7 @@ export function sessionOutput(record: SessionRecord): SessionOutput {
     board: record.board,
     mode: record.mode,
     worktree: record.worktree,
+    cloud: cloudOutput(record.cloud),
   };
 }
 export function validateEffort(adapter: Adapter, effort: string | undefined): string | null {
@@ -218,12 +238,12 @@ export async function cancel(
     snapshot(latest, env);
     const finishedAt = new Date().toISOString();
     latest.status = "failed";
-    latest.reason = "cancelled";
+    latest.reason = cancelReason(latest);
     latest.finishedAt = finishedAt;
     latest.turns.push({
       status: "failed",
       result: null,
-      reason: "cancelled",
+      reason: latest.reason,
       startedAt: latest.turnStartedAt ?? latest.startedAt,
       finishedAt,
       promptSha256: hashPrompt(latest.prompt),
@@ -234,6 +254,23 @@ export async function cancel(
   } finally {
     release();
   }
+}
+// claude-cloud writes only on the cloud side, cannot take a model, effort or board, and gets its
+// prompt through the environment (CloudJob), which bounds its size.
+function refuseCloudOptions(options: SpawnOptions): void {
+  if (options.mode !== undefined && options.mode !== "worktree" && options.mode !== "cloud")
+    throw failure(2, `claude-cloud writes on its own cloud branch; drop --${options.mode}`);
+  if (options.write === true && options.mode === undefined)
+    throw failure(2, "claude-cloud writes on its own cloud branch; drop --write");
+  if (options.model !== undefined) throw failure(2, "--model is not supported for claude-cloud");
+  if (options.effort !== undefined) throw failure(2, "--effort is not supported for claude-cloud");
+  if (options.board !== undefined && options.board !== "none")
+    throw failure(2, "--board is not supported for claude-cloud");
+  checkCloudPrompt(options.prompt);
+}
+function checkCloudPrompt(prompt: string): void {
+  if (Buffer.byteLength(prompt, "utf8") > MAX_CLOUD_PROMPT_BYTES)
+    throw failure(2, `claude-cloud prompts are limited to ${MAX_CLOUD_PROMPT_BYTES} bytes`);
 }
 export async function start(
   options: SpawnOptions,
@@ -251,7 +288,11 @@ export async function start(
       2,
       `opencode workers take an OpenCode Go model (--model ${OPENCODE_MODEL_PREFIX}<name>[#variant]); free models and Sarashina go through \`delegation offload\``,
     );
-  const mode: WorkerMode = options.mode ?? (options.write ? "in-place" : "read-only");
+  const cloud = options.agent === CLOUD_AGENT;
+  if (cloud) refuseCloudOptions(options);
+  const mode: WorkerMode = cloud
+    ? "cloud"
+    : (options.mode ?? (options.write ? "in-place" : "read-only"));
   const requested = resolve(options.cwd ?? process.cwd());
   if (mode === "in-place") verifyWrite(adapter, requested, env);
   if (mode === "worktree") verifyWriteConfined(adapter);
@@ -286,7 +327,7 @@ export async function start(
     reason: null,
     outputFile: join(dir, `${casmId}.stdout`),
     errorFile: join(dir, `${casmId}.stderr`),
-    write: mode !== "read-only",
+    write: mode !== "read-only" && mode !== "cloud",
     model: options.model ?? null,
     effort,
     timeout: options.timeout ?? 1800,
@@ -309,6 +350,7 @@ export async function start(
           ? join(dir, "codex-home")
           : join(dir, `codex-home-${options.project.name}-${options.project.role}`),
     project: options.project ?? null,
+    cloud: null,
   };
   try {
     saveRecord(dir, record);
@@ -360,9 +402,13 @@ export async function resume(
   dir = ensureState(),
   notAfter?: number,
   background = false,
+  collect = false,
 ): Promise<SessionRecord> {
   const settleMs = lockSettleMs(env);
   const existing = requireRecord(dir, handle);
+  if (collect && existing.agent !== CLOUD_AGENT)
+    throw failure(2, "--collect is only for claude-cloud workers");
+  if (existing.agent === CLOUD_AGENT && !collect) checkCloudPrompt(prompt);
   if (existing.status === "running") throw failure(4, `Session is running: ${handle}`);
   const release = await acquireResumeLock(dir, existing, settleMs, notAfter);
   try {
@@ -371,6 +417,13 @@ export async function resume(
     const record = readRecord(dir, existing.casmId);
     if (record.status === "running") throw failure(4, `Session is running: ${handle}`);
     if (record.nativeId === null) throw failure(2, `Session has no nativeId: ${handle}`);
+    let cloud = record.cloud;
+    if (record.agent === CLOUD_AGENT) {
+      if (cloud === null) throw failure(2, `claude-cloud record has no cloud state: ${handle}`);
+      if (collect && cloud.received >= cloud.turn)
+        throw failure(2, `No cloud turn is pending (turn ${cloud.turn} was read): ${handle}`);
+      cloud = { ...cloud, collect };
+    }
     if (record.worktree?.removed)
       throw failure(
         2,
@@ -409,6 +462,7 @@ export async function resume(
       parent: env.CASM_SELF ?? null,
       depth: childDepth,
       board,
+      cloud,
     };
     saveRecord(dir, next);
     const launched = await launchWorker(dir, next, env, release);
