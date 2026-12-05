@@ -1,26 +1,26 @@
-// casm project: the supervisor turns a finished turn's "@casm" lines into ledger events before it
-// saves the record as finished, so the ledger never lags a finished turn even without a hub.
+// casm project: the supervisor turns a worker's "@casm" lines into ledger events. Lines are read
+// while the turn runs (stage 2) and again from the final result; a line already taken live is
+// skipped at the end. The final read happens before the record is saved as finished, so the
+// ledger never lags a finished turn even without a hub.
 import { errorMessage } from "../state.ts";
 import type { SessionRecord } from "../state.ts";
 import { currentSession } from "./derive.ts";
-import { read } from "./protocol.ts";
+import { putFromBranch } from "./files.ts";
+import { PREFIX, read, splitLines } from "./protocol.ts";
 import type { Budget, Proto } from "./protocol.ts";
 import { appendEvents, COORD, readConfig } from "./store.ts";
 import type { Event, NewEvent } from "./store.ts";
 
 export type IngestResult = { result: string | null; note: string | null; ok: boolean };
+// Lines (trimmed) already taken during the turn, with how many times each was seen.
+export type LiveLines = Map<string, number>;
 type Context = {
+  dir: string;
   record: SessionRecord;
   turn: number;
   tainted: boolean;
   agents: string[];
 };
-// Stage-2 kinds map themselves here (plan-3).
-type Mapper = (proto: Proto, context: Context, events: Event[]) => NewEvent | string;
-const mappers: Record<string, Mapper> = {};
-export function registerMapper(kind: string, mapper: Mapper): void {
-  mappers[kind] = mapper;
-}
 function base(context: Context): Record<string, unknown> {
   return {
     thread: context.record.project!.thread,
@@ -28,41 +28,61 @@ function base(context: Context): Record<string, unknown> {
     casmId: context.record.casmId,
   };
 }
-function threadExists(events: Event[], thread: string): string | null {
+function closedOrFailed(events: Event[], thread: string): boolean {
+  return events.some(
+    (e) => e.thread === thread && (e.kind === "thread.closed" || e.kind === "thread.failed"),
+  );
+}
+function threadProblem(events: Event[], thread: string): string | null {
   if (!events.some((e) => e.kind === "thread.created" && e.thread === thread))
     return "unknown thread";
-  if (
-    events.some(
-      (e) => e.thread === thread && (e.kind === "thread.closed" || e.kind === "thread.failed"),
-    )
-  )
-    return "thread is done or failed";
+  if (closedOrFailed(events, thread)) return "thread is done or failed";
   return null;
+}
+function linked(events: Event[], a: string, b: string): boolean {
+  return events.some(
+    (e) =>
+      e.kind === "thread.linked" && ((e.from === a && e.to === b) || (e.from === b && e.to === a)),
+  );
 }
 function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | string {
   const { kind, ...fields } = proto;
   const common = { origin: "agent" as const, ...base(context), tainted: context.tainted };
-  if (Object.hasOwn(mappers, kind)) return mappers[kind]!(proto, context, events);
+  const self = context.record.project!.thread;
   switch (kind) {
     case "post":
     case "progress":
     case "ask":
     case "state":
     case "reply":
+    case "handoff":
       return { kind, ...common, ...fields };
-    case "thread.new":
-      if (!context.agents.includes(fields.agent as string)) return "agent not allowed";
+    case "thread.new": {
+      const agent = fields.agent as string;
+      if (agent === "auto") {
+        if (fields.work === undefined || fields.size === undefined)
+          return "auto needs work and size";
+      } else if (!context.agents.includes(agent)) return "agent not allowed";
+      const after = (fields.after as string[] | undefined) ?? [];
+      for (const id of after) {
+        const problem = threadProblem(events, id);
+        if (problem !== null) return `after: ${problem}`;
+      }
       return {
         kind: "thread.requested",
         ...common,
         thread: COORD,
-        agent: fields.agent,
+        agent,
         title: fields.title,
         brief: fields.brief,
         mode: fields.mode ?? "worktree",
+        ...(after.length === 0 ? {} : { after }),
+        ...(fields.work === undefined ? {} : { workKind: fields.work }),
+        ...(fields.size === undefined ? {} : { size: fields.size }),
       };
+    }
     case "thread.send": {
-      const problem = threadExists(events, fields.thread as string);
+      const problem = threadProblem(events, fields.thread as string);
       if (problem !== null) return problem;
       return {
         kind: "message",
@@ -73,13 +93,113 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         tainted: context.tainted,
       };
     }
+    case "send": {
+      const to = fields.to as string;
+      if (to === self) return "send to self";
+      const problem = threadProblem(events, to);
+      if (problem !== null) return problem;
+      if (!linked(events, self, to)) return "no link to that thread";
+      return {
+        kind: "message",
+        origin: "agent",
+        thread: to,
+        text: fields.text,
+        from: self,
+        tainted: context.tainted,
+      };
+    }
+    case "memory.propose":
+      return { kind: "memory.proposed", ...common, ...fields };
+    case "memory.accept": {
+      const proposal = events.find(
+        (e) => e.seq === fields.proposal && e.kind === "memory.proposed",
+      );
+      if (proposal === undefined) return "unknown proposal";
+      return { kind: "memory.accepted", ...common, proposal: fields.proposal };
+    }
+    case "file.put":
+      return putFromBranch(
+        context.dir,
+        context.record,
+        fields.path as string,
+        fields.from as string,
+        context.tainted,
+      );
     default:
       return "unknown kind";
   }
 }
+function rejection(context: Context, reason: string, bytes: number): NewEvent {
+  return { kind: "protocol.rejected", origin: "agent", ...base(context), reason, bytes };
+}
+function stale(events: Event[], record: SessionRecord): boolean {
+  const session = currentSession(events, record.project!.thread);
+  return session === null || session.casmId !== record.casmId;
+}
+function eventsFor(context: Context, events: Event[], parsed: ReturnType<typeof read>): NewEvent[] {
+  if (stale(events, context.record))
+    return parsed.seen.map((line) =>
+      rejection(context, "stale session", Buffer.byteLength(line, "utf8")),
+    );
+  const out: NewEvent[] = [];
+  for (const proto of parsed.events) {
+    const event = toEvent(proto, context, events);
+    if (typeof event === "string")
+      out.push(
+        rejection(context, event, Buffer.byteLength(`${PREFIX}${JSON.stringify(proto)}`, "utf8")),
+      );
+    else out.push(event);
+  }
+  for (const rejected of parsed.rejected)
+    out.push(rejection(context, rejected.reason, rejected.bytes));
+  return out;
+}
+function contextOf(dir: string, record: SessionRecord, tainted: boolean): Context {
+  const config = readConfig(dir, record.project!.name);
+  return { dir, record, turn: record.turns.length + 1, tainted, agents: config.agents };
+}
 
-// text is the turn's result; the returned result has the "@casm" lines removed when the ledger
-// took them, and is unchanged (with a note) when it could not be written.
+// Lines seen while the turn runs. Returns whether the ledger took them; on failure the lines stay
+// for the final read, which reports the failure.
+export function ingestLive(
+  dir: string,
+  record: SessionRecord,
+  text: string,
+  tainted: boolean,
+  budget: Budget,
+  live: LiveLines,
+): boolean {
+  const candidates = splitLines(text)
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith(PREFIX));
+  if (candidates.length === 0) return true;
+  try {
+    const context = contextOf(dir, record, tainted);
+    const trial = { ...budget };
+    const parsed = read(candidates.join("\n"), record.project!.role, trial);
+    appendEvents(dir, record.project!.name, (events) => eventsFor(context, events, parsed));
+    budget.lines = trial.lines;
+    budget.bytes = trial.bytes;
+    for (const line of candidates) live.set(line, (live.get(line) ?? 0) + 1);
+    return true;
+  } catch {
+    return false;
+  }
+}
+// Removes the candidate lines already taken live (each occurrence once).
+function withoutLive(text: string, live: LiveLines): string {
+  const left = new Map(live);
+  return splitLines(text)
+    .filter((raw) => {
+      const line = raw.trim();
+      const count = left.get(line) ?? 0;
+      if (!line.startsWith(PREFIX) || count === 0) return true;
+      left.set(line, count - 1);
+      return false;
+    })
+    .join("\n");
+}
+
 export function ingestTurn(
   dir: string,
   record: SessionRecord,
@@ -87,51 +207,27 @@ export function ingestTurn(
   status: "done" | "failed",
   reason: string | null,
   tainted: boolean,
-  budget: Budget = { lines: 0, bytes: 0 },
+  options: { budget?: Budget; live?: LiveLines; usage?: { contextTokens: number } | null } = {},
 ): IngestResult {
   const binding = record.project!;
-  const role = binding.role;
-  const parsed = read(text ?? "", role, budget);
-  const turn = record.turns.length + 1;
+  const remaining = withoutLive(text ?? "", options.live ?? new Map());
+  const parsed = read(remaining, binding.role, options.budget ?? { lines: 0, bytes: 0 });
   try {
-    const config = readConfig(dir, binding.name);
+    const context = contextOf(dir, record, tainted);
     appendEvents(dir, binding.name, (events) => {
-      const context: Context = { record, turn, tainted, agents: config.agents };
-      const session = currentSession(events, binding.thread);
-      if (session === null || session.casmId !== record.casmId) {
-        return parsed.seen.map((line) => ({
-          kind: "protocol.rejected",
-          origin: "agent",
+      if (stale(events, record)) return eventsFor(context, events, parsed);
+      return [
+        ...eventsFor(context, events, parsed),
+        {
+          kind: "turn.finished",
+          origin: "hub",
           ...base(context),
-          reason: "stale session",
-          bytes: Buffer.byteLength(line, "utf8"),
-        }));
-      }
-      const out: NewEvent[] = [];
-      for (const proto of parsed.events) {
-        const line = `@casm ${JSON.stringify(proto)}`;
-        const event = toEvent(proto, context, events);
-        if (typeof event === "string")
-          out.push({
-            kind: "protocol.rejected",
-            origin: "agent",
-            ...base(context),
-            reason: event,
-            bytes: Buffer.byteLength(line, "utf8"),
-          });
-        else out.push(event);
-      }
-      for (const rejection of parsed.rejected)
-        out.push({ kind: "protocol.rejected", origin: "agent", ...base(context), ...rejection });
-      out.push({
-        kind: "turn.finished",
-        origin: "hub",
-        ...base(context),
-        status,
-        ...(reason === null ? {} : { reason: reason.slice(0, 500) }),
-        tainted,
-      });
-      return out;
+          status,
+          ...(reason === null ? {} : { reason: reason.slice(0, 500) }),
+          ...(options.usage ? { usage: options.usage } : {}),
+          tainted,
+        },
+      ];
     });
     return { result: text === null ? null : parsed.rest, note: null, ok: true };
   } catch (error) {

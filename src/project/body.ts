@@ -1,6 +1,8 @@
 // casm project: the text the hub hands a thread or the coordinator when it wakes them.
 // Agent-written strings are quoted line by line with "> ", so no agent text can start a line with
 // the hub's own markers ("[casm hub]", "[seq").
+import { filesOf } from "./files.ts";
+import { pendingProposals } from "./memory.ts";
 import { splitLines } from "./protocol.ts";
 import type { Card, ThreadView } from "./derive.ts";
 import type { Event } from "./store.ts";
@@ -32,6 +34,7 @@ export function eventBody(
   event: Event,
   cards: Map<string, Card>,
   views: Map<string, ThreadView>,
+  all: Event[] = [],
 ): Rendered {
   const head = `[seq ${event.seq}]`;
   if (event.kind === "message" && event.origin === "human")
@@ -60,8 +63,21 @@ export function eventBody(
     if (about?.lastPost) lines.push(quote(`最後の post: ${clip(about.lastPost, 2000)}`));
     for (const card of about?.cards.filter((c) => c.answered === null) ?? [])
       lines.push(cardLines(card));
+    for (const proposal of pendingProposals(all, event.about as string))
+      lines.push(
+        quote(
+          `記憶の提案 seq ${proposal.seq}: ${String(proposal.topic)}（${String(proposal.op)}）— ${clip(String(proposal.why), 300)}${proposal.tainted === true ? "（外を読んだ。人のカードで決まる）" : "（memory.accept で入れられる）"}`,
+        ),
+      );
+    for (const path of filesOf(all, event.about as string))
+      lines.push(quote(`棚のファイル: ${path}`));
     return { text: lines.join("\n"), tainted: about?.tainted === true };
   }
+  if (event.kind === "thread.refused")
+    return {
+      text: `${head} [casm hub] 依頼（seq ${String(event.about)}）を立てなかった\n${quote(`理由: ${String(event.reason)}`)}`,
+      tainted: false,
+    };
   return { text: `${head} [casm hub] ${event.kind}`, tainted: false };
 }
 export function wakeBody(
@@ -70,14 +86,17 @@ export function wakeBody(
   events: Event[],
   cards: Map<string, Card>,
   views: Map<string, ThreadView>,
+  all: Event[] = [],
+  head: string | null = null,
 ): Rendered {
   const ordered = [...events.filter(human), ...events.filter((e) => !human(e))];
-  const parts = ordered.map((event) => eventBody(event, cards, views));
+  const parts = ordered.map((event) => eventBody(event, cards, views, all));
   const tainted = parts.some((part) => part.tainted);
   return {
     text: [
       ...(tainted ? [TAINT_HEADER] : []),
       `[casm hub] プロジェクト ${project} の ${thread} への出来事（${events.length} 件）`,
+      ...(head === null ? [] : [head]),
       ...parts.map((part) => part.text),
     ].join("\n\n"),
     tainted,

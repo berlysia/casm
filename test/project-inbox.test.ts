@@ -33,7 +33,13 @@ function seed(box: ReturnType<typeof projectBox>): void {
       ],
       recommended: 1,
     },
-    { kind: "protocol.rejected", origin: "agent", thread: "t-0000000c", reason: "not JSON", bytes: 9 },
+    {
+      kind: "protocol.rejected",
+      origin: "agent",
+      thread: "t-0000000c",
+      reason: "not JSON",
+      bytes: 9,
+    },
     { kind: "reply", origin: "agent", thread: "coord", text: "一行目\n二行目" },
   ]);
 }
@@ -45,7 +51,10 @@ test("inbox orders by state, numbers options from 1 and marks only the recommend
     const text = inboxText("demo", allThreads(box.dir, "demo"), readEvents(box.dir, "demo"));
     // Seeded threads have no casm record, so the one with a card derives as working.
     const order = ["failed", "working", "done"].map((s) => text.indexOf(`\n${s}\n`));
-    assert.deepEqual(order, order.toSorted((a, b) => a - b));
+    assert.deepEqual(
+      order,
+      order.toSorted((a, b) => a - b),
+    );
     assert(order.every((i) => i > 0));
     assert.match(text, /1\. A — a\n/);
     assert.match(text, /2\. B（推奨） — b/);
@@ -73,7 +82,10 @@ test("thread read lists a thread's events in seq order", async () => {
     const out = await cli(box.env, ["thread", "read", "demo", "t-0000000c", "--json"]);
     assert.equal(out.code, 0, out.stderr);
     const seqs = (JSON.parse(out.stdout) as { seq: number }[]).map((e) => e.seq);
-    assert.deepEqual(seqs, seqs.toSorted((a, b) => a - b));
+    assert.deepEqual(
+      seqs,
+      seqs.toSorted((a, b) => a - b),
+    );
     const inbox = await cli(box.env, ["inbox", "demo"]);
     assert.equal(inbox.code, 0, inbox.stderr);
     assert.match(inbox.stdout, /^プロジェクト demo/);

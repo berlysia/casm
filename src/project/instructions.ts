@@ -9,7 +9,10 @@ const THREAD = `[casm project] この worker はプロジェクトのスレッ�
 - {"kind":"post","text":"結果や途中経過の要約（8000 字まで）"}
 - {"kind":"progress","items":[{"text":"手順","status":"done|doing|todo"}]}
 - {"kind":"ask","question":"問い","options":[{"label":"選択肢（40 字まで）","consequence":"選んだときに起きること"}],"recommended":0}（2〜4 択、recommended は 0 始まり）
-- {"kind":"state","state":"review_ready|blocked|failed","reason":"理由"}`;
+- {"kind":"state","state":"review_ready|blocked|failed","reason":"理由"}
+- {"kind":"memory.propose","topic":"slug","op":"replace|append","text":"記憶の本文（4096 バイトまで）","why":"残す理由"}（プロジェクトの記憶への提案。調整役か人が採る）
+- {"kind":"file.put","path":"棚での名前","from":"ブランチ上のパス"}（コミット済みのファイルだけを棚へ置く。worktree のスレッドだけ）
+- {"kind":"send","to":"t-0123abcd","text":"伝言"}（依存でつながるスレッドへだけ届く）`;
 
 const COORDINATOR = `[casm project] あなたはこのプロジェクトの調整役である。リポジトリは読むだけで、作業はスレッドに頼む。
 - 人の発言に答え、スレッドの報告（report）をまとめて人へ返す。人へは reply で返す。
@@ -18,16 +21,13 @@ const COORDINATOR = `[casm project] あなたはこのプロジェクトの調�
 @casm 行の書き方: 発言の中に、行頭から \`@casm \` に続けて JSON を 1 行で書く（1 ターン 20 行まで）。
 - {"kind":"reply","text":"人への返信（8000 字まで）"}
 - {"kind":"thread.new","agent":"codex","title":"題（80 字まで）","brief":"依頼文","mode":"worktree|read-only"}（立てるのは hub。agent はプロジェクトの一覧の中、1 日の上限あり）
-- {"kind":"thread.send","thread":"t-0123abcd","text":"スレッドへの追加の依頼"}`;
+- {"kind":"thread.send","thread":"t-0123abcd","text":"スレッドへの追加の依頼"}
+- thread.new の agent に "auto" を書くと hub が選ぶ。そのときは "work":"research|impl|mechanical|review|triage|draft" と "size":"S|M|L" も書く。"after":["t-…"] を足すと、その相手が review_ready か done になってから始まる。
+- {"kind":"memory.propose","topic":"slug","op":"replace|append","text":"記憶の本文","why":"残す理由"}、{"kind":"memory.accept","proposal":123}（スレッドの提案を採る。外を読んだ提案は人が決める）
+- {"kind":"handoff","text":"引き継ぎ"}（hub が引き継ぎのターンを頼んだときだけ）`;
 
-const extras: { thread: string[]; coordinator: string[] } = { thread: [], coordinator: [] };
-// plan-3 modules add the lines for their kinds here.
-export function addInstructions(role: "thread" | "coordinator", text: string): void {
-  extras[role].push(text);
-}
 export function projectAppendix(binding: ProjectBinding): string {
-  const base = binding.role === "coordinator" ? COORDINATOR : THREAD;
-  return [base, ...extras[binding.role]].join("\n");
+  return binding.role === "coordinator" ? COORDINATOR : THREAD;
 }
 export function withAppendix(instructions: string, binding: ProjectBinding | null): string {
   return binding === null ? instructions : `${instructions}\n\n${projectAppendix(binding)}`;

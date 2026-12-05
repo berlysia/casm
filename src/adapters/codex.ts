@@ -7,6 +7,7 @@ type Event = {
   item?: { type?: string; text?: string };
   error?: { message?: string };
   message?: string;
+  usage?: { input_tokens?: number };
 };
 export const codex: Adapter = {
   command: "codex",
@@ -38,8 +39,13 @@ export const codex: Adapter = {
     let nativeId: string | null = knownNativeId;
     let result: string | null = null;
     let reason: string | null = null;
+    let usage: { contextTokens: number } | null = null;
     for (const line of output.split("\n").filter((value) => value.trim() !== "")) {
       const event = JSON.parse(line) as Event;
+      // input_tokens of turn.completed counts the turn's input (cached included); casm project
+      // reads it as the context size, which may overstate it and so compacts early, not late.
+      if (event.type === "turn.completed" && typeof event.usage?.input_tokens === "number")
+        usage = { contextTokens: event.usage.input_tokens };
       if (
         event.type === "thread.started" &&
         typeof event.thread_id === "string" &&
@@ -61,6 +67,7 @@ export const codex: Adapter = {
       result,
       status: failed ? "failed" : "done",
       reason: failed ? reason || "Codex CLI failed or thread_id missing" : null,
+      ...(usage === null ? {} : { usage }),
     };
   },
   events: (line) => {

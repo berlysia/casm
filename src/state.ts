@@ -172,7 +172,7 @@ export function handleKey(handle: string): string {
   parseHandle(handle);
   return createHash("sha256").update(handle).digest("hex");
 }
-export function atomicWrite(path: string, data: string): void {
+export function atomicWrite(path: string, data: string | Uint8Array): void {
   const temp = `${path}.${randomUUID()}.tmp`;
   const fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
   try {

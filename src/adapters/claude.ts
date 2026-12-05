@@ -44,9 +44,19 @@ export const claude: Adapter = {
   ],
   parse: (output, exitCode, knownNativeId = null) => {
     let value: ResultLine | null = null;
+    let usage: { contextTokens: number } | null = null;
     for (const line of output.split("\n").filter((text) => text.trim() !== "")) {
-      const event = JSON.parse(line) as ResultLine;
+      const event = JSON.parse(line) as ResultLine & StreamLine;
       if (event.type === "result") value = event;
+      // The context the next call starts from is the last assistant call's whole input.
+      const used = event.type === "assistant" ? event.message?.usage : undefined;
+      if (used !== undefined && typeof used.input_tokens === "number")
+        usage = {
+          contextTokens:
+            used.input_tokens +
+            (used.cache_read_input_tokens ?? 0) +
+            (used.cache_creation_input_tokens ?? 0),
+        };
     }
     if (value === null)
       return {
@@ -66,6 +76,7 @@ export const claude: Adapter = {
       result,
       status: failed ? "failed" : "done",
       reason: failed ? result || "Claude CLI failed or session_id missing" : null,
+      ...(usage === null ? {} : { usage }),
     };
   },
   events: (line) => {
@@ -92,5 +103,12 @@ type StreamLine = {
   subtype?: string;
   session_id?: string;
   tools?: unknown[];
-  message?: { content?: { type?: string; name?: string; input?: unknown; text?: string }[] };
+  message?: {
+    content?: { type?: string; name?: string; input?: unknown; text?: string }[];
+    usage?: {
+      input_tokens?: number;
+      cache_read_input_tokens?: number;
+      cache_creation_input_tokens?: number;
+    };
+  };
 };

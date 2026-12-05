@@ -9,17 +9,12 @@ import type { ThreadView } from "./derive.ts";
 import { requireHuman } from "./human.ts";
 import type { Tty } from "./human.ts";
 import { append, appendEvents, COORD, readConfig, readEvents } from "./store.ts";
-import type { Event, ProjectConfig } from "./store.ts";
+import type { ProjectConfig } from "./store.ts";
+import { memoryHead } from "./memory.ts";
+import { route } from "./route.ts";
 import { newThread, recordLookup } from "./thread.ts";
 
 const DIGEST_LIMIT = 24 * 1024;
-// Sections other stage-2 modules add to the digest (memory index, handoff note).
-const digestParts: ((dir: string, project: string, events: Event[]) => string | null)[] = [];
-export function addDigestPart(
-  part: (dir: string, project: string, events: Event[]) => string | null,
-): void {
-  digestParts.push(part);
-}
 export function digest(
   dir: string,
   project: string,
@@ -48,9 +43,8 @@ export function digest(
     .filter((e) => e.kind === "reply")
     .slice(-20)
     .map((e) => quote(clip(e.text as string, 300)));
-  const extras = digestParts
-    .map((part) => part(dir, project, events))
-    .filter((part): part is string => part !== null);
+  const memory = memoryHead(dir, project);
+  const extras = memory === null ? [] : [memory];
   const build = (kept: string[]): string =>
     [
       head,
@@ -210,14 +204,55 @@ export async function processRequests(
       refuse(dir, project, request.seq, `daily limit ${config.dailyThreads}`);
       continue;
     }
-    if (!config.agents.includes(request.agent as Agent)) {
+    let agent = String(request.agent);
+    let model: string | undefined;
+    let effort: string | undefined;
+    if (agent === "auto") {
+      // The routing decision is kept in the ledger, so a retried request reuses it.
+      let routed = readEvents(dir, project).find(
+        (e) => e.kind === "thread.routed" && e.about === request.seq,
+      );
+      if (routed === undefined) {
+        const outcome = route(
+          config,
+          {
+            kind: String(request.workKind),
+            size: String(request.size),
+            title: String(request.title),
+          },
+          env,
+        );
+        if ("wait" in outcome) {
+          refuse(dir, project, request.seq, "wait");
+          continue;
+        }
+        routed = append(dir, project, {
+          kind: "thread.routed",
+          origin: "hub",
+          thread: COORD,
+          about: request.seq,
+          agent: outcome.agent,
+          by: outcome.by,
+          ...(outcome.model === null ? {} : { model: outcome.model }),
+          ...(outcome.effort === null ? {} : { effort: outcome.effort }),
+          ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
+        });
+      }
+      agent = String(routed.agent);
+      if (typeof routed.model === "string") model = routed.model;
+      if (typeof routed.effort === "string") effort = routed.effort;
+    }
+    if (!config.agents.includes(agent as Agent)) {
       refuse(dir, project, request.seq, "agent not allowed");
       continue;
     }
     try {
       await newThread(dir, env, {
         project,
-        agent: request.agent as string,
+        agent,
+        ...(model === undefined ? {} : { model }),
+        ...(effort === undefined ? {} : { effort }),
+        ...(request.tainted === true ? { tainted: true } : {}),
         brief: request.brief as string,
         title: request.title as string,
         mode: request.mode === "read-only" ? "read-only" : "worktree",

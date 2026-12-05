@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { read } from "../src/project/protocol.ts";
+import { close } from "../src/project/human.ts";
+import { runHub } from "../src/project/hub.ts";
+import { route } from "../src/project/route.ts";
+import { append, projectPath, readConfig, readEvents } from "../src/project/store.ts";
+import { newThread } from "../src/project/thread.ts";
+import { sessions } from "../src/run.ts";
+import { human, hubOnce, projectBox, settle } from "./project-helpers.ts";
+
+const kinds = (box: ReturnType<typeof projectBox>, kind: string) =>
+  readEvents(box.dir, "demo").filter((e) => e.kind === kind);
+function configure(box: ReturnType<typeof projectBox>, patch: Record<string, unknown>): void {
+  const path = join(projectPath(box.dir, "demo"), "project.json");
+  writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), ...patch }));
+}
+// A command that prints its stdin to a log and answers with a fixed line.
+function script(box: ReturnType<typeof projectBox>, name: string, out: string, code = 0): string[] {
+  const path = join(box.root, `${name}.mjs`);
+  writeFileSync(
+    path,
+    `import { appendFileSync, readFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(join(box.root, `${name}.log`))}, readFileSync(0, "utf8"));
+process.stdout.write(${JSON.stringify(out)});
+process.exitCode = ${code};`,
+  );
+  return [process.execPath, path];
+}
+const requestAuto = (box: ReturnType<typeof projectBox>) =>
+  append(box.dir, "demo", {
+    kind: "thread.requested",
+    origin: "agent",
+    thread: "coord",
+    agent: "auto",
+    title: "調べる",
+    brief: "調べて",
+    mode: "read-only",
+    workKind: "research",
+    size: "S",
+    tainted: false,
+  });
+
+test("the router picks the agent and model for auto", async () => {
+  const box = projectBox({}, { agents: ["claude", "codex"] });
+  try {
+    configure(box, {
+      router: { command: script(box, "router", '{"v":1,"agent":"codex","model":"gpt-x"}\n') },
+    });
+    box.setResult("ok");
+    const request = requestAuto(box);
+    await runHub(box.dir, box.env, hubOnce);
+    await settle(box.dir);
+    const [routed] = kinds(box, "thread.routed");
+    assert.equal(routed!.about, request.seq);
+    assert.equal(routed!.by, "router");
+    const created = kinds(box, "thread.created").find((e) => e.requestSeq === request.seq)!;
+    assert.equal(created.agent, "codex");
+    const record = sessions(box.dir).find((r) => r.casmId === created.casmId)!;
+    assert.equal(record.model, "gpt-x");
+    const input = JSON.parse(readFileSync(join(box.root, "router.log"), "utf8"));
+    assert.deepEqual(
+      { v: input.v, kind: input.kind, size: input.size },
+      { v: 1, kind: "research", size: "S" },
+    );
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("a bad router falls back to the default agent; wait refuses", async () => {
+  const box = projectBox({}, { agents: ["claude", "codex"] });
+  try {
+    const config = () => readConfig(box.dir, "demo");
+    const request = { kind: "impl", size: "M", title: "t" };
+    for (const [out, code] of [
+      ['{"v":1,"agent":"grok"}', 0],
+      ["not json", 0],
+      ['{"v":1,"agent":"codex"}', 1],
+    ] as const) {
+      configure(box, { router: { command: script(box, "r", out, code) } });
+      const routed = route(config(), request, box.env);
+      assert.ok(!("wait" in routed));
+      assert.equal(routed.agent, "claude");
+      assert.equal(routed.by, "default");
+    }
+    configure(box, { router: { command: script(box, "w", '{"v":1,"wait":true}') } });
+    const req = requestAuto(box);
+    await runHub(box.dir, box.env, hubOnce);
+    await settle(box.dir);
+    const refused = kinds(box, "thread.refused").find((e) => e.about === req.seq)!;
+    assert.equal(refused.reason, "wait");
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("auto without work and size is rejected", () => {
+  const out = read(
+    `@casm ${JSON.stringify({ kind: "thread.new", agent: "auto", title: "t", brief: "b", work: "nope" })}`,
+    "coordinator",
+  );
+  assert.equal(out.events.length, 0);
+  assert.equal(out.rejected.length, 1);
+});
+
+test("a closed thread with a verdict is recorded once", async () => {
+  const box = projectBox();
+  try {
+    configure(box, { recorder: { command: script(box, "rec", "") } });
+    box.setResult("ok");
+    const created = await newThread(box.dir, box.env, {
+      project: "demo",
+      agent: "codex",
+      brief: "x",
+      origin: "human",
+      mode: "read-only",
+    });
+    await settle(box.dir);
+    close(box.dir, "demo", created.thread, "adopted", {}, human);
+    await runHub(box.dir, box.env, hubOnce);
+    await runHub(box.dir, box.env, hubOnce);
+    const lines = readFileSync(join(box.root, "rec.log"), "utf8").trim().split("\n");
+    assert.equal(lines.length, 1);
+    assert.equal(JSON.parse(lines[0]!).verdict, "adopted");
+    assert.equal(kinds(box, "recorder.done").length, 1);
+    configure(box, { recorder: { command: script(box, "bad", "", 3) } });
+    const second = await newThread(box.dir, box.env, {
+      project: "demo",
+      agent: "codex",
+      brief: "y",
+      origin: "human",
+      mode: "read-only",
+    });
+    await settle(box.dir);
+    close(box.dir, "demo", second.thread, "discarded", {}, human);
+    await runHub(box.dir, box.env, hubOnce);
+    assert.equal(kinds(box, "recorder.failed")[0]!.thread, second.thread);
+  } finally {
+    box.cleanup();
+  }
+});

@@ -75,11 +75,19 @@ export const KNOWN = new Set([
   "coordinator.paused",
   "coordinator.renewed",
   "wake.failed",
+  // Stage 2.
+  "thread.linked",
+  "thread.routed",
+  "recorder.done",
+  "recorder.failed",
+  "memory.proposed",
+  "memory.accepted",
+  "memory.applied",
+  "memory.rejected",
+  "file.put",
+  "handoff",
+  "compact.started",
 ]);
-// Stage-2 kinds are added by plan-3 modules.
-export function knowKind(kind: string): void {
-  KNOWN.add(kind);
-}
 export function visible(events: Event[]): Event[] {
   return events.filter((event) => event.v <= LEDGER_VERSION && KNOWN.has(event.kind));
 }
@@ -143,6 +151,8 @@ function isHumanInput(event: Event): boolean {
 // Events delivered to a thread on waking: messages, card answers and (for coord) reports.
 function deliverable(event: Event, thread: string, cards: Map<string, Card>): boolean {
   if (event.kind === "message" || event.kind === "report") return event.thread === thread;
+  // A refused request is news for the coordinator (daily limit, router wait, the person's no).
+  if (event.kind === "thread.refused") return thread === COORD && event.thread === COORD;
   if (event.kind === "card.answered") return cards.get(event.card as string)?.thread === thread;
   return false;
 }
@@ -181,6 +191,7 @@ export function deriveThread(
   for (const event of mine)
     if (
       event.kind === "delivered" &&
+      event.compact !== true &&
       event.seq > lastHumanSeq &&
       !(event.seqs as number[]).some((seq) => humanSeqs.has(seq))
     )
@@ -219,7 +230,13 @@ export function deriveThread(
     state = "failed";
     reason = (coordFailed.reason as string) ?? null;
   } else if (record !== null && record.status === "running") state = "working";
-  else if (record === null) state = session === null ? "idle" : "working";
+  else if (record === null)
+    state =
+      session === null
+        ? "idle"
+        : Array.isArray(created?.after) && (created.after as string[]).length > 0
+          ? "waiting"
+          : "working";
   else if (missingTurn || (record.status === "failed" && record.turns.length === 0)) {
     state = "failed";
     reason = record.reason ?? "turn not recorded";

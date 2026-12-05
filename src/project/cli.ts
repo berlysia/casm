@@ -3,11 +3,13 @@ import { readFileSync } from "node:fs";
 import { failure, ensureState } from "../state.ts";
 import type { WorkerMode } from "../worktree.ts";
 import { renew } from "./coordinator.ts";
-import { answer, close, originOf, say, send } from "./human.ts";
+import { answer, close, originOf, requireHuman, say, send } from "./human.ts";
 import type { Tty } from "./human.ts";
 import { runHub } from "./hub.ts";
 import { inboxJson, inboxText, threadEvents, threadText } from "./render.ts";
-import { checkName, checkThread, initProject, readEvents } from "./store.ts";
+import { putByPerson, listShelf } from "./files.ts";
+import { indexText, topicBody, writeByPerson } from "./memory.ts";
+import { append, checkName, checkThread, initProject, readConfig, readEvents } from "./store.ts";
 import { allThreads, newThread, threadView } from "./thread.ts";
 
 type Parsed = {
@@ -64,7 +66,7 @@ function positionals(parsed: Parsed, count: number, usage: string): string[] {
 }
 
 export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator claude|codex] [--agents <a,b,...>]
-  thread new <project> <agent> [--title <t>] [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
+  thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
   thread send <project> <thread> -- <message|->
   thread read <project> <thread> [--json]
   thread close <project> <thread> [--verdict adopted|patched|redone|discarded]   (person only)
@@ -72,7 +74,11 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   answer <project> <card> <number>   (person only)
   inbox <project> [--json]
   hub run [--project <p>] [--once] [--max-concurrent <n>]
-  coordinator renew <project>   (person only)`;
+  coordinator renew <project>   (person only)
+  memory read <project> [<topic>]
+  memory write <project> <topic> [--append] [--description <d>] -- <text|->   (person only)
+  files list <project>
+  files add <project> <name> <source-file>   (person only)`;
 
 export const projectCommands: Record<string, (args: string[]) => Promise<number>> = {
   project: async (args) => {
@@ -200,7 +206,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     const events = readEvents(dir, project!);
     const list = allThreads(dir, project!);
     if (parsed.flags.has("--json")) json(inboxJson(list, events));
-    else process.stdout.write(inboxText(project!, list, events));
+    else process.stdout.write(inboxText(project!, list, events, readConfig(dir, project!)));
     return 0;
   },
   hub: async (args) => {
@@ -229,5 +235,67 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     checkName(project!);
     json(await renew(ensureState(), process.env, project!, tty()));
     return 0;
+  },
+  memory: async (args) => {
+    const [sub, ...rest] = args;
+    const dir = ensureState();
+    if (sub === "read") {
+      const parsed = parse(rest, [], []);
+      const [project, topic] = parsed.positionals;
+      if (project === undefined || parsed.positionals.length > 2)
+        throw failure(2, "usage: casm memory read <project> [<topic>]");
+      checkName(project);
+      readConfig(dir, project);
+      const text = topic === undefined ? indexText(dir, project) : topicBody(dir, project, topic);
+      if (text === null)
+        throw failure(3, topic === undefined ? "No memory yet" : `No topic: ${topic}`);
+      process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
+      return 0;
+    }
+    if (sub === "write") {
+      const parsed = parse(rest, ["--description"], ["--append"], true);
+      const [project, topic] = positionals(
+        parsed,
+        2,
+        "casm memory write <project> <topic> -- <text|->",
+      );
+      checkName(project!);
+      requireHuman(process.env, tty(), "memory write");
+      const description = value(parsed, "--description");
+      json(
+        writeByPerson(dir, project!, {
+          topic: topic!,
+          op: parsed.flags.has("--append") ? "append" : "replace",
+          text: parsed.text!,
+          ...(description === undefined ? {} : { description }),
+        }),
+      );
+      return 0;
+    }
+    throw failure(2, "usage: casm memory read|write <project> ...");
+  },
+  files: async (args) => {
+    const [sub, ...rest] = args;
+    const dir = ensureState();
+    if (sub === "list") {
+      const [project] = positionals(parse(rest, [], []), 1, "casm files list <project>");
+      checkName(project!);
+      readConfig(dir, project!);
+      json({ files: listShelf(dir, project!) });
+      return 0;
+    }
+    if (sub === "add") {
+      const [project, name, source] = positionals(
+        parse(rest, [], []),
+        3,
+        "casm files add <project> <name> <source-file>",
+      );
+      checkName(project!);
+      requireHuman(process.env, tty(), "files add");
+      readConfig(dir, project!);
+      json(append(dir, project!, putByPerson(dir, project!, name!, source!)));
+      return 0;
+    }
+    throw failure(2, "usage: casm files list|add <project> ...");
   },
 };

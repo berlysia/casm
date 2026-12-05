@@ -50,6 +50,11 @@ export type ProjectConfig = {
   agents: Agent[];
   dailyThreads: number;
   autonomy: { coordinatorTurns: number; threadSendsPerDay: number };
+  // Stage 2, all optional: route for `auto` requests, outcome recording, compact thresholds.
+  router?: { command: string[]; timeoutSec?: number };
+  recorder?: { command: string[] };
+  defaultAgent?: string;
+  compact?: { contextTokens?: number; turns?: number };
 };
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -234,4 +239,21 @@ export function appendEvents(
 }
 export function append(dir: string, name: string, event: NewEvent): Event {
   return appendEvents(dir, name, () => [event])[0]!;
+}
+
+// The project memory and file shelf, shown read-only to opencode/agy workers of that project
+// inside a sandbox that hides the rest of the state directory.
+export function projectReadable(dir: string, binding: { name: string } | null): string[] {
+  if (binding === null) return [];
+  const root = join(dir, "projects", binding.name);
+  return ["memory", "files"]
+    .map((name) => join(root, name))
+    .filter((path) => {
+      try {
+        const stat = lstatSync(path);
+        return stat.isDirectory() && !stat.isSymbolicLink();
+      } catch {
+        return false;
+      }
+    });
 }
