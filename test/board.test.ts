@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { block, candidates, commandHeads, stripCandidates, taints } from "../src/board.ts";
+import { codex as codexAdapter } from "../src/adapters/codex.ts";
 import type { BoardState } from "../src/board.ts";
 import { resume, start, status } from "../src/run.ts";
 import { listRecords, recordPath, saveRecord } from "../src/state.ts";
@@ -411,7 +412,7 @@ test("init tools, same-line tool_use and board reads taint; grep curl does not",
   }
 });
 
-test("a tainted parent worker taints its child; codex workers are always tainted", async () => {
+test("a tainted parent worker taints its child; codex is judged by its items", async () => {
   const box = sandbox({ AGENT_BOARD: "b1", FAKE_EVENTS: JSON.stringify([say(line("kid"))]) });
   try {
     const parent = parentRecord(box.dir, boardOf({ tainted: true }));
@@ -430,20 +431,46 @@ test("a tainted parent worker taints its child; codex workers are always tainted
   } finally {
     box.cleanup();
   }
-  const codex = sandbox({ AGENT_BOARD: "b1" });
-  try {
-    // The fake codex echoes the prompt as its agent_message.
-    const record = await start(
-      { agent: "codex", prompt: line("from codex"), cwd: codex.root, board: "write" },
-      codex.env,
-      codex.dir,
-    );
-    const relay = codex.boardLogs().find((log) => log.command === "relay")!;
-    assert(relay.args.includes("--harness=codex"));
-    assert(relay.args.includes("--tainted"));
-    assert.equal(record.board!.written, 1);
-  } finally {
-    codex.cleanup();
+  const item = (value: object) => ({ type: "item.completed", item: value });
+  for (const [items, tainted] of [
+    [[], false],
+    [[item({ type: "command_execution", command: "bash -lc 'rg foo src'" })], false],
+    [[item({ type: "file_change", changes: [] }), item({ type: "reasoning", text: "x" })], false],
+    [[item({ type: "web_search", query: "casm" })], true],
+    [[item({ type: "mcp_tool_call", server: "s", tool: "t", arguments: {} })], true],
+    [[item({ type: "command_execution", command: "/bin/bash -lc 'git log && curl -s x'" })], true],
+    [[item({ type: "some_new_tool" })], true],
+  ] as const) {
+    const codex = sandbox({ AGENT_BOARD: "b1", FAKE_EVENTS: JSON.stringify(items) });
+    try {
+      // The fake codex echoes the prompt as its agent_message, after the items.
+      const record = await start(
+        { agent: "codex", prompt: line("from codex"), cwd: codex.root, board: "write" },
+        codex.env,
+        codex.dir,
+      );
+      const relay = codex.boardLogs().find((log) => log.command === "relay")!;
+      assert(relay.args.includes("--harness=codex"));
+      assert.equal(relay.args.includes("--tainted"), tainted, JSON.stringify(items));
+      assert.equal(record.board!.written, 1);
+    } finally {
+      codex.cleanup();
+    }
+  }
+});
+
+test("codex workers run with the network off for commands", () => {
+  for (const nativeId of [null, "11111111-1111-4111-8111-111111111111"]) {
+    const args = codexAdapter.argv({
+      prompt: "p",
+      write: true,
+      nativeId,
+      model: null,
+      effort: null,
+      instructions: "",
+    });
+    const at = args.indexOf("sandbox_workspace_write.network_access=false");
+    assert.ok(at > 0 && args[at - 1] === "-c", args.join(" "));
   }
 });
 

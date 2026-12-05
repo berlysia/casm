@@ -20,7 +20,6 @@ test("a thread's proposal waits for the coordinator to accept it", async () => {
   const box = projectBox();
   try {
     box.setResult(propose("build", "# ビルド\npnpm build を使う"));
-    // codex workers are always tainted; claude with only Read is not.
     await newThread(box.dir, box.env, {
       project: "demo",
       agent: "claude",

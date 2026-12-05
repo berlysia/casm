@@ -71,7 +71,8 @@ test("adapters report the context size", () => {
     ].join("\n"),
     0,
   );
-  assert.deepEqual(codex.usage, { contextTokens: 4567 });
+  // codex sums input over the session, so it reports none (compact goes by turns).
+  assert.equal(codex.usage, undefined);
 });
 
 test("a long coordinator hands off and restarts from the digest", async () => {

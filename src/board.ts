@@ -188,9 +188,16 @@ export function commandHeads(command: string): string[] {
   return heads;
 }
 function readsOutside(name: string): boolean {
-  return name === "WebFetch" || name === "WebSearch" || name.startsWith("mcp__");
+  return (
+    name === "WebFetch" ||
+    name === "WebSearch" ||
+    name.startsWith("mcp__") ||
+    // A codex item type casm does not know yet.
+    name.startsWith("codex:")
+  );
 }
-// Whether one output event taints the worker (claude and opencode; codex is always tier 2).
+// Whether one output event taints the worker (claude, opencode and codex; agy and grok are
+// always tier 2).
 export function taints(event: OutputEvent, root: string): boolean {
   if (event.tools?.some(readsOutside)) return true;
   for (const use of event.toolUses) {
@@ -347,5 +354,5 @@ export function handleOf(record: SessionRecord): string {
 }
 // claude and opencode report each tool call in their output; codex does not show web searches.
 export function alwaysTainted(agent: Agent): boolean {
-  return agent !== "claude" && agent !== "opencode";
+  return agent !== "claude" && agent !== "opencode" && agent !== "codex";
 }

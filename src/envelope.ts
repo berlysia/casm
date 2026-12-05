@@ -45,7 +45,7 @@ export const AGENT_HINTS = [
   "CLAUDE_CODE_SESSION_ID",
 ];
 
-function localAgentName(env: NodeJS.ProcessEnv): string {
+export function localAgentName(env: NodeJS.ProcessEnv): string {
   const named = whoami(env);
   if (named !== null) return named;
   const session = env.CLAUDE_CODE_SESSION_ID;

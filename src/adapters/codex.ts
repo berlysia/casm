@@ -4,10 +4,17 @@ import type { Adapter, OutputEvent } from "./types.ts";
 type Event = {
   type?: string;
   thread_id?: string;
-  item?: { type?: string; text?: string };
+  item?: {
+    type?: string;
+    text?: string;
+    command?: unknown;
+    query?: unknown;
+    server?: unknown;
+    tool?: unknown;
+    arguments?: unknown;
+  };
   error?: { message?: string };
   message?: string;
-  usage?: { input_tokens?: number };
 };
 export const codex: Adapter = {
   command: "codex",
@@ -28,6 +35,10 @@ export const codex: Adapter = {
       ...(nativeId === null
         ? ["--json", "--ignore-rules", "-s", mode]
         : ["resume", nativeId, "--json", "--ignore-rules", "-c", `sandbox_mode="${mode}"`]),
+      // Commands get no network, so the only ways out are items casm can see (web_search,
+      // mcp_tool_call); taint is judged from those instead of marking every codex turn.
+      "-c",
+      "sandbox_workspace_write.network_access=false",
       ...(model === null ? [] : ["-m", model]),
       ...(effort == null ? [] : ["-c", `model_reasoning_effort=${effort}`]),
       // "--" keeps a prompt that starts with "-" from being read as an option.
@@ -39,13 +50,11 @@ export const codex: Adapter = {
     let nativeId: string | null = knownNativeId;
     let result: string | null = null;
     let reason: string | null = null;
-    let usage: { contextTokens: number } | null = null;
     for (const line of output.split("\n").filter((value) => value.trim() !== "")) {
       const event = JSON.parse(line) as Event;
-      // input_tokens of turn.completed counts the turn's input (cached included); casm project
-      // reads it as the context size, which may overstate it and so compacts early, not late.
-      if (event.type === "turn.completed" && typeof event.usage?.input_tokens === "number")
-        usage = { contextTokens: event.usage.input_tokens };
+      // turn.completed's input_tokens is not the context size: on a real machine (2026-12-06) it
+      // summed every model call of the session, resumes included (a one-call turn added exactly
+      // that call's input). So codex reports no usage and casm project compacts it by turn count.
       if (
         event.type === "thread.started" &&
         typeof event.thread_id === "string" &&
@@ -67,7 +76,6 @@ export const codex: Adapter = {
       result,
       status: failed ? "failed" : "done",
       reason: failed ? reason || "Codex CLI failed or thread_id missing" : null,
-      ...(usage === null ? {} : { usage }),
     };
   },
   events: (line) => {
@@ -85,6 +93,37 @@ export const codex: Adapter = {
       typeof value.item.text === "string"
     )
       event.texts.push(value.item.text);
+    if ((value.type === "item.started" || value.type === "item.completed") && value.item)
+      event.toolUses.push(...toolUses(value.item));
     return event;
   },
 };
+
+// Items that are only the agent talking or editing its worktree.
+const QUIET_ITEMS = new Set(["agent_message", "reasoning", "file_change", "todo_list", "error"]);
+// `bash -lc '<script>'` as codex reports a command: the script is what runs.
+function unwrapShell(command: string): string {
+  const match = /^(?:\S*\/)?(?:ba|z)?sh\s+-l?c\s+([\s\S]*)$/.exec(command.trim());
+  if (match === null) return command;
+  const body = match[1]!.trim();
+  const quoted = /^(['"])([\s\S]*)\1$/.exec(body);
+  return quoted === null ? body : quoted[2]!;
+}
+// Maps a codex item to the tool names board.ts judges (Bash, WebSearch, mcp__*). An item type
+// casm does not know is passed on as is, and taints, so a new way out is not missed.
+function toolUses(item: NonNullable<Event["item"]>): OutputEvent["toolUses"] {
+  const type = item.type ?? "";
+  if (QUIET_ITEMS.has(type)) return [];
+  if (type === "command_execution") {
+    const command = Array.isArray(item.command)
+      ? item.command.filter((part) => typeof part === "string").join(" ")
+      : typeof item.command === "string"
+        ? item.command
+        : "";
+    return [{ name: "Bash", input: { command: unwrapShell(command) } }];
+  }
+  if (type === "web_search") return [{ name: "WebSearch", input: { query: item.query } }];
+  if (type === "mcp_tool_call")
+    return [{ name: `mcp__${String(item.server)}__${String(item.tool)}`, input: item.arguments }];
+  return [{ name: `codex:${type}`, input: null }];
+}

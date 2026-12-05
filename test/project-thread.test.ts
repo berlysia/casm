@@ -95,7 +95,8 @@ test("ingest runs without hub and removes the lines from the result", async () =
     assert.deepEqual(kinds, ["thread.created", "ask", "post", "turn.finished"]);
     const view = allThreads(box.dir, "demo").find((v) => v.thread === created.thread)!;
     assert.equal(view.state, "blocked");
-    assert.equal(view.tainted, true);
+    // codex is judged by its items now; this turn used no tool.
+    assert.equal(view.tainted, false);
   } finally {
     box.cleanup();
   }
