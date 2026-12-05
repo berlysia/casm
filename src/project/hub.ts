@@ -1,0 +1,284 @@
+// casm project: the hub. A deterministic loop, not an agent: it opens requested threads, reports
+// finished turns to the coordinator, and wakes threads that have undelivered events with one
+// resume each. Delivery is at least once: a crash between the resume and its "delivered" record
+// delivers the same seqs again, which the body's [seq N] markers let the reader see.
+import { milliseconds, sleep } from "../proc.ts";
+import { resume } from "../run.ts";
+import { acquireKeyedLock, errorMessage } from "../state.ts";
+import type { Failure } from "../state.ts";
+import { wakeBody } from "./body.ts";
+import { processRequests } from "./coordinator.ts";
+import { cardsOf, deriveAll, visible } from "./derive.ts";
+import type { ThreadView } from "./derive.ts";
+import { append, appendEvents, COORD, listProjects, readConfig, readEvents } from "./store.ts";
+import type { Event, ProjectConfig } from "./store.ts";
+import { newThread, recordLookup } from "./thread.ts";
+
+export type HubOptions = { project?: string; once: boolean; maxConcurrent: number };
+const COORD_FAILURE_LIMIT = 3;
+const REPORTED: ReadonlySet<string> = new Set(["blocked", "review_ready", "failed", "paused"]);
+// Hooks for stage-2 steps that run in each sweep before waking (links, memory, compact).
+const sweepSteps: ((dir: string, env: NodeJS.ProcessEnv, project: string) => Promise<void>)[] = [];
+export function addSweepStep(
+  step: (dir: string, env: NodeJS.ProcessEnv, project: string) => Promise<void>,
+): void {
+  sweepSteps.push(step);
+}
+// Lets compact replace the coordinator's next wake (plan-3).
+type WakeOverride = (
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  project: string,
+  view: ThreadView,
+) => Promise<boolean>;
+let coordinatorOverride: WakeOverride | null = null;
+export function setCoordinatorOverride(override: WakeOverride | null): void {
+  coordinatorOverride = override;
+}
+
+function views(dir: string, project: string): { events: Event[]; list: ThreadView[] } {
+  const events = readEvents(dir, project);
+  return { events, list: deriveAll(events, recordLookup(dir)) };
+}
+function failOrphans(dir: string, project: string, list: ThreadView[], graceMs: number): void {
+  const now = Date.now();
+  const lookup = recordLookup(dir);
+  for (const view of list) {
+    if (view.thread === COORD || view.casmId === null || view.createdAt === null) continue;
+    if (view.state !== "working" || view.after.length > 0) continue;
+    if (lookup(view.casmId) !== null) continue;
+    if (now - Date.parse(view.createdAt) < graceMs) continue;
+    appendEvents(dir, project, (events) =>
+      events.some((e) => e.thread === view.thread && e.kind === "thread.failed")
+        ? []
+        : [{ kind: "thread.failed", origin: "hub", thread: view.thread, reason: "no record" }],
+    );
+  }
+}
+function report(dir: string, project: string, list: ThreadView[]): void {
+  for (const view of list) {
+    if (view.thread === COORD || !REPORTED.has(view.state)) continue;
+    const card = view.cards.find((c) => c.answered === null);
+    appendEvents(dir, project, (events) =>
+      events.some(
+        (e) =>
+          e.kind === "report" &&
+          e.about === view.thread &&
+          e.casmId === view.casmId &&
+          e.turn === view.turns &&
+          e.state === view.state,
+      )
+        ? []
+        : [
+            {
+              kind: "report",
+              origin: "hub",
+              thread: COORD,
+              about: view.thread,
+              state: view.state,
+              casmId: view.casmId,
+              turn: view.turns,
+              ...(card === undefined ? {} : { card: card.card }),
+            },
+          ],
+    );
+  }
+}
+function utcDay(at: string): string {
+  return at.slice(0, 10);
+}
+// Agent messages to one thread beyond the daily limit are refused instead of delivered.
+function limitSends(dir: string, project: string, config: ProjectConfig, events: Event[]): void {
+  const counts = new Map<string, number>();
+  const refused = new Set(
+    events.filter((e) => e.kind === "thread.refused").map((e) => e.about as number),
+  );
+  for (const event of visible(events)) {
+    if (event.kind !== "message" || event.origin !== "agent" || event.thread === COORD) continue;
+    if (refused.has(event.seq)) continue;
+    const key = `${event.thread}|${utcDay(event.at)}`;
+    const count = (counts.get(key) ?? 0) + 1;
+    counts.set(key, count);
+    if (count > config.autonomy.threadSendsPerDay)
+      append(dir, project, {
+        kind: "thread.refused",
+        origin: "hub",
+        thread: event.thread!,
+        about: event.seq,
+        reason: `more than ${config.autonomy.threadSendsPerDay} agent messages today`,
+      });
+  }
+}
+function isHumanInput(event: Event): boolean {
+  return (event.kind === "message" && event.origin === "human") || event.kind === "card.answered";
+}
+function permanent(error: Failure): boolean {
+  return error.exitCode === 2 || error.exitCode === 5 || /Session not found/.test(error.message);
+}
+
+async function wake(
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  project: string,
+  config: ProjectConfig,
+  options: HubOptions,
+): Promise<number> {
+  const { events, list } = views(dir, project);
+  const cards = cardsOf(visible(events));
+  const byThread = new Map(list.map((view) => [view.thread, view]));
+  let running = list.filter((view) => view.state === "working").length;
+  let woke = 0;
+  const candidates = list
+    .filter((view) => view.undelivered.length > 0)
+    .filter((view) => !["working", "waiting", "paused", "done", "failed"].includes(view.state))
+    .toSorted((a, b) => a.undelivered[0]!.seq - b.undelivered[0]!.seq);
+  for (const view of candidates) {
+    if (running >= options.maxConcurrent) break;
+    const pending = view.undelivered;
+    const human = pending.some(isHumanInput);
+    if (view.thread === COORD) {
+      if (
+        view.casmId === null &&
+        !pending.some((e) => e.kind === "message" && e.origin === "human")
+      )
+        continue;
+      if (!human && view.autonomousWakes >= config.autonomy.coordinatorTurns) {
+        appendEvents(dir, project, (latest) =>
+          latest.some((e) => e.kind === "coordinator.paused" && e.seq > view.lastHumanSeq)
+            ? []
+            : [
+                {
+                  kind: "coordinator.paused",
+                  origin: "hub",
+                  thread: COORD,
+                  reason: `woken ${view.autonomousWakes} times without the person; say something to resume`,
+                },
+              ],
+        );
+        continue;
+      }
+      if (coordinatorOverride !== null && (await coordinatorOverride(dir, env, project, view))) {
+        running += 1;
+        woke += 1;
+        continue;
+      }
+    }
+    const body = wakeBody(project, view.thread, pending, cards, byThread);
+    const workerEnv = body.tainted ? { ...env, CASM_PROJECT_TAINTED: "1" } : env;
+    const seqs = pending.map((event) => event.seq);
+    try {
+      if (view.thread === COORD && view.casmId === null) {
+        const created = await newThread(dir, workerEnv, {
+          project,
+          agent: config.coordinator,
+          brief: body.text,
+          title: "調整役",
+          role: "coordinator",
+          origin: "hub",
+        });
+        append(dir, project, {
+          kind: "delivered",
+          origin: "hub",
+          thread: COORD,
+          seqs,
+          casmId: created.casmId,
+          turn: 1,
+        });
+      } else {
+        const record = await resume(view.handle!, body.text, 1800, workerEnv, dir, undefined, true);
+        append(dir, project, {
+          kind: "delivered",
+          origin: "hub",
+          thread: view.thread,
+          seqs,
+          casmId: record.casmId,
+          turn: record.turns.length + 1,
+        });
+      }
+      running += 1;
+      woke += 1;
+    } catch (error) {
+      const failed = error as Failure;
+      if (failed.exitCode === 4) continue;
+      const reason = errorMessage(failed).slice(0, 500);
+      if (view.thread === COORD) {
+        // Failed wakes are kept in the ledger so --once runs and restarts count them too.
+        if (view.casmId !== null)
+          appendEvents(dir, project, (latest) => {
+            const since = Math.max(
+              latest.findLast((e) => e.thread === COORD && e.kind === "delivered")?.seq ?? 0,
+              latest.findLast((e) => e.thread === COORD && e.kind === "coordinator.renewed")?.seq ??
+                0,
+            );
+            const before = latest.filter(
+              (e) => e.kind === "wake.failed" && e.thread === COORD && e.seq > since,
+            ).length;
+            return [
+              { kind: "wake.failed", origin: "hub", thread: COORD, reason },
+              ...(before + 1 >= COORD_FAILURE_LIMIT
+                ? [{ kind: "coordinator.failed", origin: "hub" as const, reason }]
+                : []),
+            ];
+          });
+      } else if (permanent(failed))
+        appendEvents(dir, project, (latest) =>
+          latest.some((e) => e.thread === view.thread && e.kind === "thread.failed")
+            ? []
+            : [{ kind: "thread.failed", origin: "hub", thread: view.thread, reason }],
+        );
+    }
+  }
+  return woke;
+}
+
+export async function sweep(
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  project: string,
+  options: HubOptions,
+): Promise<number> {
+  const config = readConfig(dir, project);
+  const graceMs = milliseconds(env, "CASM_HUB_GRACE_MS", 60_000);
+  failOrphans(dir, project, views(dir, project).list, graceMs);
+  for (const step of sweepSteps) await step(dir, env, project);
+  await processRequests(dir, env, project, config);
+  limitSends(dir, project, config, readEvents(dir, project));
+  report(dir, project, views(dir, project).list);
+  return await wake(dir, env, project, config, options);
+}
+
+export async function runHub(
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  options: HubOptions,
+): Promise<{ woke: number }> {
+  const release = acquireKeyedLock(dir, "casm-hub", { attempts: 1 });
+  const pollMs = milliseconds(env, "CASM_HUB_POLL_MS", 2000);
+  let stop = false;
+  const onSignal = (): void => {
+    stop = true;
+  };
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
+  let woke = 0;
+  try {
+    for (;;) {
+      const projects = options.project === undefined ? listProjects(dir) : [options.project];
+      for (const project of projects) {
+        try {
+          woke += await sweep(dir, env, project, options);
+        } catch (error) {
+          if (options.project !== undefined) throw error;
+          process.stderr.write(`casm hub: ${project}: ${errorMessage(error as Error)}\n`);
+        }
+      }
+      if (options.once || stop) return { woke };
+      await sleep(pollMs);
+      if (stop) return { woke };
+    }
+  } finally {
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+    release();
+  }
+}

@@ -33,6 +33,13 @@ export const HIDDEN_HOME_PATHS = [
   ".pypirc",
 ];
 
+// The casm state directory holds every worker's records and project ledgers. HIDDEN_HOME_PATHS
+// covers the default place; a custom XDG_STATE_HOME puts it elsewhere, so it is hidden by path.
+export function hiddenStateDir(home: string, dir: string): string[] {
+  const fallback = join(home, ".local", "state", "casm");
+  return dir === fallback || dir.startsWith(`${fallback}/`) ? [] : [dir];
+}
+
 export type BindMount = { source: string; target: string; readonly?: boolean };
 export type SandboxPlan = {
   home: string;
@@ -125,6 +132,7 @@ export function agySandboxPlan(
   const hiddenExtra = [
     join(home, ".agents"),
     ...(env.XDG_RUNTIME_DIR ? [env.XDG_RUNTIME_DIR] : []),
+    ...hiddenStateDir(home, dir),
   ];
   const hidden = [...HIDDEN_HOME_PATHS.map((relative) => join(home, relative)), ...hiddenExtra];
   const inWorktrees = cwd === worktreesDir || cwd.startsWith(`${worktreesDir}/`);

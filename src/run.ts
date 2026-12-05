@@ -30,7 +30,7 @@ import {
   SCHEMA_VERSION,
 } from "./state.ts";
 import type { Adapter } from "./adapters/types.ts";
-import type { Failure, SessionRecord } from "./state.ts";
+import type { Failure, ProjectBinding, SessionRecord } from "./state.ts";
 import { createWorktree, snapshot } from "./worktree.ts";
 import type { WorkerMode, Worktree } from "./worktree.ts";
 
@@ -46,6 +46,9 @@ export type SpawnOptions = {
   timeout?: number;
   background?: boolean;
   board?: BoardAccess;
+  // casm project: the id is issued before the ledger entry so both name the same worker.
+  casmId?: string;
+  project?: ProjectBinding;
 };
 export type TurnOutput = {
   status: "done" | "failed";
@@ -261,7 +264,7 @@ export async function start(
     board.id = resolved.id;
     board.tainted = resolved.callerTainted || inheritedTaint(env, dir);
   }
-  const casmId = randomUUID();
+  const casmId = options.casmId ?? randomUUID();
   const handle = `${options.agent}:casm-${casmId}`;
   const worktree = mode === "worktree" ? createWorktree(dir, requested, casmId, env) : null;
   const cwd = worktree?.path ?? requested;
@@ -297,7 +300,15 @@ export async function start(
     board,
     mode,
     worktree,
-    workerHome: options.agent === "codex" ? join(dir, "codex-home") : null,
+    // Project workers get a CODEX_HOME per project and role: AGENTS.md carries the role appendix,
+    // and one shared home would let a plain worker and a project worker overwrite each other's.
+    workerHome:
+      options.agent !== "codex"
+        ? null
+        : options.project === undefined
+          ? join(dir, "codex-home")
+          : join(dir, `codex-home-${options.project.name}-${options.project.role}`),
+    project: options.project ?? null,
   };
   try {
     saveRecord(dir, record);
@@ -348,6 +359,7 @@ export async function resume(
   env: NodeJS.ProcessEnv = process.env,
   dir = ensureState(),
   notAfter?: number,
+  background = false,
 ): Promise<SessionRecord> {
   const settleMs = lockSettleMs(env);
   const existing = requireRecord(dir, handle);
@@ -399,8 +411,8 @@ export async function resume(
       board,
     };
     saveRecord(dir, next);
-    await launchWorker(dir, next, env, release);
-    return (await wait(handle, Infinity, dir)).record;
+    const launched = await launchWorker(dir, next, env, release);
+    return background ? launched : (await wait(handle, Infinity, dir)).record;
   } finally {
     release();
   }

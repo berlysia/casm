@@ -1,0 +1,272 @@
+// casm project: thread and card state, derived from the ledger and each thread's casm record.
+// Nothing here writes; the hub and the CLI act on what this returns.
+import { createHash } from "node:crypto";
+import type { SessionRecord } from "../state.ts";
+import { COORD, LEDGER_VERSION } from "./store.ts";
+import type { Event } from "./store.ts";
+
+export type ThreadState =
+  | "working"
+  | "waiting"
+  | "idle"
+  | "blocked"
+  | "review_ready"
+  | "paused"
+  | "failed"
+  | "done";
+export type Option = { label: string; consequence: string };
+export type Card = {
+  card: string;
+  seq: number;
+  thread: string;
+  question: string;
+  options: Option[];
+  recommended: number;
+  cardSha256: string;
+  origin: string;
+  about: number | null;
+  tainted: boolean;
+  answered: { option: number; label: string } | null;
+};
+export type ThreadView = {
+  thread: string;
+  role: "thread" | "coordinator";
+  title: string;
+  agent: string;
+  casmId: string | null;
+  handle: string | null;
+  createdAt: string | null;
+  createdSeq: number | null;
+  requestSeq: number | null;
+  state: ThreadState;
+  reason: string | null;
+  lastPost: string | null;
+  progress: { text: string; status: string }[] | null;
+  cards: Card[];
+  undelivered: Event[];
+  rejected: number;
+  tainted: boolean;
+  turns: number;
+  lastHumanSeq: number;
+  autonomousWakes: number;
+  after: string[];
+};
+export type RecordLookup = (casmId: string) => SessionRecord | null;
+
+export const KNOWN = new Set([
+  "thread.created",
+  "thread.failed",
+  "thread.closed",
+  "thread.paused",
+  "post",
+  "progress",
+  "ask",
+  "state",
+  "protocol.rejected",
+  "turn.finished",
+  "message",
+  "card.answered",
+  "delivered",
+  "report",
+  "reply",
+  "thread.requested",
+  "thread.refused",
+  "coordinator.failed",
+  "coordinator.paused",
+  "coordinator.renewed",
+  "wake.failed",
+]);
+// Stage-2 kinds are added by plan-3 modules.
+export function knowKind(kind: string): void {
+  KNOWN.add(kind);
+}
+export function visible(events: Event[]): Event[] {
+  return events.filter((event) => event.v <= LEDGER_VERSION && KNOWN.has(event.kind));
+}
+export function cardSha256(question: string, options: Option[], recommended: number): string {
+  const canonical = JSON.stringify({
+    question,
+    options: options.map((option) => ({ label: option.label, consequence: option.consequence })),
+    recommended,
+  });
+  return createHash("sha256").update(canonical, "utf8").digest("hex");
+}
+export function cardsOf(events: Event[]): Map<string, Card> {
+  const cards = new Map<string, Card>();
+  for (const event of events) {
+    if (event.kind === "ask") {
+      const options = event.options as Option[];
+      const question = event.question as string;
+      const recommended = event.recommended as number;
+      cards.set(`c-${event.seq}`, {
+        card: `c-${event.seq}`,
+        seq: event.seq,
+        thread: event.thread!,
+        question,
+        options,
+        recommended,
+        cardSha256: cardSha256(question, options, recommended),
+        origin: event.origin,
+        about: typeof event.about === "number" ? event.about : null,
+        tainted: event.tainted === true,
+        answered: null,
+      });
+    } else if (event.kind === "card.answered") {
+      const card = cards.get(event.card as string);
+      if (card !== undefined && card.answered === null)
+        card.answered = { option: event.option as number, label: event.label as string };
+    }
+  }
+  return cards;
+}
+// The thread's current casm session: the last thread.created, or coordinator.renewed for coord.
+export function currentSession(events: Event[], thread: string): Event | null {
+  let current: Event | null = null;
+  for (const event of events)
+    if (
+      event.thread === thread &&
+      (event.kind === "thread.created" ||
+        (event.kind === "coordinator.renewed" && thread === COORD))
+    )
+      current = event;
+  return current;
+}
+export function threadIds(events: Event[]): string[] {
+  const ids: string[] = [];
+  for (const event of events)
+    if (event.kind === "thread.created" && !ids.includes(event.thread!)) ids.push(event.thread!);
+  return ids;
+}
+function isHumanInput(event: Event): boolean {
+  return (event.kind === "message" && event.origin === "human") || event.kind === "card.answered";
+}
+// Events delivered to a thread on waking: messages, card answers and (for coord) reports.
+function deliverable(event: Event, thread: string, cards: Map<string, Card>): boolean {
+  if (event.kind === "message" || event.kind === "report") return event.thread === thread;
+  if (event.kind === "card.answered") return cards.get(event.card as string)?.thread === thread;
+  return false;
+}
+
+export function deriveThread(
+  all: Event[],
+  thread: string,
+  recordOf: RecordLookup,
+  cards = cardsOf(all),
+): ThreadView {
+  const events = visible(all);
+  const session = currentSession(events, thread);
+  const created = events.find((e) => e.kind === "thread.created" && e.thread === thread) ?? null;
+  const casmId = (session?.casmId as string | undefined) ?? null;
+  const record = casmId === null ? null : recordOf(casmId);
+  const mine = events.filter((e) => e.thread === thread);
+  const turnsFinished = mine.filter((e) => e.kind === "turn.finished" && e.casmId === casmId);
+  const lastTurn = turnsFinished.at(-1) ?? null;
+  const delivered = new Set<number>();
+  for (const event of mine)
+    if (event.kind === "delivered") for (const seq of event.seqs as number[]) delivered.add(seq);
+  const refused = new Set<number>();
+  for (const event of events)
+    if (event.kind === "thread.refused" && typeof event.about === "number")
+      refused.add(event.about);
+  const myCards = [...cards.values()].filter((card) => card.thread === thread);
+  const openCards = myCards.filter((card) => card.answered === null);
+  let lastHumanSeq = session?.seq ?? 0;
+  for (const event of events)
+    if (isHumanInput(event) && deliverable(event, thread, cards) && event.seq > lastHumanSeq)
+      lastHumanSeq = event.seq;
+  let autonomousWakes = 0;
+  const humanSeqs = new Set(
+    events.filter((e) => isHumanInput(e) && deliverable(e, thread, cards)).map((e) => e.seq),
+  );
+  for (const event of mine)
+    if (
+      event.kind === "delivered" &&
+      event.seq > lastHumanSeq &&
+      !(event.seqs as number[]).some((seq) => humanSeqs.has(seq))
+    )
+      autonomousWakes += 1;
+  const closed = mine.some((e) => e.kind === "thread.closed");
+  const failedEvent = mine.findLast((e) => e.kind === "thread.failed") ?? null;
+  const coordFailed =
+    thread === COORD
+      ? (events.findLast((e) => e.kind === "coordinator.failed" && e.seq > (session?.seq ?? 0)) ??
+        null)
+      : null;
+  const pausedEvent =
+    events.findLast(
+      (e) =>
+        (thread === COORD ? e.kind === "coordinator.paused" : e.kind === "thread.paused") &&
+        (thread === COORD || e.thread === thread) &&
+        e.seq > lastHumanSeq,
+    ) ?? null;
+  const undelivered = closed
+    ? []
+    : events.filter(
+        (e) =>
+          deliverable(e, thread, cards) &&
+          !delivered.has(e.seq) &&
+          !(e.kind === "message" && refused.has(e.seq)),
+      );
+  let state: ThreadState;
+  let reason: string | null = null;
+  const missingTurn =
+    record !== null && record.status !== "running" && record.turns.length > turnsFinished.length;
+  if (closed) state = "done";
+  else if (failedEvent !== null) {
+    state = "failed";
+    reason = (failedEvent.reason as string) ?? null;
+  } else if (coordFailed !== null) {
+    state = "failed";
+    reason = (coordFailed.reason as string) ?? null;
+  } else if (record !== null && record.status === "running") state = "working";
+  else if (record === null) state = session === null ? "idle" : "working";
+  else if (missingTurn || (record.status === "failed" && record.turns.length === 0)) {
+    state = "failed";
+    reason = record.reason ?? "turn not recorded";
+  } else if (lastTurn !== null && lastTurn.status === "failed") {
+    state = "failed";
+    reason = (lastTurn.reason as string) ?? null;
+  } else if (pausedEvent !== null) {
+    state = "paused";
+    reason = (pausedEvent.reason as string) ?? null;
+  } else if (openCards.length > 0) state = "blocked";
+  else {
+    const declared = mine.findLast(
+      (e) =>
+        e.kind === "state" && lastTurn !== null && e.turn === lastTurn.turn && e.casmId === casmId,
+    );
+    state = declared === undefined ? "idle" : (declared.state as ThreadState);
+    if (declared !== undefined) reason = (declared.reason as string) ?? null;
+  }
+  const posts = mine.filter((e) => e.kind === "post");
+  const progress = mine.findLast((e) => e.kind === "progress");
+  return {
+    thread,
+    role: created?.role === "coordinator" || thread === COORD ? "coordinator" : "thread",
+    title: (created?.title as string) ?? (thread === COORD ? "調整役" : thread),
+    agent: (session?.agent as string) ?? (created?.agent as string) ?? "",
+    casmId,
+    handle: (session?.handle as string) ?? null,
+    createdAt: (created?.at as string) ?? null,
+    createdSeq: created?.seq ?? null,
+    requestSeq: typeof created?.requestSeq === "number" ? created.requestSeq : null,
+    state,
+    reason,
+    lastPost: (posts.at(-1)?.text as string) ?? null,
+    progress: (progress?.items as { text: string; status: string }[]) ?? null,
+    cards: myCards,
+    undelivered,
+    rejected: mine.filter((e) => e.kind === "protocol.rejected").length,
+    tainted: mine.some((e) => e.tainted === true),
+    turns: turnsFinished.length,
+    lastHumanSeq,
+    autonomousWakes,
+    after: Array.isArray(created?.after) ? (created.after as string[]) : [],
+  };
+}
+export function deriveAll(events: Event[], recordOf: RecordLookup): ThreadView[] {
+  const cards = cardsOf(visible(events));
+  const ids = threadIds(visible(events));
+  if (!ids.includes(COORD)) ids.unshift(COORD);
+  return ids.map((thread) => deriveThread(events, thread, recordOf, cards));
+}

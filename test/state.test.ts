@@ -64,6 +64,7 @@ function record(): SessionRecord {
     mode: "read-only",
     worktree: null,
     workerHome: null,
+    project: null,
   };
 }
 test("private atomic records and SHA-256 index; invalid handles never escape", () => {

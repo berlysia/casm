@@ -63,6 +63,7 @@ function parentRecord(dir: string, board: BoardState | null, agent: "claude" | "
     mode: "read-only",
     worktree: null,
     workerHome: null,
+    project: null,
   };
   saveRecord(dir, record);
   return record.aliases[0]!;
