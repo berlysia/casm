@@ -437,6 +437,11 @@ test("a tainted parent worker taints its child; codex is judged by its items", a
     [[item({ type: "command_execution", command: "bash -lc 'rg foo src'" })], false],
     [[item({ type: "file_change", changes: [] }), item({ type: "reasoning", text: "x" })], false],
     [[item({ type: "web_search", query: "casm" })], true],
+    [[item({ type: "web_search", action: { type: "search", query: "casm" } })], true],
+    [
+      [item({ type: "web_search", action: { type: "open_page", url: "https://example.com" } })],
+      true,
+    ],
     [[item({ type: "mcp_tool_call", server: "s", tool: "t", arguments: {} })], true],
     [[item({ type: "command_execution", command: "/bin/bash -lc 'git log && curl -s x'" })], true],
     [[item({ type: "some_new_tool" })], true],
