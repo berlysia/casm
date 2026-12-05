@@ -1,0 +1,56 @@
+// One-time WebAuthn challenges, kept in memory only (a restart drops them). Each is bound to what
+// it approves; the answer uses the bound value, never what the request body says.
+import { createHash, randomBytes } from "node:crypto";
+
+export type Bound =
+  | { kind: "card"; project: string; card: string; option: number; cardSha256: string }
+  | { kind: "close"; project: string; thread: string; verdict: string | null }
+  | { kind: "enroll"; token: string };
+
+export const CHALLENGE_TTL_MS = 60 * 1000;
+
+export class Challenges {
+  private readonly live = new Map<string, { bound: Bound; expiresAt: number }>();
+  private readonly now: () => number;
+  constructor(now: () => number = Date.now) {
+    this.now = now;
+  }
+
+  issue(bound: Bound): string {
+    this.sweep();
+    const nonce = randomBytes(32).toString("base64url");
+    const challenge = createHash("sha256")
+      .update(JSON.stringify(bound))
+      .update(nonce)
+      .digest()
+      .toString("base64url");
+    this.live.set(challenge, { bound, expiresAt: this.now() + CHALLENGE_TTL_MS });
+    return challenge;
+  }
+  // The bound value of a live challenge, without using it up.
+  peek(challenge: string): Bound | null {
+    this.sweep();
+    return this.live.get(challenge)?.bound ?? null;
+  }
+  // Uses the challenge up; false when it was already used or has expired.
+  consume(challenge: string): boolean {
+    this.sweep();
+    return this.live.delete(challenge);
+  }
+  private sweep(): void {
+    const now = this.now();
+    for (const [key, entry] of this.live) if (entry.expiresAt <= now) this.live.delete(key);
+  }
+}
+
+// The challenge the browser signed, read from clientDataJSON (checked again by verifyAssertion).
+export function signedChallenge(clientDataJSON: string): string | null {
+  try {
+    const data = JSON.parse(Buffer.from(clientDataJSON, "base64url").toString("utf8")) as {
+      challenge?: unknown;
+    };
+    return typeof data.challenge === "string" ? data.challenge : null;
+  } catch {
+    return null;
+  }
+}

@@ -7,6 +7,9 @@ import { answer, close, originOf, requireHuman, say, send } from "./human.ts";
 import type { Tty } from "./human.ts";
 import { runHub } from "./hub.ts";
 import { watch } from "./watch.ts";
+import { loadWebConfig, publicOrigin } from "./web/config.ts";
+import { createEnrollToken, listCredentials, revokeCredential } from "./web/credentials.ts";
+import { startWeb } from "./web/server.ts";
 import {
   inboxJson,
   inboxText,
@@ -92,6 +95,8 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   answer <project> <card> <number>   (person only)
   inbox <project> [--json]
   watch <project>   (keeps the inbox on screen; the person answers cards there)
+  web   (the web window on 127.0.0.1 for Tailscale Serve; needs web.json)
+  web enroll | web passkeys | web revoke <id>   (enroll and revoke: person only)
   hub run [--project <p>] [--once] [--max-concurrent <n>]
   coordinator renew <project>   (person only)
   memory read <project> [<topic>]
@@ -261,6 +266,47 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     if (parsed.flags.has("--json")) json(inboxJson(list, events));
     else process.stdout.write(inboxText(project!, list, events, readConfig(dir, project!)));
     return 0;
+  },
+  web: async (args) => {
+    const [sub, ...rest] = args;
+    const dir = ensureState();
+    if (sub === undefined) {
+      const config = loadWebConfig(dir);
+      const server = await startWeb(dir, config);
+      process.stderr.write(
+        `casm web: listening on 127.0.0.1:${config.port}; publish it with\n  tailscale serve --bg --https=${config.httpsPort} http://127.0.0.1:${config.port}\nthen open ${publicOrigin(config)}/\n`,
+      );
+      await new Promise<void>((resolve) => {
+        const stop = (): void => {
+          server.close(() => resolve());
+        };
+        process.once("SIGINT", stop);
+        process.once("SIGTERM", stop);
+      });
+      return 0;
+    }
+    if (sub === "enroll") {
+      positionals(parse(rest, [], []), 0, "casm web enroll");
+      requireHuman(process.env, tty(), "web enroll");
+      const config = loadWebConfig(dir);
+      const token = createEnrollToken(dir);
+      process.stdout.write(
+        `Open this on the device that should hold the passkey (valid 10 minutes, once):\n${publicOrigin(config)}/enroll#${token}\n`,
+      );
+      return 0;
+    }
+    if (sub === "passkeys") {
+      positionals(parse(rest, [], []), 0, "casm web passkeys");
+      json(listCredentials(dir).map(({ id, name, createdAt }) => ({ id, name, createdAt })));
+      return 0;
+    }
+    if (sub === "revoke") {
+      const [id] = positionals(parse(rest, [], []), 1, "casm web revoke <passkey id>");
+      requireHuman(process.env, tty(), "web revoke");
+      json(revokeCredential(dir, id!).map(({ id: removed, name }) => ({ id: removed, name })));
+      return 0;
+    }
+    throw failure(2, "usage: casm web [enroll|passkeys|revoke <id>]");
   },
   watch: async (args) => {
     const parsed = parse(args, [], []);
