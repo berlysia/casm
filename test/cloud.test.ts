@@ -57,6 +57,10 @@ function cloudBox(extra: NodeJS.ProcessEnv = {}) {
   git(box.root, ["clone", "--quiet", remote, pusher]);
   box.env.CASM_CLOUD_FETCH_URL = remote;
   box.env.FAKE_SCRIPT_LOG = join(box.root, "script-log");
+  // Many people harden git with safe.bareRepository=explicit; the per-worker bare repository must still work.
+  box.env.GIT_CONFIG_COUNT = "1";
+  box.env.GIT_CONFIG_KEY_0 = "safe.bareRepository";
+  box.env.GIT_CONFIG_VALUE_0 = "explicit";
   // Pushes a commit on branch with the given files (null removes the file).
   const push = (branch: string, files: Record<string, string | null>): void => {
     const exists = git(pusher, ["ls-remote", "origin", `refs/heads/${branch}`]).trim() !== "";

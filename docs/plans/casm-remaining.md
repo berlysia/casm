@@ -24,7 +24,7 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
 
 - **codex-cloud**: 安定版 0.174.0 の `codex cloud exec`（投げて終わる形）は main と 0.176 alpha で消え、`codex exec --cloud [--env <id>]` が手元の exec と同じ JSONL を流して 1 ターン待つ形に変わった。次版が安定版で出るか、利用者の safe-chain の日数制限を越えたら、実機で出来事の形・`--env` の要否・成果の戻し方（`apply` が無い）を確かめ、`codex-cloud` adapter（`exec --cloud --json`、`-s` と sandbox の `-c` を付けない、常に外を読んだ扱い）を足す。
 - **macOS**: `script -q /dev/null <argv>` の形での作成。
-- **未確認の挙動**: 回収済みの VM（無操作で止まったセッション）への `claude -p --cloud` で作業が再開するか。ブランチ名が常に `claude/` で始まるか（1 例のみ）。
+- **未確認の挙動**: 回収済みの VM（無操作で止まったセッション）への `claude -p --cloud` で作業が再開するか。ブランチ名が常に `claude/` で始まるか（2 例のみ）。
 
 ## 残りの実機・環境確認
 

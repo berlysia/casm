@@ -70,11 +70,16 @@ export function isGithubRemote(url: string): boolean {
 function emit(line: CloudLine): void {
   process.stdout.write(`${JSON.stringify(line)}\n`);
 }
+// A bare repository is named with --git-dir rather than entered with -C: safe.bareRepository=explicit
+// (a common hardening setting) refuses to discover a bare repository from the working directory.
 function git(
   args: string[],
   cwd?: string,
+  gitDir?: string,
 ): { status: number | null; stdout: string; stderr: string } {
-  const result = spawnSync("git", cwd === undefined ? args : ["-C", cwd, ...args], {
+  const prefix =
+    gitDir !== undefined ? [`--git-dir=${gitDir}`] : cwd !== undefined ? ["-C", cwd] : [];
+  const result = spawnSync("git", [...prefix, ...args], {
     shell: false,
     encoding: "utf8",
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
@@ -213,7 +218,8 @@ async function create(job: CloudJob, prompt: string): Promise<boolean> {
     return true;
   }
   const text = plainText(all);
-  if (/trust this folder|Do you trust/i.test(text))
+  // plainText drops cursor-movement codes, and the spaces they stood for, so match without spaces.
+  if (/trust\s*this\s*folder|Do\s*you\s*trust/i.test(text))
     emit({
       type: "failed",
       reason: `claude does not trust ${job.cwd}; run claude once in that directory and accept the trust prompt`,
@@ -269,6 +275,7 @@ function readTurn(
   const ref = `refs/casm/${branch}`;
   const fetched = git(
     ["fetch", "-q", "--depth", "50", "--no-tags", fetchUrl(remote), `+refs/heads/${branch}:${ref}`],
+    undefined,
     bare,
   );
   if (fetched.status !== 0) {
@@ -276,10 +283,14 @@ function readTurn(
     return null;
   }
   const path = turnPath(casmId, turn);
-  const commit = git(["log", "-1", "--format=%H", "--diff-filter=AM", ref, "--", path], bare);
+  const commit = git(
+    ["log", "-1", "--format=%H", "--diff-filter=AM", ref, "--", path],
+    undefined,
+    bare,
+  );
   const sha = commit.stdout.trim();
   if (commit.status !== 0 || sha === "") return null;
-  const shown = git(["show", `${sha}:${path}`], bare);
+  const shown = git(["show", `${sha}:${path}`], undefined, bare);
   if (shown.status !== 0) return null;
   if (Buffer.byteLength(shown.stdout) > MAX_TURN_FILE_BYTES) {
     process.stderr.write(`casm cloud: ${path} on ${branch} exceeds 64 KiB; ignored\n`);

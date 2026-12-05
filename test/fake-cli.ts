@@ -144,7 +144,10 @@ if (cmd.startsWith("torifune")) {
     };
     if (cloudMode === "noid") console.log("Something unexpected happened");
     else if (cloudMode === "trust") {
-      console.log("Do you trust the files in this folder? 1. Yes, I trust this folder 2. No, exit");
+      // The real dialog spaces words with cursor-forward codes, not spaces.
+      console.log(
+        "Do\x1b[1Cyou\x1b[1Ctrust\x1b[1Cthe\x1b[1Cfiles? 1.\x1b[1CYes,\x1b[1CI\x1b[1Ctrust\x1b[1Cthis\x1b[1Cfolder",
+      );
       setInterval(() => {}, 1000);
     } else if (cloudMode === "slow") setTimeout(created, 2000);
     else created();

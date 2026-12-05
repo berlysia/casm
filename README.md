@@ -168,7 +168,7 @@ node src/cli.ts resume claude-cloud:session_01… --collect   # 期限切れの�
 - 使えない指定: `--read-only`・`--in-place`・`--write`（書き込みは常にクラウドのブランチ、`mode` は `cloud`）、`--model`・`--effort`、`--board rw|write`、`--device`、100 KiB を超える本文は終了コード 2 です。
 - 外の内容: クラウドの中で何を読んだかは casm から見えないため、作業場の段階と project の印は常に「外を読んだ」扱いです。
 - casm project: `project init --agents` と `thread new` で `claude-cloud` を選べます。`@casm` 行はターンの終わりに turn ファイルの `result` から取り込みます（ターン中の取り込みはありません）。project の付録は本文の先頭に付けます。
-- 確認した版: Claude Code 2.1.335（Linux、WSL）。macOS の `script` の形には対応していますが実機は未確認です。ブランチ名が `claude/` で始まることは実機の 1 例で確かめたものです。
+- 確認した版: Claude Code 2.1.335（Linux、WSL）。casm から spawn・turn ファイルでの終了・resume・cancel・未信頼の cwd の拒否まで実機で確かめました。macOS の `script` の形には対応していますが実機は未確認です。ブランチ名が `claude/` で始まることは実機の 2 例で確かめたものです。
 
 ### 作業場（agent-board）
 
