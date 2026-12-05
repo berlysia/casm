@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { read } from "../src/project/protocol.ts";
+
+const line = (value: object): string => `@casm ${JSON.stringify(value)}`;
+const ask = (options: object[], recommended = 0, question = "どうする") =>
+  line({ kind: "ask", question, options, recommended });
+const opt = (label: string) => ({ label, consequence: "起きること" });
+
+test("each kind is read and removed from the text", () => {
+  const text = [
+    "前置き",
+    line({ kind: "post", text: "調べた\n二行目" }),
+    line({ kind: "progress", items: [{ text: "a", status: "done" }] }),
+    ask([opt("A"), opt("B")], 1),
+    `  ${line({ kind: "state", state: "review_ready", reason: "済" })}`,
+    "後書き",
+  ].join("\n");
+  const result = read(text, "thread");
+  assert.deepEqual(
+    result.events.map((e) => e.kind),
+    ["post", "progress", "ask", "state"],
+  );
+  assert.equal(result.rejected.length, 0);
+  assert.equal(result.rest, "前置き\n後書き");
+});
+
+test("malformed cards and states are rejected", () => {
+  const bad = [
+    ask([opt("A")]),
+    ask([opt("A"), opt("B"), opt("C"), opt("D"), opt("E")]),
+    ask([opt("A"), opt("B"), opt("C")], 3),
+    ask([opt("A"), opt("B")], 0.5),
+    line({ kind: "state", state: "done" }),
+    line({ kind: "state", state: "working" }),
+    line({ kind: "post", text: "x", extra: 1 }),
+    line({ kind: "post", text: "" }),
+    "@casm not-json",
+    line({ kind: "nope" }),
+  ];
+  const result = read(bad.join("\n"), "thread");
+  assert.equal(result.events.length, 0);
+  assert.equal(result.rejected.length, bad.length);
+  assert.equal(result.rest, "");
+  for (const rejection of result.rejected)
+    assert.equal(Object.keys(rejection).toSorted().join(), "bytes,reason");
+});
+
+test("control, bidi and invisible characters and hub marks are rejected", () => {
+  const cases = [
+    ask([opt("\u001b[2J"), opt("B")]),
+    line({ kind: "post", text: "a\rb" }),
+    line({ kind: "post", text: "a\u202eb" }),
+    line({ kind: "post", text: "a\u200bb" }),
+    line({ kind: "post", text: "a\u0085b" }),
+    ask([opt("A（推奨）"), opt("B")]),
+    ask([opt("A"), opt("B（閉じた）")]),
+    line({ kind: "state", state: "blocked", reason: "a\nb" }),
+  ];
+  for (const text of cases) assert.equal(read(text, "thread").events.length, 0, text);
+  assert.equal(read(line({ kind: "post", text: "a\nb" }), "thread").events.length, 1);
+});
+
+test("every line terminator splits candidates", () => {
+  for (const sep of ["\r", "\r\n", "\u2028", "\u2029", "\u0085"]) {
+    const result = read(`x${sep}${line({ kind: "post", text: "y" })}`, "thread");
+    assert.equal(result.events.length, 1, JSON.stringify(sep));
+    assert.equal(result.rest, "x");
+  }
+});
+
+test("the 21st line and the 256 KiB budget are rejected", () => {
+  const many = Array.from({ length: 21 }, (_, i) => line({ kind: "post", text: `p${i}` }));
+  const result = read(many.join("\n"), "thread");
+  assert.equal(result.events.length, 20);
+  assert.deepEqual(
+    result.rejected.map((r) => r.reason),
+    ["more than 20 lines in one turn"],
+  );
+  const big = Array.from({ length: 12 }, () => line({ kind: "post", text: "あ".repeat(8000) }));
+  const sized = read(big.join("\n"), "thread");
+  assert.equal(sized.events.length, 10);
+  assert.equal(sized.rejected.length, 2);
+  assert.match(sized.rejected[0]!.reason, /bytes in one turn/);
+});
+
+test("a candidate must start the line", () => {
+  const result = read(`see ${line({ kind: "post", text: "y" })}`, "thread");
+  assert.equal(result.events.length, 0);
+  assert.equal(result.rejected.length, 0);
+  assert.match(result.rest, /^see @casm/);
+});
+
+test("coordinator kinds only from the coordinator", () => {
+  const coordinatorLines = [
+    line({ kind: "reply", text: "返事" }),
+    line({ kind: "thread.new", agent: "codex", title: "t", brief: "b", mode: "worktree" }),
+    line({ kind: "thread.send", thread: "t-0123abcd", text: "x" }),
+  ].join("\n");
+  assert.equal(read(coordinatorLines, "coordinator").events.length, 3);
+  const asThread = read(coordinatorLines, "thread");
+  assert.equal(asThread.events.length, 0);
+  assert.equal(asThread.rejected.length, 3);
+  const threadLines = [ask([opt("A"), opt("B")]), line({ kind: "state", state: "blocked" })].join(
+    "\n",
+  );
+  assert.equal(read(threadLines, "coordinator").rejected.length, 2);
+  assert.equal(
+    read(
+      line({ kind: "thread.new", agent: "codex", title: "t", brief: "b", mode: "in-place" }),
+      "coordinator",
+    ).events.length,
+    0,
+  );
+});

@@ -1,0 +1,314 @@
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { renew } from "../src/project/coordinator.ts";
+import { answer, say } from "../src/project/human.ts";
+import { runHub } from "../src/project/hub.ts";
+import { inboxText } from "../src/project/render.ts";
+import { append, readEvents } from "../src/project/store.ts";
+import { allThreads, newThread } from "../src/project/thread.ts";
+import { readRecord, recordPath, saveRecord } from "../src/state.ts";
+import { human, hubOnce, projectBox, settle } from "./project-helpers.ts";
+
+const line = (value: object): string => `@casm ${JSON.stringify(value)}`;
+const newLine = (title: string, agent = "codex") =>
+  line({ kind: "thread.new", agent, title, brief: `${title} を調べる`, mode: "read-only" });
+function setConfig(
+  box: ReturnType<typeof projectBox>,
+  change: (config: Record<string, any>) => void,
+): void {
+  const path = join(box.dir, "projects", "demo", "project.json");
+  const config = JSON.parse(readFileSync(path, "utf8"));
+  change(config);
+  writeFileSync(path, JSON.stringify(config), { mode: 0o600 });
+}
+async function cycle(
+  box: ReturnType<typeof projectBox>,
+  env: NodeJS.ProcessEnv = box.env,
+): Promise<number> {
+  const { woke } = await runHub(box.dir, env, hubOnce);
+  await settle(box.dir);
+  return woke;
+}
+const kinds = (box: ReturnType<typeof projectBox>, kind: string) =>
+  readEvents(box.dir, "demo").filter((e) => e.kind === kind);
+const prompts = (box: ReturnType<typeof projectBox>): string[] =>
+  box.logs().map((log) => log.args.at(-1)!);
+
+test("first say starts the coordinator", async () => {
+  const box = projectBox();
+  try {
+    box.setResult(line({ kind: "reply", text: "了解" }));
+    say(box.dir, "demo", "X を調べて", {}, human, false);
+    assert.equal(await cycle(box), 1);
+    const created = kinds(box, "thread.created")[0]!;
+    assert.equal(created.thread, "coord");
+    assert.equal(created.role, "coordinator");
+    const record = readRecord(box.dir, created.casmId as string);
+    assert.equal(record.mode, "read-only");
+    assert.equal(record.agent, "claude");
+    assert.match(prompts(box)[0]!, /人（端末で確認）からの発言\nX を調べて/);
+    assert.equal(kinds(box, "reply")[0]!.text, "了解");
+    assert.match(
+      inboxText("demo", allThreads(box.dir, "demo"), readEvents(box.dir, "demo")),
+      /│ 了解/,
+    );
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("say records origin", () => {
+  const box = projectBox();
+  try {
+    assert.equal(say(box.dir, "demo", "x", { CLAUDECODE: "1" }, human, false).origin, "agent");
+    assert.equal(say(box.dir, "demo", "x", {}, human, false).origin, "human");
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("thread.requested spawns once within the daily limit", async () => {
+  const box = projectBox();
+  try {
+    setConfig(box, (config) => (config.dailyThreads = 1));
+    box.setResult([newLine("one"), newLine("two"), newLine("grok", "grok")].join("\n"));
+    say(box.dir, "demo", "二つ頼む", {}, human, false);
+    await cycle(box);
+    box.setResult("ok");
+    await cycle(box);
+    const created = kinds(box, "thread.created").filter((e) => e.thread !== "coord");
+    assert.equal(created.length, 1);
+    assert.equal(created[0]!.title, "one");
+    assert.equal(created[0]!.requestSeq, kinds(box, "thread.requested")[0]!.seq);
+    assert.match(kinds(box, "thread.refused")[0]!.reason as string, /daily limit/);
+    assert.equal(kinds(box, "protocol.rejected")[0]!.reason, "agent not allowed");
+    await cycle(box);
+    assert.equal(kinds(box, "thread.created").filter((e) => e.thread !== "coord").length, 1);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("a thread's coordinator lines are rejected", async () => {
+  const box = projectBox();
+  try {
+    box.setResult(line({ kind: "reply", text: "x" }));
+    await newThread(box.dir, box.env, {
+      project: "demo",
+      agent: "codex",
+      brief: "x",
+      origin: "human",
+      mode: "read-only",
+    });
+    await settle(box.dir);
+    assert.equal(kinds(box, "reply").length, 0);
+    assert.equal(kinds(box, "protocol.rejected").length, 1);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("blocked thread reports once per turn and wakes the coordinator", async () => {
+  const box = projectBox();
+  try {
+    box.setResult("ok");
+    say(box.dir, "demo", "始めて", {}, human, false);
+    await cycle(box);
+    box.setResult(
+      line({
+        kind: "ask",
+        question: "どれ",
+        options: [
+          { label: "A", consequence: "a" },
+          { label: "B", consequence: "b" },
+        ],
+        recommended: 1,
+      }),
+    );
+    const created = await newThread(box.dir, box.env, {
+      project: "demo",
+      agent: "codex",
+      brief: "x",
+      origin: "human",
+      mode: "read-only",
+    });
+    await settle(box.dir);
+    box.setResult("ok");
+    assert.equal(await cycle(box), 1);
+    assert.equal(kinds(box, "report").length, 1);
+    const body = prompts(box).at(-1)!;
+    assert.match(body, new RegExp(`スレッド ${created.thread}（.*）が blocked になった`));
+    assert.match(body, /^> カード c-\d+: どれ$/m);
+    assert.equal(await cycle(box), 0);
+    assert.equal(kinds(box, "report").length, 1);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("a failed or orphaned thread reports failed", async () => {
+  const box = projectBox({ CASM_HUB_GRACE_MS: "1" });
+  try {
+    await newThread(box.dir, box.env, {
+      project: "demo",
+      agent: "opencode",
+      brief: "x",
+      origin: "human",
+    }).catch(() => null);
+    append(box.dir, "demo", {
+      kind: "thread.created",
+      origin: "human",
+      thread: "t-0000beef",
+      casmId: "00000000-0000-4000-8000-00000000beef",
+      handle: "codex:casm-00000000-0000-4000-8000-00000000beef",
+    });
+    await cycle(box);
+    const reports = kinds(box, "report");
+    assert.equal(
+      reports.length,
+      2,
+      JSON.stringify(readEvents(box.dir, "demo").map((e) => [e.kind, e.thread, e.reason])),
+    );
+    assert(reports.every((r) => r.state === "failed"));
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("three failures stop the coordinator until renew", async () => {
+  const box = projectBox();
+  try {
+    box.setResult("ok");
+    say(box.dir, "demo", "a", {}, human, false);
+    await cycle(box);
+    const casmId = kinds(box, "thread.created")[0]!.casmId as string;
+    saveRecord(box.dir, { ...readRecord(box.dir, casmId), nativeId: null });
+    say(box.dir, "demo", "b", {}, human, false);
+    await cycle(box);
+    await cycle(box);
+    assert.equal(kinds(box, "coordinator.failed").length, 0);
+    await cycle(box);
+    assert.equal(kinds(box, "coordinator.failed").length, 1);
+    await cycle(box);
+    assert.equal(kinds(box, "coordinator.failed").length, 1);
+    const inbox = inboxText("demo", allThreads(box.dir, "demo"), readEvents(box.dir, "demo"));
+    assert.match(inbox, /casm coordinator renew demo/);
+    await assert.rejects(renew(box.dir, { CLAUDECODE: "1" }, "demo", human), { exitCode: 13 });
+    const renewed = await renew(box.dir, { ...box.env }, "demo", human);
+    await settle(box.dir);
+    assert.notEqual(renewed.casmId, casmId);
+    assert.match(prompts(box).at(-1)!, /調整役の新しいセッション（理由: human）/);
+    assert.equal(allThreads(box.dir, "demo").find((v) => v.thread === "coord")!.state, "idle");
+    assert.equal(await cycle(box), 1);
+    assert.match(prompts(box).at(-1)!, /発言\nb/);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("old session lines are ignored after renew", async () => {
+  const box = projectBox();
+  try {
+    box.setResult("ok");
+    say(box.dir, "demo", "a", {}, human, false);
+    await cycle(box);
+    await renew(box.dir, box.env, "demo", human);
+    await settle(box.dir);
+    const old = kinds(box, "thread.created")[0]!;
+    const view = allThreads(box.dir, "demo").find((v) => v.thread === "coord")!;
+    assert.notEqual(view.casmId, old.casmId);
+    assert.equal(view.turns, 1);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("autonomy limit pauses the coordinator until the person speaks", async () => {
+  const box = projectBox();
+  try {
+    setConfig(box, (config) => (config.autonomy.coordinatorTurns = 2));
+    box.setResult("ok");
+    say(box.dir, "demo", "a", {}, human, false);
+    await cycle(box);
+    for (let i = 0; i < 3; i++) {
+      append(box.dir, "demo", {
+        kind: "report",
+        origin: "hub",
+        thread: "coord",
+        about: "t-0123abcd",
+        state: "review_ready",
+        casmId: "x",
+        turn: i,
+      });
+      await cycle(box);
+    }
+    assert.equal(kinds(box, "delivered").length, 3);
+    assert.equal(kinds(box, "coordinator.paused").length, 1);
+    assert.equal(allThreads(box.dir, "demo").find((v) => v.thread === "coord")!.state, "paused");
+    say(box.dir, "demo", "続けて", {}, human, false);
+    assert.equal(await cycle(box), 1);
+  } finally {
+    box.cleanup();
+  }
+});
+
+const speak = (text: string) => ({
+  type: "assistant",
+  message: { content: [{ type: "text", text }] },
+});
+const webFetch = {
+  type: "assistant",
+  message: { content: [{ type: "tool_use", name: "WebFetch", input: { url: "x" } }] },
+};
+test("tainted request becomes a human card", async () => {
+  const box = projectBox({ FAKE_EVENTS: JSON.stringify([speak("a"), webFetch]) });
+  try {
+    box.setResult(newLine("web"));
+    say(box.dir, "demo", "調べて", {}, human, false);
+    await cycle(box);
+    box.setResult("ok");
+    await cycle(box);
+    assert.equal(kinds(box, "thread.created").filter((e) => e.thread !== "coord").length, 0);
+    const card = allThreads(box.dir, "demo").find((v) => v.thread === "coord")!.cards[0]!;
+    assert.equal(card.origin, "hub");
+    assert.deepEqual(
+      card.options.map((o) => o.label),
+      ["立てる", "立てない"],
+    );
+    answer(box.dir, "demo", card.card, "1", {}, human);
+    await cycle(box, { ...box.env, FAKE_EVENTS: "[]" });
+    assert.equal(kinds(box, "thread.created").filter((e) => e.thread !== "coord").length, 1);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("a request already turned into a thread is not opened again", async () => {
+  const box = projectBox();
+  try {
+    box.setResult(newLine("one"));
+    say(box.dir, "demo", "頼む", {}, human, false);
+    await cycle(box);
+    const request = kinds(box, "thread.requested")[0]!;
+    // As if a hub had appended thread.created and died before starting the worker.
+    append(box.dir, "demo", {
+      kind: "thread.created",
+      origin: "hub",
+      thread: "t-0000abcd",
+      casmId: "00000000-0000-4000-8000-00000000abcd",
+      handle: "codex:casm-00000000-0000-4000-8000-00000000abcd",
+      requestSeq: request.seq,
+    });
+    box.setResult("ok");
+    await cycle(box);
+    assert.equal(
+      kinds(box, "thread.created").filter((e) => e.requestSeq === request.seq).length,
+      1,
+    );
+    void recordPath;
+  } finally {
+    box.cleanup();
+  }
+});

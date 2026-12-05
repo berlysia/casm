@@ -70,7 +70,10 @@ export type SessionRecord = {
   worktree: Worktree | null;
   // The worker CODEX_HOME; null means the user's (records written before the worker profile).
   workerHome: string | null;
+  // The project thread this worker runs (casm project); null outside a project and in older records.
+  project: ProjectBinding | null;
 };
+export type ProjectBinding = { name: string; thread: string; role: "thread" | "coordinator" };
 
 export function hashPrompt(prompt: string): string {
   return createHash("sha256").update(prompt, "utf8").digest("hex");
@@ -224,6 +227,7 @@ export function readRecord(dir: string, id: string): SessionRecord {
   record.mode ??= record.write ? "in-place" : "read-only";
   record.worktree ??= null;
   record.workerHome ??= null;
+  record.project ??= null;
   return record;
 }
 export function findRecord(dir: string, handle: string): SessionRecord | null {
@@ -323,4 +327,63 @@ export function acquireLock(dir: string, handle: string, quiet = false): () => v
     }
   }
   throw failure(4, `Session lock contention: ${handle}`, "contention");
+}
+
+// A synchronous pause for lock retries in code that cannot await (the supervisor's finish).
+const pauseCell = new Int32Array(new SharedArrayBuffer(4));
+export function pauseSync(ms: number): void {
+  Atomics.wait(pauseCell, 0, 0, ms);
+}
+// A lock named by a free-form key (acquireLock takes only session handles). Contention is retried
+// quietly every retryMs, up to attempts times, then fails with exit 4. A lock whose owner process
+// is gone is taken over.
+export function acquireKeyedLock(
+  dir: string,
+  key: string,
+  options: { retryMs?: number; attempts?: number } = {},
+): () => void {
+  if (!/^[a-z][a-z0-9-]*(:[a-z0-9][a-z0-9-]*)?$/.test(key))
+    throw failure(2, `Invalid lock key: ${key}`);
+  const retryMs = options.retryMs ?? 10;
+  const attempts = options.attempts ?? 300;
+  const path = join(ensurePrivateSubdir(dir, "locks"), key.replace(":", "_"));
+  const owner: Owner = { pid: process.pid, start: processStart(process.pid), token: randomUUID() };
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      const fd = openSync(
+        path,
+        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+        0o600,
+      );
+      try {
+        fchmodSync(fd, 0o600);
+        writeFileSync(fd, JSON.stringify(owner));
+      } finally {
+        closeSync(fd);
+      }
+      return () => {
+        try {
+          if ((JSON.parse(privateRead(path)) as Owner).token === owner.token) unlinkSync(path);
+        } catch (error) {
+          if (!isMissing(error as NodeJS.ErrnoException)) rethrow(error as Error);
+        }
+      };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") rethrow(error as Error);
+      try {
+        const stat = lstatSync(path);
+        const prior = JSON.parse(privateRead(path)) as Owner;
+        if (!processMatches(prior.pid, prior.start)) {
+          const current = lstatSync(path);
+          if (current.ino === stat.ino && current.dev === stat.dev) unlinkSync(path);
+          continue;
+        }
+      } catch (readError) {
+        if (!(readError instanceof SyntaxError) && !isMissing(readError as NodeJS.ErrnoException))
+          throw readError;
+      }
+      pauseSync(retryMs);
+    }
+  }
+  throw failure(4, `Lock contention: ${key}`, "contention");
 }

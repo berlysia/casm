@@ -39,7 +39,11 @@ export function envelope(message: string, from: string): string {
 export type Origin = { kind: "local-cli"; terminal: boolean } | { kind: "serve"; device: string };
 
 // Variables that suggest an agent session; an empty value is not a hint.
-const AGENT_HINTS = [...ENV_CLUES.map(([key]) => key), "CLAUDECODE", "CLAUDE_CODE_SESSION_ID"];
+export const AGENT_HINTS = [
+  ...ENV_CLUES.map(([key]) => key),
+  "CLAUDECODE",
+  "CLAUDE_CODE_SESSION_ID",
+];
 
 function localAgentName(env: NodeJS.ProcessEnv): string {
   const named = whoami(env);

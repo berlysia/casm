@@ -25,6 +25,7 @@ import { send } from "./send.ts";
 import { runServe } from "./serve.ts";
 import { SCHEMA_VERSION, currentDepth, ensureState, errorMessage, failure } from "./state.ts";
 import { prune } from "./worktree.ts";
+import { PROJECT_USAGE, projectCommands } from "./project/cli.ts";
 import type { WorkerMode } from "./worktree.ts";
 
 const USAGE = `usage: casm <command> [options]
@@ -42,6 +43,7 @@ commands:
   peers [--json]
   serve [--poll-ms <ms>]
   whoami
+${PROJECT_USAGE}
 
 By default a worker writes in a git worktree and branch of its own (casm/<id>), made from HEAD of
 the repository at --cwd; casm commits each turn there. --read-only reads --cwd as is (shareable by
@@ -601,6 +603,8 @@ registerCommand("whoami", async (args) => {
   process.stdout.write(`${self}\n`);
   return 0;
 });
+
+for (const [name, run] of Object.entries(projectCommands)) registerCommand(name, run);
 
 export async function main(argv: string[]): Promise<number> {
   const [name, ...rest] = argv;

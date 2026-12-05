@@ -51,8 +51,9 @@ export function prepareCodexHome(
   dir: string,
   env: NodeJS.ProcessEnv,
   instructions: string,
+  workerHome: string = join(dir, "codex-home"),
 ): { home: string; note: string | null } {
-  const home = join(dir, "codex-home");
+  const home = workerHome;
   mkdirSync(home, { recursive: true, mode: 0o700 });
   chmodSync(home, 0o700);
   const target = join(userCodexHome(env), "auth.json");

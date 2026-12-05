@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 
 const cmd = basename(process.argv[1]!);
@@ -178,7 +178,10 @@ if (cmd.startsWith("torifune")) {
               : args[1] === "resume"
                 ? args[2]
                 : process.env.FAKE_NATIVE_ID || "native-test";
-        const result = args.at(-1) || "result";
+        const result =
+          process.env.FAKE_RESULT_FILE && existsSync(process.env.FAKE_RESULT_FILE)
+            ? readFileSync(process.env.FAKE_RESULT_FILE, "utf8")
+            : args.at(-1) || "result";
         // A writing worker: leave a file in the working directory, named per turn.
         if (process.env.FAKE_WRITE) writeFileSync(process.env.FAKE_WRITE, `${result}\n`);
         if (cmd.startsWith("opencode")) {

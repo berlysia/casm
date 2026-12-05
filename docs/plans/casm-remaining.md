@@ -18,6 +18,8 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
 7. **OpenCode Go の worker（実装: 2026-11-30、利用者の WSL で確認済み: 2026-11-30）**: 計画は利用者が 2026-11-30 に承認した（dotfiles のプロジェクト共有フォルダ `casm-opencode/plan.md` 第 2 版、決定 1〜5 とも推奨案）。利用者の判断で、bash と Web の拒否は無料モデルの入口（`delegation offload`）だけに残し、OpenCode Go では許す。書き込みは bwrap / sandbox-exec の中で行い、資格情報の置き場を隠す。Linux の境界は cloud のコンテナで shell により確かめ、`opencode v2.2.5` を登録した（最初は `2.2.5` と書き、利用者の WSL で `--version` の出力と合わずに止まった）。利用者の WSL では、続けて 2 つの失敗を直した。常駐の `opencode serve` がターンを受け取って casm の agent を知らずに止まったため、どのターンも `--standalone` で起動するようにした。その後、bwrap の中の opencode が worktree の README に 1 行足し（`commits: 1`）、`--session` での resume も同じセッションで答えた。残る確認: macOS の sandbox-exec、データの場所以外に書く所が無いことの実機での観察。
 8. **作業中の記憶の段 2 の残り**: codex の worker の `--json` から Web 検索の呼び出しを見分けられるかを実機で確かめ、見分けられれば codex の件を段階 2 に固定する決定を改める。実行中の worker へ新しい件を届けるか（codex の `queue`）を決める。印の付いた worker の結果を受け取った親に印を付けるかを、使ってから決める（codex の worker を使うたびに親が段階 2 になるため）。
 
+9. **プロジェクト（調整役とスレッド）の段 1（実装: 2026-12-05、実機確認待ち）**: 設計は dotfiles のプロジェクト共有フォルダ `casm-project/`（spec と plan-1〜3、利用者が 2026-12-05 に承認）。実機（cloud のコンテナと利用者の WSL）で次を確かめる。`say` で調整役に頼み、調整役が codex のスレッドを立て、スレッドの ask が調整役に報告され、人が `answer` で続ける。CLI ごとに @casm 行の拒否の割合を数え、役割文を直す。Linux の claude・codex・opencode・agy の worker の中から `casm answer` と `events.jsonl` への直接の追記がどちらも失敗することを確かめ、README の確認記録に足す。鍵つきロックの再試行（10 ms × 300）を、8 並列の追記の所要時間で確定する。段 2（記憶、棚、依存、route、ターン中の取り込み、compact）は plan-3 で続ける。
+
 ## 残りの実機・環境確認
 
 - **torifune 導入と 2 台端末確認**: この端末には `~/.local/state/torifune/device/` が未導入（`pnpm run setup` 待ち）。WSL と Mac の 2 台で端末登録を済ませた上で、実機 daemon / CLI による mailbox・`@participant`・`peers`・`serve` 疎通と、`torifune` 側の `VERIFIED_HARNESS_VERSIONS`（Claude `2.1.332` / Codex `0.166.0`）追記を行う。

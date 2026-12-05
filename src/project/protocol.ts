@@ -1,0 +1,196 @@
+// casm project: "@casm {json}" lines a worker writes in its reply. The supervisor reads them; the
+// worker never touches the ledger. Rejections keep only a reason and a size, never the raw text.
+
+export const PREFIX = "@casm ";
+export const LINE_LIMIT = 20;
+export const BYTE_LIMIT = 256 * 1024;
+export type Role = "thread" | "coordinator";
+export type Proto = { kind: string; [key: string]: unknown };
+export type Rejection = { reason: string; bytes: number };
+export type Budget = { lines: number; bytes: number };
+
+// Every line terminator a terminal or a model may render as a break, so none can start a line
+// that looks like the hub's own markers inside another line.
+const TERMINATORS = /\r\n|\r|\n|\u0085|\u2028|\u2029/;
+export function splitLines(text: string): string[] {
+  return text.split(TERMINATORS);
+}
+// C0 (except \n where allowed), DEL, C1, bidi controls, zero-width characters.
+// Matching control characters is the purpose here.
+const FORBIDDEN = new RegExp(
+  // oxlint-disable-next-line no-control-regex
+  "[\\u0000-\\u0009\\u000b-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff\\u2028\\u2029]",
+);
+const FORBIDDEN_WITH_NEWLINE = /\n/;
+export const HUB_MARKS = ["（推奨）", "（閉じた）"];
+export function textProblem(value: string, allowNewline: boolean): string | null {
+  if (FORBIDDEN.test(value)) return "forbidden character";
+  if (!allowNewline && FORBIDDEN_WITH_NEWLINE.test(value)) return "newline not allowed";
+  return null;
+}
+// For human-facing output: drop what textProblem rejects instead of failing.
+export function sanitize(value: string, keepNewline = false): string {
+  const cleaned = value.replace(new RegExp(FORBIDDEN.source, "g"), "");
+  return keepNewline ? cleaned : cleaned.replace(/\n+/g, " ");
+}
+
+type Field =
+  | { type: "text"; min: number; max: number; newline?: boolean; optional?: boolean }
+  | { type: "enum"; values: readonly string[]; optional?: boolean }
+  | { type: "thread"; optional?: boolean };
+const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> = {
+  post: { roles: ["thread"], fields: { text: { type: "text", min: 1, max: 8000, newline: true } } },
+  progress: { roles: ["thread"], fields: {} },
+  ask: { roles: ["thread"], fields: { question: { type: "text", min: 1, max: 300 } } },
+  state: {
+    roles: ["thread"],
+    fields: {
+      state: { type: "enum", values: ["review_ready", "blocked", "failed"] },
+      reason: { type: "text", min: 0, max: 500, optional: true },
+    },
+  },
+  reply: {
+    roles: ["coordinator"],
+    fields: { text: { type: "text", min: 1, max: 8000, newline: true } },
+  },
+  "thread.new": {
+    roles: ["coordinator"],
+    fields: {
+      agent: { type: "text", min: 1, max: 20 },
+      title: { type: "text", min: 1, max: 80 },
+      brief: { type: "text", min: 1, max: 16000, newline: true },
+      mode: { type: "enum", values: ["worktree", "read-only"], optional: true },
+    },
+  },
+  "thread.send": {
+    roles: ["coordinator"],
+    fields: {
+      thread: { type: "thread" },
+      text: { type: "text", min: 1, max: 8000, newline: true },
+    },
+  },
+};
+// Stage-2 kinds register themselves here (plan-3) without touching the parser.
+export function registerShape(
+  kind: string,
+  roles: Role[],
+  fields: Record<string, Field>,
+  extra?: (value: Record<string, unknown>) => string | null,
+): void {
+  shapes[kind] = { roles, fields };
+  if (extra !== undefined) extras[kind] = extra;
+}
+const extras: Record<string, (value: Record<string, unknown>) => string | null> = {
+  progress: (value) => {
+    const items = value.items;
+    if (!Array.isArray(items) || items.length < 1 || items.length > 30) return "bad items";
+    for (const item of items) {
+      if (typeof item !== "object" || item === null) return "bad items";
+      const keys = Object.keys(item);
+      if (keys.some((key) => key !== "text" && key !== "status")) return "unknown key";
+      const { text, status } = item as Record<string, unknown>;
+      if (typeof text !== "string" || text.length < 1 || text.length > 200) return "bad items";
+      const problem = textProblem(text, false);
+      if (problem !== null) return problem;
+      if (status !== "done" && status !== "doing" && status !== "todo") return "bad items";
+    }
+    return null;
+  },
+  ask: (value) => {
+    const options = value.options;
+    if (!Array.isArray(options) || options.length < 2 || options.length > 4) return "bad options";
+    for (const option of options) {
+      if (typeof option !== "object" || option === null) return "bad options";
+      const keys = Object.keys(option);
+      if (keys.some((key) => key !== "label" && key !== "consequence")) return "unknown key";
+      const { label, consequence } = option as Record<string, unknown>;
+      if (typeof label !== "string" || label.length < 1 || label.length > 40) return "bad options";
+      if (typeof consequence !== "string" || consequence.length < 1 || consequence.length > 200)
+        return "bad options";
+      const problem = textProblem(label, false) ?? textProblem(consequence, false);
+      if (problem !== null) return problem;
+      if (HUB_MARKS.some((mark) => label.includes(mark))) return "label carries a hub mark";
+    }
+    const recommended = value.recommended;
+    if (!Number.isInteger(recommended) || (recommended as number) < 0) return "bad recommended";
+    if ((recommended as number) >= options.length) return "bad recommended";
+    return null;
+  },
+};
+const fieldsWithExtra: Record<string, string[]> = {
+  progress: ["items"],
+  ask: ["options", "recommended"],
+};
+
+export function check(value: unknown, role: Role): Proto | string {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return "not an object";
+  const record = value as Record<string, unknown>;
+  const kind = record.kind;
+  if (typeof kind !== "string" || !Object.hasOwn(shapes, kind)) return "unknown kind";
+  const shape = shapes[kind]!;
+  if (!shape.roles.includes(role)) return `${kind} is not allowed for a ${role}`;
+  const allowed = new Set(["kind", ...Object.keys(shape.fields), ...(fieldsWithExtra[kind] ?? [])]);
+  for (const key of Object.keys(record)) if (!allowed.has(key)) return `unknown key ${key}`;
+  for (const [name, field] of Object.entries(shape.fields)) {
+    const raw = record[name];
+    if (raw === undefined) {
+      if (field.optional) continue;
+      return `missing ${name}`;
+    }
+    if (field.type === "enum") {
+      if (typeof raw !== "string" || !field.values.includes(raw)) return `bad ${name}`;
+    } else if (field.type === "thread") {
+      if (typeof raw !== "string" || !/^t-[0-9a-f]{8}$/.test(raw)) return `bad ${name}`;
+    } else {
+      if (typeof raw !== "string" || raw.length < field.min || raw.length > field.max)
+        return `bad ${name}`;
+      const problem = textProblem(raw, field.newline === true);
+      if (problem !== null) return problem;
+    }
+  }
+  const extra = extras[kind];
+  if (extra !== undefined) {
+    const problem = extra(record);
+    if (problem !== null) return problem;
+  }
+  return record as Proto;
+}
+
+export type Read = { events: Proto[]; rejected: Rejection[]; rest: string; seen: string[] };
+// Reads the candidates in text. budget is shared across calls in one turn (live and final reads).
+export function read(text: string, role: Role, budget: Budget = { lines: 0, bytes: 0 }): Read {
+  const events: Proto[] = [];
+  const rejected: Rejection[] = [];
+  const kept: string[] = [];
+  const seen: string[] = [];
+  for (const raw of splitLines(text)) {
+    const line = raw.trim();
+    if (!line.startsWith(PREFIX)) {
+      kept.push(raw);
+      continue;
+    }
+    seen.push(line);
+    const bytes = Buffer.byteLength(line, "utf8");
+    budget.lines += 1;
+    if (budget.lines > LINE_LIMIT) {
+      rejected.push({ reason: `more than ${LINE_LIMIT} lines in one turn`, bytes });
+      continue;
+    }
+    if (budget.bytes + bytes > BYTE_LIMIT) {
+      rejected.push({ reason: `more than ${BYTE_LIMIT} bytes in one turn`, bytes });
+      continue;
+    }
+    budget.bytes += bytes;
+    let value: unknown;
+    try {
+      value = JSON.parse(line.slice(PREFIX.length));
+    } catch {
+      rejected.push({ reason: "not JSON", bytes });
+      continue;
+    }
+    const checked = check(value, role);
+    if (typeof checked === "string") rejected.push({ reason: checked, bytes });
+    else events.push(checked);
+  }
+  return { events, rejected, rest: kept.join("\n").replace(/^\n+|\n+$/g, ""), seen };
+}

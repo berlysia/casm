@@ -36,9 +36,11 @@ import {
   withoutSecrets,
   workerInstructions,
 } from "./profile.ts";
-import { agySandboxPlan, homeOf, opencodeStateDirs, sandboxed } from "./sandbox.ts";
+import { agySandboxPlan, hiddenStateDir, homeOf, opencodeStateDirs, sandboxed } from "./sandbox.ts";
 import type { Launch } from "./sandbox.ts";
 import { snapshot } from "./worktree.ts";
+import { ingestTurn } from "./project/ingest.ts";
+import { withAppendix } from "./project/instructions.ts";
 
 export const cliPath = fileURLToPath(new URL("./cli.ts", import.meta.url));
 export const sleep = (ms: number): Promise<void> =>
@@ -215,11 +217,11 @@ export async function worker(dir: string, id: string): Promise<void> {
   const board = record.board;
   const boardActive = board !== null && board.access !== "none" && board.id !== null;
   const prompt = composePrompt(record, process.env);
-  const instructions = workerInstructions(process.env);
+  const instructions = withAppendix(workerInstructions(process.env), record.project);
   let env = workerEnv(process.env, board);
   let profileNote: string | null = null;
   if (record.workerHome !== null) {
-    const prepared = prepareCodexHome(dir, process.env, instructions);
+    const prepared = prepareCodexHome(dir, process.env, instructions, record.workerHome);
     env.CODEX_HOME = prepared.home;
     profileNote = prepared.note;
   }
@@ -241,7 +243,10 @@ export async function worker(dir: string, id: string): Promise<void> {
           writable: opencodeStateDirs(env),
           exposedReadOnly: [env.XDG_CONFIG_HOME!],
           exposedWritable: [record.cwd],
-          hiddenExtra: env.XDG_RUNTIME_DIR ? [env.XDG_RUNTIME_DIR] : [],
+          hiddenExtra: [
+            ...(env.XDG_RUNTIME_DIR ? [env.XDG_RUNTIME_DIR] : []),
+            ...hiddenStateDir(homeOf(process.env), dir),
+          ],
         },
         adapter.command,
         argv,
@@ -268,6 +273,11 @@ export async function worker(dir: string, id: string): Promise<void> {
   const root = boardRoot(process.env);
   let relays: Promise<void> = Promise.resolve();
   let attempts = 0;
+  // casm project: the turn is tainted when the worker reads outside content, and also when the hub
+  // delivered events from a tainted turn (the taint floor), so taint is not laundered by a hop.
+  const projectActive = record.project !== null;
+  let projectTainted =
+    projectActive && (process.env.CASM_PROJECT_TAINTED === "1" || alwaysTainted(record.agent));
   let pending = "";
   const child = spawn(launch.command, launch.args, {
     shell: false,
@@ -284,7 +294,7 @@ export async function worker(dir: string, id: string): Promise<void> {
   };
   // Lines are read in output order, so a tool_use seen before a candidate taints that candidate.
   const onLine = (line: string): void => {
-    if (line.trim() === "" || (!boardActive && record.agent !== "agy")) return;
+    if (line.trim() === "" || (!boardActive && !projectActive && record.agent !== "agy")) return;
     let event;
     try {
       event = adapter.events(line);
@@ -293,6 +303,7 @@ export async function worker(dir: string, id: string): Promise<void> {
       rethrow(error as Error);
     }
     rememberId(event.nativeId);
+    if (projectActive && !projectTainted && taints(event, root)) projectTainted = true;
     if (!boardActive) return;
     if (!board.tainted && !alwaysTainted(record.agent) && taints(event, root)) {
       board.tainted = true;
@@ -348,6 +359,22 @@ export async function worker(dir: string, id: string): Promise<void> {
     if (profileNote !== null)
       record.reason = [record.reason, profileNote].filter(Boolean).join("; ");
     snapshot(record, process.env);
+    if (record.project !== null) {
+      // Written before the record is saved as finished: a hub that sees the turn end finds its events.
+      const ingested = ingestTurn(
+        dir,
+        record,
+        record.result,
+        record.status,
+        record.reason,
+        projectTainted,
+      );
+      record.result = ingested.result;
+      if (!ingested.ok) {
+        record.status = "failed";
+        record.reason = [record.reason, ingested.note].filter(Boolean).join("; ");
+      }
+    }
     const finishedAt = new Date().toISOString();
     record.finishedAt = finishedAt;
     record.turns.push({

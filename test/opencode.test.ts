@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { opencode } from "../src/adapters/opencode.ts";
 import { DEFAULT_INSTRUCTIONS, withoutSecrets } from "../src/profile.ts";
 import { start, sessionOutput } from "../src/run.ts";
-import { bwrapArgs, seatbeltProfile } from "../src/sandbox.ts";
+import { agySandboxPlan, bwrapArgs, hiddenStateDir, seatbeltProfile } from "../src/sandbox.ts";
 import type { SessionOutput } from "../src/run.ts";
 import { cli, sandbox } from "./helpers.ts";
 
@@ -168,6 +168,8 @@ test(
         args.flatMap((value, index) => (value === flag ? [args[index + 1]!] : []));
       assert.deepEqual(args.slice(2, 5), ["--ro-bind", "/", "/"]);
       assert(pairs("--tmpfs").includes(join(box.root, ".ssh")));
+      // The box's XDG_STATE_HOME is not the default, so the state directory is hidden by path.
+      assert(pairs("--tmpfs").includes(box.dir));
       assert(args.join(" ").includes(`--ro-bind /dev/null ${join(box.root, ".netrc")}`));
       assert(pairs("--bind").includes(tree));
       assert(pairs("--ro-bind").includes(join(box.dir, "opencode-config")));
@@ -255,4 +257,12 @@ test("sandbox plans: hidden places, writable places, and the macOS profile", () 
     ),
     ["PATH", "CASM_SELF"],
   );
+});
+
+test("custom XDG_STATE_HOME is hidden", () => {
+  const home = "/home/u";
+  assert.deepEqual(hiddenStateDir(home, "/home/u/.local/state/casm"), []);
+  assert.deepEqual(hiddenStateDir(home, "/tmp/x/state/casm"), ["/tmp/x/state/casm"]);
+  const plan = agySandboxPlan(home, "/tmp/x/state/casm", "/tmp/agy", "/repo", false, {});
+  assert(plan.hiddenExtra.includes("/tmp/x/state/casm"));
 });
