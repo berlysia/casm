@@ -9,6 +9,7 @@ import { runHub } from "./hub.ts";
 import { watch } from "./watch.ts";
 import { loadWebConfig, publicOrigin } from "./web/config.ts";
 import { createEnrollToken, listCredentials, revokeCredential } from "./web/credentials.ts";
+import { startNotify } from "./web/notify.ts";
 import { startWeb } from "./web/server.ts";
 import {
   inboxJson,
@@ -273,11 +274,14 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     if (sub === undefined) {
       const config = loadWebConfig(dir);
       const server = await startWeb(dir, config);
+      const stopNotify = config.notify.ntfy === null ? () => {} : startNotify(dir, config);
       process.stderr.write(
         `casm web: listening on 127.0.0.1:${config.port}; publish it with\n  tailscale serve --bg --https=${config.httpsPort} http://127.0.0.1:${config.port}\nthen open ${publicOrigin(config)}/\n`,
       );
       await new Promise<void>((resolve) => {
         const stop = (): void => {
+          stopNotify();
+          server.closeAllConnections();
           server.close(() => resolve());
         };
         process.once("SIGINT", stop);

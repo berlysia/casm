@@ -337,6 +337,7 @@ casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_read
 - **誰を通すか**: `casm web` は 127.0.0.1 で待ち、接続の相手を `/proc/net/tcp` で調べて root（tailscaled）以外は切ります。同じ uid の agent が直接つないで `Tailscale-User-Login` を偽ることを防ぐためです。リクエストは Host が `host:httpsPort`、`Tailscale-User-Login` が `owner` のときだけ通り、書き込みは Origin も同じ窓であることを求めます。
 - **passkey が要る操作**: カードへの答えとスレッドを閉じることです。サーバが選択肢（閉じるときは verdict）に結び付けた 60 秒・1 回限りの challenge に passkey で署名し、記録されるのは結び付けた値です（本文の値は使いません）。帳簿の `assurance` は `passkey` で、署名（`credential`・`authenticatorData`・`clientDataJSON`・`signature`）をそのまま残します。発言（`say`・スレッドへの送信）は passkey なしで、`assurance: tailnet` の人の発言になります。
 - **passkey の管理**: `casm web passkeys` で一覧、`casm web revoke <id の先頭 8 文字以上>` で取り消します（enroll と revoke は人だけ。agent からは終了コード 13）。端末を失くしたら、残った端末か手元の端末で revoke します。
+- **通知（ntfy）**: `web.json` に `"notify": {"ntfy": "https://ntfy.sh/<推測されにくいトピック>"}` を足すと、`casm web` が各プロジェクトの帳簿を 1 秒ごとに読み、答えの無いカード、スレッドの確認待ち（review_ready）と失敗、調整役の返信を送ります。本文は「<プロジェクト>: <種類> — <スレッドの題の先頭 40 文字>」だけで、押すと窓のそのスレッドが開きます。同じスレッドの同じ種類は 1 分に 1 回まで、blocked はカードの通知にまとめます。読み位置は `web/notify.json` に残すので、再起動しても同じ出来事を 2 度送りません（初めて動くときは今の末尾から始めます）。3 回送れなければログに残して先へ進みます。ntfy.sh を使うと、本文はそのサーバに見えます。
 - **移すとき**: passkey は `host` に結び付くので、hub を別のマシンへ移すと登録し直しになります。
 - **制約**: 同じ uid で動く agent は `credentials.json` を書き換えられます（利用者の判断で、検証は同じ uid で行う。帳簿に残る署名を後で別の検証者が確かめられます）。challenge はメモリだけに持つので、`casm web` を再起動すると開いていた確認はやり直しです。
 
