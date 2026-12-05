@@ -164,8 +164,15 @@ test("claude-cloud spawn creates a session and ends the turn at its turn file", 
     assert.match(created.args[1]!, /^do the thing\n\n---\n\[casm\]/);
     assert.match(created.args[1]!, new RegExp(`\\.casm/${casmId}/turn-1\\.json`));
     const scriptArgs = JSON.parse(readFileSync(box.env.FAKE_SCRIPT_LOG!, "utf8").split("\n")[0]!);
-    assert.equal(scriptArgs[2], "-c");
-    assert.ok(!scriptArgs[3].includes("do the thing"));
+    if (process.platform === "darwin") {
+      // macOS script runs its argv directly, so the prompt is one argument and no shell parses it.
+      assert.deepEqual(scriptArgs.slice(0, 2), ["-q", "/dev/null"]);
+      assert.equal(scriptArgs[3], "--cloud");
+      assert.match(scriptArgs[4], /^do the thing\n/);
+    } else {
+      assert.equal(scriptArgs[2], "-c");
+      assert.ok(!scriptArgs[3].includes("do the thing"));
+    }
   } finally {
     box.cleanup();
   }
