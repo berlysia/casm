@@ -83,6 +83,38 @@ export function inboxText(
   }
   return `${out.join("\n")}\n`;
 }
+// One line per thread (closed ones included), in creation order: the short view of `inbox`.
+export function threadListText(list: ThreadView[]): string {
+  const threads = list
+    .filter((view) => view.thread !== COORD)
+    .toSorted((a, b) => (a.createdSeq ?? 0) - (b.createdSeq ?? 0));
+  if (threads.length === 0) return "（スレッドはまだない）\n";
+  return `${threads
+    .map((view) => {
+      const marks = [
+        view.tainted ? "外を読んだ" : null,
+        view.cards.some((c) => c.answered === null) ? "カード" : null,
+        view.after.length > 0 && view.state === "waiting" ? `待ち: ${view.after.join(", ")}` : null,
+      ].filter(Boolean);
+      return `${view.thread}  ${view.state.padEnd(12)}  ${view.agent.padEnd(8)}  ${line(view.title)}${marks.length > 0 ? `  ${marks.join("  ")}` : ""}`;
+    })
+    .join("\n")}\n`;
+}
+export function threadListJson(list: ThreadView[]): object[] {
+  return list
+    .filter((view) => view.thread !== COORD)
+    .toSorted((a, b) => (a.createdSeq ?? 0) - (b.createdSeq ?? 0))
+    .map((view) => ({
+      thread: view.thread,
+      state: view.state,
+      agent: view.agent,
+      title: view.title,
+      createdAt: view.createdAt,
+      tainted: view.tainted,
+      openCards: view.cards.filter((c) => c.answered === null).length,
+      after: view.after,
+    }));
+}
 export function inboxJson(list: ThreadView[], events: Event[]): object {
   return {
     replies: replies(events).map((e) => ({

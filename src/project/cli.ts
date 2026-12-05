@@ -6,10 +6,25 @@ import { renew } from "./coordinator.ts";
 import { answer, close, originOf, requireHuman, say, send } from "./human.ts";
 import type { Tty } from "./human.ts";
 import { runHub } from "./hub.ts";
-import { inboxJson, inboxText, threadEvents, threadText } from "./render.ts";
+import {
+  inboxJson,
+  inboxText,
+  threadEvents,
+  threadListJson,
+  threadListText,
+  threadText,
+} from "./render.ts";
 import { putByPerson, listShelf } from "./files.ts";
 import { indexText, topicBody, writeByPerson } from "./memory.ts";
-import { append, checkName, checkThread, initProject, readConfig, readEvents } from "./store.ts";
+import {
+  append,
+  checkName,
+  checkThread,
+  initProject,
+  listProjects,
+  readConfig,
+  readEvents,
+} from "./store.ts";
 import { allThreads, newThread, threadView } from "./thread.ts";
 
 type Parsed = {
@@ -66,8 +81,10 @@ function positionals(parsed: Parsed, count: number, usage: string): string[] {
 }
 
 export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator claude|codex] [--agents <a,b,...>]
+  project list [--json]
   thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
   thread send <project> <thread> -- <message|->
+  thread list <project> [--json]
   thread read <project> <thread> [--json]
   thread close <project> <thread> [--verdict adopted|patched|redone|discarded]   (person only)
   say <project> -- <message|->
@@ -83,7 +100,31 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
 export const projectCommands: Record<string, (args: string[]) => Promise<number>> = {
   project: async (args) => {
     const [sub, ...rest] = args;
-    if (sub !== "init") throw failure(2, "usage: casm project init <name> --cwd <repo>");
+    if (sub === "list") {
+      const parsed = parse(rest, [], ["--json"]);
+      positionals(parsed, 0, "casm project list [--json]");
+      const dir = ensureState();
+      const rows = listProjects(dir).map((name) => {
+        const config = readConfig(dir, name);
+        const threads = allThreads(dir, name).filter((view) => view.role === "thread");
+        return {
+          name,
+          repo: config.repo,
+          coordinator: config.coordinator,
+          threads: threads.length,
+          open: threads.filter((view) => view.state !== "done").length,
+        };
+      });
+      if (parsed.flags.has("--json")) json(rows);
+      else
+        process.stdout.write(
+          rows.length === 0
+            ? "（プロジェクトはまだない。casm project init で作る）\n"
+            : `${rows.map((r) => `${r.name}  スレッド ${r.threads}（閉じていない ${r.open}）  ${r.repo}`).join("\n")}\n`,
+        );
+      return 0;
+    }
+    if (sub !== "init") throw failure(2, "usage: casm project init|list ...");
     const parsed = parse(rest, ["--cwd", "--coordinator", "--agents"], []);
     const [name] = positionals(parsed, 1, "casm project init <name> --cwd <repo>");
     checkName(name!);
@@ -162,6 +203,16 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       json({ seq: event.seq, origin: event.origin });
       return 0;
     }
+    if (sub === "list") {
+      const parsed = parse(rest, [], ["--json"]);
+      const [project] = positionals(parsed, 1, "casm thread list <project> [--json]");
+      checkName(project!);
+      readConfig(dir, project!);
+      const list = allThreads(dir, project!);
+      if (parsed.flags.has("--json")) json(threadListJson(list));
+      else process.stdout.write(threadListText(list));
+      return 0;
+    }
     if (sub === "read") {
       const parsed = parse(rest, [], ["--json"]);
       const [project, thread] = positionals(parsed, 2, "casm thread read <project> <thread>");
@@ -181,7 +232,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       json({ seq: event.seq, thread });
       return 0;
     }
-    throw failure(2, "usage: casm thread new|send|read|close ...");
+    throw failure(2, "usage: casm thread new|send|list|read|close ...");
   },
   say: async (args) => {
     const parsed = parse(args, [], [], true);

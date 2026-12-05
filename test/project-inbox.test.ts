@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inboxJson, inboxText, threadEvents } from "../src/project/render.ts";
+import { inboxJson, inboxText, threadEvents, threadListText } from "../src/project/render.ts";
 import { appendEvents, readEvents } from "../src/project/store.ts";
 import { allThreads } from "../src/project/thread.ts";
 import { cli } from "./helpers.ts";
@@ -89,6 +89,52 @@ test("thread read lists a thread's events in seq order", async () => {
     const inbox = await cli(box.env, ["inbox", "demo"]);
     assert.equal(inbox.code, 0, inbox.stderr);
     assert.match(inbox.stdout, /^プロジェクト demo/);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("thread list shows every thread, closed ones included, one line each in creation order", async () => {
+  const box = projectBox();
+  try {
+    seed(box);
+    const text = threadListText(allThreads(box.dir, "demo"));
+    const lines = text.trimEnd().split("\n");
+    assert.deepEqual(
+      lines.map((l) => l.split(/\s+/)[0]),
+      ["t-0000000a", "t-0000000b", "t-0000000c"],
+    );
+    assert.match(lines[0]!, /done\s+codex\s+done one/);
+    assert.match(lines[2]!, /カード/);
+    assert.equal(text.includes("\u001b"), false);
+    const out = await cli(box.env, ["thread", "list", "demo", "--json"]);
+    assert.equal(out.code, 0, out.stderr);
+    const rows = JSON.parse(out.stdout) as { thread: string; state: string; openCards: number }[];
+    assert.deepEqual(
+      rows.map((r) => [r.thread, r.state, r.openCards]),
+      [
+        ["t-0000000a", "done", 0],
+        ["t-0000000b", "failed", 0],
+        ["t-0000000c", "working", 1],
+      ],
+    );
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("project list names each project with its thread counts", async () => {
+  const box = projectBox();
+  try {
+    seed(box);
+    const out = await cli(box.env, ["project", "list", "--json"]);
+    assert.equal(out.code, 0, out.stderr);
+    const rows = JSON.parse(out.stdout) as { name: string; threads: number; open: number }[];
+    const demo = rows.find((r) => r.name === "demo")!;
+    assert.equal(demo.threads, 3);
+    assert.equal(demo.open, 2);
+    const text = await cli(box.env, ["project", "list"]);
+    assert.match(text.stdout, /^demo {2}スレッド 3（閉じていない 2）/m);
   } finally {
     box.cleanup();
   }

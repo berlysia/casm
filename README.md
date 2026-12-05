@@ -274,11 +274,13 @@ OpenCode の worker が受け付けるのは、OpenCode Go のモデル（`--mod
 
 ```sh
 casm project init demo --cwd ~/src/repo           # --coordinator claude|codex、--agents claude,codex,...
+casm project list [--json]                          # プロジェクトとスレッドの数
 casm say demo -- "README の誤字を直して"           # 調整役へ
 casm thread new demo codex --title 調査 -- "..."   # スレッドを直接立てる
 casm hub run --project demo                        # 出来事を届けて起こす（--once で 1 巡）
 casm inbox demo                                     # 返信、自分待ちのカード、スレッドの状態
 casm answer demo c-12 1                            # カードに答える（人だけ）
+casm thread list demo [--json]                      # スレッドを 1 行ずつ（閉じたものも）
 casm thread send demo t-0123abcd -- "追加で..."
 casm thread read demo t-0123abcd [--json]
 casm thread close demo t-0123abcd [--verdict adopted]   # 人だけ
