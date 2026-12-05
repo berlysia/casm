@@ -2,8 +2,11 @@
 // Tailscale Serve. Reads go through the same functions as inbox and thread read; the person's
 // word goes through recordMessage/recordAnswer/recordClose, with a passkey for answers and closes.
 import { readFileSync, statSync } from "node:fs";
+import { execFile } from "node:child_process";
 import { createServer } from "node:http";
-import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import { createServer as createNetServer } from "node:net";
+import type { AddressInfo } from "node:net";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { failure } from "../../state.ts";
 import type { Failure } from "../../state.ts";
@@ -35,7 +38,8 @@ import {
   updateSignCount,
 } from "./credentials.ts";
 import { threadDiff } from "./diff.ts";
-import { peerUid } from "./peer.ts";
+import { macPeerOwner, peerUid } from "./peer.ts";
+import type { Runner } from "./peer.ts";
 import { verifyAssertion, verifyRegistration, WebAuthnError } from "./webauthn.ts";
 import type { Expected } from "./webauthn.ts";
 
@@ -55,9 +59,12 @@ type Route = {
   run: (match: string[], context: Context) => unknown;
 };
 
+export type PeerCheck = (remotePort: number, localPort: number) => boolean | Promise<boolean>;
 export type WebOptions = {
-  // Only connections whose socket belongs to this uid are served (tailscaled runs as root).
+  // Linux: only connections whose socket belongs to this uid are served (tailscaled runs as root).
   peerUid?: number;
+  // Replaces the platform check (tests).
+  allowPeer?: PeerCheck;
   now?: () => number;
 };
 
@@ -451,26 +458,65 @@ function errorStatus(error: unknown): [number, { error: string }] {
   return [500, { error: "internal error" }];
 }
 
-// Starts the window on 127.0.0.1; resolves once listening.
+// Starts the window on 127.0.0.1; resolves once listening. Each connection is held paused
+// until its other end is checked, then handed to the HTTP server.
 export async function startWeb(
   dir: string,
   config: WebConfig,
   options: WebOptions = {},
-): Promise<Server> {
-  if (process.platform !== "linux")
-    throw failure(5, "casm web checks who connects through /proc/net/tcp and runs on Linux only");
-  const allowed = options.peerUid ?? 0;
-  const server = createServer(createWebHandler(dir, config, options));
-  server.on("connection", (socket) => {
-    const uid =
-      socket.remotePort === undefined || socket.localPort === undefined
-        ? null
-        : peerUid(socket.remotePort, socket.localPort);
-    if (uid !== allowed) socket.destroy();
+): Promise<WebServer> {
+  const allow = options.allowPeer ?? platformPeerCheck(options.peerUid ?? 0);
+  const http = createServer(createWebHandler(dir, config, options));
+  const server = createNetServer({ pauseOnConnect: true }, (socket) => {
+    const { remotePort, localPort } = socket;
+    void (async () => {
+      let ok = false;
+      try {
+        ok =
+          remotePort !== undefined &&
+          localPort !== undefined &&
+          (await allow(remotePort, localPort));
+      } catch {
+        ok = false;
+      }
+      if (!ok || socket.destroyed) {
+        socket.destroy();
+        return;
+      }
+      http.emit("connection", socket);
+      socket.resume();
+    })();
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(config.port, "127.0.0.1", () => resolve());
   });
-  return server;
+  return {
+    port: (server.address() as AddressInfo).port,
+    close: () =>
+      new Promise<void>((resolve) => {
+        http.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}
+export type WebServer = { port: number; close: () => Promise<void> };
+
+const runLsof: Runner = (file, args) =>
+  new Promise((resolve) => {
+    execFile(file, args, { timeout: 5000, encoding: "utf8" }, (error, stdout) => {
+      const code = (error as { code?: unknown } | null)?.code;
+      resolve({ status: error === null ? 0 : typeof code === "number" ? code : -1, stdout });
+    });
+  });
+
+// Linux: the other end must be owned by the given uid (tailscaled runs as root), read from
+// /proc/net/tcp. macOS: the other end must not be a process of the user's own uid (lsof).
+function platformPeerCheck(uid: number): PeerCheck {
+  if (process.platform === "linux") return (remote, local) => peerUid(remote, local) === uid;
+  if (process.platform === "darwin") {
+    const self = process.getuid!();
+    return async (remote, local) => (await macPeerOwner(remote, local, self, runLsof)) === "other";
+  }
+  throw failure(5, "casm web checks who connects and runs on Linux and macOS only");
 }

@@ -281,8 +281,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       await new Promise<void>((resolve) => {
         const stop = (): void => {
           stopNotify();
-          server.closeAllConnections();
-          server.close(() => resolve());
+          void server.close().then(resolve);
         };
         process.once("SIGINT", stop);
         process.once("SIGTERM", stop);
