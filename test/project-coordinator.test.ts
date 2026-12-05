@@ -315,19 +315,19 @@ test("a request already turned into a thread is not opened again", async () => {
   }
 });
 
-test("an untainted interactive session speaks for the person; workers and tainted sessions do not", () => {
+test("an interactive agent session speaks for the person; casm workers do not", () => {
   const box = projectBox();
   try {
     const session = { ...box.env, CLAUDECODE: "1" };
-    assert.equal(vouchedBySession(session, box.repo), true);
-    const tainted = JSON.stringify({ board: "b", callerTainted: true, entries: [], withheld: 0 });
-    assert.equal(vouchedBySession({ ...session, FAKE_DIGEST: tainted }, box.repo), false);
-    assert.equal(vouchedBySession({ ...session, CASM_SELF: "x" }, box.repo), false);
-    assert.equal(vouchedBySession({ ...session, FAKE_BOARD_FAIL: "id" }, box.repo), false);
-    assert.equal(vouchedBySession(box.env, box.repo), false);
+    assert.equal(vouchedBySession(session), true);
+    assert.equal(vouchedBySession({ ...session, CASM_SELF: "x" }), false);
+    assert.equal(vouchedBySession({ ...session, CASM_DEPTH: "1" }), false);
+    assert.equal(vouchedBySession(box.env), false);
     const event = say(box.dir, "demo", "README を直して", session, noTty, false);
     assert.equal(event.origin, "agent");
     assert.equal(event.vouched, true);
+    const piped = say(box.dir, "demo", "x", box.env, noTty, false);
+    assert.equal(piped.vouched, undefined);
   } finally {
     box.cleanup();
   }
@@ -346,10 +346,7 @@ test("a vouched say starts the coordinator and arrives as a request", async () =
       .logs()
       .map((log) => log.args.at(-1)!)
       .join("\n");
-    assert.match(
-      prompt,
-      /人の対話セッション（local-agent、外を読んでいない）から人に代わって届いた依頼/,
-    );
+    assert.match(prompt, /人の対話セッション（local-agent）から人に代わって届いた依頼/);
   } finally {
     box.cleanup();
   }

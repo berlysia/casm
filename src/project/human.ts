@@ -1,7 +1,6 @@
 // casm project: entry points that record the person's own word (answer, close, human send/say).
 // The check is a fence, not a boundary: a process with the user's uid can allocate a terminal and
 // clear these variables. Stage 5 adds presence-bound approval; until then assurance is "tty".
-import { resolveBoard } from "../board.ts";
 import { AGENT_HINTS, localAgentName } from "../envelope.ts";
 import { failure } from "../state.ts";
 import { cardsOf, visible } from "./derive.ts";
@@ -21,16 +20,12 @@ export function isHuman(env: NodeJS.ProcessEnv, tty: Tty, bodyOnStdin = false): 
   return tty.stderr && (bodyOnStdin || tty.stdin);
 }
 const WORKER_MARKERS = ["CASM_DEPTH", "CASM_SELF", "CASM_PARENT"];
-// The person's own interactive session (Claude Code, Codex, ...) speaks for them when it is not a
-// casm worker and agent-board shows it has not read outside content. Without agent-board, no.
-export function vouchedBySession(env: NodeJS.ProcessEnv, cwd = process.cwd()): boolean {
-  if (!agentMarked(env) || WORKER_MARKERS.some((key) => env[key] !== undefined && env[key] !== ""))
-    return false;
-  try {
-    return !resolveBoard(env, cwd).callerTainted;
-  } catch {
-    return false;
-  }
+// The person's own interactive session (Claude Code, Codex, ...) speaks for them: any agent
+// session that is not a casm worker. The person chose this over gating on agent-board's taint.
+export function vouchedBySession(env: NodeJS.ProcessEnv): boolean {
+  return (
+    agentMarked(env) && !WORKER_MARKERS.some((key) => env[key] !== undefined && env[key] !== "")
+  );
 }
 // Who sent a message that did not pass the person check: an agent session when its marks show,
 // otherwise a process without a terminal (a pipe, a script).

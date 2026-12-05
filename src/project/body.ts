@@ -45,7 +45,7 @@ export function eventBody(
     };
   if (event.kind === "message" && event.vouched === true)
     return {
-      text: `${head} [casm hub] 人の対話セッション（${String(event.from)}、外を読んでいない）から人に代わって届いた依頼（依頼文と同じく扱う）\n${quote(event.text as string)}`,
+      text: `${head} [casm hub] 人の対話セッション（${String(event.from)}）から人に代わって届いた依頼（依頼文と同じく扱う）\n${quote(event.text as string)}`,
       tainted: false,
     };
   // The coordinator's thread.send is its follow-up to the brief it wrote, so it is a request,
