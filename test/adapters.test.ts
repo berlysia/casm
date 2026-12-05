@@ -166,6 +166,8 @@ test("real CLI outputs recorded on Linux parse to ID, result and status", () => 
     result: "alpha.txt",
     status: "done",
     reason: null,
+    // input_tokens already counts cached_input_tokens (62080 of them here).
+    usage: { contextTokens: 82883 },
   });
 });
 test("capabilities separate supported paths from enabled paths; write is allowed only where verified", () => {

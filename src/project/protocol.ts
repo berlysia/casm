@@ -35,9 +35,20 @@ export function sanitize(value: string, keepNewline = false): string {
 }
 
 type Field =
-  | { type: "text"; min: number; max: number; newline?: boolean; optional?: boolean }
+  | {
+      type: "text";
+      min: number;
+      max: number;
+      newline?: boolean;
+      optional?: boolean;
+      bytes?: boolean;
+    }
   | { type: "enum"; values: readonly string[]; optional?: boolean }
-  | { type: "thread"; optional?: boolean };
+  | { type: "thread"; optional?: boolean }
+  | { type: "slug"; optional?: boolean }
+  | { type: "seq"; optional?: boolean }
+  | { type: "threads"; optional?: boolean };
+export const KINDS = ["research", "impl", "mechanical", "review", "triage", "draft"] as const;
 const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> = {
   post: { roles: ["thread"], fields: { text: { type: "text", min: 1, max: 8000, newline: true } } },
   progress: { roles: ["thread"], fields: {} },
@@ -60,6 +71,9 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       title: { type: "text", min: 1, max: 80 },
       brief: { type: "text", min: 1, max: 16000, newline: true },
       mode: { type: "enum", values: ["worktree", "read-only"], optional: true },
+      after: { type: "threads", optional: true },
+      work: { type: "enum", values: KINDS, optional: true },
+      size: { type: "enum", values: ["S", "M", "L"], optional: true },
     },
   },
   "thread.send": {
@@ -69,17 +83,31 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       text: { type: "text", min: 1, max: 8000, newline: true },
     },
   },
+  // Stage 2: memory proposals, the file shelf, messages along links, the compact handoff.
+  "memory.propose": {
+    roles: ["thread", "coordinator"],
+    fields: {
+      topic: { type: "slug" },
+      op: { type: "enum", values: ["replace", "append"] },
+      text: { type: "text", min: 1, max: 4096, newline: true, bytes: true },
+      why: { type: "text", min: 1, max: 300 },
+      description: { type: "text", min: 1, max: 80, optional: true },
+    },
+  },
+  "memory.accept": { roles: ["coordinator"], fields: { proposal: { type: "seq" } } },
+  "file.put": {
+    roles: ["thread"],
+    fields: { path: { type: "text", min: 1, max: 200 }, from: { type: "text", min: 1, max: 400 } },
+  },
+  send: {
+    roles: ["thread"],
+    fields: { to: { type: "thread" }, text: { type: "text", min: 1, max: 8000, newline: true } },
+  },
+  handoff: {
+    roles: ["coordinator"],
+    fields: { text: { type: "text", min: 1, max: 16384, newline: true, bytes: true } },
+  },
 };
-// Stage-2 kinds register themselves here (plan-3) without touching the parser.
-export function registerShape(
-  kind: string,
-  roles: Role[],
-  fields: Record<string, Field>,
-  extra?: (value: Record<string, unknown>) => string | null,
-): void {
-  shapes[kind] = { roles, fields };
-  if (extra !== undefined) extras[kind] = extra;
-}
 const extras: Record<string, (value: Record<string, unknown>) => string | null> = {
   progress: (value) => {
     const items = value.items;
@@ -141,9 +169,22 @@ export function check(value: unknown, role: Role): Proto | string {
       if (typeof raw !== "string" || !field.values.includes(raw)) return `bad ${name}`;
     } else if (field.type === "thread") {
       if (typeof raw !== "string" || !/^t-[0-9a-f]{8}$/.test(raw)) return `bad ${name}`;
-    } else {
-      if (typeof raw !== "string" || raw.length < field.min || raw.length > field.max)
+    } else if (field.type === "slug") {
+      if (typeof raw !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(raw)) return `bad ${name}`;
+    } else if (field.type === "seq") {
+      if (!Number.isSafeInteger(raw) || (raw as number) < 1) return `bad ${name}`;
+    } else if (field.type === "threads") {
+      if (
+        !Array.isArray(raw) ||
+        raw.length < 1 ||
+        raw.length > 8 ||
+        raw.some((id) => typeof id !== "string" || !/^t-[0-9a-f]{8}$/.test(id))
+      )
         return `bad ${name}`;
+    } else {
+      if (typeof raw !== "string") return `bad ${name}`;
+      const size = field.bytes === true ? Buffer.byteLength(raw, "utf8") : raw.length;
+      if (size < field.min || size > field.max) return `bad ${name}`;
       const problem = textProblem(raw, field.newline === true);
       if (problem !== null) return problem;
     }

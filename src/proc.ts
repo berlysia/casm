@@ -39,7 +39,9 @@ import {
 import { agySandboxPlan, hiddenStateDir, homeOf, opencodeStateDirs, sandboxed } from "./sandbox.ts";
 import type { Launch } from "./sandbox.ts";
 import { snapshot } from "./worktree.ts";
-import { ingestTurn } from "./project/ingest.ts";
+import { ingestLive, ingestTurn } from "./project/ingest.ts";
+import type { LiveLines } from "./project/ingest.ts";
+import { projectReadable } from "./project/store.ts";
 import { withAppendix } from "./project/instructions.ts";
 
 export const cliPath = fileURLToPath(new URL("./cli.ts", import.meta.url));
@@ -241,7 +243,7 @@ export async function worker(dir: string, id: string): Promise<void> {
         {
           home: homeOf(process.env),
           writable: opencodeStateDirs(env),
-          exposedReadOnly: [env.XDG_CONFIG_HOME!],
+          exposedReadOnly: [env.XDG_CONFIG_HOME!, ...projectReadable(dir, record.project)],
           exposedWritable: [record.cwd],
           hiddenExtra: [
             ...(env.XDG_RUNTIME_DIR ? [env.XDG_RUNTIME_DIR] : []),
@@ -255,18 +257,16 @@ export async function worker(dir: string, id: string): Promise<void> {
     env = agyEnv(env);
     if (process.platform === "linux") {
       const agyStateDir = prepareAgyStateDir(dir, record.casmId);
-      launch = sandboxed(
-        agySandboxPlan(
-          homeOf(process.env),
-          dir,
-          agyStateDir,
-          record.cwd,
-          record.write,
-          process.env,
-        ),
-        adapter.command,
-        argv,
+      const plan = agySandboxPlan(
+        homeOf(process.env),
+        dir,
+        agyStateDir,
+        record.cwd,
+        record.write,
+        process.env,
       );
+      plan.exposedReadOnly.push(...projectReadable(dir, record.project));
+      launch = sandboxed(plan, adapter.command, argv);
     }
   }
   if (boardActive) saveRecord(dir, record);
@@ -278,6 +278,9 @@ export async function worker(dir: string, id: string): Promise<void> {
   const projectActive = record.project !== null;
   let projectTainted =
     projectActive && (process.env.CASM_PROJECT_TAINTED === "1" || alwaysTainted(record.agent));
+  // Stage 2: "@casm" lines are taken while the turn runs; the final read skips them.
+  const projectBudget = { lines: 0, bytes: 0 };
+  const projectLive: LiveLines = new Map();
   let pending = "";
   const child = spawn(launch.command, launch.args, {
     shell: false,
@@ -304,6 +307,9 @@ export async function worker(dir: string, id: string): Promise<void> {
     }
     rememberId(event.nativeId);
     if (projectActive && !projectTainted && taints(event, root)) projectTainted = true;
+    if (projectActive && !finished)
+      for (const text of event.texts)
+        ingestLive(dir, record, text, projectTainted, projectBudget, projectLive);
     if (!boardActive) return;
     if (!board.tainted && !alwaysTainted(record.agent) && taints(event, root)) {
       board.tainted = true;
@@ -368,6 +374,7 @@ export async function worker(dir: string, id: string): Promise<void> {
         record.status,
         record.reason,
         projectTainted,
+        { budget: projectBudget, live: projectLive, usage: parsed.usage ?? null },
       );
       record.result = ingested.result;
       if (!ingested.ok) {

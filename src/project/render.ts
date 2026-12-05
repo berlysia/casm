@@ -3,8 +3,10 @@
 import { sanitize } from "./protocol.ts";
 import { cardsOf, visible } from "./derive.ts";
 import type { Card, ThreadState, ThreadView } from "./derive.ts";
+import { overThreshold } from "./compact.ts";
+import { filesOf } from "./files.ts";
 import { COORD } from "./store.ts";
-import type { Event } from "./store.ts";
+import type { Event, ProjectConfig } from "./store.ts";
 
 const ORDER: ThreadState[] = [
   "blocked",
@@ -17,12 +19,6 @@ const ORDER: ThreadState[] = [
   "done",
 ];
 const line = (text: string): string => sanitize(text);
-// Lines other modules add under a thread's row (files, length marks).
-const rowExtras: ((view: ThreadView, events: Event[]) => string | null)[] = [];
-export function addRowExtra(extra: (view: ThreadView, events: Event[]) => string | null): void {
-  rowExtras.push(extra);
-}
-
 function cardBlock(card: Card, closed: boolean): string[] {
   const out = [`    ${card.card} ${line(card.question)}${closed ? "（閉じた）" : ""}`];
   card.options.forEach((option, index) => {
@@ -37,7 +33,12 @@ export function replies(events: Event[], count = 5): Event[] {
     .filter((e) => e.kind === "reply")
     .slice(-count);
 }
-export function inboxText(project: string, list: ThreadView[], events: Event[]): string {
+export function inboxText(
+  project: string,
+  list: ThreadView[],
+  events: Event[],
+  config: Pick<ProjectConfig, "compact"> = {},
+): string {
   const out: string[] = [`プロジェクト ${project}`];
   const coord = list.find((view) => view.thread === COORD);
   out.push(
@@ -65,6 +66,8 @@ export function inboxText(project: string, list: ThreadView[], events: Event[]):
       const marks = [
         view.tainted ? "外を読んだ" : null,
         view.rejected > 0 ? `拒否 ${view.rejected}` : null,
+        overThreshold(events, view, config) ? "長い" : null,
+        view.after.length > 0 && state === "waiting" ? `待ち: ${view.after.join(", ")}` : null,
       ].filter(Boolean);
       out.push(
         `  ${view.thread}  ${line(view.title)}  (${view.agent})${marks.length > 0 ? `  ${marks.join("  ")}` : ""}`,
@@ -72,10 +75,7 @@ export function inboxText(project: string, list: ThreadView[], events: Event[]):
       if (view.reason !== null && (state === "failed" || state === "paused"))
         out.push(`    理由: ${line(view.reason)}`);
       if (view.lastPost !== null) out.push(`    最後の post: ${line(view.lastPost).slice(0, 300)}`);
-      for (const extra of rowExtras) {
-        const text = extra(view, events);
-        if (text !== null) out.push(`    ${text}`);
-      }
+      for (const path of filesOf(events, view.thread)) out.push(`    棚: ${line(path)}`);
       const closed = state === "done" || state === "failed";
       for (const card of view.cards.filter((c) => c.answered === null))
         out.push(...cardBlock(card, closed));

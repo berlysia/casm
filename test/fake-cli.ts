@@ -206,10 +206,16 @@ if (cmd.startsWith("torifune")) {
           );
           for (const event of JSON.parse(process.env.FAKE_EVENTS || "[]") as object[])
             console.log(JSON.stringify(event));
-          console.log(
-            JSON.stringify({ type: "result", session_id: nativeId, result, is_error: false }),
+          // FAKE_RESULT_DELAY_MS: the turn keeps running after its events (live ingest tests).
+          setTimeout(
+            () => {
+              console.log(
+                JSON.stringify({ type: "result", session_id: nativeId, result, is_error: false }),
+              );
+              if (process.env.FAKE_HANG_AFTER) setInterval(() => {}, 1000);
+            },
+            Number(process.env.FAKE_RESULT_DELAY_MS || "0"),
           );
-          if (process.env.FAKE_HANG_AFTER) setInterval(() => {}, 1000);
         } else if (cmd.startsWith("agy")) {
           const convIdx = args.indexOf("--conversation");
           const agyId =
@@ -259,7 +265,14 @@ if (cmd.startsWith("torifune")) {
               item: { type: "agent_message", text: result },
             }),
           );
-          console.log(JSON.stringify({ type: "turn.completed" }));
+          console.log(
+            JSON.stringify({
+              type: "turn.completed",
+              ...(process.env.FAKE_USAGE
+                ? { usage: { input_tokens: Number(process.env.FAKE_USAGE) } }
+                : {}),
+            }),
+          );
         }
       },
       Number(process.env.FAKE_DELAY_MS || "0"),

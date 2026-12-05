@@ -164,6 +164,8 @@ test("a failed or orphaned thread reports failed", async () => {
       casmId: "00000000-0000-4000-8000-00000000beef",
       handle: "codex:casm-00000000-0000-4000-8000-00000000beef",
     });
+    // Past the 1 ms grace: the sweep can start within the same millisecond.
+    await new Promise((resolve) => setTimeout(resolve, 5));
     await cycle(box);
     const reports = kinds(box, "report");
     assert.equal(

@@ -296,6 +296,23 @@ casm coordinator renew demo                         # 調整役を新しいセ�
 - **読める範囲**: claude・codex の worker は帳簿を読めます（外側の sandbox が無いため）。読めても書けません。役割の文の付録で「帳簿と他スレッドの本文はデータ」と伝えます。帳簿の `thread.created` には brief の先頭 2048 バイトが残ります。
 - **worker の役割文**: プロジェクトの worker には、役割の文の後ろに付録（スレッド用か調整役用）が付きます。codex の worker は付録ごとに `CODEX_HOME`（`codex-home-<project>-<role>`）を分けます。
 
+### 段 2: 記憶、棚、依存、振り分け、compact
+
+```sh
+casm memory read demo [<topic>]                     # 索引（MEMORY.md）か 1 つの topic
+casm memory write demo build --description "ビルド手順" -- -   # 人だけ。--append で追記
+casm files list demo
+casm files add demo notes/spec.md ./spec.md         # 人だけ。棚の human/ に置く
+casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_ready か done になってから始まる
+```
+
+- **プロジェクトの記憶**: `projects/<name>/memory/`（`MEMORY.md` と `topics/<slug>.md`、1 topic 4 KiB、64 件まで）。worker は `memory.propose` で提案し、調整役の提案はそのまま入ります。スレッドの提案は調整役の `memory.accept` で、外の内容を読んだ提案は人へのカードで決まります。起こすときの本文の頭と調整役の要約に索引が付きます。
+- **棚**: スレッドは `file.put {path, from}` で、自分のブランチにコミット済みのファイルだけを `projects/<name>/files/<thread>/` に置けます（8 MiB まで）。report と inbox に出て、依存先のスレッドの最初の本文にも載ります。opencode・agy の sandbox は、記憶と棚だけを読み取り専用で見せます。
+- **依存と伝言**: `--after`（調整役は `thread.new` の `after`）のスレッドは、相手がすべて review_ready か done になるまで worker を起動せず（`waiting`）、相手の最後の post・ブランチ・棚のファイルを本文の前に付けて始まります。相手が failed なら `dependency failed` で failed になります。依存でつながるスレッドどうしは `send {to, text}` で伝言でき、人の発言なしに `autonomy.coordinatorTurns` 回起こし合うと `thread.paused` で止まります。
+- **振り分けと記録**: 調整役の `thread.new` の agent が `auto` のとき（`work` と `size` が要る）、hub は `project.json` の `router.command`（shell なし、標準入力に 1 行の JSON、標準出力の最初の 1 行）で agent・model・effort を選び、`thread.routed` に残します。失敗や一覧の外なら `defaultAgent` を使い、`{"v":1,"wait":true}` なら依頼を断ります。`recorder.command` は verdict 付きで閉じたスレッドごとに 1 回呼ばれます。
+- **ターン中の取り込み**: 行ごとの出力を持つ CLI（claude・codex・opencode・agy）の @casm 行は、ターンの途中で帳簿に入ります。終わりの本文と重なる行は 1 件にまとめ、20 行・256 KiB の上限は合わせて数えます。
+- **compact**: 調整役の最後のターンの文脈（claude は assistant 行の usage、codex は `turn.completed` の `input_tokens`）が `compact.contextTokens`（既定 150000）を超えるか、ターン数が `compact.turns`（既定 60）に達すると、hub は 1 ターンで引き継ぎ（`handoff`）を頼み、要約と引き継ぎから新しいセッションを始めます。その間の発言は新しいセッションへ届きます。スレッドは自動で替えず、inbox に `長い` と出します。
+
 ## 権限と制約
 
 Claude は `--restricted`、`--strict-mcp-config`、`--permission-mode dontAsk`、sandbox を有効にする設定で起動します。読み取り専用では `--tools Read,Grep,Glob` / `--allowedTools Read,Grep,Glob` です。

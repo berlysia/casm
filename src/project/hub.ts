@@ -7,35 +7,19 @@ import { resume } from "../run.ts";
 import { acquireKeyedLock, errorMessage } from "../state.ts";
 import type { Failure } from "../state.ts";
 import { wakeBody } from "./body.ts";
+import { compactStep, compacting } from "./compact.ts";
 import { processRequests } from "./coordinator.ts";
 import { cardsOf, deriveAll, visible } from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
 import { append, appendEvents, COORD, listProjects, readConfig, readEvents } from "./store.ts";
 import type { Event, ProjectConfig } from "./store.ts";
-import { newThread, recordLookup } from "./thread.ts";
+import { memoryHead, processProposals } from "./memory.ts";
+import { record as recordOutcome } from "./route.ts";
+import { newThread, recordLookup, startWaiting } from "./thread.ts";
 
 export type HubOptions = { project?: string; once: boolean; maxConcurrent: number };
 const COORD_FAILURE_LIMIT = 3;
 const REPORTED: ReadonlySet<string> = new Set(["blocked", "review_ready", "failed", "paused"]);
-// Hooks for stage-2 steps that run in each sweep before waking (links, memory, compact).
-const sweepSteps: ((dir: string, env: NodeJS.ProcessEnv, project: string) => Promise<void>)[] = [];
-export function addSweepStep(
-  step: (dir: string, env: NodeJS.ProcessEnv, project: string) => Promise<void>,
-): void {
-  sweepSteps.push(step);
-}
-// Lets compact replace the coordinator's next wake (plan-3).
-type WakeOverride = (
-  dir: string,
-  env: NodeJS.ProcessEnv,
-  project: string,
-  view: ThreadView,
-) => Promise<boolean>;
-let coordinatorOverride: WakeOverride | null = null;
-export function setCoordinatorOverride(override: WakeOverride | null): void {
-  coordinatorOverride = override;
-}
-
 function views(dir: string, project: string): { events: Event[]; list: ThreadView[] } {
   const events = readEvents(dir, project);
   return { events, list: deriveAll(events, recordLookup(dir)) };
@@ -132,11 +116,38 @@ async function wake(
     .filter((view) => view.undelivered.length > 0)
     .filter((view) => !["working", "waiting", "paused", "done", "failed"].includes(view.state))
     .toSorted((a, b) => a.undelivered[0]!.seq - b.undelivered[0]!.seq);
+  const head = memoryHead(dir, project);
+  const compactInProgress = compacting(events) !== null;
   for (const view of candidates) {
     if (running >= options.maxConcurrent) break;
     const pending = view.undelivered;
     const human = pending.some(isHumanInput);
+    if (
+      view.thread !== COORD &&
+      !human &&
+      view.autonomousWakes >= config.autonomy.coordinatorTurns
+    ) {
+      // Threads waking each other along links without the person (CP16).
+      appendEvents(dir, project, (latest) =>
+        latest.some(
+          (e) =>
+            e.kind === "thread.paused" && e.thread === view.thread && e.seq > view.lastHumanSeq,
+        )
+          ? []
+          : [
+              {
+                kind: "thread.paused",
+                origin: "hub",
+                thread: view.thread,
+                reason: `woken ${view.autonomousWakes} times without the person; send something to resume`,
+              },
+            ],
+      );
+      continue;
+    }
     if (view.thread === COORD) {
+      // During a compact, what arrives waits for the new session.
+      if (compactInProgress) continue;
       if (
         view.casmId === null &&
         !pending.some((e) => e.kind === "message" && e.origin === "human")
@@ -157,13 +168,8 @@ async function wake(
         );
         continue;
       }
-      if (coordinatorOverride !== null && (await coordinatorOverride(dir, env, project, view))) {
-        running += 1;
-        woke += 1;
-        continue;
-      }
     }
-    const body = wakeBody(project, view.thread, pending, cards, byThread);
+    const body = wakeBody(project, view.thread, pending, cards, byThread, events, head);
     const workerEnv = body.tainted ? { ...env, CASM_PROJECT_TAINTED: "1" } : env;
     const seqs = pending.map((event) => event.seq);
     try {
@@ -231,6 +237,57 @@ async function wake(
   return woke;
 }
 
+// Hands each closed thread with a verdict to the project's recorder, once (CP17).
+function recordClosed(
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  project: string,
+  config: ProjectConfig,
+): void {
+  if (config.recorder === undefined) return;
+  const events = readEvents(dir, project);
+  const lookup = recordLookup(dir);
+  for (const closed of events) {
+    if (closed.kind !== "thread.closed" || typeof closed.verdict !== "string") continue;
+    const thread = closed.thread!;
+    if (
+      events.some(
+        (e) => (e.kind === "recorder.done" || e.kind === "recorder.failed") && e.thread === thread,
+      )
+    )
+      continue;
+    const created = events.find((e) => e.kind === "thread.created" && e.thread === thread);
+    const routed = events.find(
+      (e) => e.kind === "thread.routed" && created !== undefined && e.about === created.requestSeq,
+    );
+    const request = routed === undefined ? undefined : events.find((e) => e.seq === routed.about);
+    const casmId = typeof created?.casmId === "string" ? created.casmId : null;
+    const record = casmId === null ? null : lookup(casmId);
+    const outcome = recordOutcome(
+      config,
+      {
+        project,
+        thread,
+        agent: created?.agent ?? null,
+        model: record?.model ?? routed?.model ?? null,
+        effort: record?.effort ?? routed?.effort ?? null,
+        // kind and size come from an auto request; a thread opened by name has neither.
+        kind: request?.workKind ?? null,
+        size: request?.size ?? null,
+        verdict: closed.verdict,
+        turns: record?.turns.length ?? null,
+      },
+      env,
+    );
+    append(dir, project, {
+      kind: outcome.ok ? "recorder.done" : "recorder.failed",
+      origin: "hub",
+      thread,
+      ...(outcome.reason === null ? {} : { reason: outcome.reason }),
+    });
+  }
+}
+
 export async function sweep(
   dir: string,
   env: NodeJS.ProcessEnv,
@@ -240,11 +297,14 @@ export async function sweep(
   const config = readConfig(dir, project);
   const graceMs = milliseconds(env, "CASM_HUB_GRACE_MS", 60_000);
   failOrphans(dir, project, views(dir, project).list, graceMs);
-  for (const step of sweepSteps) await step(dir, env, project);
+  processProposals(dir, project);
+  await startWaiting(dir, env, project);
   await processRequests(dir, env, project, config);
   limitSends(dir, project, config, readEvents(dir, project));
   report(dir, project, views(dir, project).list);
-  return await wake(dir, env, project, config, options);
+  recordClosed(dir, env, project, config);
+  const compacted = await compactStep(dir, env, project, config, views(dir, project).list);
+  return (compacted ? 1 : 0) + (await wake(dir, env, project, config, options));
 }
 
 export async function runHub(
