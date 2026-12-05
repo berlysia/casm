@@ -324,6 +324,7 @@ Linux と macOS で同じ手順です。macOS で書き込むスレッドに使�
 困ったとき:
 
 - 調整役が止まった（`coordinator.paused`）: 人の `say` で戻ります。起こすのに失敗が続いた（`coordinator.failed`）ときは `casm coordinator renew demo` です。
+- 窓が開かない: 同じマシンからでも `http://127.0.0.1:<port>` は切られます（下の「誰を通すか」）。`https://<host>:<httpsPort>/` を開きます。curl では開けるのにブラウザで開けないときは、ブラウザのセキュア DNS（DoH の宛先を直接指定する設定）を疑います。ブラウザが Tailscale の MagicDNS を通らず、`*.ts.net` を引けなくなります。セキュア DNS を OS の設定に任せる形に戻します。
 - 動いているか分からない: `casm thread list demo` で各スレッドの状態、`casm status <handle>` で worker の記録を見ます。
 
 ```sh
