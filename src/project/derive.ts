@@ -145,8 +145,13 @@ export function threadIds(events: Event[]): string[] {
     if (event.kind === "thread.created" && !ids.includes(event.thread!)) ids.push(event.thread!);
   return ids;
 }
-function isHumanInput(event: Event): boolean {
-  return (event.kind === "message" && event.origin === "human") || event.kind === "card.answered";
+// A message the person typed, or one their own interactive session sent on their behalf
+// (`vouched`: not a casm worker, and agent-board shows it had not read outside content).
+export function isPersonMessage(event: Event): boolean {
+  return event.kind === "message" && (event.origin === "human" || event.vouched === true);
+}
+export function isHumanInput(event: Event): boolean {
+  return isPersonMessage(event) || event.kind === "card.answered";
 }
 // Events delivered to a thread on waking: messages, card answers and (for coord) reports.
 function deliverable(event: Event, thread: string, cards: Map<string, Card>): boolean {

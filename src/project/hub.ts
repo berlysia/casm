@@ -9,7 +9,7 @@ import type { Failure } from "../state.ts";
 import { wakeBody } from "./body.ts";
 import { compactStep, compacting } from "./compact.ts";
 import { processRequests } from "./coordinator.ts";
-import { cardsOf, deriveAll, visible } from "./derive.ts";
+import { cardsOf, deriveAll, isHumanInput, isPersonMessage, visible } from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
 import { append, appendEvents, COORD, listProjects, readConfig, readEvents } from "./store.ts";
 import type { Event, ProjectConfig } from "./store.ts";
@@ -93,9 +93,6 @@ function limitSends(dir: string, project: string, config: ProjectConfig, events:
       });
   }
 }
-function isHumanInput(event: Event): boolean {
-  return (event.kind === "message" && event.origin === "human") || event.kind === "card.answered";
-}
 function permanent(error: Failure): boolean {
   return error.exitCode === 2 || error.exitCode === 5 || /Session not found/.test(error.message);
 }
@@ -148,11 +145,7 @@ async function wake(
     if (view.thread === COORD) {
       // During a compact, what arrives waits for the new session.
       if (compactInProgress) continue;
-      if (
-        view.casmId === null &&
-        !pending.some((e) => e.kind === "message" && e.origin === "human")
-      )
-        continue;
+      if (view.casmId === null && !pending.some(isPersonMessage)) continue;
       if (!human && view.autonomousWakes >= config.autonomy.coordinatorTurns) {
         appendEvents(dir, project, (latest) =>
           latest.some((e) => e.kind === "coordinator.paused" && e.seq > view.lastHumanSeq)
