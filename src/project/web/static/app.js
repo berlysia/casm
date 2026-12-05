@@ -102,8 +102,8 @@ function cardBlock(project, card) {
     const number = index + 1;
     block.append(
       el("button", {
-        class: number === card.recommended ? "recommended" : "",
-        text: `${number}. ${option.label}${number === card.recommended ? "（推奨）" : ""}`,
+        class: index === card.recommended ? "recommended" : "",
+        text: `${number}. ${option.label}${index === card.recommended ? "（推奨）" : ""}`,
         title: option.consequence,
         onclick: () => answer(project, card.card, number),
       }),
