@@ -53,6 +53,16 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
   - 利用者は 2026-12-04 に、grok の書き込みは登録しないまま残すと決めた。登録するには、`writeConfined` に版を入れることに加え、承認を省いて道具を実行させる設計の判断が要る。注記は実測に合わせて書き換える。grok のメジャー版かマイナー版が上がったら、この境界を確かめ直す。
 - **codex の `--json` からの Web 検索の見分け**: 違う。codex 0.172.0 の `--json` は、Web 検索を `item.started` と `item.completed` の `type: "web_search"`（`action.type: "search"` と検索語つき）として出した。rollout にも検索の記録があった。casm は「codex は Web 検索を見せない」という前提で codex の worker を常に段階 2 にしている（`src/board.ts:348`）。利用者は 2026-12-04 に、常に段階 2 のままにし、`web_search` の事象で見分ける案は残件とすると決めた。
 
+## 実機確認の結果（2026-12-06、利用者の Mac）
+
+Mac は macOS 26.6.2、Node.js v24.22.1、agy 1.5.24 である。電源につなぎ、蓋を開けた状態で測った。2026-12-04 の Mac での全体実行は、電池駆動のまま蓋を閉じてスリープを繰り返したため使わない。
+
+- **全体のテスト**: main（casm#25 まで）に rebase した版の初回は、390 件中 失敗 1・中断 1 だった。
+  - `test/cloud.test.ts` の claude-cloud の spawn: 違う。テストが Linux の `script -c` の形を全 OS で期待していた。実装は macOS では argv を `script` へそのまま渡す。テストを OS ごとの形に合わせた。
+  - `test/cli.test.ts` の引数検査のテスト: 5 秒の制限を超えた。WSL の全体実行でも 2 回中 2 回再現した（main だけなら 2.6〜2.9 秒で通る）。rebase で main の codex の 9 件のループが `test/board-taint.test.ts` に入り、単独でも 4.2 秒かかって 3 秒の上限を超えていた。互いに独立した起動を `Promise.all` でまとめて流すように直した。
+  - 直した後は Mac で 3 回とも通過した（388 件、42〜44 秒）。WSL でも 3 回とも通過した（390 件、37〜38 秒）。
+- **agy の `--read-only` の worker に worktree 内の canary を書かせる**: 観察できなかった。ssh で入った Mac の agy は認証を求めて 60 秒で止まった。casm を通さない `agy -p` も同じだった。原因は確かめていない。ssh のセッションでは `security` がログインのキーチェーンに「User interaction is not allowed」を返したので、agy がキーチェーンに置いた認証を読めなかったと推測する。canary の SHA-256 は前後で変わらなかった。
+
 ## 見送った欠陥（実害が出たら判断し直す）
 
 - **全体のテストの時間が目標の 10 秒を超える**: 2026-12-04 に、1 ファイル 3 秒を超えていた `board`・`run`・`worktree` のテストを分割し、どのファイルも単独 3 回の中央値が 3.0 秒以下になった（最も長いのは `resume-lock.test.ts` の 2.97 秒）。全体は 32 回の中央値 15.3 秒・最大 16.4 秒（runner の単調時計の値）で、上限の 1 分には収まる。残りを縮めるには、プロセス起動を関数呼び出しに置き換える。
