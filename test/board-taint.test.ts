@@ -99,7 +99,7 @@ test("a tainted parent worker taints its child; codex is judged by its items", a
     box.cleanup();
   }
   const item = (value: object) => ({ type: "item.completed", item: value });
-  for (const [items, tainted] of [
+  const cases = [
     [[], false],
     [[item({ type: "command_execution", command: "bash -lc 'rg foo src'" })], false],
     [[item({ type: "file_change", changes: [] }), item({ type: "reasoning", text: "x" })], false],
@@ -112,23 +112,27 @@ test("a tainted parent worker taints its child; codex is judged by its items", a
     [[item({ type: "mcp_tool_call", server: "s", tool: "t", arguments: {} })], true],
     [[item({ type: "command_execution", command: "/bin/bash -lc 'git log && curl -s x'" })], true],
     [[item({ type: "some_new_tool" })], true],
-  ] as const) {
-    const codex = sandbox({ AGENT_BOARD: "b1", FAKE_EVENTS: JSON.stringify(items) });
-    try {
-      // The fake codex echoes the prompt as its agent_message, after the items.
-      const record = await start(
-        { agent: "codex", prompt: line("from codex"), cwd: codex.root, board: "write" },
-        codex.env,
-        codex.dir,
-      );
-      const relay = codex.boardLogs().find((log) => log.command === "relay")!;
-      assert(relay.args.includes("--harness=codex"));
-      assert.equal(relay.args.includes("--tainted"), tainted, JSON.stringify(items));
-      assert.equal(record.board!.written, 1);
-    } finally {
-      codex.cleanup();
-    }
-  }
+  ] as const;
+  // Each case has its own sandbox, so they run together to keep the file under the 3 s cap.
+  await Promise.all(
+    cases.map(async ([items, tainted]) => {
+      const codex = sandbox({ AGENT_BOARD: "b1", FAKE_EVENTS: JSON.stringify(items) });
+      try {
+        // The fake codex echoes the prompt as its agent_message, after the items.
+        const record = await start(
+          { agent: "codex", prompt: line("from codex"), cwd: codex.root, board: "write" },
+          codex.env,
+          codex.dir,
+        );
+        const relay = codex.boardLogs().find((log) => log.command === "relay")!;
+        assert(relay.args.includes("--harness=codex"));
+        assert.equal(relay.args.includes("--tainted"), tainted, JSON.stringify(items));
+        assert.equal(record.board!.written, 1);
+      } finally {
+        codex.cleanup();
+      }
+    }),
+  );
 });
 
 test("codex workers run with the network off for commands", () => {
