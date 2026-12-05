@@ -1,7 +1,7 @@
 // casm project: entry points that record the person's own word (answer, close, human send/say).
 // The check is a fence, not a boundary: a process with the user's uid can allocate a terminal and
 // clear these variables. Stage 5 adds presence-bound approval; until then assurance is "tty".
-import { AGENT_HINTS, sender } from "../envelope.ts";
+import { AGENT_HINTS, localAgentName } from "../envelope.ts";
 import { failure } from "../state.ts";
 import { cardsOf, visible } from "./derive.ts";
 import { textProblem } from "./protocol.ts";
@@ -18,6 +18,11 @@ export function agentMarked(env: NodeJS.ProcessEnv): boolean {
 export function isHuman(env: NodeJS.ProcessEnv, tty: Tty, bodyOnStdin = false): boolean {
   if (agentMarked(env)) return false;
   return tty.stderr && (bodyOnStdin || tty.stdin);
+}
+// Who sent a message that did not pass the person check: an agent session when its marks show,
+// otherwise a process without a terminal (a pipe, a script).
+function agentFrom(env: NodeJS.ProcessEnv): string {
+  return agentMarked(env) ? localAgentName(env) : "no-terminal";
 }
 function requireHuman(env: NodeJS.ProcessEnv, tty: Tty, what: string): void {
   if (!isHuman(env, tty))
@@ -100,7 +105,7 @@ export function send(
         origin,
         thread,
         text,
-        from: origin === "human" ? "human" : sender(undefined, env),
+        from: origin === "human" ? "human" : agentFrom(env),
       },
     ];
   })[0]!;
@@ -122,7 +127,7 @@ export function say(
       origin,
       thread: COORD,
       text,
-      from: origin === "human" ? "human" : sender(undefined, env),
+      from: origin === "human" ? "human" : agentFrom(env),
     },
   ])[0]!;
 }

@@ -259,6 +259,8 @@ if (cmd.startsWith("torifune")) {
           }
         } else {
           console.log(JSON.stringify({ type: "thread.started", thread_id: nativeId }));
+          for (const event of JSON.parse(process.env.FAKE_EVENTS || "[]") as object[])
+            console.log(JSON.stringify(event));
           console.log(
             JSON.stringify({
               type: "item.completed",
