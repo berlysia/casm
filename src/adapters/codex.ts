@@ -9,6 +9,7 @@ type Event = {
     text?: string;
     command?: unknown;
     query?: unknown;
+    action?: unknown;
     server?: unknown;
     tool?: unknown;
     arguments?: unknown;
@@ -122,7 +123,12 @@ function toolUses(item: NonNullable<Event["item"]>): OutputEvent["toolUses"] {
         : "";
     return [{ name: "Bash", input: { command: unwrapShell(command) } }];
   }
-  if (type === "web_search") return [{ name: "WebSearch", input: { query: item.query } }];
+  if (type === "web_search") {
+    // codex 0.172: action is { type: "search", query } or { type: "open_page", url }.
+    const action = (item.action ?? {}) as { type?: unknown; query?: unknown; url?: unknown };
+    if (action.type === "open_page") return [{ name: "WebFetch", input: { url: action.url } }];
+    return [{ name: "WebSearch", input: { query: item.query ?? action.query } }];
+  }
   if (type === "mcp_tool_call")
     return [{ name: `mcp__${String(item.server)}__${String(item.tool)}`, input: item.arguments }];
   return [{ name: `codex:${type}`, input: null }];
