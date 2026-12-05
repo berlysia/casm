@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { failure, recordPath, saveRecord } from "./state.ts";
 import type { SessionRecord } from "./state.ts";
 
-export type WorkerMode = "worktree" | "in-place" | "read-only";
+// cloud: claude-cloud workers write only on the cloud side (a branch the session pushes).
+export type WorkerMode = "worktree" | "in-place" | "read-only" | "cloud";
 export type Worktree = {
   repo: string;
   path: string;

@@ -75,7 +75,12 @@ export async function newThread(
   const role = options.role ?? "thread";
   const casmId = randomUUID();
   const handle = `${options.agent}:casm-${casmId}`;
-  const mode: WorkerMode = role === "coordinator" ? "read-only" : (options.mode ?? "worktree");
+  const mode: WorkerMode =
+    role === "coordinator"
+      ? "read-only"
+      : options.agent === "claude-cloud"
+        ? "cloud"
+        : (options.mode ?? "worktree");
   const after = role === "thread" ? [...new Set(options.after ?? [])] : [];
   let thread = COORD;
   appendEvents(dir, options.project, (events) => {

@@ -1,4 +1,4 @@
-export const agents = ["claude", "codex", "agy", "opencode", "grok"] as const;
+export const agents = ["claude", "codex", "agy", "opencode", "grok", "claude-cloud"] as const;
 export type Agent = (typeof agents)[number];
 export type Handle =
   | { device: string | null; agent: Agent; nativeId: string }

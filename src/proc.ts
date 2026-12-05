@@ -42,7 +42,9 @@ import { snapshot } from "./worktree.ts";
 import { ingestLive, ingestTurn } from "./project/ingest.ts";
 import type { LiveLines } from "./project/ingest.ts";
 import { projectReadable } from "./project/store.ts";
-import { withAppendix } from "./project/instructions.ts";
+import { projectAppendix, withAppendix } from "./project/instructions.ts";
+import { CLOUD_AGENT, cloudAppendix } from "./cloud.ts";
+import type { CloudJob, CloudLine } from "./cloud.ts";
 
 export const cliPath = fileURLToPath(new URL("./cli.ts", import.meta.url));
 export const sleep = (ms: number): Promise<void> =>
@@ -210,12 +212,21 @@ export async function worker(dir: string, id: string): Promise<void> {
       saveRecord(dir, record);
     }
   };
+  const cloud = record.agent === CLOUD_AGENT;
   const reasonFor = (kind: "timeout" | "cancelled"): string =>
-    kind === "cancelled"
-      ? "cancelled"
-      : record.write
-        ? "timeout; partial changes remain in worktree"
-        : "timeout";
+    cloud
+      ? kind === "cancelled"
+        ? record.nativeId === null
+          ? "cancelled during creation; a cloud session may exist (see claude.ai/code)"
+          : "cancelled; the cloud session keeps running"
+        : record.nativeId === null
+          ? "timeout during creation; a cloud session may exist (see claude.ai/code)"
+          : "timeout; the cloud session may still be running (casm resume --collect waits again)"
+      : kind === "cancelled"
+        ? "cancelled"
+        : record.write
+          ? "timeout; partial changes remain in worktree"
+          : "timeout";
   const board = record.board;
   const boardActive = board !== null && board.access !== "none" && board.id !== null;
   const prompt = composePrompt(record, process.env);
@@ -227,16 +238,26 @@ export async function worker(dir: string, id: string): Promise<void> {
     env.CODEX_HOME = prepared.home;
     profileNote = prepared.note;
   }
-  const argv = adapter.argv({
-    prompt,
-    write: record.write,
-    nativeId: record.resume ? record.nativeId : null,
-    model: record.model,
-    effort: record.effort,
-    instructions,
-  });
+  const argv = cloud
+    ? []
+    : adapter.argv({
+        prompt,
+        write: record.write,
+        nativeId: record.resume ? record.nativeId : null,
+        model: record.model,
+        effort: record.effort,
+        instructions,
+      });
   let launch: Launch = { command: adapter.command, args: argv };
-  if (record.agent === "opencode") {
+  if (cloud) {
+    const job = cloudJob(dir, record);
+    env = {
+      ...env,
+      CASM_CLOUD_JOB: JSON.stringify(job),
+      CASM_CLOUD_PROMPT: cloudPrompt(record, job),
+    };
+    launch = { command: process.execPath, args: [cliPath, "__cloud-turn"] };
+  } else if (record.agent === "opencode") {
     env = opencodeEnv(env, prepareOpencodeConfig(dir));
     if (record.write)
       launch = sandboxed(
@@ -295,8 +316,43 @@ export async function worker(dir: string, id: string): Promise<void> {
     if (!record.aliases.includes(alias)) record.aliases.push(alias);
     saveRecord(dir, record);
   };
+  // claude-cloud: the child reports what it did; the supervisor keeps it in record.cloud.
+  const onCloudLine = (line: string): void => {
+    let value: CloudLine;
+    try {
+      value = JSON.parse(line) as CloudLine;
+    } catch {
+      return;
+    }
+    if (value.type === "heads")
+      record.cloud = {
+        remote: value.remote,
+        branch: null,
+        sessionUrl: null,
+        startedFrom: null,
+        turn: 0,
+        received: 0,
+        seenHeads: value.heads,
+        collect: false,
+      };
+    else if (value.type === "session" && record.cloud !== null) {
+      record.cloud.sessionUrl = value.url;
+      record.cloud.startedFrom = value.startedFrom;
+      record.cloud.turn = 1;
+      rememberId(value.id);
+    } else if (value.type === "sent" && record.cloud !== null) record.cloud.turn += 1;
+    else if (value.type === "turn" && record.cloud !== null) {
+      record.cloud.branch ??= value.branch;
+      record.cloud.received = Math.max(record.cloud.received, value.turn);
+    } else return;
+    saveRecord(dir, record);
+  };
   // Lines are read in output order, so a tool_use seen before a candidate taints that candidate.
   const onLine = (line: string): void => {
+    if (cloud) {
+      onCloudLine(line);
+      return;
+    }
     if (line.trim() === "" || (!boardActive && !projectActive && record.agent !== "agy")) return;
     let event;
     try {
@@ -450,4 +506,39 @@ export async function worker(dir: string, id: string): Promise<void> {
     });
   });
   process.send?.({ ready: true, record });
+}
+
+// The cloud turn this run waits for: creation is turn 1, a send is the next one, collect waits
+// again for the last one sent.
+function cloudJob(dir: string, record: SessionRecord): CloudJob {
+  const state = record.cloud;
+  const op: CloudJob["op"] =
+    record.nativeId === null ? "create" : state?.collect ? "collect" : "send";
+  return {
+    op,
+    casmId: record.casmId,
+    sessionId: record.nativeId,
+    turn: op === "create" ? 1 : op === "collect" ? state!.turn : state!.turn + 1,
+    cwd: record.cwd,
+    stateDir: dir,
+    name:
+      record.project === null
+        ? `casm-${record.casmId.slice(0, 8)}`
+        : `casm-${record.project.name}-${record.project.thread}`,
+    remote: state?.remote ?? null,
+    branch: state?.branch ?? null,
+    seenHeads: state?.seenHeads ?? {},
+  };
+}
+// The cloud session has no place for a role text, so the project appendix leads the prompt; the
+// turn-file instructions close it.
+function cloudPrompt(record: SessionRecord, job: CloudJob): string {
+  if (job.op === "collect") return "";
+  return [
+    record.project === null ? null : projectAppendix(record.project),
+    record.prompt,
+    cloudAppendix(record.casmId, job.turn),
+  ]
+    .filter((part) => part !== null)
+    .join("\n\n");
 }

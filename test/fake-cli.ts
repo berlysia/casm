@@ -117,6 +117,38 @@ if (cmd.startsWith("torifune")) {
   process.stdout.write(process.env.FAKE_CLAUDE_BG_STDOUT ?? "");
   process.stderr.write(process.env.FAKE_CLAUDE_BG_STDERR ?? "");
   process.exitCode = Number(process.env.FAKE_CLAUDE_BG_EXIT ?? "0");
+} else if (cmd.startsWith("claude") && args.includes("--cloud")) {
+  // claude-cloud: creation (under script) prints the session lines; -p --cloud <id> acknowledges.
+  const cloudMode = process.env.FAKE_CLOUD_MODE || "create";
+  if (args.includes("-p")) {
+    const message = readFileSync(0, "utf8");
+    logEntry([...args, message]);
+    if (cloudMode === "send-fail")
+      console.log(JSON.stringify({ ok: false, session_id: args[2], error: "archived" }));
+    else if (cloudMode === "send-nojson") console.error("Error: Cloud sessions are disabled");
+    else
+      console.log(
+        JSON.stringify({ ok: true, session_id: args[2], url: "https://claude.ai/code/x" }),
+      );
+    if (cloudMode === "send-nojson") process.exitCode = 1;
+  } else {
+    logEntry();
+    const id = process.env.FAKE_CLOUD_SESSION || "session_01FAKEFAKE";
+    const created = (): void => {
+      process.stdout.write(
+        `\x1b[1mCreated cloud session: casm\x1b[0m\r\nView: https://claude.ai/code/${id}?from=cli&m=0\r\nResume with: claude --teleport ${id}\r\n` +
+          (process.env.FAKE_CLOUD_NOT_ON_GITHUB
+            ? "Branch main is not on GitHub, so the cloud session starts from its own commit, which the remote has (abc123).\r\n"
+            : ""),
+      );
+    };
+    if (cloudMode === "noid") console.log("Something unexpected happened");
+    else if (cloudMode === "trust") {
+      console.log("Do you trust the files in this folder? 1. Yes, I trust this folder 2. No, exit");
+      setInterval(() => {}, 1000);
+    } else if (cloudMode === "slow") setTimeout(created, 2000);
+    else created();
+  }
 } else if (cmd.startsWith("claude") && args[0] === "agents") {
   logEntry();
   const agentsMode = process.env.FAKE_AGENTS_MODE;

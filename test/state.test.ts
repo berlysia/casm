@@ -65,6 +65,7 @@ function record(): SessionRecord {
     worktree: null,
     workerHome: null,
     project: null,
+    cloud: null,
   };
 }
 test("private atomic records and SHA-256 index; invalid handles never escape", () => {
