@@ -17,6 +17,9 @@ export type WebConfig = {
 };
 
 const EXAMPLE = `{"owner": "you@example.com", "host": "machine.tailnet.ts.net", "httpsPort": 443, "port": 7417}`;
+// Where to look up the values and how to make the file private, shown with the errors.
+const LOOKUP =
+  "host は tailscale status --json の Self.DNSName（末尾の . を除く）、owner は同じ出力の User にある自分の LoginName";
 const HOST = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 
 export function webConfigPath(dir: string): string {
@@ -34,8 +37,15 @@ export function loadWebConfig(dir: string): WebConfig {
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT")
-      throw failure(2, `casm web needs ${path} (0600), for example: ${EXAMPLE}`);
-    if (code === "ELOOP") throw failure(3, `Unsafe web.json (symlink): ${path}`);
+      throw failure(
+        2,
+        `casm web needs ${path} (0600), for example: ${EXAMPLE} — 作ったら chmod 600 ${path}。${LOOKUP}`,
+      );
+    if (code === "ELOOP")
+      throw failure(
+        3,
+        `Unsafe web.json (symlink): ${path} — シンボリックリンクでない通常ファイルを置く`,
+      );
     throw error;
   }
   let raw: string;
@@ -43,7 +53,10 @@ export function loadWebConfig(dir: string): WebConfig {
     const stat = fstatSync(fd);
     const uid = process.getuid?.();
     if (!stat.isFile() || (stat.mode & 0o077) !== 0 || (uid !== undefined && stat.uid !== uid))
-      throw failure(3, `Unsafe web.json permissions (must be 0600): ${path}`);
+      throw failure(
+        3,
+        `Unsafe web.json permissions (must be 0600): ${path} — 自分の持ち物の通常ファイルにして chmod 600 ${path}`,
+      );
     raw = readFileSync(fd, "utf8");
   } finally {
     closeSync(fd);
@@ -58,10 +71,10 @@ export function loadWebConfig(dir: string): WebConfig {
     throw failure(3, "web.json must be a JSON object");
   const owner = value.owner;
   if (typeof owner !== "string" || owner.length === 0 || owner.length > 320 || /\s/.test(owner))
-    throw failure(3, "web.json: owner must be a Tailscale login");
+    throw failure(3, `web.json: owner must be a Tailscale login — ${LOOKUP}`);
   const host = typeof value.host === "string" ? value.host.toLowerCase().replace(/\.$/, "") : "";
   if (!HOST.test(host))
-    throw failure(3, "web.json: host must be a DNS name like machine.tailnet.ts.net");
+    throw failure(3, `web.json: host must be a DNS name like machine.tailnet.ts.net — ${LOOKUP}`);
   const httpsPort = port(value.httpsPort ?? 443, "httpsPort");
   const listen = port(value.port ?? 7417, "port");
   const notify = (value.notify ?? {}) as Record<string, unknown>;
