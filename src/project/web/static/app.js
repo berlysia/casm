@@ -202,9 +202,6 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-function stateLabel(state) {
-  return STATE_LABELS[state] ?? state;
-}
 // replaceChildren() turns null into the text "null"; skip absent children.
 function fill(node, ...children) {
   node.replaceChildren(
@@ -212,6 +209,9 @@ function fill(node, ...children) {
   );
 }
 
+function stateLabel(state) {
+  return STATE_LABELS[state] ?? state;
+}
 
 function stateRank(state) {
   const idx = STATE_ORDER.indexOf(state);
@@ -2225,12 +2225,23 @@ function patchBlock(lines) {
   return pre;
 }
 
+// A path that may wrap only after a "/", so a file name is never split in the middle.
+function pathText(path) {
+  const frag = document.createDocumentFragment();
+  const parts = path.split("/");
+  parts.forEach((part, i) => {
+    frag.append(i < parts.length - 1 ? `${part}/` : part);
+    if (i < parts.length - 1) frag.append(document.createElement("wbr"));
+  });
+  return frag;
+}
+
 function diffSummary(file) {
   const { add, del } = diffCounts(file.lines);
   return el(
     "summary",
     {},
-    el("code", { class: "diff-file-name", text: file.path || "(差分)" }),
+    el("code", { class: "diff-file-name diff-path" }, file.path ? pathText(file.path) : "(差分)"),
     el("span", { class: "diff-count diff-count-add", text: `+${add}` }),
     el("span", { class: "diff-count diff-count-del", text: `−${del}` }),
   );
@@ -2318,22 +2329,26 @@ function diffSection(view, data) {
               el(
                 "li",
                 {},
-                el("button", {
-                  type: "button",
-                  class: "link-btn",
-                  text: f.path,
-                  onclick: () => {
-                    const target =
-                      fileNodes.get(f.path) ??
-                      [...fileNodes.entries()].find(([p]) =>
-                        f.path.endsWith(p.split("/").pop() ?? ""),
-                      )?.[1];
-                    if (target) {
-                      target.open = true;
-                      target.scrollIntoView({ block: "start" });
-                    }
+                el(
+                  "button",
+                  {
+                    type: "button",
+                    class: "link-btn diff-path",
+                    title: f.path,
+                    onclick: () => {
+                      const target =
+                        fileNodes.get(f.path) ??
+                        [...fileNodes.entries()].find(([p]) =>
+                          f.path.endsWith(p.split("/").pop() ?? ""),
+                        )?.[1];
+                      if (target) {
+                        target.open = true;
+                        target.scrollIntoView({ block: "start" });
+                      }
+                    },
                   },
-                }),
+                  pathText(f.path),
+                ),
                 el("span", { class: "diff-stat", text: f.stat }),
               ),
             ),
