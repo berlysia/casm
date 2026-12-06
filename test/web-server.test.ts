@@ -683,3 +683,18 @@ test("the page names actions instead of explaining them", () => {
   for (const label of ["質問に答える", "この端末を登録", "を取り込んで閉じる", "取り込まずに閉じる"])
     assert.ok(app.includes(label), label);
 });
+
+test("diff line numbers share the row with their code and the thread title keeps × beside it", () => {
+  const css = readFileSync(new URL("../src/project/web/static/style.css", import.meta.url), "utf8");
+  const rule = (selector: string): string => {
+    const start = css.lastIndexOf(`${selector} {`);
+    assert.ok(start >= 0, selector);
+    return css.slice(start, css.indexOf("}", start));
+  };
+  const numbers = rule(".d2h-host .d2h-code-linenumber");
+  assert.match(numbers, /display: table-cell/);
+  assert.doesNotMatch(numbers, /position: absolute/);
+  assert.match(numbers, /width: var\(--ln-col\)/);
+  assert.match(rule(".d2h-host .d2h-code-line"), /display: block/);
+  assert.match(rule(".sub-head .pane-head-row"), /flex-wrap: nowrap/);
+});

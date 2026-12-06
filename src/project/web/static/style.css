@@ -2173,21 +2173,67 @@ pre.diff .diff-hunk {
   --ln: 6ch;
 }
 
+/* Line numbers sit in their own table cell on the same row as the code (diff2html places them
+   with position: absolute, which drifts from the rows inside folds and scroll boxes). */
+.d2h-host .d2h-diff-table {
+  width: 100%;
+  table-layout: auto;
+}
+
 .d2h-host .d2h-code-linenumber {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  display: table-cell;
+  box-sizing: border-box;
   width: var(--ln-col);
+  min-width: var(--ln-col);
+  max-width: var(--ln-col);
   padding: 0;
+  vertical-align: top;
+  direction: ltr;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-variant-numeric: tabular-nums;
 }
 
 .d2h-host .line-num1,
 .d2h-host .line-num2 {
+  box-sizing: border-box;
   width: calc(var(--ln) + var(--ln-gap));
+  min-height: 1px;
   padding: 0 calc(var(--ln-gap) / 2);
+  text-align: right;
 }
 
 .d2h-host .d2h-code-line {
+  display: block;
   box-sizing: border-box;
-  width: 100%;
-  padding: 0 0.5ch 0 calc(var(--ln-col) + 0.5ch);
+  width: auto;
+  padding: 0 0.5ch;
+  white-space: nowrap;
+}
+
+.d2h-host .d2h-code-line-ctn {
+  display: inline;
+  width: auto;
+}
+
+.d2h-host .d2h-file-diff {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* Title and × on one line in the thread pane. */
+.sub-head .pane-head-row {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+.sub-head .pane-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sub-head .pane-head-row > button {
+  flex-shrink: 0;
 }
