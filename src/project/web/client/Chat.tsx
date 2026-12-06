@@ -70,12 +70,13 @@ function Question({
     try {
       const credential = await sign(`${base}/challenge`, { option }, controller.signal);
       controller.signal.throwIfAborted();
+      active.current = null;
       const result = await api<{ card: string; option: number; label: string }>(`${base}/answer`, {
         credential,
       });
       say(`${result.card} に ${result.option}（${result.label}）と答えました`, "ok");
     } catch (error) {
-      if (controller.signal.aborted) say("");
+      if (active.current === controller && controller.signal.aborted) say("");
       else say(actionError("答えられなかった　", error), "error");
     } finally {
       active.current = passkey.current = null;
