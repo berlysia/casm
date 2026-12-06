@@ -1760,6 +1760,19 @@ function diffCounts(lines) {
   return { add, del };
 }
 
+// Digits of the largest line number in a file's hunks (1–6), for the number column's width.
+function lineDigits(lines) {
+  let max = 1;
+  for (const line of lines) {
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (!hunk) continue;
+    const before = Number(hunk[1]) + Number(hunk[2] ?? 1);
+    const after = Number(hunk[3]) + Number(hunk[4] ?? 1);
+    max = Math.max(max, before, after);
+  }
+  return Math.min(6, Math.max(1, String(max).length));
+}
+
 // One file's patch through diff2html (sanitized), or the plain coloured fallback.
 function diffBody(lines) {
   if (lib.diff2html && lib.purify) {
@@ -1775,7 +1788,7 @@ function diffBody(lines) {
         FORBID_TAGS: ["style", "script", "form", "input", "button"],
         FORBID_ATTR: ["style"],
       });
-      return el("div", { class: "d2h-host" }, fragment);
+      return el("div", { class: `d2h-host digits-${lineDigits(lines)}` }, fragment);
     } catch {
       // Fall through to the plain view.
     }

@@ -2146,3 +2146,48 @@ pre.diff .diff-hunk {
   border: none;
   background: none;
 }
+
+/* ============================================================
+   diff2html line numbers: as narrow as the file's digits allow
+   ============================================================ */
+.d2h-host {
+  --ln: 4ch;
+  --ln-gap: 0.4ch;
+  --ln-col: calc((var(--ln) + var(--ln-gap)) * 2 + 2px);
+}
+
+.d2h-host.digits-1,
+.d2h-host.digits-2 {
+  --ln: 2ch;
+}
+
+.d2h-host.digits-3 {
+  --ln: 3ch;
+}
+
+.d2h-host.digits-5 {
+  --ln: 5ch;
+}
+
+.d2h-host.digits-6 {
+  --ln: 6ch;
+}
+
+.d2h-host .d2h-code-linenumber {
+  width: var(--ln-col);
+  padding: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.d2h-host .line-num1,
+.d2h-host .line-num2 {
+  width: calc(var(--ln) + var(--ln-gap));
+  padding: 0 calc(var(--ln-gap) / 2);
+}
+
+.d2h-host .d2h-code-line {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0 0.5ch 0 calc(var(--ln-col) + 0.5ch);
+}
