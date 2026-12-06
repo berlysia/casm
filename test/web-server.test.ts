@@ -588,13 +588,14 @@ test("the workspace page has panes, chat bubbles, a working line, undelivered ma
   // Moving "working…" while a turn runs, and the undelivered label.
   assert.match(app, /view\.state === "working"/);
   assert.match(app, /作業中…/);
-  assert.match(app, /未配達（hub が届けるのを待っている）/);
+  assert.match(app, /UNDELIVERED_LABEL = "未配達"/);
   assert.match(app, /view\.undelivered/);
   // Cards in the main conversation lead to their thread; diff and close sit in the thread pane.
   assert.match(app, /スレッドを開く/);
-  assert.match(app, /スレッドを閉じる（passkey 承認）/);
-  assert.match(app, /変更差分/);
-  assert.match(app, /詳細ログを表示/);
+  assert.match(app, /取り込まずに閉じる/);
+  assert.match(app, /差分を見る/);
+  assert.match(app, /詳細ログ/);
+  assert.match(app, /質問 \$\{answerable\.length\} 件へ移動/);
   // Layouts: three columns when wide, two in the middle, tabs on phones; motion respects the user.
   assert.match(css, /\.workspace-mode/);
   assert.match(css, /@media \(min-width: 1100px\)/);
@@ -653,4 +654,32 @@ test("Markdown and diffs go through the vendored libraries and DOMPurify; merge-
   // Merge-and-close sends the merge flag with the adopted verdict.
   assert.match(app, /merge: true/);
   assert.match(app, /取り込んで閉じる/);
+});
+
+test("the page names actions instead of explaining them", () => {
+  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
+  // Strings the page shows, comments left out.
+  const shown = app
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("//"))
+    .join("\n");
+  for (const phrase of [
+    "この画面だけで完結",
+    "hub が順に届けます",
+    "--no-ff で取り込み",
+    "Ctrl+Enter / Cmd+Enter で送信",
+    "回答済み:",
+    "記録された結果",
+    "次にすること",
+    "あなたの確認が必要なスレッドが",
+    "①",
+    "②",
+    "→",
+    "✓ ",
+  ])
+    assert.ok(!shown.includes(phrase), phrase);
+  // The keyboard shortcut moves to the send button's title; the buttons say what they do.
+  assert.match(app, /title: "Ctrl\+Enter \/ Cmd\+Enter"/);
+  for (const label of ["質問に答える", "この端末を登録", "を取り込んで閉じる", "取り込まずに閉じる"])
+    assert.ok(app.includes(label), label);
 });

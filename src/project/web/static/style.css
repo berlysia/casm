@@ -308,12 +308,6 @@ code {
   white-space: pre-wrap;
 }
 
-.card-note {
-  font-size: 0.82rem;
-  color: var(--muted);
-  margin: 0 0 0.7rem;
-}
-
 .option-list {
   display: flex;
   flex-direction: column;
@@ -999,14 +993,6 @@ body.workspace-mode {
 }
 
 /* Left pane: threads by state */
-.list-lead {
-  margin: 0 0 0.6rem;
-  padding: 0.45rem 0.6rem;
-  border-radius: 0.45rem;
-  font-size: 0.86rem;
-  font-weight: 600;
-  background: var(--amber-bg);
-}
 
 .group {
   margin: 0 0 0.85rem;
@@ -1122,27 +1108,6 @@ details.group-done > summary {
 }
 
 /* Attention banner over the coordinator chat */
-.attention-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin: 0.55rem 0.85rem 0;
-  padding: 0.5rem 0.7rem;
-  border-radius: 0.55rem;
-  border: 1px solid color-mix(in srgb, var(--amber) 70%, transparent);
-  background: var(--amber-bg);
-}
-
-.attention-banner[hidden] {
-  display: none;
-}
-
-.attention-text {
-  font-weight: 700;
-  font-size: 0.92rem;
-}
 
 /* Chat */
 .chat {
@@ -1259,23 +1224,6 @@ details.group-done > summary {
   border-width: 1px;
   border-color: var(--border);
   background: var(--surface);
-}
-
-.card-note-answered {
-  color: var(--green);
-  font-weight: 600;
-}
-
-.option-static {
-  padding: 0.35rem 0.55rem;
-  border: 1px solid var(--border);
-  border-radius: 0.45rem;
-}
-
-.option-static.is-chosen {
-  border-color: color-mix(in srgb, var(--green) 60%, transparent);
-  background: var(--green-bg);
-  font-weight: 600;
 }
 
 /* System dividers */
@@ -1473,18 +1421,6 @@ details.group-done > summary {
 
 .progress-doing .progress-mark {
   color: var(--teal);
-}
-
-.undelivered-note {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  align-self: stretch;
-  padding: 0.45rem 0.7rem;
-  border-radius: 0.5rem;
-  border: 1px dashed color-mix(in srgb, var(--amber) 75%, transparent);
-  background: var(--amber-bg);
-  font-size: 0.86rem;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2095,4 +2031,118 @@ pre.diff .diff-hunk {
 
 .btn-merge:hover:not(:disabled) {
   background: color-mix(in srgb, var(--green) 85%, #000);
+}
+
+/* ============================================================
+   Short lines with an icon, chosen options, header buttons
+   ============================================================ */
+.line-icon {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  margin: 0.25rem 0;
+  word-break: break-word;
+}
+
+.line-icon::before {
+  flex-shrink: 0;
+  font-size: 0.95em;
+}
+
+.icon-warn::before {
+  content: "⚠";
+  color: var(--amber);
+}
+
+.icon-pause::before {
+  content: "⏸";
+  color: var(--purple);
+}
+
+.icon-wait::before {
+  content: "⏳";
+}
+
+.icon-done::before {
+  content: "●";
+  color: var(--green);
+}
+
+.icon-empty::before {
+  content: "○";
+  color: var(--muted);
+}
+
+.thread-row-reason.line-icon {
+  margin: 0.3rem 0 0;
+}
+
+.badge-pending {
+  border-color: color-mix(in srgb, var(--amber) 70%, transparent);
+  background: var(--amber-bg);
+}
+
+.badge-pending::before {
+  content: "⏳";
+  margin-right: 0.25rem;
+}
+
+.undelivered-badge {
+  align-self: flex-end;
+}
+
+/* An answered card keeps its options; the chosen one stays selected. */
+.option-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.option-btn.is-chosen,
+.option-btn.is-chosen:disabled {
+  opacity: 1;
+  border-width: 2px;
+  border-color: var(--green);
+  background: var(--green-bg);
+  font-weight: 700;
+}
+
+.btn-attention {
+  border-color: color-mix(in srgb, var(--amber) 80%, transparent);
+  background: var(--amber-bg);
+}
+
+.btn-attention:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--amber) 24%, Canvas);
+}
+
+/* Header, notices and footer keep their height; only the conversation scrolls. */
+.pane > .pane-head,
+.pane > .pane-notice,
+.pane > .sub-guide,
+.pane > .sub-toolbar,
+.pane > .pane-foot {
+  flex: none;
+}
+
+.composer-actions {
+  justify-content: flex-end;
+}
+
+.guide-box .line-icon {
+  margin: 0 0 0.35rem;
+}
+
+.guide-box .guide-actions {
+  margin-top: 0.2rem;
+}
+
+.guide-box .guide-actions:first-child {
+  margin-top: 0;
+}
+
+.merge-box {
+  justify-content: flex-start;
+  padding: 0;
+  border: none;
+  background: none;
 }
