@@ -24,5 +24,10 @@
   "engines": {
     "node": ">=24.12"
   },
-  "packageManager": "pnpm@12.15.0"
+  "packageManager": "pnpm@12.15.0",
+  "dependencies": {
+    "diff2html": "3.4.66",
+    "dompurify": "3.5.0",
+    "marked": "18.3.0"
+  }
 }
