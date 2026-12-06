@@ -1335,6 +1335,12 @@ details.group-done > summary {
   color: CanvasText;
 }
 
+.sys-ok .sys-body {
+  border-color: color-mix(in srgb, var(--green) 50%, transparent);
+  background: var(--green-bg);
+  color: CanvasText;
+}
+
 .sys-failed .sys-body {
   border-color: color-mix(in srgb, var(--red) 55%, transparent);
   background: var(--red-bg);
@@ -2144,4 +2150,99 @@ pre.diff .diff-hunk {
 
 .btn-merge:hover:not(:disabled) {
   background: color-mix(in srgb, var(--green) 85%, #000);
+}
+
+/* ============================================================
+   Answers in the log, proxy sends, withdrawn cards, checks and screenshots
+   ============================================================ */
+.msg-answer .msg-bubble {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.answer-q {
+  font-size: 0.82rem;
+  opacity: 0.85;
+}
+
+.answer-a {
+  font-weight: 700;
+}
+
+/* A request the person's own agent session sent for them: theirs, but not typed by them. */
+.msg-proxy .msg-bubble {
+  background: color-mix(in srgb, var(--accent) 14%, Canvas);
+  color: CanvasText;
+  border: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.msg-proxy .md a {
+  color: var(--accent);
+}
+
+.card.is-answered .option-static:not(.is-chosen),
+.card.is-withdrawn .option-static {
+  opacity: 0.55;
+}
+
+.card.is-withdrawn .card-question {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, CanvasText 40%, transparent);
+}
+
+.verify {
+  margin-top: 0.35rem;
+  padding: 0.3rem 0.5rem;
+  border-radius: 0.4rem;
+  overflow-wrap: anywhere;
+}
+
+.verify-ok {
+  background: color-mix(in srgb, var(--green) 14%, Canvas);
+}
+
+.verify-failed {
+  background: color-mix(in srgb, var(--red) 14%, Canvas);
+}
+
+.verify-pending {
+  background: color-mix(in srgb, var(--amber) 16%, Canvas);
+}
+
+.verify pre {
+  max-height: 16rem;
+  overflow: auto;
+  font-size: 0.78rem;
+  white-space: pre-wrap;
+}
+
+.shot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+
+.shot {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  text-decoration: none;
+  color: inherit;
+}
+
+.shot img {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  object-position: top left;
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  background: var(--surface);
+}
+
+.shot-name {
+  overflow-wrap: anywhere;
+  color: var(--muted);
 }

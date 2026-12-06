@@ -2,11 +2,12 @@ import { acquireKeyedLock } from "../src/state.ts";
 import assert from "node:assert/strict";
 import { createServer, request } from "node:http";
 import type { Server } from "node:http";
-import { readFileSync, statSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { appendEvents, readEvents } from "../src/project/store.ts";
 import { inboxJson } from "../src/project/render.ts";
+import { shelfRoot } from "../src/project/files.ts";
 import { allThreads } from "../src/project/thread.ts";
 import { checkRequest, Forbidden } from "../src/project/web/auth.ts";
 import type { WebConfig } from "../src/project/web/config.ts";
@@ -689,6 +690,63 @@ test("a merge close is refused before signing when there is no branch, and binds
       merge: true,
     });
     assert.equal(wrongVerdict.status, 400);
+  } finally {
+    await w.close();
+  }
+});
+
+test("a thread read carries the hub's check and the shelf pictures, which the window serves", async () => {
+  const w = await windowBox();
+  try {
+    seedCard(w.box.dir);
+    const shots = join(shelfRoot(w.box.dir, "demo"), T, "shots");
+    mkdirSync(shots, { recursive: true });
+    const png = Buffer.from("89504e470d0a1a0a", "hex");
+    writeFileSync(join(shots, "main.png"), png);
+    writeFileSync(join(shots, "evil.svg"), "<svg onload='x'/>");
+    appendEvents(w.box.dir, "demo", () => [
+      { kind: "file.put", origin: "agent", thread: T, path: "shots/main.png", from: "a.png" },
+      { kind: "file.put", origin: "agent", thread: T, path: "shots/evil.svg", from: "a.svg" },
+      {
+        kind: "verify.started",
+        origin: "hub",
+        thread: "coord",
+        about: T,
+        commit: "a".repeat(40),
+        command: "pnpm test",
+        pid: null,
+        pidStart: null,
+      },
+    ]);
+    const started = readEvents(w.box.dir, "demo").at(-1)!;
+    appendEvents(w.box.dir, "demo", () => [
+      {
+        kind: "verify.finished",
+        origin: "hub",
+        thread: "coord",
+        about: T,
+        started: started.seq,
+        ok: false,
+        exitCode: 1,
+        tail: "1 failing",
+      },
+    ]);
+    const read = await w.call("GET", `/api/p/demo/threads/${T}`);
+    assert.equal(read.status, 200);
+    assert.deepEqual(read.json.images, [`${T}/shots/main.png`]);
+    assert.equal(read.json.verify.state, "failed");
+    assert.equal(read.json.verify.tail, "1 failing");
+    const image = await w.call("GET", `/api/p/demo/shelf/${T}/shots/main.png`);
+    assert.equal(image.status, 200);
+    assert.equal(image.headers["content-type"], "image/png");
+    assert.match(String(image.headers["content-security-policy"]), /default-src 'self'/);
+    // Raster pictures only, and only inside the shelf.
+    assert.equal((await w.call("GET", `/api/p/demo/shelf/${T}/shots/evil.svg`)).status, 404);
+    assert.equal(
+      (await w.call("GET", `/api/p/demo/shelf/${T}/..%2f..%2fproject.json`)).status,
+      404,
+    );
+    assert.equal((await w.call("GET", `/api/p/demo/shelf/${T}/shots/none.png`)).status, 404);
   } finally {
     await w.close();
   }

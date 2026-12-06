@@ -10,7 +10,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { failure, keyedLockHeld } from "../../state.ts";
 import type { Failure } from "../../state.ts";
-import { listShelf } from "../files.ts";
+import { filesOf, listShelf, shelfPath, shelfRoot } from "../files.ts";
+import { verifyConfig, verifyOf } from "../verify.ts";
 import { isOpen } from "../derive.ts";
 import { adoptionTarget } from "../adopt.ts";
 import type { Adoption } from "../adopt.ts";
@@ -173,10 +174,17 @@ export function createWebHandler(
         const p = project(name!);
         checkThread(thread!);
         const view = threadView(dir, p, thread!);
+        const all = readEvents(dir, p);
         return {
           view,
-          events: threadEvents(readEvents(dir, p), thread!),
+          events: threadEvents(all, thread!),
           diff: threadDiff(dir, view),
+          // The hub's check of the branch, and the pictures the thread put on the shelf.
+          verify: verifyOf(all, thread!),
+          verifyCommand: verifyConfig(readConfig(dir, p))?.command.join(" ") ?? null,
+          images: filesOf(all, thread!)
+            .filter((path) => IMAGE.test(path))
+            .map((path) => `${thread}/${path}`),
         };
       },
     },
@@ -388,6 +396,9 @@ export function createWebHandler(
     const login = checkRequest(method, req.headers, config);
     const path = new URL(req.url ?? "/", "http://casm.invalid").pathname;
     if (method === "GET" && !path.startsWith("/api/")) return serveStatic(path, res);
+    const shelf = /^\/api\/p\/([^/]+)\/shelf\/(.+)$/.exec(path);
+    if (method === "GET" && shelf !== null)
+      return serveShelfImage(dir, project(decode(shelf[1]!)), decode(shelf[2]!), res);
     const events = /^\/api\/p\/([^/]+)\/events$/.exec(path);
     if (method === "GET" && events !== null) return stream(project(decode(events[1]!)), res);
     for (const route of routes) {
@@ -464,6 +475,27 @@ function serveStatic(path: string, res: ServerResponse): void {
   const type = STATIC[path];
   const file = type === undefined ? "index.html" : path.slice(1);
   sendStatic(res, type ?? "text/html; charset=utf-8", readFileSync(new URL(file, staticDir)));
+}
+// Pictures on the shelf (screenshots a thread put there), raster formats only: no SVG, which can
+// carry script.
+const IMAGE = /\.(png|jpe?g|webp|gif)$/i;
+const IMAGE_TYPES: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+};
+function serveShelfImage(dir: string, name: string, path: string, res: ServerResponse): void {
+  const safe = shelfPath(path);
+  if (safe === null || !IMAGE.test(safe)) throw new NotFound(path);
+  let body: Buffer;
+  try {
+    body = readFileSync(join(shelfRoot(dir, name), safe));
+  } catch {
+    throw new NotFound(path);
+  }
+  sendStatic(res, IMAGE_TYPES[safe.split(".").pop()!.toLowerCase()]!, body);
 }
 function sendStatic(res: ServerResponse, type: string, body: Buffer): void {
   res.writeHead(200, {
