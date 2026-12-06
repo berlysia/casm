@@ -8,7 +8,9 @@ import { filesOf } from "./files.ts";
 import { COORD } from "./store.ts";
 import type { Event, ProjectConfig } from "./store.ts";
 import { STATE_LABELS } from "./thread-state.ts";
+import type { InboxJson } from "./types.ts";
 
+export type { InboxJson } from "./types.ts";
 export { STATE_LABELS };
 const ORDER = Object.keys(STATE_LABELS) as ThreadState[];
 const stateLabel = (state: ThreadState): string => `${state}（${STATE_LABELS[state]}）`;
@@ -156,11 +158,6 @@ export function threadListJson(list: ThreadView[]): object[] {
       after: view.after,
     }));
 }
-export type InboxJson = {
-  replies: Pick<Event, "seq" | "at" | "text" | "tainted">[];
-  threads: ThreadView[];
-};
-
 export function inboxJson(list: ThreadView[], events: Event[]): InboxJson {
   return {
     replies: replies(events).map((e) => ({

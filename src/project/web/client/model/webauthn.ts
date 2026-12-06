@@ -3,7 +3,7 @@ import type {
   ChallengeResponse,
   EnrollOptionsResponse,
   RegistrationCredential,
-} from "../../server.ts";
+} from "../../types.ts";
 
 export function fromBase64url(text: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));

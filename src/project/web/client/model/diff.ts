@@ -1,5 +1,5 @@
-import type { ThreadView } from "../../../derive.ts";
-import type { ThreadDiff } from "../../diff.ts";
+import type { ThreadView } from "../../../types.ts";
+import type { ThreadDiff } from "../../types.ts";
 
 // Lines of git diff --stat, without the summary line.
 export function diffFiles(stat: NonNullable<ThreadDiff>["files"] | null | undefined) {

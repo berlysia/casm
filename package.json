@@ -10,7 +10,7 @@
   "scripts": {
     "test": "node --test --test-timeout=60000 test/*.test.ts",
     "test:web": "playwright test",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p src/project/web/client",
     "lint": "oxlint",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check ."

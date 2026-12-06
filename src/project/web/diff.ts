@@ -2,14 +2,11 @@
 import { execFileSync } from "node:child_process";
 import type { ThreadView } from "../derive.ts";
 import { readRecord } from "../../state.ts";
+import type { ThreadDiff } from "./types.ts";
+
+export type { ThreadDiff } from "./types.ts";
 
 export const DIFF_LIMIT = 256 * 1024;
-export type ThreadDiff = {
-  branch: string;
-  files: string;
-  patch: string;
-  truncated: boolean;
-} | null;
 
 export function threadDiff(dir: string, view: ThreadView): ThreadDiff {
   if (view.casmId === null) return null;

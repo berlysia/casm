@@ -1,6 +1,5 @@
-import type { ThreadView, Card } from "../../../derive.ts";
-import type { Event } from "../../../store.ts";
-import type { InboxResponse, ThreadResponse } from "../../server.ts";
+import type { Card, Event, ThreadView } from "../../../types.ts";
+import type { InboxResponse, ThreadResponse } from "../../types.ts";
 import { isCardAnswerable, isCardOpen } from "./cards.ts";
 import { stateLabel, verdictLabel } from "./status.ts";
 import { clip } from "./text.ts";

@@ -1,4 +1,4 @@
-import type { ThreadState } from "./derive.ts";
+import type { ThreadState } from "./types.ts";
 
 // Threads awaiting the person come first, followed by active and finished work.
 export const STATE_LABELS: Record<ThreadState, string> = {

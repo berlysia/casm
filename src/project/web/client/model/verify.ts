@@ -1,4 +1,4 @@
-import type { ThreadResponse } from "../../server.ts";
+import type { ThreadResponse } from "../../types.ts";
 import { clip } from "./text.ts";
 
 type VerifySummary = {

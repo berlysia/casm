@@ -27,19 +27,12 @@ import {
   privateRead,
   rethrow,
 } from "../state.ts";
+import type { Event, Origin } from "./types.ts";
+
+export type { Event, Origin } from "./types.ts";
 
 export const LEDGER_VERSION = 1;
 export const COORD = "coord";
-export type Origin = "human" | "agent" | "hub";
-export type Event = {
-  v: number;
-  seq: number;
-  at: string;
-  kind: string;
-  origin: Origin;
-  thread?: string;
-  [key: string]: unknown;
-};
 export type NewEvent = { kind: string; origin: Origin; thread?: string; [key: string]: unknown };
 export type ProjectConfig = {
   schemaVersion: number;

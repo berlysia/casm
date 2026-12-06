@@ -1,4 +1,4 @@
-import type { ThreadState, ThreadView } from "../../../derive.ts";
+import type { ThreadState, ThreadView } from "../../../types.ts";
 import { STATE_LABELS } from "../../../thread-state.ts";
 
 const STATE_ORDER = Object.keys(STATE_LABELS);

@@ -1,4 +1,4 @@
-import type { Card, ThreadView } from "../../../derive.ts";
+import type { Card, ThreadView } from "../../../types.ts";
 
 export function isCardOpen(card: Pick<Card, "answered" | "withdrawn">): boolean {
   return card.answered === null && !card.withdrawn;

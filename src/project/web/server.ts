@@ -12,9 +12,7 @@ import { failure, keyedLockHeld } from "../../state.ts";
 import type { Failure } from "../../state.ts";
 import { filesOf, listShelf, shelfPath, shelfRoot } from "../files.ts";
 import { verifyConfig, verifyOf } from "../verify.ts";
-import type { VerifyView } from "../verify.ts";
 import { isOpen } from "../derive.ts";
-import type { ThreadView } from "../derive.ts";
 import { adoptionTarget } from "../adopt.ts";
 import type { Adoption } from "../adopt.ts";
 import {
@@ -27,7 +25,6 @@ import {
 } from "../human.ts";
 import { indexText, topics } from "../memory.ts";
 import { inboxJson, threadEvents, threadListJson } from "../render.ts";
-import type { InboxJson } from "../render.ts";
 import {
   checkCard,
   checkName,
@@ -38,7 +35,6 @@ import {
   readConfig,
   readEvents,
 } from "../store.ts";
-import type { Event } from "../store.ts";
 import { allThreads, threadView } from "../thread.ts";
 import { checkRequest, Forbidden } from "./auth.ts";
 import { Challenges, signedChallenge } from "./challenges.ts";
@@ -53,12 +49,29 @@ import {
   updateSignCount,
 } from "./credentials.ts";
 import { threadDiff } from "./diff.ts";
-import type { ThreadDiff } from "./diff.ts";
 import { vendorFile } from "./vendor.ts";
 import { macPeerOwner, peerUid } from "./peer.ts";
 import type { Runner } from "./peer.ts";
 import { verifyAssertion, verifyRegistration, WebAuthnError } from "./webauthn.ts";
-import type { Assertion, Expected, Registration } from "./webauthn.ts";
+import type { Expected } from "./webauthn.ts";
+import type {
+  AssertionCredential,
+  ChallengeResponse,
+  CredentialDescriptor,
+  EnrollOptionsResponse,
+  InboxResponse,
+  RegistrationCredential,
+  ThreadResponse,
+} from "./types.ts";
+
+export type {
+  AssertionCredential,
+  ChallengeResponse,
+  EnrollOptionsResponse,
+  InboxResponse,
+  RegistrationCredential,
+  ThreadResponse,
+} from "./types.ts";
 
 const BODY_LIMIT = 64 * 1024;
 const STATIC: Record<string, string> = {
@@ -84,34 +97,6 @@ export type WebOptions = {
   allowPeer?: PeerCheck;
   now?: () => number;
 };
-
-export type InboxResponse = InboxJson & { hub: { running: boolean } };
-export type ThreadResponse = {
-  view: ThreadView;
-  events: Event[];
-  diff: ThreadDiff;
-  verify: VerifyView | null;
-  verifyCommand: string | null;
-  images: string[];
-};
-
-type CredentialDescriptor = { type: "public-key"; id: string };
-export type ChallengeResponse = {
-  challenge: string;
-  rpId: string;
-  allowCredentials: CredentialDescriptor[];
-};
-export type EnrollOptionsResponse = {
-  challenge: string;
-  rp: { id: string; name: string };
-  user: { id: string; name: string; displayName: string };
-  pubKeyCredParams: { type: "public-key"; alg: number }[];
-  authenticatorSelection: { residentKey: "preferred"; userVerification: "required" };
-  attestation: "none";
-  excludeCredentials: CredentialDescriptor[];
-};
-export type AssertionCredential = { id: string; response: Omit<Assertion, "id"> };
-export type RegistrationCredential = { id: string; response: Omit<Registration, "id"> };
 
 export function createWebHandler(
   dir: string,

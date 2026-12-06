@@ -3,62 +3,14 @@
 import { createHash } from "node:crypto";
 import type { SessionRecord } from "../state.ts";
 import { COORD, LEDGER_VERSION } from "./store.ts";
-import type { Event } from "./store.ts";
+import type { Card, Event, Option, ThreadState, ThreadView } from "./types.ts";
 
-export type ThreadState =
-  | "working"
-  | "waiting"
-  | "idle"
-  | "blocked"
-  | "review_ready"
-  | "paused"
-  | "failed"
-  | "done";
-export type Option = { label: string; consequence: string };
-export type Card = {
-  card: string;
-  seq: number;
-  thread: string;
-  question: string;
-  options: Option[];
-  // null: the hub asks without a recommendation (it does not judge the content it gates).
-  recommended: number | null;
-  cardSha256: string;
-  origin: string;
-  about: number | null;
-  tainted: boolean;
-  answered: { option: number; label: string; seq: number; at: string } | null;
-  // seq of the thread's later state line that moved on without the answer (the card is stale).
-  withdrawn: number | null;
-};
+export type { Card, Option, ThreadState, ThreadView } from "./types.ts";
+
 // A card still waiting for the person: not answered, and its thread has not moved past it.
 export function isOpen(card: Card): boolean {
   return card.answered === null && card.withdrawn === null;
 }
-export type ThreadView = {
-  thread: string;
-  role: "thread" | "coordinator";
-  title: string;
-  agent: string;
-  casmId: string | null;
-  branch: string | null;
-  handle: string | null;
-  createdAt: string | null;
-  createdSeq: number | null;
-  requestSeq: number | null;
-  state: ThreadState;
-  reason: string | null;
-  lastPost: string | null;
-  progress: { text: string; status: string }[] | null;
-  cards: Card[];
-  undelivered: Event[];
-  rejected: number;
-  tainted: boolean;
-  turns: number;
-  lastHumanSeq: number;
-  autonomousWakes: number;
-  after: string[];
-};
 export type RecordLookup = (casmId: string) => SessionRecord | null;
 
 export const KNOWN = new Set([
