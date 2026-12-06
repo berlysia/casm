@@ -2,6 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./test/web-ui",
+  globalSetup: "./test/web-ui/global-setup.ts",
   outputDir: ".tmp/playwright",
   use: {
     browserName: "chromium",
