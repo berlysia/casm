@@ -1581,14 +1581,10 @@ function renderMain() {
     d.mainBanner.hidden = false;
     fill(
       d.mainBanner,
-      el("span", {
-        class: "attention-text",
-        text: `未回答の質問 ${answerable.length} 件`,
-      }),
       el("button", {
         type: "button",
         class: "btn-sm btn-primary",
-        text: "最初の質問を開く",
+        text: `未回答の質問 ${answerable.length} 件へ移動`,
         onclick: () => {
           if (!ws) return;
           ws.tab = "coord";
@@ -1734,10 +1730,8 @@ function renderSub() {
   const fileCount = data.diff ? diffFiles(data.diff.files).length : 0;
   const sections = [
     { id: "chat", label: "会話" },
-    { id: "diff", label: data.diff ? `変更差分（${fileCount} ファイル）` : "変更差分" },
-    canClose
-      ? { id: "close", label: "スレッドを閉じる" }
-      : { id: "close", label: "記録された結果" },
+    { id: "diff", label: data.diff ? `差分 ${fileCount}` : "差分" },
+    canClose ? { id: "close", label: "閉じる" } : { id: "close", label: "結果" },
   ];
   fill(
     d.subSections,
