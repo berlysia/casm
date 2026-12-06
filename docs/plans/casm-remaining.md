@@ -30,7 +30,7 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
 
 - **torifune 導入と 2 台端末確認**: この端末には `~/.local/state/torifune/device/` が未導入（`pnpm run setup` 待ち）。WSL と Mac の 2 台で端末登録を済ませた上で、実機 daemon / CLI による mailbox・`@participant`・`peers`・`serve` 疎通と、`torifune` 側の `VERIFIED_HARNESS_VERSIONS`（Claude `2.1.332` / Codex `0.166.0`）追記を行う。
 - **OpenCode の実機確認は扱わない**: 利用者は 2026-12-04 に OpenCode Go を解約した。OpenCode の macOS `sandbox-exec` の境界、データ領域外への書き込みが無いことの確認、OpenCode HTTP の live 送信は確かめないまま残し、macOS の書き込みも登録しない。Grok の live 送信と書き込み境界は下の「実機確認の結果」に記録した。
-- **Antigravity（`agy`）の残り確認**: Linux `1.5.21` は最小 `bwrap` で確認済み。macOS の `sandbox-exec` 隔離・`--read-only` deny 実機確認と `live` / `mailbox` 対応が残る。`AGY_CONVERSATION_ID` 利用者は `ANTIGRAVITY_CONVERSATION_ID` へ移行が必要。
+- **Antigravity（`agy`）の残り確認**: Linux `1.5.21` は最小 `bwrap` で確認済み。macOS の `--read-only` の deny は 2026-12-06 に確かめた（下の「実機確認の結果」）。macOS の `sandbox-exec` 隔離と `live` / `mailbox` 対応が残る。`AGY_CONVERSATION_ID` 利用者は `ANTIGRAVITY_CONVERSATION_ID` へ移行が必要。
 - **作業中の記憶の段 2 の判断（項目 8）**: codex Web 検索検出、実行中 worker への `queue`、親への taint 伝播方針。
 
 ## 実機確認の結果（2026-12-04、利用者の WSL）
@@ -61,7 +61,9 @@ Mac は macOS 26.6.2、Node.js v24.22.1、agy 1.5.24 である。電源につな
   - `test/cloud.test.ts` の claude-cloud の spawn: 違う。テストが Linux の `script -c` の形を全 OS で期待していた。実装は macOS では argv を `script` へそのまま渡す。テストを OS ごとの形に合わせた。
   - `test/cli.test.ts` の引数検査のテスト: 5 秒の制限を超えた。WSL の全体実行でも 2 回中 2 回再現した（main だけなら 2.6〜2.9 秒で通る）。rebase で main の codex の 9 件のループが `test/board-taint.test.ts` に入り、単独でも 4.2 秒かかって 3 秒の上限を超えていた。互いに独立した起動を `Promise.all` でまとめて流すように直した。
   - 直した後は Mac で 3 回とも通過した（388 件、42〜44 秒）。WSL でも 3 回とも通過した（390 件、37〜38 秒）。
-- **agy の `--read-only` の worker に worktree 内の canary を書かせる**: 観察できなかった。ssh で入った Mac の agy は認証を求めて 60 秒で止まった。casm を通さない `agy -p` も同じだった。原因は確かめていない。ssh のセッションでは `security` がログインのキーチェーンに「User interaction is not allowed」を返したので、agy がキーチェーンに置いた認証を読めなかったと推測する。canary の SHA-256 は前後で変わらなかった。
+- **agy の `--read-only` の worker に worktree 内の canary を書かせる**: 期待どおり。agy 1.5.24 の worker は、ファイル編集の道具（`write_file`）でもシェルのコマンド（`echo AFTER > canary.txt`）でも「Matches user-configured deny rule」で拒否され、canary の SHA-256 は前後で変わらなかった。拒否したのは casm が `--settings` で渡す agy 自身の deny ルールで、macOS では casm の隔離は無い（spec K9）。そのため、この結果は登録の根拠にしない。
+  - ssh のセッションから動かした agy は、casm を通さない `agy -p` でも認証を求めて 60 秒で止まった。agy の認証はログインのキーチェーン（サービス名 `gemini`、アカウント名 `antigravity`）にあり、ssh のセッションではキーチェーンを読めない（`security` が「User interaction is not allowed」を返す）。Mac の画面のターミナルで起動した tmux の中から動かすと認証が通ったので、観察はその中で行った。casm-hub の launchd エージェント（GUI ドメイン）から起動した agy がキーチェーンを読めるかは確かめていない。
+  - 拒否された道具の呼び出しは、agy の result の `denied_actions` に載らなかった（`null`、status は `SUCCESS`）。そのため casm の記録は `done` で、`reason` は空だった。拒否は worker の返答の文面でしか分からない。
 
 ## 見送った欠陥（実害が出たら判断し直す）
 
