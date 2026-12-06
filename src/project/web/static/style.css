@@ -1141,6 +1141,11 @@ details.group-done > summary {
   background: var(--amber-bg);
 }
 
+/* The fixed parts of a pane keep their height; only .pane-scroll shrinks and scrolls. */
+.pane > :not(.pane-scroll) {
+  flex: none;
+}
+
 .attention-banner[hidden] {
   display: none;
 }
@@ -1524,6 +1529,13 @@ details.group-done > summary {
 
 .sub-guide .guide-box {
   margin: 0.6rem 0.85rem 0;
+  overflow-wrap: anywhere;
+}
+
+/* A long failure reason scrolls inside the guide instead of pushing the thread away. */
+.sub-guide {
+  max-height: 40%;
+  overflow-y: auto;
 }
 
 .guide-actions {

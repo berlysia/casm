@@ -202,6 +202,13 @@ function el(tag, props = {}, ...children) {
 function stateLabel(state) {
   return STATE_LABELS[state] ?? state;
 }
+// replaceChildren() turns null into the text "null"; skip absent children.
+function fill(node, ...children) {
+  node.replaceChildren(
+    ...children.filter((child) => child !== null && child !== undefined && child !== false),
+  );
+}
+
 
 function stateRank(state) {
   const idx = STATE_ORDER.indexOf(state);
@@ -290,7 +297,7 @@ function setBreadcrumbs(items) {
     if (item.href) nodes.push(el("a", { href: item.href, class: "crumb-link", text: item.label }));
     else nodes.push(el("span", { class: "crumb-current", text: item.label }));
   }
-  where.replaceChildren(...nodes);
+  fill(where, ...nodes);
 }
 
 refreshButton.addEventListener("click", async () => {
@@ -473,7 +480,8 @@ async function projects(seq) {
   const list = await api("/api/projects");
   if (seq !== routeSeq) return;
   if (list.length === 0) {
-    main.replaceChildren(
+    fill(
+      main,
       el("h1", { text: "プロジェクト" }),
       el(
         "div",
@@ -510,7 +518,8 @@ async function projects(seq) {
     return;
   }
 
-  main.replaceChildren(
+  fill(
+    main,
     el("h1", { text: "プロジェクト" }),
     el(
       "div",
@@ -846,15 +855,13 @@ function drawerSection(key, title, loader) {
   const load = async () => {
     if (loaded) return;
     loaded = true;
-    body.replaceChildren(el("p", { class: "muted small", text: "読み込み中…" }));
+    fill(body, el("p", { class: "muted small", text: "読み込み中…" }));
     try {
       const content = await loader();
-      body.replaceChildren(...content);
+      fill(body, ...content);
     } catch (error) {
       loaded = false;
-      body.replaceChildren(
-        el("p", { class: "muted small", text: `読めなかった: ${error.message}` }),
-      );
+      fill(body, el("p", { class: "muted small", text: `読めなかった: ${error.message}` }));
     }
   };
 
@@ -1113,8 +1120,8 @@ function setSection(section) {
 async function enterWorkspace(project, threadId) {
   ws = createWorkspace(project);
   document.body.classList.add("workspace-mode");
-  main.replaceChildren(ws.dom.root);
-  ws.dom.mainChat.replaceChildren(el("p", { class: "muted small", text: "読み込み中…" }));
+  fill(main, ws.dom.root);
+  fill(ws.dom.mainChat, el("p", { class: "muted small", text: "読み込み中…" }));
   const w = ws;
   currentRedraw = async () => {
     for (const drawer of w.dom.drawers) drawer.reload();
@@ -1257,7 +1264,8 @@ function renderList() {
   d.tabListBadge.textContent = String(attention);
 
   if (threads.length === 0) {
-    d.listBody.replaceChildren(
+    fill(
+      d.listBody,
       el(
         "div",
         { class: "empty-state" },
@@ -1319,7 +1327,7 @@ function renderList() {
       );
     }
   }
-  d.listBody.replaceChildren(...nodes);
+  fill(d.listBody, ...nodes);
 }
 
 function threadRow(t) {
@@ -1408,7 +1416,8 @@ function renderMain() {
   const started = view.casmId !== null && view.casmId !== undefined;
 
   // Header.
-  d.mainMarks.replaceChildren(
+  fill(
+    d.mainMarks,
     started ? stateBadge(view.state) : el("span", { class: "badge state-idle", text: "未起動" }),
     view.agent ? el("span", { class: "badge badge-subtle", text: view.agent }) : null,
     view.tainted ? el("span", { class: "badge badge-tainted", text: "外を読んだ" }) : null,
@@ -1436,7 +1445,7 @@ function renderMain() {
       ),
     );
   }
-  d.mainNotice.replaceChildren(...(notice ? [notice] : []));
+  fill(d.mainNotice, ...(notice ? [notice] : []));
 
   // Conversation items in ledger order.
   const items = [];
@@ -1606,7 +1615,8 @@ function renderMain() {
   d.tabCoordBadge.textContent = String(answerable.length);
   if (answerable.length > 0) {
     d.mainBanner.hidden = false;
-    d.mainBanner.replaceChildren(
+    fill(
+      d.mainBanner,
       el("span", {
         class: "attention-text",
         text: `確認待ちの質問が ${answerable.length} 件あります`,
@@ -1630,7 +1640,7 @@ function renderMain() {
     );
   } else {
     d.mainBanner.hidden = true;
-    d.mainBanner.replaceChildren();
+    fill(d.mainBanner);
   }
 
   const visible = ordered
@@ -1659,7 +1669,7 @@ function renderMain() {
   if (summary) tail.push(summary);
 
   keepScroll(d.mainScroll, w.firstMain || w.forceMainBottom, () => {
-    d.mainChat.replaceChildren(...visible, ...tail);
+    fill(d.mainChat, ...visible, ...tail);
   });
   w.firstMain = false;
   w.forceMainBottom = false;
@@ -1692,7 +1702,8 @@ function renderSub() {
   });
 
   if (w.data.threadError) {
-    d.subHead.replaceChildren(
+    fill(
+      d.subHead,
       el(
         "div",
         { class: "pane-head-row" },
@@ -1700,7 +1711,8 @@ function renderSub() {
         clearButton,
       ),
     );
-    d.subGuide.replaceChildren(
+    fill(
+      d.subGuide,
       el(
         "div",
         { class: "notice notice-error small" },
@@ -1708,16 +1720,17 @@ function renderSub() {
         el("p", { class: "guide-body", text: w.data.threadError.message }),
       ),
     );
-    d.subSections.replaceChildren();
+    fill(d.subSections);
     d.subToggle.node.hidden = true;
-    d.subScroll.replaceChildren();
+    fill(d.subScroll);
     d.subFoot.hidden = true;
     return;
   }
 
   const data = w.data.thread;
   if (!data) {
-    d.subHead.replaceChildren(
+    fill(
+      d.subHead,
       el(
         "div",
         { class: "pane-head-row" },
@@ -1725,17 +1738,18 @@ function renderSub() {
         clearButton,
       ),
     );
-    d.subGuide.replaceChildren();
-    d.subSections.replaceChildren();
+    fill(d.subGuide);
+    fill(d.subSections);
     d.subToggle.node.hidden = true;
-    d.subScroll.replaceChildren(el("p", { class: "muted small", text: "読み込み中…" }));
+    fill(d.subScroll, el("p", { class: "muted small", text: "読み込み中…" }));
     d.subFoot.hidden = true;
     return;
   }
 
   const view = data.view;
   const id = w.threadId;
-  d.subHead.replaceChildren(
+  fill(
+    d.subHead,
     el(
       "div",
       { class: "pane-head-row" },
@@ -1755,7 +1769,7 @@ function renderSub() {
       view.tainted ? el("span", { class: "badge badge-tainted", text: "外を読んだ" }) : null,
     ),
   );
-  d.subGuide.replaceChildren(threadGuide(view, data));
+  fill(d.subGuide, threadGuide(view, data));
 
   // Section switcher: conversation / diff / close.
   const canClose = view.state !== "done";
@@ -1768,7 +1782,8 @@ function renderSub() {
       ? { id: "close", label: "スレッドを閉じる" }
       : { id: "close", label: "記録された結果" },
   ];
-  d.subSections.replaceChildren(
+  fill(
+    d.subSections,
     ...sections.map((s) =>
       el("button", {
         type: "button",
@@ -1786,30 +1801,32 @@ function renderSub() {
   d.subFoot.hidden = !(w.section === "chat" && writable);
 
   if (w.section === "diff") {
-    d.subScroll.replaceChildren(...diffSection(view, data));
+    fill(d.subScroll, ...diffSection(view, data));
     return;
   }
   if (w.section === "close") {
-    d.subScroll.replaceChildren(...closeSection(project, id, view, data));
+    fill(d.subScroll, ...closeSection(project, id, view, data));
     return;
   }
   const toEnd = w.scrollSubToEnd;
   keepScroll(d.subScroll, toEnd, () => {
-    d.subScroll.replaceChildren(el("div", { class: "chat" }, ...threadChat(project, view, data)));
+    fill(d.subScroll, el("div", { class: "chat" }, ...threadChat(project, view, data)));
   });
   w.scrollSubToEnd = false;
 }
 
 function renderSubEmpty() {
   const d = ws.dom;
-  d.subHead.replaceChildren(
+  fill(
+    d.subHead,
     el("div", { class: "pane-head-row" }, el("h2", { class: "pane-title", text: "スレッド" })),
   );
-  d.subSections.replaceChildren();
+  fill(d.subSections);
   d.subToggle.node.hidden = true;
   d.subFoot.hidden = true;
   const attention = workerThreads().filter((t) => ATTENTION_STATES.has(t.state));
-  d.subGuide.replaceChildren(
+  fill(
+    d.subGuide,
     el(
       "div",
       { class: "guide-box" },
@@ -1824,12 +1841,14 @@ function renderSubEmpty() {
     ),
   );
   if (attention.length === 0) {
-    d.subScroll.replaceChildren(
+    fill(
+      d.subScroll,
       el("p", { class: "muted small", text: "いま確認が必要なスレッドはありません。" }),
     );
     return;
   }
-  d.subScroll.replaceChildren(
+  fill(
+    d.subScroll,
     el("h3", { class: "quick-title", text: "確認が必要なスレッド" }),
     el(
       "div",
@@ -2421,7 +2440,8 @@ function enroll() {
   const token = location.hash.slice(1);
 
   if (!token) {
-    main.replaceChildren(
+    fill(
+      main,
       el("h1", { text: "passkey の登録" }),
       el(
         "div",
@@ -2485,7 +2505,8 @@ function enroll() {
       history.replaceState(null, "", "/");
       homeLink.setAttribute("href", "#/");
       say(`passkey を登録しました: ${result.name}（${result.id.slice(0, 12)}…）`, "ok");
-      main.replaceChildren(
+      fill(
+        main,
         el("h1", { text: "passkey の登録が完了しました" }),
         el(
           "div",
@@ -2505,7 +2526,8 @@ function enroll() {
     }
   });
 
-  main.replaceChildren(
+  fill(
+    main,
     el("h1", { text: "passkey の登録" }),
     el(
       "div",
@@ -2578,7 +2600,8 @@ async function route() {
     leaveWorkspace();
     stopWatching();
     setConnection(null, "");
-    main.replaceChildren(
+    fill(
+      main,
       el(
         "div",
         { class: "notice notice-error" },
