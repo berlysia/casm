@@ -75,6 +75,9 @@ export const KNOWN = new Set([
   "message",
   "card.answered",
   "delivered",
+  "verify.started",
+  "verify.finished",
+  "verify.skipped",
   "report",
   "reply",
   "thread.requested",
@@ -196,6 +199,9 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
   if (event.kind === "message" || event.kind === "report") return event.thread === thread;
   // A refused request is news for the coordinator (daily limit, router wait, the person's no).
   if (event.kind === "thread.refused") return thread === COORD && event.thread === COORD;
+  // The hub's check of a thread's branch goes to the coordinator, which hands work on.
+  if (event.kind === "verify.finished" || event.kind === "verify.skipped")
+    return thread === COORD && event.thread === COORD;
   if (event.kind === "card.answered") return cards.get(event.card as string)?.thread === thread;
   return false;
 }

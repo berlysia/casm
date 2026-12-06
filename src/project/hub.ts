@@ -16,6 +16,7 @@ import type { Event, ProjectConfig } from "./store.ts";
 import { memoryHead, processProposals } from "./memory.ts";
 import { record as recordOutcome } from "./route.ts";
 import { newThread, recordLookup, startWaiting } from "./thread.ts";
+import { startVerifies, verifyConfig } from "./verify.ts";
 
 export type HubOptions = { project?: string; once: boolean; maxConcurrent: number };
 const COORD_FAILURE_LIMIT = 3;
@@ -162,7 +163,17 @@ async function wake(
         continue;
       }
     }
-    const body = wakeBody(project, view.thread, pending, cards, byThread, events, head);
+    const check = verifyConfig(config);
+    const body = wakeBody(
+      project,
+      view.thread,
+      pending,
+      cards,
+      byThread,
+      events,
+      head,
+      check === null ? null : check.command.join(" "),
+    );
     const workerEnv = body.tainted ? { ...env, CASM_PROJECT_TAINTED: "1" } : env;
     const seqs = pending.map((event) => event.seq);
     try {
@@ -297,6 +308,7 @@ export async function sweep(
   await processRequests(dir, env, project, config);
   limitSends(dir, project, config, readEvents(dir, project));
   report(dir, project, views(dir, project).list);
+  startVerifies(dir, env, project, config, views(dir, project).list);
   recordClosed(dir, env, project, config);
   const compacted = await compactStep(dir, env, project, config, views(dir, project).list);
   return (compacted ? 1 : 0) + (await wake(dir, env, project, config, options));

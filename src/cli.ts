@@ -24,6 +24,7 @@ import type { OpenOutput } from "./open-state.ts";
 import { send } from "./send.ts";
 import { runServe } from "./serve.ts";
 import { CLOUD_AGENT, cloudTurn } from "./cloud.ts";
+import { runVerify } from "./project/verify.ts";
 import { SCHEMA_VERSION, currentDepth, ensureState, errorMessage, failure } from "./state.ts";
 import { prune } from "./worktree.ts";
 import { PROJECT_USAGE, projectCommands } from "./project/cli.ts";
@@ -725,6 +726,13 @@ if (import.meta.main) {
         process.disconnect?.();
       }
     });
+  } else if (process.argv[2] === "__verify") {
+    try {
+      await runVerify(process.argv[3]!, process.argv[4]!, process.argv[5]!);
+    } catch (error) {
+      process.stderr.write(`casm verify: ${errorMessage(error as Error)}\n`);
+      process.exitCode = 1;
+    }
   } else if (process.argv[2] === "__cloud-turn") {
     try {
       await cloudTurn(process.env);

@@ -29,6 +29,7 @@ import {
   initProject,
   listProjects,
   readConfig,
+  setVerify,
   readEvents,
 } from "./store.ts";
 import { allThreads, newThread, threadView } from "./thread.ts";
@@ -108,6 +109,7 @@ function positionals(parsed: Parsed, count: number, usage: string): string[] {
 
 export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--coordinator-model <m>] [--coordinator-effort <e>] [--agents <a,b,...>]
   project list [--json]
+  project verify <name> [--off | [--timeout <sec>] -- <command> [args...]]   (person only; the hub runs it on each review_ready branch)
   thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
   thread send <project> <thread> -- <message|->
   thread list <project> [--json]
@@ -146,6 +148,7 @@ ${START}
 使い方:
   casm project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--coordinator-model <m>] [--coordinator-effort <e>] [--agents <a,b,...>]
   casm project list [--json]
+  casm project verify <name> [--off | [--timeout <sec>] -- <command> [args...]]   （本人のみ）
 
   <name> は小文字英数字とハイフンで 1〜40 文字（先頭は英数字）。
   --coordinator は調整役のエージェント（既定 claude）、--agents はスレッドに使ってよい
@@ -154,8 +157,12 @@ ${START}
   作った後で変えるときは project.json の coordinatorModel・coordinatorEffort を書き換え、
   casm coordinator renew <project> で調整役を替える。
 
+  verify は、スレッドが review_ready になったとき hub がそのブランチで走らせる確認のコマンド。
+  結果は調整役に届き、調整役は通過したものだけを人に渡す。
+
 例:
   casm project init my-app --cwd ~/src/my-app
+  casm project verify my-app -- pnpm run test
   casm project init my-app --cwd ~/src/my-app --coordinator agy --coordinator-model gemini-4-carbon-high
   casm project list
 
@@ -346,8 +353,41 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         );
       return 0;
     }
+    if (sub === "verify") {
+      // The words after -- are the command itself (no shell), so they are not one text.
+      const dash = rest.indexOf("--");
+      const head = dash === -1 ? rest : rest.slice(0, dash);
+      const command = dash === -1 ? [] : rest.slice(dash + 1);
+      const parsed = parse(head, ["--timeout"], ["--off"]);
+      const [name] = positionals(
+        parsed,
+        1,
+        "casm project verify <name> [--off | [--timeout <sec>] -- <command> [args...]]",
+      );
+      const dir = ensureState();
+      if (command.length === 0 && !parsed.flags.has("--off")) {
+        json({ project: name, verify: readConfig(dir, name!).verify ?? null });
+        return 0;
+      }
+      requireHuman(process.env, tty(), "project verify");
+      if (parsed.flags.has("--off")) {
+        setVerify(dir, name!, undefined);
+        json({ project: name, verify: null });
+        return 0;
+      }
+      const timeout = value(parsed, "--timeout");
+      const timeoutSec = timeout === undefined ? undefined : Number(timeout);
+      if (timeoutSec !== undefined && !(Number.isInteger(timeoutSec) && timeoutSec > 0))
+        throw failure(2, "--timeout takes whole seconds, e.g. --timeout 900");
+      const next = setVerify(dir, name!, {
+        command,
+        ...(timeoutSec === undefined ? {} : { timeoutSec }),
+      });
+      json({ project: name, verify: next.verify });
+      return 0;
+    }
     if (sub !== "init")
-      throw failure(2, `usage: casm project init|list ... (unknown subcommand: ${sub})`);
+      throw failure(2, `usage: casm project init|list|verify ... (unknown subcommand: ${sub})`);
     const parsed = parse(
       rest,
       ["--cwd", "--coordinator", "--coordinator-model", "--coordinator-effort", "--agents"],
