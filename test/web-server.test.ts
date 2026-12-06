@@ -605,3 +605,52 @@ test("the workspace page has panes, chat bubbles, a working line, undelivered ma
   assert.match(css, /prefers-reduced-motion: reduce/);
   assert.match(css, /\.thread-row\.is-selected/);
 });
+
+test("the window serves the allow-listed library files under /vendor/ and nothing else there", async () => {
+  const w = await windowBox();
+  try {
+    for (const [path, type] of [
+      ["/vendor/marked.esm.js", "text/javascript; charset=utf-8"],
+      ["/vendor/purify.es.mjs", "text/javascript; charset=utf-8"],
+      ["/vendor/diff2html.min.js", "text/javascript; charset=utf-8"],
+      ["/vendor/diff2html.min.css", "text/css; charset=utf-8"],
+    ] as const) {
+      const res = await w.call("GET", path);
+      assert.equal(res.status, 200, `${path} (is the package installed?)`);
+      assert.equal(res.headers["content-type"], type);
+      assert.match(String(res.headers["content-security-policy"]), /script-src 'self'/);
+      assert.ok(res.text.length > 0);
+    }
+    for (const path of [
+      "/vendor/",
+      "/vendor/marked/package.json",
+      "/vendor/%2e%2e%2fpackage.json",
+      "/vendor/..%2f..%2fpackage.json",
+      "/vendor/constructor",
+    ])
+      assert.equal((await w.call("GET", path)).status, 404, path);
+  } finally {
+    await w.close();
+  }
+});
+
+test("Markdown and diffs go through the vendored libraries and DOMPurify; merge-and-close is offered", () => {
+  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../src/project/web/static/index.html", import.meta.url), "utf8");
+  // Loaded from casm web itself, never from another origin.
+  assert.match(app, /import\("\/vendor\/marked\.esm\.js"\)/);
+  assert.match(app, /import\("\/vendor\/purify\.es\.mjs"\)/);
+  assert.match(app, /"\/vendor\/diff2html\.min\.js"/);
+  assert.match(html, /href="\/vendor\/diff2html\.min\.css"/);
+  assert.doesNotMatch(app + html, /https?:\/\/(?!127\.0\.0\.1)[a-z0-9.-]+\.[a-z]{2,}\//i);
+  // Sanitized into a DOM fragment; links limited to http(s), new tab, no opener or referrer.
+  assert.match(app, /RETURN_DOM_FRAGMENT: true/);
+  assert.match(app, /url\.protocol === "http:" \|\| url\.protocol === "https:"/);
+  assert.match(app, /"noopener noreferrer"/);
+  assert.match(app, /"_blank"/);
+  for (const tag of ["h1", "ul", "ol", "strong", "em", "code", "pre", "a", "table", "blockquote"])
+    assert.match(app, new RegExp(`"${tag}"`), tag);
+  // Merge-and-close sends the merge flag with the adopted verdict.
+  assert.match(app, /merge: true/);
+  assert.match(app, /取り込んで閉じる/);
+});

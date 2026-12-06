@@ -1821,3 +1821,278 @@ details.group-done > summary {
     bottom: 6.5rem;
   }
 }
+
+/* ============================================================
+   Markdown in conversations (marked → DOMPurify)
+   ============================================================ */
+.msg-bubble.md,
+.card-question.md {
+  white-space: normal;
+}
+
+.card-question.md {
+  font-weight: 600;
+}
+
+.md > :first-child {
+  margin-top: 0;
+}
+
+.md > :last-child {
+  margin-bottom: 0;
+}
+
+.md p,
+.md ul,
+.md ol,
+.md blockquote,
+.md pre,
+.md table {
+  margin: 0.45rem 0;
+}
+
+.md h1,
+.md h2,
+.md h3,
+.md h4,
+.md h5,
+.md h6 {
+  margin: 0.7rem 0 0.35rem;
+  line-height: 1.3;
+}
+
+.md h1 {
+  font-size: 1.15rem;
+}
+
+.md h2 {
+  font-size: 1.06rem;
+}
+
+.md h3 {
+  font-size: 0.98rem;
+}
+
+.md h4,
+.md h5,
+.md h6 {
+  font-size: 0.92rem;
+}
+
+.md ul,
+.md ol {
+  padding-left: 1.35rem;
+}
+
+.md li + li {
+  margin-top: 0.15rem;
+}
+
+.md blockquote {
+  padding: 0.15rem 0 0.15rem 0.7rem;
+  border-left: 3px solid var(--border-strong);
+  color: var(--muted);
+}
+
+.md code {
+  font-size: 0.86em;
+}
+
+.md pre {
+  white-space: pre;
+  word-break: normal;
+  overflow-x: auto;
+  max-width: 100%;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+
+.md pre code {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: inherit;
+}
+
+.md table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+}
+
+.md th,
+.md td {
+  border: 1px solid var(--border-strong);
+  padding: 0.25rem 0.55rem;
+  text-align: left;
+}
+
+.md th {
+  background: var(--surface-hover);
+  font-weight: 700;
+}
+
+.md hr {
+  border: none;
+  border-top: 1px solid var(--border);
+}
+
+.md a {
+  color: var(--accent);
+  word-break: break-all;
+}
+
+/* The person's bubble is blue: keep Markdown readable on it. */
+.msg-right .md a {
+  color: #fff;
+  text-decoration: underline;
+}
+
+.msg-right .md code,
+.msg-right .md pre {
+  background: color-mix(in srgb, #000 22%, transparent);
+  border-color: color-mix(in srgb, #fff 30%, transparent);
+  color: #fff;
+}
+
+.msg-right .md blockquote {
+  border-left-color: color-mix(in srgb, #fff 60%, transparent);
+  color: color-mix(in srgb, #fff 85%, transparent);
+}
+
+.msg-right .md th,
+.msg-right .md td {
+  border-color: color-mix(in srgb, #fff 45%, transparent);
+}
+
+.msg-right .md th {
+  background: color-mix(in srgb, #000 18%, transparent);
+}
+
+/* ============================================================
+   Diffs (diff2html, sanitized) and the merge-and-close box
+   ============================================================ */
+.diff-file-block > summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 10%, Canvas);
+  border-bottom: 1px solid var(--border);
+}
+
+.diff-file-name {
+  background: none;
+  border: none;
+  padding: 0;
+  word-break: break-all;
+}
+
+.diff-count {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+}
+
+.diff-count-add {
+  color: var(--green);
+}
+
+.diff-count-del {
+  color: var(--red);
+}
+
+/* The file name is already in the summary; drop diff2html's own header. */
+.d2h-host .d2h-file-header {
+  display: none;
+}
+
+.d2h-host .d2h-file-wrapper {
+  margin: 0;
+  border: none;
+  border-radius: 0 0 0.5rem 0.5rem;
+}
+
+.d2h-host .d2h-file-diff {
+  overflow-x: auto;
+}
+
+.d2h-host .d2h-diff-table {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+}
+
+.d2h-host .d2h-ins,
+.d2h-host .d2h-ins .d2h-code-line-ctn {
+  background-color: color-mix(in srgb, var(--green) 16%, Canvas);
+}
+
+.d2h-host .d2h-del,
+.d2h-host .d2h-del .d2h-code-line-ctn {
+  background-color: color-mix(in srgb, var(--red) 14%, Canvas);
+}
+
+.d2h-host ins.d2h-change,
+.d2h-host .d2h-ins.d2h-change {
+  background-color: color-mix(in srgb, var(--green) 34%, Canvas);
+}
+
+.d2h-host del.d2h-change,
+.d2h-host .d2h-del.d2h-change {
+  background-color: color-mix(in srgb, var(--red) 30%, Canvas);
+}
+
+.d2h-host .d2h-info {
+  background-color: color-mix(in srgb, var(--purple) 12%, Canvas);
+  color: var(--purple);
+  font-weight: 600;
+}
+
+.d2h-host .d2h-code-linenumber,
+.d2h-host .d2h-code-side-linenumber {
+  background-color: var(--surface);
+  color: var(--muted);
+}
+
+/* Plain fallback: file headers and hunk headers in their own colours. */
+pre.diff .diff-file {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+pre.diff .diff-hunk {
+  color: var(--purple);
+  background: color-mix(in srgb, var(--purple) 10%, transparent);
+}
+
+.merge-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 0.6rem 0;
+  padding: 0.75rem 0.9rem;
+  border-radius: 0.65rem;
+  border: 2px solid color-mix(in srgb, var(--green) 60%, transparent);
+  background: var(--green-bg);
+}
+
+.merge-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+  flex: 1 1 16rem;
+}
+
+.btn-merge {
+  background: var(--green);
+  border-color: var(--green);
+}
+
+.btn-merge:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--green) 85%, #000);
+}

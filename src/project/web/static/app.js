@@ -66,6 +66,92 @@ const UNDELIVERED_LABEL = "未配達（hub が届けるのを待っている）"
 const PASSKEY_MISSING_MESSAGE =
   "passkey が未登録です。hub 端末で `casm web enroll` を実行し、表示された URL をこの端末で開いて登録してください";
 
+// Libraries served by casm web itself under /vendor/ (allow-listed in vendor.ts; no CDN).
+// Markdown and diffs fall back to plain text when they are missing; marked's and diff2html's
+// output is never put on the page without DOMPurify.
+const lib = { marked: null, purify: null, diff2html: null };
+
+const MD_TAGS = [
+  "p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "strong", "em", "b",
+  "i", "del", "s", "code", "pre", "a", "table", "thead", "tbody", "tr", "th", "td", "blockquote",
+];
+const MD_ATTRS = ["href", "title", "align", "start"];
+
+function loadClassicScript(src) {
+  return new Promise((resolve, reject) => {
+    const script = el("script", { src });
+    script.addEventListener("load", () => resolve());
+    script.addEventListener("error", () => reject(new Error(`${src} を読み込めませんでした`)));
+    document.head.append(script);
+  });
+}
+
+async function loadVendors() {
+  const [markedMod, purifyMod, diffLoaded] = await Promise.allSettled([
+    import("/vendor/marked.esm.js"),
+    import("/vendor/purify.es.mjs"),
+    loadClassicScript("/vendor/diff2html.min.js"),
+  ]);
+  const purify = purifyMod.status === "fulfilled" ? purifyMod.value.default : null;
+  if (!purify || purify.isSupported === false || typeof purify.sanitize !== "function") return;
+  lib.purify = purify;
+  if (markedMod.status === "fulfilled") {
+    const { Marked, marked } = markedMod.value;
+    lib.marked = Marked ? new Marked({ gfm: true, breaks: true, async: false }) : marked;
+  }
+  if (diffLoaded.status === "fulfilled" && typeof globalThis.Diff2Html?.html === "function") {
+    lib.diff2html = globalThis.Diff2Html;
+  }
+}
+
+const vendorsReady = loadVendors().catch(() => undefined);
+
+// Links: absolute http(s) only, opened in a new tab without referrer or opener.
+function fixLinks(root) {
+  for (const anchor of root.querySelectorAll("a")) {
+    const href = (anchor.getAttribute("href") ?? "").trim();
+    let ok = false;
+    try {
+      const url = new URL(href);
+      ok = url.protocol === "http:" || url.protocol === "https:";
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      anchor.replaceWith(el("span", { text: anchor.textContent ?? "" }));
+      continue;
+    }
+    anchor.setAttribute("target", "_blank");
+    anchor.setAttribute("rel", "noopener noreferrer");
+  }
+}
+
+// Agent-written text as Markdown: marked → DOMPurify (DOM fragment) → links fixed → appended.
+function richText(text, className) {
+  const value = String(text ?? "").slice(0, 8000);
+  const node = el("div", { class: className });
+  if (!lib.marked || !lib.purify) {
+    node.classList.add("plain");
+    node.textContent = value;
+    return node;
+  }
+  try {
+    const fragment = lib.purify.sanitize(lib.marked.parse(value), {
+      ALLOWED_TAGS: MD_TAGS,
+      ALLOWED_ATTR: MD_ATTRS,
+      ALLOW_DATA_ATTR: false,
+      RETURN_DOM_FRAGMENT: true,
+    });
+    fixLinks(fragment);
+    node.classList.add("md");
+    node.append(fragment);
+  } catch {
+    node.classList.add("plain");
+    node.textContent = value;
+  }
+  return node;
+}
+
 let source = null;
 let currentRedraw = null;
 let routeSeq = 0;
@@ -441,7 +527,7 @@ function bubble({ side, who, text, at, undelivered, tainted, tone }) {
       timeNode(at),
       tainted ? el("span", { class: "badge badge-tainted", text: "外を読んだ" }) : null,
     ),
-    el("div", { class: "msg-bubble", text: String(text ?? "").slice(0, 8000) }),
+    richText(text, "msg-bubble"),
     undelivered ? el("div", { class: "msg-flag", role: "note", text: UNDELIVERED_LABEL }) : null,
   );
 }
@@ -622,7 +708,7 @@ function cardBlock(project, card, owner, { inMain }) {
     "div",
     { class: answerable ? "card" : "card card-closed" },
     el("div", { class: "card-meta" }, metaLeft, metaRight),
-    el("div", { class: "card-question", text: card.question }),
+    richText(card.question, "card-question"),
     note,
     optionList,
   );
@@ -660,22 +746,39 @@ async function syncAfterAction() {
   }
 }
 
-async function closeThread(project, id, verdict, buttons) {
+// merge: merge the thread's branch into the repository's current branch (--no-ff), then close.
+async function closeThread(project, id, verdict, buttons, { merge = false } = {}) {
   for (const btn of buttons) btn.disabled = true;
   if (ws) ws.busy += 1;
   try {
-    say("passkey で確かめています…", "info");
+    say(merge ? "取り込みの準備を確かめ、passkey で承認します…" : "passkey で確かめています…", "info");
     const base = `${projectBase(project)}/threads/${encodeURIComponent(id)}`;
-    const options = await api(`${base}/close-challenge`, { verdict: verdict.id });
+    const options = await api(
+      `${base}/close-challenge`,
+      merge ? { verdict: verdict.id, merge: true } : { verdict: verdict.id },
+    );
     if (!Array.isArray(options.allowCredentials) || options.allowCredentials.length === 0) {
       say(PASSKEY_MISSING_MESSAGE, "error");
       return;
     }
-    await api(`${base}/close`, { credential: await sign(options) });
-    say(`${id} を「${verdict.label}（${verdict.id}）」で閉じました`, "ok");
+    const result = await api(`${base}/close`, { credential: await sign(options) });
+    if (merge && result?.merged) {
+      const m = result.merged;
+      say(
+        `${m.branch} を ${m.into} に取り込み（${String(m.commit ?? "").slice(0, 10)}）、「${verdict.label}（${verdict.id}）」で閉じました`,
+        "ok",
+      );
+    } else if (merge) {
+      say(
+        `${id} は「${verdict.label}（${verdict.id}）」で閉じましたが、取り込みの結果が返りませんでした。サーバが取り込みに対応しているか確かめてください`,
+        "error",
+      );
+    } else {
+      say(`${id} を「${verdict.label}（${verdict.id}）」で閉じました`, "ok");
+    }
     if (ws && ws.threadId === id) ws.section = "chat";
   } catch (error) {
-    say(`閉じられなかった: ${error.message}`, "error");
+    say(`${merge ? "取り込んで閉じられなかった" : "閉じられなかった"}: ${error.message}`, "error");
   } finally {
     for (const btn of buttons) btn.disabled = false;
     if (ws) ws.busy = Math.max(0, ws.busy - 1);
@@ -1003,6 +1106,8 @@ async function selectThread(id, { skipFetch = false } = {}) {
     if (w !== ws || w.threadId !== next || seq !== w.threadSeq) return;
     w.data.threadError = error;
   }
+  await vendorsReady;
+  if (w !== ws || w.threadId !== next) return;
   updateTitle();
   renderSub();
 }
@@ -1013,6 +1118,7 @@ async function refreshWorkspace() {
   // A passkey prompt is open: redraw when it settles instead of under it.
   if (w.busy > 0) return;
   const seq = ++w.loadSeq;
+  await vendorsReady;
   const base = projectBase(w.project);
   const id = w.threadId;
   const [inbox, coord, threadResult] = await Promise.all([
@@ -1601,7 +1707,7 @@ function threadGuide(view, data) {
     );
   } else if (view.state === "review_ready") {
     title = "次にすること: 変更差分を確認してスレッドを閉じる";
-    body = "作業が完了し、あなたの確認を待っています。① 変更差分で内容を確かめ、② 結果（採用・修正して採用・やり直し・破棄）を選んで passkey で承認すると、スレッドを閉じられます。";
+    body = "作業が完了し、あなたの確認を待っています。① 変更差分で内容を確かめ、② 問題なければ「取り込んで閉じる」でブランチを取り込んで閉じます。取り込まずに結果だけ記録するなら「スレッドを閉じる」から選べます（どちらも passkey で承認）。";
     actions.push(
       sectionButton("diff", data.diff ? "① 変更差分を見る" : "① 変更差分（なし）", true),
       sectionButton("close", "② スレッドを閉じる"),
@@ -1773,6 +1879,39 @@ function patchFiles(patch) {
   return files;
 }
 
+function diffCounts(lines) {
+  let add = 0;
+  let del = 0;
+  for (const line of lines) {
+    if (line.startsWith("+") && !line.startsWith("+++")) add += 1;
+    else if (line.startsWith("-") && !line.startsWith("---")) del += 1;
+  }
+  return { add, del };
+}
+
+// One file's patch through diff2html (sanitized), or the plain coloured fallback.
+function diffBody(lines) {
+  if (lib.diff2html && lib.purify) {
+    try {
+      const html = lib.diff2html.html(lines.join("\n"), {
+        drawFileList: false,
+        outputFormat: "line-by-line",
+        matching: "lines",
+        colorScheme: "auto",
+      });
+      const fragment = lib.purify.sanitize(html, {
+        RETURN_DOM_FRAGMENT: true,
+        FORBID_TAGS: ["style", "script", "form", "input", "button"],
+        FORBID_ATTR: ["style"],
+      });
+      return el("div", { class: "d2h-host" }, fragment);
+    } catch {
+      // Fall through to the plain view.
+    }
+  }
+  return patchBlock(lines);
+}
+
 function patchBlock(lines) {
   const pre = el("pre", { class: "diff" });
   for (const line of lines) {
@@ -1784,6 +1923,50 @@ function patchBlock(lines) {
     pre.append(el("span", { class: cls, text: line }), "\n");
   }
   return pre;
+}
+
+function diffSummary(file) {
+  const { add, del } = diffCounts(file.lines);
+  return el(
+    "summary",
+    {},
+    el("code", { class: "diff-file-name", text: file.path || "(差分)" }),
+    el("span", { class: "diff-count diff-count-add", text: `+${add}` }),
+    el("span", { class: "diff-count diff-count-del", text: `−${del}` }),
+  );
+}
+
+function canMerge(view, data) {
+  return Boolean(data.diff) && view.state !== "done" && view.state !== "working";
+}
+
+// "Merge and close": the branch goes into the repository's current branch, then adopted.
+function mergeCloseBlock(project, id, view, data) {
+  if (!canMerge(view, data)) return null;
+  const buttons = [];
+  const btn = el("button", {
+    type: "button",
+    class: "btn-primary btn-merge",
+    text: "取り込んで閉じる（passkey 承認）",
+  });
+  btn.addEventListener("click", () =>
+    closeThread(project, id, VERDICT_MAP.adopted, buttons, { merge: true }),
+  );
+  buttons.push(btn);
+  return el(
+    "div",
+    { class: "merge-box" },
+    el(
+      "div",
+      { class: "merge-text" },
+      el("strong", { text: "差分に問題がなければ、取り込んで閉じる" }),
+      el("span", {
+        class: "small muted",
+        text: `ブランチ ${data.diff.branch} をリポジトリの今のブランチへ --no-ff で取り込み、「採用（adopted）」で閉じます。作業中・未コミットの変更・衝突があるときは取り込まずに理由を表示します。`,
+      }),
+    ),
+    btn,
+  );
 }
 
 function diffSection(view, data) {
@@ -1809,8 +1992,8 @@ function diffSection(view, data) {
     const details = el(
       "details",
       { class: "diff-file-block", open: patches.length <= 8 },
-      el("summary", {}, el("code", { text: file.path || "(差分)" })),
-      patchBlock(file.lines),
+      diffSummary(file),
+      diffBody(file.lines),
     );
     if (file.path) fileNodes.set(file.path, details);
     return details;
@@ -1854,7 +2037,8 @@ function diffSection(view, data) {
           )
         : el("pre", { text: diff.files }),
     ),
-  ];
+    mergeCloseBlock(ws.project, ws.threadId, view, data),
+  ].filter(Boolean);
   if (diff.truncated) {
     out.push(
       el("p", {
@@ -1864,6 +2048,8 @@ function diffSection(view, data) {
     );
   }
   out.push(...patchNodes);
+  const mergeAgain = mergeCloseBlock(ws.project, ws.threadId, view, data);
+  if (mergeAgain) out.push(mergeAgain);
   if (view.state !== "done") out.push(closeCta());
   return out;
 }
@@ -1872,10 +2058,10 @@ function closeCta() {
   return el(
     "div",
     { class: "cta" },
-    el("span", { class: "small", text: "内容を確認できたら、結果を選んでスレッドを閉じます。" }),
+    el("span", { class: "small", text: "取り込まずに結果だけ記録する場合は、結果を選んでスレッドを閉じます。" }),
     el("button", {
       type: "button",
-      class: "btn-primary",
+      class: "btn-secondary",
       text: "スレッドを閉じる（passkey 承認）へ",
       onclick: () => setSection("close"),
     }),
@@ -1911,6 +2097,7 @@ function closeSection(project, id, view, data) {
     grid.append(btn);
   }
   return [
+    mergeCloseBlock(project, id, view, data),
     el(
       "div",
       { class: "panel" },
@@ -1922,7 +2109,7 @@ function closeSection(project, id, view, data) {
       el("p", {
         class: "small muted",
         text: data.diff
-          ? `この操作は結果を記録するだけで、ブランチ ${data.diff.branch} の取り込みは行いません。取り込みは普段の手順（PR など）で行ってください。`
+          ? `下の 4 つは結果を記録するだけで、ブランチ ${data.diff.branch} の取り込みは行いません。取り込みも一緒にするなら上の「取り込んで閉じる」を使ってください。`
           : "この操作は結果を記録するだけです。",
       }),
       data.diff
@@ -1930,7 +2117,7 @@ function closeSection(project, id, view, data) {
         : null,
       grid,
     ),
-  ];
+  ].filter(Boolean);
 }
 
 /* ---------- passkey enrolment ---------- */
