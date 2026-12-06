@@ -206,7 +206,7 @@ export function processProposals(dir: string, project: string): void {
             { label: "入れる", consequence: "提案の文を記憶に書く。以後の全ターンに載る" },
             { label: "入れない", consequence: "提案を捨てる" },
           ],
-          recommended: 1,
+          recommended: null,
           tainted: false,
         },
       ];

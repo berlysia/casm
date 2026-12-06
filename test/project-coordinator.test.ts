@@ -279,6 +279,14 @@ test("tainted request becomes a human card", async () => {
       card.options.map((o) => o.label),
       ["立てる", "立てない"],
     );
+    // The hub does not judge what it gates: no recommendation, and the brief is on the card.
+    assert.equal(card.recommended, null);
+    assert.match(card.question, /依頼文: /);
+    assert.match(card.question, /外の内容（Web など）を読んだ/);
+    assert.doesNotMatch(
+      inboxText("demo", allThreads(box.dir, "demo"), readEvents(box.dir, "demo")),
+      /（推奨）/,
+    );
     answer(box.dir, "demo", card.card, "1", {}, human);
     await cycle(box, { ...box.env, FAKE_EVENTS: "[]" });
     assert.equal(kinds(box, "thread.created").filter((e) => e.thread !== "coord").length, 1);
