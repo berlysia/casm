@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
@@ -14,7 +15,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { cliPath, signalGroup, sleep } from "../src/proc.ts";
-import { listRecords, processMatches, rethrow } from "../src/state.ts";
+import { randomUUID } from "node:crypto";
+import type { BoardState } from "../src/board.ts";
+import { listRecords, processMatches, rethrow, saveRecord } from "../src/state.ts";
+import type { SessionRecord } from "../src/state.ts";
 export type FakeLog = {
   command: string;
   args: string[];
@@ -171,9 +175,9 @@ export async function cli(
   });
 }
 export async function until(predicate: () => boolean, timeout = 600): Promise<void> {
-  const deadline = Date.now() + timeout;
+  const deadline = performance.now() + timeout;
   while (!predicate()) {
-    if (Date.now() >= deadline) throw new Error("Test condition timed out");
+    if (performance.now() >= deadline) throw new Error("Test condition timed out");
     await sleep(5);
   }
 }
@@ -191,4 +195,110 @@ export function initGitRepo(dir: string, env: NodeJS.ProcessEnv): void {
   writeFileSync(join(dir, ".gitkeep"), "");
   spawnSync("/usr/bin/git", ["-C", dir, "add", ".gitkeep"], { env: gitEnv });
   spawnSync("/usr/bin/git", ["-C", dir, "commit", "--quiet", "-m", "init"], { env: gitEnv });
+}
+export const say = (text: string) => ({
+  type: "assistant",
+  message: { content: [{ type: "text", text }] },
+});
+export const use = (name: string, input: object) => ({
+  type: "assistant",
+  message: { content: [{ type: "tool_use", name, input }] },
+});
+export const line = (body: string, kind = "finding") =>
+  `@agent-board ${JSON.stringify({ kind, body })}`;
+export const entry = (body: string, ts: string) => ({
+  ts,
+  session: "s9",
+  harness: "claude",
+  agent: null,
+  kind: "finding",
+  body,
+  basis: null,
+});
+export const digest = (entries: object[], extra: object = {}) =>
+  JSON.stringify({ board: "b1", callerTainted: false, entries, withheld: 0, ...extra });
+
+export function parentRecord(
+  dir: string,
+  board: BoardState | null,
+  agent: "claude" | "codex" = "claude",
+) {
+  const casmId = randomUUID();
+  const record: SessionRecord = {
+    schemaVersion: 1,
+    casmId,
+    agent,
+    nativeId: null,
+    aliases: [`${agent}:casm-${casmId}`],
+    cwd: "/tmp",
+    parent: null,
+    depth: 1,
+    pid: null,
+    processStart: null,
+    status: "done",
+    result: null,
+    reason: null,
+    outputFile: "",
+    errorFile: "",
+    write: false,
+    model: null,
+    effort: null,
+    timeout: 1,
+    startedAt: "2026-11-30T00:00:00.000Z",
+    finishedAt: "2026-11-30T00:00:00.000Z",
+    lastOutputAt: null,
+    turnStartedAt: "2026-11-30T00:00:00.000Z",
+    prompt: "p",
+    resume: false,
+    turns: [],
+    board,
+    mode: "read-only",
+    worktree: null,
+    workerHome: null,
+    project: null,
+    cloud: null,
+  };
+  saveRecord(dir, record);
+  return record.aliases[0]!;
+}
+export const event = (over: object) => ({
+  nativeId: null,
+  tools: null,
+  toolUses: [],
+  texts: [],
+  ...over,
+});
+export const boardOf = (over: Partial<BoardState>): BoardState => ({
+  access: "rw",
+  id: "b1",
+  tainted: false,
+  written: 0,
+  rejected: 0,
+  reason: null,
+  ...over,
+});
+
+export const IDENTITY = {
+  GIT_AUTHOR_NAME: "t",
+  GIT_AUTHOR_EMAIL: "t@example.invalid",
+  GIT_COMMITTER_NAME: "t",
+  GIT_COMMITTER_EMAIL: "t@example.invalid",
+  GIT_CONFIG_NOSYSTEM: "1",
+};
+export function git(cwd: string, ...args: string[]): string {
+  const result = spawnSync("git", ["-C", cwd, ...args], {
+    encoding: "utf8",
+    env: { ...process.env, ...IDENTITY },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+export function repo(root: string): string {
+  const path = join(root, "repo");
+  mkdirSync(path);
+  git(path, "init", "--quiet");
+  writeFileSync(join(path, "README"), "base\n");
+  git(path, "add", "README");
+  git(path, "commit", "--quiet", "-m", "base");
+  return path;
 }

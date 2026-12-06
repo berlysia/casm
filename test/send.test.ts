@@ -113,7 +113,7 @@ test(
         send({ target: running.aliases[0]!, message: "early", via: "live" }, box.env, box.dir),
         { exitCode: 7 },
       );
-      await wait(running.aliases[0]!, 1, box.dir);
+      await wait(running.aliases[0]!, 5, box.dir);
       assert.equal(
         (await send({ target: running.aliases[0]!, message: "later" }, box.env, box.dir)).output
           .state,

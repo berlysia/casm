@@ -114,10 +114,10 @@ test("T2: a hanging `claude agents` still ends with 12 within the deadline", asy
     box.env.CASM_OPEN_RESOLVE_MS = "300";
     box.env.FAKE_AGENTS_MODE = "hang";
     box.env.FAKE_CLAUDE_BG_STDOUT = "backgrounded · abcd1234\n";
-    const started = Date.now();
+    const started = performance.now();
     const result = await cli(box.env, ["open", "claude", "--", "hi"]);
     assert.equal(result.code, 12);
-    assert.ok(Date.now() - started < 2000);
+    assert.ok(performance.now() - started < 2000);
   } finally {
     box.cleanup();
   }

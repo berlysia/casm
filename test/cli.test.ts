@@ -59,7 +59,8 @@ test(
   async () => {
     const box = sandbox();
     try {
-      for (const args of [
+      // Every call is refused before launch, so they run together to stay under the timeout.
+      const refused = [
         ["nope"],
         ["toString"],
         ["spawn", "claude", "--bad", "--", "hi"],
@@ -79,8 +80,8 @@ test(
           "hi",
         ],
         ["prune", "--days", "-1"],
-      ]) {
-        const result = await cli(box.env, args);
+      ];
+      for (const result of await Promise.all(refused.map((args) => cli(box.env, args)))) {
         assert.equal(result.code, 2, result.stderr);
         assert.match(result.stderr, /usage:/);
       }

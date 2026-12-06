@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { commandHeads, taints } from "../src/board.ts";
+import { codex as codexAdapter } from "../src/adapters/codex.ts";
+import { start } from "../src/run.ts";
+import { boardOf, event, line, parentRecord, sandbox, say } from "./helpers.ts";
+
+test("init tools, same-line tool_use and board reads taint; grep curl does not", async () => {
+  const root = "/data/agent-board";
+  assert(taints(event({ tools: ["Read", "mcp__x__y"] }), root));
+  assert(
+    taints(
+      event({ toolUses: [{ name: "Bash", input: { command: "cd x && FOO=1 curl -s y" } }] }),
+      root,
+    ),
+  );
+  assert(taints(event({ toolUses: [{ name: "Bash", input: { command: "env wget y" } }] }), root));
+  assert(
+    !taints(event({ toolUses: [{ name: "Bash", input: { command: "grep curl file" } }] }), root),
+  );
+  assert(
+    taints(
+      event({ toolUses: [{ name: "Read", input: { file_path: `${root}/boards/b1.jsonl` } }] }),
+      root,
+    ),
+  );
+  assert(
+    taints(event({ toolUses: [{ name: "Bash", input: { command: "agent-board show" } }] }), root),
+  );
+  assert(
+    !taints(event({ toolUses: [{ name: "Read", input: { file_path: "/work/a.ts" } }] }), root),
+  );
+  assert.deepEqual(commandHeads("a | /usr/bin/gh x; b & c || d"), ["a", "gh", "b", "c", "d"]);
+
+  const box = sandbox({
+    AGENT_BOARD: "b1",
+    FAKE_TOOLS: JSON.stringify(["Read", "mcp__x__y"]),
+    FAKE_EVENTS: JSON.stringify([say(line("one"))]),
+  });
+  try {
+    await start({ agent: "claude", prompt: "p", cwd: box.root, board: "write" }, box.env, box.dir);
+    assert(
+      box
+        .boardLogs()
+        .find((log) => log.command === "relay")!
+        .args.includes("--tainted"),
+    );
+  } finally {
+    box.cleanup();
+  }
+  const same = sandbox({
+    AGENT_BOARD: "b1",
+    FAKE_EVENTS: JSON.stringify([
+      {
+        type: "assistant",
+        message: {
+          content: [
+            { type: "text", text: line("same") },
+            { type: "tool_use", name: "WebSearch", input: {} },
+          ],
+        },
+      },
+    ]),
+  });
+  try {
+    await start(
+      { agent: "claude", prompt: "p", cwd: same.root, board: "write" },
+      same.env,
+      same.dir,
+    );
+    assert(
+      same
+        .boardLogs()
+        .find((log) => log.command === "relay")!
+        .args.includes("--tainted"),
+    );
+  } finally {
+    same.cleanup();
+  }
+});
+
+test("a tainted parent worker taints its child; codex is judged by its items", async () => {
+  const box = sandbox({ AGENT_BOARD: "b1", FAKE_EVENTS: JSON.stringify([say(line("kid"))]) });
+  try {
+    const parent = parentRecord(box.dir, boardOf({ tainted: true }));
+    const child = await start(
+      { agent: "claude", prompt: "p", cwd: box.root, board: "rw" },
+      { ...box.env, CASM_SELF: parent },
+      box.dir,
+    );
+    assert.equal(child.board!.tainted, true);
+    assert(
+      box
+        .boardLogs()
+        .find((log) => log.command === "relay")!
+        .args.includes("--tainted"),
+    );
+  } finally {
+    box.cleanup();
+  }
+  const item = (value: object) => ({ type: "item.completed", item: value });
+  const cases = [
+    [[], false],
+    [[item({ type: "command_execution", command: "bash -lc 'rg foo src'" })], false],
+    [[item({ type: "file_change", changes: [] }), item({ type: "reasoning", text: "x" })], false],
+    [[item({ type: "web_search", query: "casm" })], true],
+    [[item({ type: "web_search", action: { type: "search", query: "casm" } })], true],
+    [
+      [item({ type: "web_search", action: { type: "open_page", url: "https://example.com" } })],
+      true,
+    ],
+    [[item({ type: "mcp_tool_call", server: "s", tool: "t", arguments: {} })], true],
+    [[item({ type: "command_execution", command: "/bin/bash -lc 'git log && curl -s x'" })], true],
+    [[item({ type: "some_new_tool" })], true],
+  ] as const;
+  // Each case has its own sandbox, so they run together to keep the file under the 3 s cap.
+  await Promise.all(
+    cases.map(async ([items, tainted]) => {
+      const codex = sandbox({ AGENT_BOARD: "b1", FAKE_EVENTS: JSON.stringify(items) });
+      try {
+        // The fake codex echoes the prompt as its agent_message, after the items.
+        const record = await start(
+          { agent: "codex", prompt: line("from codex"), cwd: codex.root, board: "write" },
+          codex.env,
+          codex.dir,
+        );
+        const relay = codex.boardLogs().find((log) => log.command === "relay")!;
+        assert(relay.args.includes("--harness=codex"));
+        assert.equal(relay.args.includes("--tainted"), tainted, JSON.stringify(items));
+        assert.equal(record.board!.written, 1);
+      } finally {
+        codex.cleanup();
+      }
+    }),
+  );
+});
+
+test("codex workers run with the network off for commands", () => {
+  for (const nativeId of [null, "11111111-1111-4111-8111-111111111111"]) {
+    const args = codexAdapter.argv({
+      prompt: "p",
+      write: true,
+      nativeId,
+      model: null,
+      effort: null,
+      instructions: "",
+    });
+    const at = args.indexOf("sandbox_workspace_write.network_access=false");
+    assert.ok(at > 0 && args[at - 1] === "-c", args.join(" "));
+  }
+});
+
+test("malformed, over-limit and failed relays are counted; none never relays", async () => {
+  const many = Array.from({ length: 22 }, (_, i) => line(`n${i}`)).join("\n");
+  const events = [say(`@agent-board {bad\n${line("x", "note")}`), say(many)];
+  const box = sandbox({ AGENT_BOARD: "b1", FAKE_EVENTS: JSON.stringify(events) });
+  try {
+    const record = await start(
+      { agent: "claude", prompt: "p", cwd: box.root, board: "rw" },
+      box.env,
+      box.dir,
+    );
+    assert.equal(box.boardLogs().filter((log) => log.command === "relay").length, 20);
+    assert.equal(record.board!.written, 20);
+    assert.equal(record.board!.rejected, 4);
+  } finally {
+    box.cleanup();
+  }
+  const failing = sandbox({
+    AGENT_BOARD: "b1",
+    FAKE_BOARD_FAIL: "relay",
+    FAKE_EVENTS: JSON.stringify([say(line("x"))]),
+  });
+  try {
+    const record = await start(
+      { agent: "claude", prompt: "p", cwd: failing.root, board: "rw" },
+      failing.env,
+      failing.dir,
+    );
+    assert.equal(record.status, "done");
+    assert.equal(record.board!.rejected, 1);
+    assert.match(record.board!.reason!, /fake relay failed/);
+  } finally {
+    failing.cleanup();
+  }
+  const none = sandbox({ AGENT_BOARD: "b1" });
+  try {
+    const record = await start(
+      { agent: "codex", prompt: line("kept"), cwd: none.root },
+      none.env,
+      none.dir,
+    );
+    assert.equal(none.boardLogs().length, 0);
+    assert(record.result!.startsWith("@agent-board"));
+  } finally {
+    none.cleanup();
+  }
+});

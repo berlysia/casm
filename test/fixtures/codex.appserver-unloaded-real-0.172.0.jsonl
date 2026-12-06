@@ -1,0 +1,3 @@
+{"case":"read-unloaded","method":"thread/read","id":2,"params":{"threadId":"<thread>"},"result":{"thread":{"id":"00000000-0000-4000-8000-000000000001","status":{"type":"notLoaded"},"turns":[]}}}
+{"case":"resume-unloaded","method":"thread/resume","id":3,"params":{"threadId":"<thread>","excludeTurns":true},"result":{"thread":{"id":"00000000-0000-4000-8000-000000000001","status":{"type":"idle"},"turns":[]}}}
+{"case":"turn-start-after-resume","method":"turn/start","id":4,"params":{"threadId":"<thread>","input":[{"type":"text","text":"synthetic message"}]},"result":{"turn":{"id":"00000000-0000-4000-8000-000000000002","status":"inProgress","items":[]}}}

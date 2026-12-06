@@ -3,12 +3,14 @@
 // private control socket that `casm send` writes message lines through.
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
+import type { Stats } from "node:fs";
 import {
   closeSync,
   constants,
   fchmodSync,
   fstatSync,
   ftruncateSync,
+  lstatSync,
   openSync,
   readSync,
   unlinkSync,
@@ -462,11 +464,30 @@ function parseReply(reply: string): { ok?: unknown; error?: unknown } | null {
 function unknownSend(messageId: string, reason: string): OpenSendResult {
   return { output: { route: "live", state: "unknown", messageId }, exitCode: 8, reason };
 }
+// The stored path is only checked by value; what sits at it may have been swapped since the host
+// made it. A symlink or a socket of another user would take the message body somewhere else.
+// Why not check the peer: Node cannot read the uid of the process behind a unix socket. Why not
+// fstat after connect: the body goes out on connect, so the check has to come first. A same-uid
+// replacement is out of scope, and so is another user who can write the state directory's parent.
+function checkControlSocket(path: string, uid: number): void {
+  let info: Stats;
+  try {
+    info = lstatSync(path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    // A missing socket keeps its existing answers: 7 when the host is gone, else a connect failure.
+    if (code === "ENOENT") return;
+    throw failure(3, `lstat failed for ${path}: ${code ?? "error"}`);
+  }
+  if (!info.isSocket()) throw failure(3, `${path} is not a socket`);
+  if (info.uid !== uid) throw failure(3, `owner check: ${path} is owned by another user`);
+}
 export async function sendToAgyHost(
   record: OpenRecord,
   body: string,
   env: NodeJS.ProcessEnv,
   dir: string,
+  uid: number = process.getuid?.() ?? -1,
 ): Promise<OpenSendResult> {
   const host = record.host;
   if (host.type !== "agy-host") throw failure(3, "Invalid open record: not an agy host");
@@ -474,6 +495,7 @@ export async function sendToAgyHost(
   // to take a message body anywhere else.
   if (host.controlSocket !== controlSocketPath(dir, record.casmId))
     throw failure(3, "Invalid open record: control socket is outside the state directory");
+  checkControlSocket(host.controlSocket, uid);
   if (!processMatches(host.pid, host.processStart))
     throw failure(7, "live: agy host is not running");
   const request = `${JSON.stringify({ v: 1, body })}\n`;

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { hostname, userInfo } from "node:os";
 import { describe, it } from "node:test";
 import { join } from "node:path";
+import { sendToAgyHost } from "../src/open-agy-host.ts";
+import { findOpenRecord } from "../src/open-state.ts";
 import type { OpenOutput } from "../src/open-state.ts";
 import { ensurePrivateSubdir, handleKey } from "../src/state.ts";
 import {
@@ -100,6 +102,104 @@ describe("T2: send, status and ls for an open agy session", { concurrency: true 
       await x.stop();
     }
   });
+  it("refuses a control socket replaced by a symlink to another socket", async () => {
+    const x = await agyBox();
+    try {
+      const opened = await openOne(x);
+      const evil = join(x.box.root, "evil.sock");
+      let connections = 0;
+      const server = createServer(() => void (connections += 1));
+      await new Promise<void>((resolve) => server.listen(evil, resolve));
+      rmSync(opened.host.controlSocket);
+      symlinkSync(evil, opened.host.controlSocket);
+      const result = await cli(x.box.env, ["send", HANDLE, "--", "two"]);
+      server.close();
+      assert.equal(result.code, 3, result.stderr);
+      assert.match(result.stderr, /not a socket/);
+      assert.equal(result.stderr.includes(opened.host.controlSocket), true, result.stderr);
+      assert.equal(connections, 0);
+      assert.equal(agyLines(x.box.env).length, 1);
+    } finally {
+      await x.stop();
+    }
+  });
+  it("refuses a control socket replaced by a regular file", async () => {
+    const x = await agyBox();
+    try {
+      const opened = await openOne(x);
+      rmSync(opened.host.controlSocket);
+      writeFileSync(opened.host.controlSocket, "");
+      const result = await cli(x.box.env, ["send", HANDLE, "--", "two"]);
+      assert.equal(result.code, 3, result.stderr);
+      assert.match(result.stderr, /not a socket/);
+      assert.equal(result.stderr.includes(opened.host.controlSocket), true, result.stderr);
+      assert.equal(agyLines(x.box.env).length, 1);
+    } finally {
+      await x.stop();
+    }
+  });
+  it("refuses a control socket owned by another user before connecting", async () => {
+    const x = await agyBox();
+    try {
+      const opened = await openOne(x);
+      const record = findOpenRecord(x.box.dir, HANDLE)!;
+      await assert.rejects(
+        sendToAgyHost(record, "two", x.box.env, x.box.dir, process.getuid!() + 1),
+        (error: Error & { exitCode?: number }) => {
+          assert.equal(error.exitCode, 3);
+          assert.match(error.message, /owner check/);
+          assert.equal(error.message.includes(opened.host.controlSocket), true, error.message);
+          return true;
+        },
+      );
+      assert.equal(agyLines(x.box.env).length, 1);
+    } finally {
+      await x.stop();
+    }
+  });
+  it("keeps the connect-failure path when the control socket is missing", async () => {
+    const x = await agyBox();
+    try {
+      const opened = await openOne(x);
+      rmSync(opened.host.controlSocket);
+      const result = await cli(x.box.env, ["send", HANDLE, "--", "two"]);
+      assert.equal(result.code, 7, result.stderr);
+      assert.equal(result.stdout, "");
+      assert.equal(result.stderr, "casm: live: agy host is not reachable (ENOENT)\n");
+      assert.equal(agyLines(x.box.env).length, 1);
+    } finally {
+      await x.stop();
+    }
+  });
+  it(
+    "refuses to send when the control socket cannot be inspected (EACCES)",
+    { skip: process.getuid?.() === 0 ? "root ignores directory modes" : false },
+    async () => {
+      const x = await agyBox();
+      const sockets = join(x.box.dir, "s");
+      try {
+        const opened = await openOne(x);
+        const record = findOpenRecord(x.box.dir, HANDLE)!;
+        chmodSync(sockets, 0);
+        try {
+          await assert.rejects(
+            sendToAgyHost(record, "two", x.box.env, x.box.dir),
+            (error: Error & { exitCode?: number }) => {
+              assert.equal(error.exitCode, 3);
+              assert.match(error.message, /EACCES/);
+              assert.equal(error.message.includes(opened.host.controlSocket), true, error.message);
+              return true;
+            },
+          );
+        } finally {
+          chmodSync(sockets, 0o700);
+        }
+        assert.equal(agyLines(x.box.env).length, 1);
+      } finally {
+        await x.stop();
+      }
+    },
+  );
   it("stops the host and fails when the record cannot be written", async () => {
     const x = await agyBox();
     try {

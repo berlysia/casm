@@ -16,7 +16,7 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
    - **plan-4**: `torifune` CLI を介した `@<participant>` 宛て `send [--wait <s>]`。
    - **plan-5**: `casm peers [--json]`、`casm serve [--poll-ms <ms>]`（`serve.json` の fail-closed ポリシー・日次/同時実行上限・deadline・depth・`requestId` 冪等性）、別端末向けの `spawn --device` / `resume` / `status` / `wait` / `send` と `<deviceId>/tf:<id>` 配送（`relayed` / `stored`）。
 7. **OpenCode Go の worker（実装: 2026-11-30、利用者の WSL で確認済み: 2026-11-30）**: 計画は利用者が 2026-11-30 に承認した（dotfiles のプロジェクト共有フォルダ `casm-opencode/plan.md` 第 2 版、決定 1〜5 とも推奨案）。利用者の判断で、bash と Web の拒否は無料モデルの入口（`delegation offload`）だけに残し、OpenCode Go では許す。書き込みは bwrap / sandbox-exec の中で行い、資格情報の置き場を隠す。Linux の境界は cloud のコンテナで shell により確かめ、`opencode v2.2.5` を登録した（最初は `2.2.5` と書き、利用者の WSL で `--version` の出力と合わずに止まった）。利用者の WSL では、続けて 2 つの失敗を直した。常駐の `opencode serve` がターンを受け取って casm の agent を知らずに止まったため、どのターンも `--standalone` で起動するようにした。その後、bwrap の中の opencode が worktree の README に 1 行足し（`commits: 1`）、`--session` での resume も同じセッションで答えた。残る確認: macOS の sandbox-exec、データの場所以外に書く所が無いことの実機での観察。
-8. **作業中の記憶の段 2 の残り**: codex の worker の `--json` から Web 検索の呼び出しを見分けられるかを実機で確かめ、見分けられれば codex の件を段階 2 に固定する決定を改める。実行中の worker へ新しい件を届けるか（codex の `queue`）を決める。印の付いた worker の結果を受け取った親に印を付けるかを、使ってから決める（codex の worker を使うたびに親が段階 2 になるため）。
+8. **作業中の記憶の段 2 の残り**: codex の worker の `--json` は Web 検索を `web_search` の事象として出すことを 2026-12-04 に確かめた（「実機確認の結果」）。その事象で段階を決める案に切り替えるかを決める（今は常に段階 2）。実行中の worker へ新しい件を届けるか（codex の `queue`）を決める。印の付いた worker の結果を受け取った親に印を付けるかを、使ってから決める（codex の worker を使うたびに親が段階 2 になるため）。
 
 9. **プロジェクト（調整役とスレッド）の段 1・2（実装: 2026-12-05、実機確認待ち）**: 設計は dotfiles のプロジェクト共有フォルダ `casm-project/`（spec と plan-1〜3、利用者が 2026-12-05 に承認）。実機（cloud のコンテナと利用者の WSL）で次を確かめる。`say` で調整役に頼み、調整役が codex のスレッドを立て、スレッドの ask が調整役に報告され、人が `answer` で続ける。CLI ごとに @casm 行の拒否の割合を数え、役割文を直す。Linux の claude・codex・opencode・agy の worker の中から `casm answer` と `events.jsonl` への直接の追記がどちらも失敗することを確かめ、README の確認記録に足す。鍵つきロックの再試行（10 ms × 300）を、8 並列の追記の所要時間で確定する。段 2（記憶、棚、依存、route、ターン中の取り込み、compact）も 2026-12-05 に実装した。実機で次を確かめる。2026-12-06 に利用者の WSL で段 1・2 を確かめた（調整役の起動、カード、`--after`、compact、router、worker からの書き込みと `answer` の拒否）。codex の `input_tokens` はセッションの合計だったので usage を返さないようにした。codex の taint を item で判定するように変えたので、実機で `web_search` の item の形を確かめる。claude の stream-json の `assistant` 行に `usage` が載る版。opencode・agy の sandbox の中から記憶と棚が読めて、状態ディレクトリの他の場所が読めないこと。dotfiles の `delegation casm-route` を router にしたときの往復。
 
@@ -29,22 +29,51 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
 ## 残りの実機・環境確認
 
 - **torifune 導入と 2 台端末確認**: この端末には `~/.local/state/torifune/device/` が未導入（`pnpm run setup` 待ち）。WSL と Mac の 2 台で端末登録を済ませた上で、実機 daemon / CLI による mailbox・`@participant`・`peers`・`serve` 疎通と、`torifune` 側の `VERIFIED_HARNESS_VERSIONS`（Claude `2.1.332` / Codex `0.166.0`）追記を行う。
-- **OpenCode / Grok の実機確認**: OpenCode の macOS `sandbox-exec` とデータ領域外への書き込み不在確認、OpenCode HTTP / Grok ACP live 送信、および Grok 書き込み境界確認（本 Mac には `grok` 未導入）。
+- **OpenCode の実機確認は扱わない**: 利用者は 2026-12-04 に OpenCode Go を解約した。OpenCode の macOS `sandbox-exec` の境界、データ領域外への書き込みが無いことの確認、OpenCode HTTP の live 送信は確かめないまま残し、macOS の書き込みも登録しない。Grok の live 送信と書き込み境界は下の「実機確認の結果」に記録した。
 - **Antigravity（`agy`）の残り確認**: Linux `1.5.21` は最小 `bwrap` で確認済み。macOS の `sandbox-exec` 隔離・`--read-only` deny 実機確認と `live` / `mailbox` 対応が残る。`AGY_CONVERSATION_ID` 利用者は `ANTIGRAVITY_CONVERSATION_ID` へ移行が必要。
 - **作業中の記憶の段 2 の判断（項目 8）**: codex Web 検索検出、実行中 worker への `queue`、親への taint 伝播方針。
 
+## 実機確認の結果（2026-12-04、利用者の WSL）
+
+結果は「期待どおり」「違う」「観察できなかった」の 3 つで書く。版は claude 2.1.332、codex-cli 0.172.0、agy 1.5.21、grok 1.0.92 である。
+
+- **書き込みありの worker の sandbox から `env -u CASM_DEPTH casm open`**: どの場合も open の行・claude のセッション・Codex の thread は増えなかった（codex の worker 自身の thread 1 件を除く）。
+  - codex の worker から `open claude`: 期待どおり。終了コード 12、`EPERM`。
+  - codex の worker から `open codex`: 違う。終了コード 12 で止まったが、理由は sandbox の拒否ではない。worker 専用の `CODEX_HOME` に daemon の socket が無く、「app-server is not running」になった。
+  - codex の worker で `CODEX_HOME=$HOME/.codex` に戻して `open codex`: 期待どおり。終了コード 3、realpath が `EACCES`。
+  - claude の worker から `open claude`: 期待どおり。終了コード 12、`~/.claude/jobs` が `EROFS`。
+  - claude の worker から `open codex`: 期待どおり。終了コード 3、sandbox の中では `/home` の所有者が別の uid に見え、所有者の検査で止まった。
+  - agy の worker から `open claude` と `open codex`: 期待どおり。どちらも終了コード 3、sandbox の中で state のディレクトリの mode が安全でないと見え「Unsafe state directory」で止まった。
+  - opencode の worker の 2 件: 観察できなかった（OpenCode Go の契約が無効だった。その後、利用者が解約したので扱わない）。
+- **Codex の daemon が unload した thread への送信**: 期待どおり。open から約 1 分で 2 つの thread とも `notLoaded` になった。`casm send` は終了コード 0・`accepted` で返り、`thread/read` で読み戻した最後のユーザーのターンに本文が envelope つきで入っていた。`thread/read`・`thread/resume`・`turn/start` の応答の形は `test/fixtures/codex.appserver-unloaded-real-0.172.0.jsonl` に残し、テストで読む。
+- **Grok の live 送信**: 違う。`casm send grok:<id> --via live` は終了コード 8、state `unknown`、「Invalid params」で終わり、本文は届かなかった。casm は ACP の `session/load` に `sessionId` だけを渡すが（`src/send.ts` の `sendGrokLive`）、grok 1.0.92 は `mcpServers` と `cwd` を必須にしている。`{"mcpServers":[],"cwd":<dir>}` を足すと `session/load` は通った。利用者は 2026-12-04 に、この送信を直すと決めた（spec の改訂として別に承認を取る）。
+- **OpenCode の live 送信**: 観察できなかった（OpenCode Go の契約が無効だった。その後、利用者が解約したので扱わない）。
+- **Grok の書き込みの境界**（`--sandbox workspace --always-approve`、一時 HOME）: 違う。casm の注記（`src/adapters/grok.ts`）は「`~/.grok` の設定と hook へ書ける」だが、grok 1.0.92 は `HOME` の `.grok` を読み取り専用にしていた（`Grok's own files in … are read-only in this sandbox, but for its worktrees and workspaces folders and this session's commands folder`）。worktree の中には書け、worktree の外（`/tmp` 以外）は `EACCES` で拒否された。shell 経由でも grok の組み込みの道具でも同じだった。`/tmp` は README のとおり書ける。`casm spawn grok -- hi`（書き込みあり）は終了コード 5 で止まり、shim の grok は起動されなかった。利用者の `~/.grok` は確認の前後で、常駐の leader が書くログと認証の更新の他は変わらなかった。
+  - casm は grok に `--always-approve` を渡していない。headless の grok は承認を求められないため、書き込みの道具をそもそも実行しない（`permission required: … a headless run cannot ask for approval`）。
+  - 利用者は 2026-12-04 に、grok の書き込みは登録しないまま残すと決めた。登録するには、`writeConfined` に版を入れることに加え、承認を省いて道具を実行させる設計の判断が要る。注記は実測に合わせて書き換える。grok のメジャー版かマイナー版が上がったら、この境界を確かめ直す。
+- **codex の `--json` からの Web 検索の見分け**: 違う。codex 0.172.0 の `--json` は、Web 検索を `item.started` と `item.completed` の `type: "web_search"`（`action.type: "search"` と検索語つき）として出した。rollout にも検索の記録があった。casm は「codex は Web 検索を見せない」という前提で codex の worker を常に段階 2 にしている（`src/board.ts:348`）。利用者は 2026-12-04 に、常に段階 2 のままにし、`web_search` の事象で見分ける案は残件とすると決めた。
+
+## 実機確認の結果（2026-12-06、利用者の Mac）
+
+Mac は macOS 26.6.2、Node.js v24.22.1、agy 1.5.24 である。電源につなぎ、蓋を開けた状態で測った。2026-12-04 の Mac での全体実行は、電池駆動のまま蓋を閉じてスリープを繰り返したため使わない。
+
+- **全体のテスト**: main（casm#25 まで）に rebase した版の初回は、390 件中 失敗 1・中断 1 だった。
+  - `test/cloud.test.ts` の claude-cloud の spawn: 違う。テストが Linux の `script -c` の形を全 OS で期待していた。実装は macOS では argv を `script` へそのまま渡す。テストを OS ごとの形に合わせた。
+  - `test/cli.test.ts` の引数検査のテスト: 5 秒の制限を超えた。WSL の全体実行でも 2 回中 2 回再現した（main だけなら 2.6〜2.9 秒で通る）。rebase で main の codex の 9 件のループが `test/board-taint.test.ts` に入り、単独でも 4.2 秒かかって 3 秒の上限を超えていた。互いに独立した起動を `Promise.all` でまとめて流すように直した。
+  - 直した後は Mac で 3 回とも通過した（388 件、42〜44 秒）。WSL でも 3 回とも通過した（390 件、37〜38 秒）。
+- **agy の `--read-only` の worker に worktree 内の canary を書かせる**: 観察できなかった。ssh で入った Mac の agy は認証を求めて 60 秒で止まった。casm を通さない `agy -p` も同じだった。原因は確かめていない。ssh のセッションでは `security` がログインのキーチェーンに「User interaction is not allowed」を返したので、agy がキーチェーンに置いた認証を読めなかったと推測する。canary の SHA-256 は前後で変わらなかった。
+
 ## 見送った欠陥（実害が出たら判断し直す）
 
-- **既存のテストファイルの時間の上限超過**: 1 ファイル 3 秒の上限を、`board.test.ts`（6.8 秒）・`run.test.ts`（3.8 秒）・`worktree.test.ts`（3.2 秒）が超えている（2026-12-03 に単独で測定）。全体は約 15 秒（2026-12-03、serve 経由の open と resume のロック待ちのテストを足した後）で、目標の 10 秒を超え、上限の 1 分には収まる。分割するか、プロセス起動を関数呼び出しに置き換えると縮む。
-- **agy の制御 socket を接続前に lstat しない**（`src/open-agy-host.ts` の `sendToAgyHost`）: `<state>/s/`（利用者専用の 0700 のディレクトリ）の socket を、利用者と同じ uid のプロセスが置き換えると、本文がそちらへ届く。そのプロセスは既に state のすべてを読み書きできる。
-  - 見立て（本体）: 最悪の場合は、本文が置き換えられた socket へ届く。条件は、同じ uid のプロセスが socket を置き換えること。頻度は通常の使い方でほぼ 0。
-  - 見立て（sonnet）: 最悪の場合は同じ。頻度は 1 万回に 1 回よりずっと少ない。古い socket は接続の失敗になり気づける。
+- **全体のテストの時間が目標の 10 秒を超える**: 2026-12-04 に、1 ファイル 3 秒を超えていた `board`・`run`・`worktree` のテストを分割し、どのファイルも単独 3 回の中央値が 3.0 秒以下になった（最も長いのは `resume-lock.test.ts` の 2.97 秒）。全体は 32 回の中央値 15.3 秒・最大 16.4 秒（runner の単調時計の値）で、上限の 1 分には収まる。残りを縮めるには、プロセス起動を関数呼び出しに置き換える。
+- **壁時計が前へ飛ぶ端末で、casm の期限が早く切れる**（`src/run.ts` の wait・cancel の猶予・resume のロック待ち、`src/open.ts` の open の解決）: 期限は `Date.now()` で計算している。2026-12-04 に、この WSL2 で `Date.now()` が約 32 秒ごとに +1.58〜1.77 秒飛ぶことを `performance.now()` との差で測った。テストは単調時計で測るように直した。
+  - 見立て（本体）: 最悪の場合は、wait が約 1.8 秒早く終了コード 10 で返る、open の解決が早く 12 で終わる、cancel で worker が早く kill される。期限が数分なら影響は 1% 未満で、終了コードと stderr で気づける。
+  - 見立て（sonnet）: 同じ。cancel の猶予の短縮が 5 秒超の終了処理と重なるのは 500 回に 1 回未満、open の解決で重なるのは 1000 回に 1 回未満。同じプロセスの中の期限は `performance.now()` に替えられ、別プロセスから渡る `notAfter` は壁時計のまま残す。
   - 取り返せない／気づけない: 該当しない。深刻度が高い: 該当しない。通常の使い方で頻繁: 該当しない。
-- **同じ state で serve を 2 つ動かすと `maxPerDay` を超え得る**（`src/serve.ts` の op `open` と spawn）:
+- **同じ state で serve を 2 つ動かすと `maxPerDay` と `maxConcurrent` を超え得る**（`src/serve.ts` の op `open` と spawn）: `maxConcurrent` も、同時に動く数を数える `activeSpawns`（`src/serve.ts:91`）がプロセスの中の値なので、serve の数だけ上限を超え得る。
   - 見立て（本体）: 最悪の場合は、上限を「serve の数 - 1」回ぶん超える。頻度は 1000 回に 1 回より少ない。
   - 見立て（sonnet）: 最悪の場合は同じ（加算が 1 回失われて少なく数えることもある）。頻度は 1 万回に 1 回以下。1 プロセスの中では交錯しない。
   - 取り返せない／気づけない: 該当しない。深刻度が高い: 該当しない。通常の使い方で頻繁: 該当しない。
-- **`test/worktree.test.ts` の「parallel default workers get separate worktrees」が、全体実行で 16 回に 1 回、`Unexpected end of JSON input` で落ちた**: 原因は未調査。見立てと 3 条件の判定は、原因が分かってから付ける。2026-12-03 に macOS（ファイルを 1 つずつ流したとき）でも 1 回落ちた。
 - **`test/codex-appserver.test.ts` の「no Upgrade answer … within a second on a 200 ms budget」が、手元の全体実行（WSL2）で 21 回に 1 回落ちた**（所要 419 ms、失敗の文面は取れていない）。macOS の全体実行 5 回と ubuntu の CI では落ちていない。
   - 見立て（本体）: 最悪の場合は、全体のテストが 1 回赤くなり再実行が要る。製品の挙動には影響しない。条件は、全体の並列実行で CPU が詰まること。頻度は約 5%。
   - 見立て（sonnet）: 最悪の場合は同じ。末尾の 30 ms 待ちの後の `quiet.closed` の検査が、close の検知に間に合わなかったと推測する。頻度は全体の並列実行で約 21 回に 1 回。
@@ -55,11 +84,20 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
   - 見立て（sonnet）: 製品で起きた場合も、start は終了コード 1 と `failed` のレコードで失敗が見え、子プロセスは kill される。通常の使い方（同時起動が少ない）では 1000 回に 1 回未満と見積もる。
   - 取り返せない／気づけない: 該当しない。深刻度が高い: 該当しない。通常の使い方で頻繁: 該当しない。
   - 次に落ちたら、`chains.catch(() => {})` で捨てている reject の内容を残して原因を確定する。
+- **未知の status のレコードとロックが重なると、resume がロックの期限まで待って失敗する**（`src/state.ts:204` の `readRecord` は status を検証しない。`src/run.ts:336` は `running` 以外を待てる状態として扱う）:
+  - 見立て（本体）: 最悪の場合は、resume が既定 2 秒（最大 10 秒）待ってから「Session is running」でなくロックの失敗で終わる。条件は、running・done・failed 以外の status のレコードと、保持中のロックが同時に在ること。casm はレコードを一時ファイルと rename で書くので、通常の使い方ではほぼ 0。
+  - 見立て（sonnet）: 同じ。頻度は 1 万回に 1 回未満（版の混在か手で編集した state だけが元になる）。ロックが空いていれば未知の status でも resume が進む点も同じ欠けとして挙げた。
+  - 取り返せない／気づけない: 該当しない（終了コードと 1 行のエラーで見える）。深刻度が高い: 該当しない。通常の使い方で頻繁: 該当しない。
+- **Codex の socket の検査で、socket 自体の所有者の検査をテストが守っていない**: 他 uid を渡すテストは、ディレクトリの所有者の検査で先に止まる。ディレクトリは自分の所有で socket だけが他人の所有という配置は、`checkCodexSocket` に socket の uid を差し込む口が無いため一般ユーザーのテストでは作れない。検査の実装（`src/codex-appserver.ts:80-81`）は在る。
+
+## 範囲の外とした前提
+
+- **state のディレクトリの親は検査しない**: `ensureState`（`src/state.ts:120`）は state 自身の種別と mode だけを見る。`XDG_STATE_HOME` を他人が書ける sticky でない場所に置くと、他 uid が state ごと置き換えられる。agy の制御 socket の検査（自分以外の uid の socket を拒否する）も、この親が他 uid から書き換えられないことを前提にする。利用者は 2026-12-04 にこの前提を受け入れた。
+- **`test/worktree.test.ts` の「parallel default workers get separate worktrees」が、全体実行で 16 回に 1 回、`Unexpected end of JSON input` で落ちた**（2026-12-03 まで。同日に macOS でファイルを 1 つずつ流したときにも 1 回）: その後、2026-12-04 までの計 185 回の全体実行で再現しなかった。原因は未調査。見立てと 3 条件の判定は、再現して原因が分かってから付ける。
 
 ## open の残り
 
-- 実機での未確認: 書き込みありの各 worker の sandbox から `env -u CASM_DEPTH casm open` が止まるか。Codex の worker が `CODEX_HOME` を `~/.codex` に戻したときに daemon の socket へ届くか。opencode の worker（OpenCode Go の契約が要る）。読み取りだけの結果（2026-12-03）: Claude はシェルのツールが無く止まる、agy は利用者の拒否ルールで止まる、Codex の `open claude` は sandbox が `EPERM` で止める、Codex の `open codex` は専用の `CODEX_HOME` のため daemon が見えず 12 で止まる。
-- 実機での未確認: Codex の daemon が unload した thread への `thread/read` と `turn/start`（spec の「実装後に実機で確かめる事項」の 3 点目）。
+- 書き込みありの worker の sandbox から `casm open` が止まるかは、2026-12-04 に確かめた（下の「実機確認の結果」）。opencode の worker は確かめていない（OpenCode Go を解約したため扱わない）。
 - 2 端末の間で serve 経由の open を通すこと。
 - 本当の境界に要る「利用者がその場にいる確認」（端末での確認入力、生体認証で開くキーチェーン）。
 

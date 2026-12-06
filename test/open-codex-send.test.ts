@@ -72,9 +72,9 @@ test("T3: ls connects once for five Codex rows and a silent daemon costs one bud
         codexRecord(`thread-${index}`, `1111111${index}-2222-4333-8444-555555555555`),
         true,
       );
-    const started = Date.now();
+    const started = performance.now();
     const rows = await listOpen(x.box.dir, quick(x.box.env, 300));
-    assert.ok(Date.now() - started < 1000);
+    assert.ok(performance.now() - started < 1000);
     assert.equal(rows.length, 5);
     assert.deepEqual(new Set(rows.map((row) => row.status)), new Set(["unknown"]));
     assert.equal(x.daemon.connections, 1);
@@ -176,7 +176,8 @@ test("T3: a failing turn/steer exits 8 and turn/start is not called", async () =
       state: "unknown",
       messageId: result.output.messageId,
     });
-    assert.equal(sent(x.daemon).includes("turn/start"), false);
+    assert.equal(sent(x.daemon).filter((m) => m === "turn/steer").length, 1);
+    assert.equal(sent(x.daemon).filter((m) => m === "turn/start").length, 0);
   } finally {
     await x.done();
   }

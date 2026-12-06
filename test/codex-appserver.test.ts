@@ -149,10 +149,10 @@ test("T1: no Upgrade answer, or no answer to the request, fails within a second 
   await withDaemon(
     ({ socketPath }) => ({ socketPath, upgrade: "silent" }),
     async (silent) => {
-      const started = Date.now();
+      const started = performance.now();
       const result = await connectCodex(silent.path, { ...options, budgetMs: 200 });
       assert.ok("failed" in result);
-      assert.ok(Date.now() - started < 1000);
+      assert.ok(performance.now() - started < 1000);
     },
   );
   await withDaemon(
@@ -161,12 +161,12 @@ test("T1: no Upgrade answer, or no answer to the request, fails within a second 
       const connection = asConnection(
         await connectCodex(quiet.path, { ...options, budgetMs: 200 }),
       );
-      const started = Date.now();
+      const started = performance.now();
       assert.deepEqual(await connection.request("thread/read", {}), {
         ok: false,
         kind: "timeout",
       });
-      assert.ok(Date.now() - started < 1000);
+      assert.ok(performance.now() - started < 1000);
       // After the budget is gone later requests fail at once.
       assert.deepEqual(await connection.request("thread/read", {}), {
         ok: false,
@@ -193,12 +193,12 @@ test("T1: notifications every 50 ms do not extend a 300 ms budget", async () => 
       const connection = asConnection(
         await connectCodex(daemon.path, { ...options, budgetMs: 300 }),
       );
-      const started = Date.now();
+      const started = performance.now();
       assert.deepEqual(await connection.request("thread/read", {}), {
         ok: false,
         kind: "timeout",
       });
-      assert.ok(Date.now() - started < 1000);
+      assert.ok(performance.now() - started < 1000);
     },
   );
 });
@@ -207,9 +207,9 @@ test("T1: a disconnect right after the request is received gives closed", async 
     ({ socketPath }) => ({ socketPath, handlers: { "thread/read": (_m, c) => c.destroy() } }),
     async (daemon) => {
       const connection = asConnection(await connectCodex(daemon.path, options));
-      const started = Date.now();
+      const started = performance.now();
       assert.deepEqual(await connection.request("thread/read", {}), { ok: false, kind: "closed" });
-      assert.ok(Date.now() - started < 1000);
+      assert.ok(performance.now() - started < 1000);
       assert.deepEqual(await connection.request("thread/read", {}), { ok: false, kind: "closed" });
     },
   );
@@ -240,9 +240,9 @@ test("T1: a frame header declaring 2^40 bytes fails at once without waiting for 
       const connection = asConnection(
         await connectCodex(daemon.path, { ...options, budgetMs: 5000 }),
       );
-      const started = Date.now();
+      const started = performance.now();
       assert.deepEqual(await connection.request("thread/read", {}), { ok: false, kind: "closed" });
-      assert.ok(Date.now() - started < 1000);
+      assert.ok(performance.now() - started < 1000);
     },
   );
 });
@@ -402,7 +402,12 @@ test("T1: socket check: another uid is refused even in the real layout", async (
     const other = (process.getuid?.() ?? 0) + 1;
     const verdict = checkCodexSocket(real.env, other);
     assert.equal(verdict.kind, "unsafe");
-    assert.ok(verdict.kind === "unsafe" && /owner/.test(verdict.reason));
+    assert.ok(verdict.kind === "unsafe" && verdict.reason.startsWith("owner check:"));
+    // The first owner check is on the app-server-control directory.
+    assert.ok(
+      verdict.kind === "unsafe" &&
+        verdict.reason.includes(join(real.env.CODEX_HOME as string, "app-server-control")),
+    );
   });
 });
 test("T1: socket check: CODEX_HOME may be a symlink to a private directory", async () => {

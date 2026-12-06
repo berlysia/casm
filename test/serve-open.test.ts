@@ -323,10 +323,14 @@ test("same requestId handled twice at once with a 300 ms openSession -> one call
     );
   await Promise.all([handle(), handle()]);
   assert.equal(f.opens.length, 1);
-  const codes = (f.daemon.sentMessages.slice(before) as { kind: string; body: string }[])
+  const replies = (f.daemon.sentMessages.slice(before) as { kind: string; body: string }[])
     .filter((m) => m.kind === "reply")
-    .map((m) => (JSON.parse(m.body) as ServeResponse).exitCode);
-  assert.deepEqual(codes.toSorted(), [0, 8]);
+    .map((m) => JSON.parse(m.body) as ServeResponse);
+  assert.deepEqual(replies.map((reply) => reply.exitCode).toSorted(), [0, 8]);
+  assert.match(
+    replies.find((reply) => reply.exitCode === 8)!.error!,
+    /previous execution result is unknown/,
+  );
 });
 
 test("a state:running mark in the store, then the same requestId send -> 8, send not called, mark stays", async (t) => {
