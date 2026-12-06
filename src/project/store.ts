@@ -61,15 +61,26 @@ const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const THREAD = /^t-[0-9a-f]{8}$/;
 const CARD = /^c-[1-9][0-9]*$/;
 export function checkName(name: string): string {
-  if (!NAME.test(name)) throw failure(2, `Invalid project name: ${JSON.stringify(name)}`);
+  if (!NAME.test(name))
+    throw failure(
+      2,
+      `Invalid project name: ${JSON.stringify(name)} — 小文字英数字とハイフンで 1〜40 文字（先頭は英数字）。例: my-app`,
+    );
   return name;
 }
 export function checkThread(id: string, allowCoord = true): string {
   if (THREAD.test(id) || (allowCoord && id === COORD)) return id;
-  throw failure(2, `Invalid thread id: ${JSON.stringify(id)}`);
+  throw failure(
+    2,
+    `Invalid thread id: ${JSON.stringify(id)} — t- と 16 進 8 桁（例: t-0123abcd）${allowCoord ? "か coord" : ""}。casm thread list <project> で確かめる`,
+  );
 }
 export function checkCard(id: string): number {
-  if (!CARD.test(id)) throw failure(2, `Invalid card id: ${JSON.stringify(id)}`);
+  if (!CARD.test(id))
+    throw failure(
+      2,
+      `Invalid card id: ${JSON.stringify(id)} — c- と数字（例: c-12）。casm inbox <project> で確かめる`,
+    );
   return Number(id.slice(2));
 }
 
@@ -83,7 +94,11 @@ export function projectPath(dir: string, name: string): string {
   try {
     verifyPrivateDir(path);
   } catch (error) {
-    if (isMissing(error as NodeJS.ErrnoException)) throw failure(2, `Project not found: ${name}`);
+    if (isMissing(error as NodeJS.ErrnoException))
+      throw failure(
+        2,
+        `Project not found: ${name} — 一覧は casm project list、作るなら casm project init ${name} --cwd <repo>`,
+      );
     throw error;
   }
   return path;
@@ -117,27 +132,37 @@ export function initProject(
   checkName(options.name);
   const coordinator = options.coordinator ?? "claude";
   if (coordinator !== "claude" && coordinator !== "codex" && coordinator !== "agy")
-    throw failure(2, "--coordinator must be claude, codex or agy");
+    throw failure(2, `--coordinator must be claude, codex or agy (got ${coordinator})`);
   const list = options.agents ?? ["claude", "codex", "opencode", "agy"];
-  if (list.length === 0) throw failure(2, "--agents is empty");
+  if (list.length === 0)
+    throw failure(2, `--agents is empty — カンマ区切りで渡す。例: --agents claude,codex`);
   for (const agent of list)
     if (!(agents as readonly string[]).includes(agent))
-      throw failure(2, `Unknown agent in --agents: ${agent}`);
+      throw failure(2, `Unknown agent in --agents: ${agent} (choose from: ${agents.join(", ")})`);
   let repo: string;
   try {
     repo = realpathSync(options.repo);
   } catch {
-    throw failure(2, `--cwd does not exist: ${options.repo}`);
+    throw failure(
+      2,
+      `--cwd does not exist: ${options.repo} — エージェントが作業する既存のリポジトリ（ディレクトリ）を渡す`,
+    );
   }
   if (overlapsState(dir, repo))
-    throw failure(2, `--cwd must not contain or lie inside the casm state directory: ${repo}`);
+    throw failure(
+      2,
+      `--cwd must not contain or lie inside the casm state directory: ${repo} — 状態ディレクトリ（${real(dir)}）と重ならないリポジトリを渡す`,
+    );
   const root = ensurePrivateSubdir(dir, "projects");
   const path = join(root, options.name);
   try {
     mkdirSync(path, { mode: 0o700 });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST")
-      throw failure(2, `Project already exists: ${options.name}`);
+      throw failure(
+        2,
+        `Project already exists: ${options.name} — 別の名前にするか、既存のものを使う（casm project list / casm inbox ${options.name}）`,
+      );
     rethrow(error as Error);
   }
   const config: ProjectConfig = {

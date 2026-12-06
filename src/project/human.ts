@@ -35,10 +35,17 @@ function agentFrom(env: NodeJS.ProcessEnv): string {
 }
 function requireHuman(env: NodeJS.ProcessEnv, tty: Tty, what: string): void {
   if (!isHuman(env, tty))
-    throw failure(13, `${what} needs the person at a terminal (agent sessions cannot do this)`);
+    throw failure(
+      13,
+      `${what} needs the person at a terminal (agent sessions cannot do this) — 自分の端末で casm を直接実行するか、Web の窓（casm web、passkey で本人確認）から操作する`,
+    );
 }
 export function checkMessage(text: string): string {
-  if (text.length < 1 || text.length > 8000) throw failure(2, "Message must be 1-8000 characters");
+  if (text.length < 1 || text.length > 8000)
+    throw failure(
+      2,
+      `Message must be 1-8000 characters (got ${text.length}) — 長い資料は casm files add で棚に置き、本文ではその名前を示す`,
+    );
   const problem = textProblem(text, true);
   if (problem !== null) throw failure(2, `Message has a ${problem}`);
   return text;
@@ -64,7 +71,11 @@ export function answer(
 }
 function parseAnswer(cardId: string, choice: string): { seq: number; option: number } {
   const seq = checkCard(cardId);
-  if (!/^[1-9]$/.test(choice)) throw failure(2, "Option must be a number from 1");
+  if (!/^[1-9]$/.test(choice))
+    throw failure(
+      2,
+      `Option must be a number from 1 (got ${JSON.stringify(choice)}) — 選択肢の番号（1〜9）で答える。選択肢は受信箱（casm inbox <project>）で確かめる`,
+    );
   return { seq, option: Number(choice) };
 }
 export function recordAnswer(
@@ -79,7 +90,11 @@ export function recordAnswer(
   let label = "";
   appendEvents(dir, project, (events) => {
     const card = findCard(events, cardId, seq);
-    if (option > card.options.length) throw failure(2, `Option out of range: ${option}`);
+    if (option > card.options.length)
+      throw failure(
+        2,
+        `Option out of range: ${option} — ${cardId} の選択肢は 1〜${card.options.length}`,
+      );
     check?.(card);
     label = card.options[option - 1]!.label;
     return [
@@ -100,10 +115,21 @@ export function recordAnswer(
 // An open card on a thread that is still open, or a refusal (exit 2).
 export function findCard(events: Event[], cardId: string, seq = checkCard(cardId)): Card {
   const card = cardsOf(visible(events)).get(cardId);
-  if (card === undefined || card.seq !== seq) throw failure(2, `Card not found: ${cardId}`);
-  if (card.answered !== null) throw failure(2, `Card already answered: ${cardId}`);
+  if (card === undefined || card.seq !== seq)
+    throw failure(
+      2,
+      `Card not found: ${cardId} — 開いているカードは受信箱（casm inbox <project>）で確かめる`,
+    );
+  if (card.answered !== null)
+    throw failure(
+      2,
+      `Card already answered: ${cardId} — 答えは取り消せない。続きは受信箱で確かめる`,
+    );
   if (closedOrFailed(events, card.thread))
-    throw failure(2, `The card's thread is closed: ${cardId}`);
+    throw failure(
+      2,
+      `The card's thread is closed: ${cardId} — スレッド ${card.thread} は閉じているか失敗したので答えられない`,
+    );
   return card;
 }
 function closedOrFailed(events: Event[], thread: string): boolean {
@@ -128,11 +154,11 @@ export function recordMessage(
   if (thread !== COORD) {
     const view = threadView(dir, project, thread);
     if (view.state === "done" || view.state === "failed")
-      throw failure(2, `Thread is ${view.state}; start a new thread`);
+      throw failure(2, `Thread is ${view.state}; start a new thread — 続きは調整役に頼む`);
   } else readEvents(dir, project);
   return appendEvents(dir, project, (events) => {
     if (thread !== COORD && closedOrFailed(events, thread))
-      throw failure(2, `Thread is closed: ${thread}`);
+      throw failure(2, `Thread is closed: ${thread} — 続きは調整役に頼む`);
     return [{ ...proof, kind: "message", origin: "human", thread, text, from: "human" }];
   })[0]!;
 }
@@ -146,15 +172,20 @@ export function send(
   bodyOnStdin: boolean,
 ): Event {
   checkThread(thread);
-  if (thread === COORD) throw failure(2, "Use casm say to talk to the coordinator");
+  if (thread === COORD)
+    throw failure(2, `Use casm say to talk to the coordinator — 例: casm say ${project} -- "..."`);
   checkMessage(text);
   const view = threadView(dir, project, thread);
   if (view.state === "done" || view.state === "failed")
-    throw failure(2, `Thread is ${view.state}; start a new thread`);
+    throw failure(
+      2,
+      `Thread is ${view.state}; start a new thread — 続きは調整役に頼む（casm say ${project} -- "..."）`,
+    );
   const origin = originOf(env, tty, bodyOnStdin);
   const vouched = origin === "agent" && vouchedBySession(env);
   return appendEvents(dir, project, (events) => {
-    if (closedOrFailed(events, thread)) throw failure(2, `Thread is closed: ${thread}`);
+    if (closedOrFailed(events, thread))
+      throw failure(2, `Thread is closed: ${thread} — 続きは調整役に頼む`);
     return [
       {
         kind: "message",
@@ -205,9 +236,16 @@ export function close(
 }
 export function checkClose(thread: string, verdict: string | undefined): void {
   checkThread(thread);
-  if (thread === COORD) throw failure(2, "The coordinator is not closed; use coordinator renew");
+  if (thread === COORD)
+    throw failure(
+      2,
+      "The coordinator is not closed; use coordinator renew — 調整役をやり直すなら casm coordinator renew <project>",
+    );
   if (verdict !== undefined && !(VERDICTS as readonly string[]).includes(verdict))
-    throw failure(2, `--verdict must be one of: ${VERDICTS.join(", ")}`);
+    throw failure(
+      2,
+      `--verdict must be one of: ${VERDICTS.join(", ")} (got ${verdict}) — 例: --verdict adopted`,
+    );
 }
 export function recordClose(
   dir: string,
@@ -221,7 +259,10 @@ export function recordClose(
   threadView(dir, project, thread);
   return appendEvents(dir, project, (events) => {
     if (events.some((e) => e.thread === thread && e.kind === "thread.closed"))
-      throw failure(2, `Thread already closed: ${thread}`);
+      throw failure(
+        2,
+        `Thread already closed: ${thread} — 様子は casm thread read <project> ${thread}`,
+      );
     check?.();
     return [
       {
