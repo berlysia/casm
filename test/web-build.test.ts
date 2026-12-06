@@ -112,6 +112,7 @@ test("the handler serves the built pages and only manifest assets", async (t) =>
   for (const path of [
     "/assets/",
     "/assets/unknown.js",
+    "/vendor/diff2html.min.css",
     "/assets/unlisted.js",
     "/assets/../",
     "/assets/%2e%2e/enroll",
@@ -121,10 +122,6 @@ test("the handler serves the built pages and only manifest assets", async (t) =>
   ]) {
     assert.equal((await get(t, handler, path)).status, 404, path);
   }
-  const vendor = await get(t, handler, "/vendor/diff2html.min.css");
-  assert.equal(vendor.status, 200);
-  assert.equal(vendor.headers["content-type"], "text/css; charset=utf-8");
-  assert.equal(vendor.headers["cache-control"], "no-store");
 });
 
 test("handler startup builds missing output and reuses fresh output", async (t) => {

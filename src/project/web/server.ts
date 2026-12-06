@@ -51,7 +51,6 @@ import {
   updateSignCount,
 } from "./credentials.ts";
 import { threadDiff } from "./diff.ts";
-import { vendorFile } from "./vendor.ts";
 import { macPeerOwner, peerUid } from "./peer.ts";
 import type { Runner } from "./peer.ts";
 import { verifyAssertion, verifyRegistration, WebAuthnError } from "./webauthn.ts";
@@ -500,11 +499,6 @@ function serveStatic(build: WebBuild, path: string, res: ServerResponse): void {
       readFileSync(join(build.dir, path.slice(1))),
       "private, max-age=31536000, immutable",
     );
-  }
-  if (path.startsWith("/vendor/")) {
-    const vendor = vendorFile(path);
-    if (vendor === null) throw new NotFound(path);
-    return sendStatic(res, vendor.type, vendor.body);
   }
   throw new NotFound(path);
 }

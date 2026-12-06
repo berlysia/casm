@@ -589,31 +589,3 @@ test("a thread read carries the hub's check and the shelf pictures, which the wi
     await w.close();
   }
 });
-test("the window serves the allow-listed library files under /vendor/ and nothing else there", async () => {
-  const w = await windowBox();
-  try {
-    for (const [path, type] of [
-      ["/vendor/marked.esm.js", "text/javascript; charset=utf-8"],
-      ["/vendor/marked-cjk-friendly.js", "text/javascript; charset=utf-8"],
-      ["/vendor/purify.es.mjs", "text/javascript; charset=utf-8"],
-      ["/vendor/diff2html.min.js", "text/javascript; charset=utf-8"],
-      ["/vendor/diff2html.min.css", "text/css; charset=utf-8"],
-    ] as const) {
-      const res = await w.call("GET", path);
-      assert.equal(res.status, 200, `${path} (is the package installed?)`);
-      assert.equal(res.headers["content-type"], type);
-      assert.match(String(res.headers["content-security-policy"]), /script-src 'self'/);
-      assert.ok(res.text.length > 0);
-    }
-    for (const path of [
-      "/vendor/",
-      "/vendor/marked/package.json",
-      "/vendor/%2e%2e%2fpackage.json",
-      "/vendor/..%2f..%2fpackage.json",
-      "/vendor/constructor",
-    ])
-      assert.equal((await w.call("GET", path)).status, 404, path);
-  } finally {
-    await w.close();
-  }
-});
