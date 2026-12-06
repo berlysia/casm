@@ -473,3 +473,80 @@ test("the page marks the recommended option by its 0-based index, as the ledger 
   assert.doesNotMatch(app, /number === card\.recommended/);
   assert.match(app, /index === card\.recommended/);
 });
+
+test("static UI assets satisfy CSP and hook invariants", async () => {
+  const html = readFileSync(new URL("../src/project/web/static/index.html", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
+  // No inline script body, no <style>, no inline style= or on*= attributes.
+  assert.doesNotMatch(html, /<style[\s>]/i);
+  assert.doesNotMatch(html, /\sstyle\s*=/i);
+  assert.doesNotMatch(html, /\son[a-z]+\s*=/i);
+  const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+  assert.equal(scripts.length, 1);
+  assert.match(scripts[0]![1]!, /\bsrc="\/app\.js"/);
+  assert.equal(scripts[0]![2]!.trim(), "");
+  // Every getElementById target in app.js must exist in index.html.
+  const ids = [...app.matchAll(/getElementById\("([^"]+)"\)/g)].map((m) => m[1]!);
+  assert.ok(ids.length > 0);
+  for (const id of ids) {
+    assert.match(html, new RegExp(`id="${id}"`), `index.html is missing #${id}`);
+  }
+  const w = await windowBox();
+  try {
+    for (const [path, type] of [
+      ["/", "text/html; charset=utf-8"],
+      ["/app.js", "text/javascript; charset=utf-8"],
+      ["/style.css", "text/css; charset=utf-8"],
+    ] as const) {
+      const res = await w.call("GET", path);
+      assert.equal(res.status, 200, path);
+      assert.equal(res.headers["content-type"], type);
+      assert.match(String(res.headers["content-security-policy"]), /style-src 'self'/);
+    }
+  } finally {
+    await w.close();
+  }
+});
+
+test("app.js defines unified Japanese state labels, verdicts, and passkey enroll guard", () => {
+  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
+  for (const [state, label] of [
+    ["blocked", "回答待ち"],
+    ["review_ready", "確認待ち"],
+    ["failed", "失敗"],
+    ["paused", "一時停止"],
+    ["working", "作業中"],
+    ["waiting", "依存待ち"],
+    ["idle", "待機中"],
+    ["done", "完了"],
+  ] as const) {
+    assert.match(app, new RegExp(`${state}:\\s*"${label}"`));
+  }
+  for (const [verdict, label] of [
+    ["adopted", "採用"],
+    ["patched", "修正して採用"],
+    ["redone", "やり直し"],
+    ["discarded", "破棄"],
+  ] as const) {
+    assert.match(app, new RegExp(`id:\\s*"${verdict}"[^}]*label:\\s*"${label}"`));
+  }
+  assert.match(app, /options\.allowCredentials\.length === 0/);
+  assert.match(app, /casm web enroll/);
+  assert.match(app, /view\.state !== "done" && view\.state !== "failed"/);
+  assert.doesNotMatch(app, /\.style\.|setAttribute\(\s*["']style["']/);
+});
+
+test("memory and files endpoints return the shapes the inbox drawers read", async () => {
+  const w = await windowBox();
+  try {
+    seedCard(w.box.dir);
+    const memory = await w.call("GET", "/api/p/demo/memory");
+    assert.equal(memory.status, 200, memory.text);
+    assert.deepEqual(memory.json, { index: null, topics: [] });
+    const files = await w.call("GET", "/api/p/demo/files");
+    assert.equal(files.status, 200, files.text);
+    assert.deepEqual(files.json, { files: [] });
+  } finally {
+    await w.close();
+  }
+});
