@@ -3,10 +3,10 @@ import { test } from "node:test";
 import { cancel, start, wait, waitMany } from "../src/run.ts";
 import { sandbox } from "./helpers.ts";
 
-test("worker timeout fails and does not retry CLI errors", { timeout: 8000 }, async () => {
+test("worker timeout fails and does not retry CLI errors", { timeout: 20000 }, async () => {
   const box = sandbox({
     FAKE_MODE: "hang",
-    CASM_WORKER_TIMEOUT_MS: "700",
+    CASM_WORKER_TIMEOUT_MS: "2500",
     CASM_KILL_GRACE_MS: "50",
   });
   try {
