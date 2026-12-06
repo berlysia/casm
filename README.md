@@ -331,6 +331,7 @@ Linux と macOS で同じ手順です。macOS で書き込むスレッドに使�
 
 ```sh
 casm project init demo --cwd ~/src/repo           # --coordinator claude|codex|agy、--agents claude,codex,...
+                                                    # --coordinator-model <m> で調整役のモデル（後から変えるなら project.json の coordinatorModel と coordinator renew）
 casm project list [--json]                          # プロジェクトとスレッドの数
 casm say demo -- "README の誤字を直して"           # 調整役へ
 casm thread new demo codex --title 調査 -- "..."   # スレッドを直接立てる

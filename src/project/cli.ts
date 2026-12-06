@@ -106,7 +106,7 @@ function positionals(parsed: Parsed, count: number, usage: string): string[] {
   return parsed.positionals;
 }
 
-export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--agents <a,b,...>]
+export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--coordinator-model <m>] [--coordinator-effort <e>] [--agents <a,b,...>]
   project list [--json]
   thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
   thread send <project> <thread> -- <message|->
@@ -144,15 +144,19 @@ const HELP: Record<string, string> = {
 
 ${START}
 使い方:
-  casm project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--agents <a,b,...>]
+  casm project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--coordinator-model <m>] [--coordinator-effort <e>] [--agents <a,b,...>]
   casm project list [--json]
 
   <name> は小文字英数字とハイフンで 1〜40 文字（先頭は英数字）。
   --coordinator は調整役のエージェント（既定 claude）、--agents はスレッドに使ってよい
   エージェント（既定 claude,codex,opencode,agy）。
+  --coordinator-model・--coordinator-effort は調整役の CLI に渡すモデルと effort（既定は各 CLI の既定）。
+  作った後で変えるときは project.json の coordinatorModel・coordinatorEffort を書き換え、
+  casm coordinator renew <project> で調整役を替える。
 
 例:
   casm project init my-app --cwd ~/src/my-app
+  casm project init my-app --cwd ~/src/my-app --coordinator agy --coordinator-model gemini-4-carbon-high
   casm project list
 
 主なコマンド（それぞれ --help で説明と例）:
@@ -343,7 +347,11 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     }
     if (sub !== "init")
       throw failure(2, `usage: casm project init|list ... (unknown subcommand: ${sub})`);
-    const parsed = parse(rest, ["--cwd", "--coordinator", "--agents"], []);
+    const parsed = parse(
+      rest,
+      ["--cwd", "--coordinator", "--coordinator-model", "--coordinator-effort", "--agents"],
+      [],
+    );
     const [name] = positionals(parsed, 1, "casm project init <name> --cwd <repo>");
     checkName(name!);
     // casm <command> help shows the help, so a project named help could not be reached.
@@ -361,6 +369,12 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       ...(value(parsed, "--coordinator") === undefined
         ? {}
         : { coordinator: value(parsed, "--coordinator")! }),
+      ...(value(parsed, "--coordinator-model") === undefined
+        ? {}
+        : { coordinatorModel: value(parsed, "--coordinator-model")! }),
+      ...(value(parsed, "--coordinator-effort") === undefined
+        ? {}
+        : { coordinatorEffort: value(parsed, "--coordinator-effort")! }),
       ...(agents === undefined ? {} : { agents: agents.split(",").filter(Boolean) }),
     });
     json(created);

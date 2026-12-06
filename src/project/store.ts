@@ -47,6 +47,9 @@ export type ProjectConfig = {
   createdAt: string;
   repo: string;
   coordinator: "claude" | "codex" | "agy";
+  // Optional: passed to the coordinator's CLI when a coordinator session starts (renew included).
+  coordinatorModel?: string;
+  coordinatorEffort?: string;
   agents: Agent[];
   dailyThreads: number;
   autonomy: { coordinatorTurns: number; threadSendsPerDay: number };
@@ -127,7 +130,14 @@ export function overlapsState(dir: string, path: string): boolean {
 
 export function initProject(
   dir: string,
-  options: { name: string; repo: string; coordinator?: string; agents?: string[] },
+  options: {
+    name: string;
+    repo: string;
+    coordinator?: string;
+    coordinatorModel?: string;
+    coordinatorEffort?: string;
+    agents?: string[];
+  },
 ): { project: string; dir: string } {
   checkName(options.name);
   const coordinator = options.coordinator ?? "claude";
@@ -171,6 +181,12 @@ export function initProject(
     createdAt: new Date().toISOString(),
     repo,
     coordinator,
+    ...(options.coordinatorModel === undefined
+      ? {}
+      : { coordinatorModel: options.coordinatorModel }),
+    ...(options.coordinatorEffort === undefined
+      ? {}
+      : { coordinatorEffort: options.coordinatorEffort }),
     agents: [...new Set(list)] as Agent[],
     dailyThreads: 10,
     autonomy: { coordinatorTurns: 10, threadSendsPerDay: 20 },
