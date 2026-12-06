@@ -8,7 +8,7 @@ import { createServer as createNetServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
-import { failure } from "../../state.ts";
+import { failure, keyedLockHeld } from "../../state.ts";
 import type { Failure } from "../../state.ts";
 import { listShelf } from "../files.ts";
 import { adoptionTarget } from "../adopt.ts";
@@ -157,7 +157,10 @@ export function createWebHandler(
       pattern: /^\/api\/p\/([^/]+)\/inbox$/,
       run: ([name]) => {
         const p = project(name!);
-        return inboxJson(allThreads(dir, p), readEvents(dir, p));
+        return {
+          ...inboxJson(allThreads(dir, p), readEvents(dir, p)),
+          hub: { running: keyedLockHeld(dir, "casm-hub") },
+        };
       },
     },
     {

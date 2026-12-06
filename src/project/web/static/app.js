@@ -1409,7 +1409,17 @@ function renderMain() {
       ),
     );
   }
-  fill(d.mainNotice, ...(notice ? [notice] : []));
+  // Nothing is delivered while the hub is down; say so instead of letting 未配達 sit there.
+  const hubDown =
+    inbox.hub?.running === false
+      ? el(
+          "div",
+          { class: "notice notice-error small" },
+          el("div", { text: "hub が止まっています" }),
+          el("div", {}, "起動する（hub 端末）　", el("code", { text: "casm hub run" })),
+        )
+      : null;
+  fill(d.mainNotice, hubDown, notice);
 
   // Conversation items in ledger order.
   const items = [];

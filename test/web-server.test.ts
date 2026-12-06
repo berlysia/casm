@@ -1,3 +1,4 @@
+import { acquireKeyedLock } from "../src/state.ts";
 import assert from "node:assert/strict";
 import { createServer, request } from "node:http";
 import type { Server } from "node:http";
@@ -218,12 +219,19 @@ test("reads match the CLI views and the page ships a CSP", async () => {
   try {
     seedCard(w.box.dir);
     const inbox = await w.call("GET", "/api/p/demo/inbox");
-    assert.deepEqual(
-      inbox.json,
-      JSON.parse(
+    assert.deepEqual(inbox.json, {
+      ...JSON.parse(
         JSON.stringify(inboxJson(allThreads(w.box.dir, "demo"), readEvents(w.box.dir, "demo"))),
       ),
-    );
+      hub: { running: false },
+    });
+    // A live `casm hub run` holds the casm-hub lock; the window reports it.
+    const release = acquireKeyedLock(w.box.dir, "casm-hub", { attempts: 1 });
+    try {
+      assert.deepEqual((await w.call("GET", "/api/p/demo/inbox")).json.hub, { running: true });
+    } finally {
+      release();
+    }
     const projects = await w.call("GET", "/api/projects");
     assert.deepEqual(projects.json, [{ name: "demo", threads: 1, open: 1, cards: 1 }]);
     const thread = await w.call("GET", `/api/p/demo/threads/${T}`);
