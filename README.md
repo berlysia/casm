@@ -292,13 +292,13 @@ OpenCode の worker が受け付けるのは、OpenCode Go のモデル（`--mod
 
 ## プロジェクト（調整役とスレッド）
 
-`casm project` は、claude.ai の Projects のような協調を、casm の worker で動かす層です。人がプロジェクトの調整役（`coord`、Claude か Codex）に話すと、調整役がスレッド（作業 1 件の worker）を頼み、スレッドは人に 2〜4 択のカードで聞き、人が答えると同じセッションが続きから進みます。
+`casm project` は、claude.ai の Projects のような協調を、casm の worker で動かす層です。人がプロジェクトの調整役（`coord`、Claude・Codex・agy のいずれか）に話すと、調整役がスレッド（作業 1 件の worker）を頼み、スレッドは人に 2〜4 択のカードで聞き、人が答えると同じセッションが続きから進みます。
 
 ### 使い方（はじめから）
 
 Linux と macOS で同じ手順です。macOS で書き込むスレッドに使える agent は、書き込み境界を確かめた claude と codex です（`--agents claude,codex`）。
 
-1. **プロジェクトを作る**: 作業するリポジトリを指定します。調整役は claude か codex、スレッドに使ってよい agent を並べます。
+1. **プロジェクトを作る**: 作業するリポジトリを指定します。調整役は claude・codex・agy のいずれか、スレッドに使ってよい agent を並べます。
 
    ```sh
    casm project init demo --cwd ~/src/repo --coordinator claude --agents claude,codex
@@ -330,7 +330,7 @@ Linux と macOS で同じ手順です。macOS で書き込むスレッドに使�
 - 動いているか分からない: `casm thread list demo` で各スレッドの状態、`casm status <handle>` で worker の記録を見ます。
 
 ```sh
-casm project init demo --cwd ~/src/repo           # --coordinator claude|codex、--agents claude,codex,...
+casm project init demo --cwd ~/src/repo           # --coordinator claude|codex|agy、--agents claude,codex,...
 casm project list [--json]                          # プロジェクトとスレッドの数
 casm say demo -- "README の誤字を直して"           # 調整役へ
 casm thread new demo codex --title 調査 -- "..."   # スレッドを直接立てる
