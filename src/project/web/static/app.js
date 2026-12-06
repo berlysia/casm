@@ -61,10 +61,10 @@ const INTERNAL_EVENTS = new Set([
 // report states shown as a divider in the conversation (blocked shows up as its card instead).
 const REPORT_DIVIDER_STATES = new Set(["review_ready", "failed", "paused"]);
 
-const UNDELIVERED_LABEL = "未配達（hub が届けるのを待っている）";
+const UNDELIVERED_LABEL = "未配達";
 
 const PASSKEY_MISSING_MESSAGE =
-  "passkey が未登録です。hub 端末で `casm web enroll` を実行し、表示された URL をこの端末で開いて登録してください";
+  "passkey が未登録です。hub 端末の `casm web enroll` が出す URL をこの端末で開いてください";
 
 // Libraries served by casm web itself under /vendor/ (allow-listed in vendor.ts; no CDN).
 // Markdown and diffs fall back to plain text when they are missing; marked's and diff2html's
@@ -311,7 +311,7 @@ refreshButton.addEventListener("click", async () => {
     await currentRedraw();
     say("最新の状態を読み込みました", "info");
   } catch (error) {
-    say(`更新できなかった: ${error.message}`, "error");
+    say(`更新できなかった　${error.message}`, "error");
   } finally {
     refreshButton.disabled = false;
     refreshButton.textContent = "更新";
@@ -451,7 +451,7 @@ function composerBlock({ placeholder, buttonLabel, onSubmit, label }) {
       await onSubmit(box.value.trim());
       box.value = "";
     } catch (error) {
-      say(`送れなかった: ${error.message}`, "error");
+      say(`送れなかった　${error.message}`, "error");
     } finally {
       busy = false;
       button.disabled = false;
@@ -489,30 +489,21 @@ async function projects(seq) {
       el(
         "div",
         { class: "empty-state" },
-        el("p", { class: "guide-title", text: "まだプロジェクトがありません" }),
-        el("p", {
-          class: "guide-body muted",
-          text: "端末で次の 3 ステップを実行すると、ここにプロジェクトが表示されます。",
-        }),
+        el("p", { class: "guide-title", text: "端末でプロジェクトを作る" }),
         el(
           "ol",
           { class: "steps" },
           el(
             "li",
             {},
-            el("div", { text: "プロジェクトを作成する" }),
+            el("div", { text: "作る" }),
             el("pre", { text: "casm project init <プロジェクト名> --cwd <リポジトリのパス>" }),
           ),
+          el("li", {}, el("div", { text: "hub を起動する" }), el("pre", { text: "casm hub run" })),
           el(
             "li",
             {},
-            el("div", { text: "hub を起動して常駐させる" }),
-            el("pre", { text: "casm hub run" }),
-          ),
-          el(
-            "li",
-            {},
-            el("div", { text: "調整役に話しかけて作業を始める" }),
+            el("div", { text: "調整役に頼む" }),
             el("pre", { text: 'casm say <プロジェクト名> -- "やりたいこと"' }),
           ),
         ),
@@ -610,11 +601,11 @@ function eventSummary(event) {
   const parts = [`#${event.seq}`];
   if (event.origin) parts.push(event.origin);
   if (event.kind === "delivered" && Array.isArray(event.seqs)) {
-    parts.push(`配達: ${event.seqs.map((s) => `#${s}`).join(", ")}`);
+    parts.push(`配達　${event.seqs.map((s) => `#${s}`).join(", ")}`);
   } else if (event.kind === "turn.finished") {
     if (event.turn !== undefined) parts.push(`turn ${event.turn}`);
     if (event.status) parts.push(`status: ${event.status}`);
-    if (event.reason) parts.push(`理由: ${event.reason}`);
+    if (event.reason) parts.push(`理由　${event.reason}`);
   } else if (event.kind === "report") {
     if (event.about) parts.push(`${event.about}`);
     if (event.state) parts.push(stateLabel(event.state));
@@ -665,10 +656,6 @@ function undeliveredSummary(count) {
     "div",
     { class: "undelivered-note", role: "note" },
     el("strong", { text: `${UNDELIVERED_LABEL} ${count} 件` }),
-    el("span", {
-      class: "muted small",
-      text: "hub が順に届けます。しばらく変化がない場合は hub が動いているか確認してください。",
-    }),
   );
 }
 
@@ -749,19 +736,16 @@ function cardBlock(project, card, owner, { inMain }) {
 
   let note;
   if (answerable) {
-    note = el("p", {
-      class: "card-note",
-      text: "選択肢を押すと passkey で承認して回答します（この画面だけで完結します）。",
-    });
+    note = null;
   } else if (card.answered) {
     note = el("p", {
       class: "card-note card-note-answered",
-      text: `回答済み: ${card.answered.option}. ${card.answered.label}`,
+      text: `回答済み　${card.answered.option}. ${card.answered.label}`,
     });
   } else {
     note = el("p", {
       class: "card-note",
-      text: "スレッドが終了したため、この質問には回答できません。",
+      text: "スレッドが終了したため回答できません",
     });
   }
 
@@ -789,7 +773,7 @@ async function answer(project, card, option, buttons) {
     const result = await api(`${base}/answer`, { credential: await sign(options) });
     say(`${result.card} に ${result.option}（${result.label}）と答えました`, "ok");
   } catch (error) {
-    say(`答えられなかった: ${error.message}`, "error");
+    say(`答えられなかった　${error.message}`, "error");
   } finally {
     for (const btn of buttons) btn.disabled = false;
     if (ws) ws.busy = Math.max(0, ws.busy - 1);
@@ -864,7 +848,7 @@ function drawerSection(key, title, loader) {
       fill(body, ...content);
     } catch (error) {
       loaded = false;
-      fill(body, el("p", { class: "muted small", text: `読めなかった: ${error.message}` }));
+      fill(body, el("p", { class: "muted small", text: `読めなかった　${error.message}` }));
     }
   };
 
@@ -951,14 +935,12 @@ function createWorkspace(project) {
           ),
         );
       }
-      if (out.length === 0)
-        out.push(el("p", { class: "muted small", text: "記憶はまだ記録されていません。" }));
       return out;
     }),
     drawerSection("files", "棚のファイル", async () => {
       const shelf = await api(`${projectBase(project)}/files`);
       if (!Array.isArray(shelf.files) || shelf.files.length === 0) {
-        return [el("p", { class: "muted small", text: "棚に置かれたファイルはまだありません。" })];
+        return [];
       }
       return [
         el(
@@ -1000,7 +982,7 @@ function createWorkspace(project) {
   d.mainChat = el("div", { class: "chat", "aria-live": "off" });
   d.mainScroll.append(d.mainChat);
   d.mainComposer = composerBlock({
-    placeholder: "調整役に作業を頼む、または質問・再開の指示を送る…",
+    placeholder: "調整役に頼む…",
     label: "調整役への発言",
     buttonLabel: "調整役に送る",
     onSubmit: async (text) => {
@@ -1041,7 +1023,7 @@ function createWorkspace(project) {
   d.subToggle = detailToggle("sub");
   d.subScroll = el("div", { class: "pane-scroll chat-scroll" });
   d.subComposer = composerBlock({
-    placeholder: "このスレッドに追加の指示や修正依頼を送る…",
+    placeholder: "このスレッドに指示する…",
     label: "スレッドへの発言",
     buttonLabel: "スレッドに送る",
     onSubmit: async (text) => {
@@ -1231,7 +1213,7 @@ function updateTitle() {
     const label = view?.title || ws.threadId;
     document.title = `${label} - ${project} - casm`;
     setBreadcrumbs([{ label: project, href: projectHash(project) }, { label }]);
-    ws.dom.tabThreadLabel.textContent = `スレッド: ${clip(label, 14)}`;
+    ws.dom.tabThreadLabel.textContent = `スレッド　${clip(label, 14)}`;
   } else {
     document.title = `${project} - casm`;
     setBreadcrumbs([{ label: project }]);
@@ -1267,18 +1249,7 @@ function renderList() {
   d.tabListBadge.textContent = String(attention);
 
   if (threads.length === 0) {
-    fill(
-      d.listBody,
-      el(
-        "div",
-        { class: "empty-state" },
-        el("p", { class: "guide-title", text: "スレッドはまだありません" }),
-        el("p", {
-          class: "guide-body muted small",
-          text: "調整役に作業を頼むと、ここにスレッドが作られて状態ごとに並びます。",
-        }),
-      ),
-    );
+    fill(d.listBody);
     return;
   }
 
@@ -1290,14 +1261,6 @@ function renderList() {
   }
   const active = threads.some((t) => t.state !== "done");
   const nodes = [];
-  if (attention > 0) {
-    nodes.push(
-      el("p", {
-        class: "list-lead",
-        text: `あなたの確認が必要なスレッドが ${attention} 件あります`,
-      }),
-    );
-  }
   for (const key of [...STATE_ORDER, "other"]) {
     const items = groups.get(key);
     if (!items) continue;
@@ -1339,11 +1302,11 @@ function threadRow(t) {
   const preview = t.lastPost ? clip(t.lastPost.replace(/\s+/g, " "), 90) : null;
   const reason =
     (t.state === "failed" || t.state === "paused") && t.reason
-      ? `理由: ${clip(t.reason, 90)}`
+      ? `理由　${clip(t.reason, 90)}`
       : null;
   const waiting =
     t.state === "waiting" && Array.isArray(t.after) && t.after.length > 0
-      ? `依存待ち: ${t.after.join(", ")}`
+      ? `依存待ち　${t.after.join(", ")}`
       : null;
   const link = el(
     "a",
@@ -1431,20 +1394,18 @@ function renderMain() {
     notice = el(
       "div",
       { class: "notice notice-paused small" },
-      view.reason ? el("div", { text: `停止理由: ${view.reason}` }) : null,
-      el("div", { text: "下の入力欄から調整役に発言すると再開できます。" }),
+      el("div", { text: view.reason ? `一時停止　${view.reason}` : "一時停止" }),
     );
   } else if (started && view.state === "failed") {
     notice = el(
       "div",
       { class: "notice notice-error small" },
-      view.reason ? el("div", { text: `失敗理由: ${view.reason}` }) : null,
+      view.reason ? el("div", { text: view.reason }) : null,
       el(
         "div",
         {},
-        "調整役を立て直すには hub 端末で ",
+        "立て直す（hub 端末）　",
         el("code", { text: `casm coordinator renew ${project}` }),
-        " を実行してください。",
       ),
     );
   }
@@ -1515,7 +1476,7 @@ function renderMain() {
     } else if (e.kind === "thread.requested") {
       push(
         e.seq,
-        divider({ text: `調整役がスレッドを手配: ${e.title || e.agent || ""}`, at: e.at }),
+        divider({ text: `調整役がスレッドを手配　${e.title || e.agent || ""}`, at: e.at }),
       );
     } else if (e.kind === "thread.refused") {
       push(
@@ -1580,7 +1541,7 @@ function renderMain() {
       push(
         t.createdSeq,
         divider({
-          text: `スレッド作成: ${t.title || t.thread}${t.agent ? `（${t.agent}）` : ""}`,
+          text: `スレッド作成　${t.title || t.thread}${t.agent ? `（${t.agent}）` : ""}`,
           at: t.createdAt,
           actions: [openThreadButton(t.thread)],
         }),
@@ -1622,12 +1583,12 @@ function renderMain() {
       d.mainBanner,
       el("span", {
         class: "attention-text",
-        text: `確認待ちの質問が ${answerable.length} 件あります`,
+        text: `未回答の質問 ${answerable.length} 件`,
       }),
       el("button", {
         type: "button",
         class: "btn-sm btn-primary",
-        text: "最初の質問へ移動",
+        text: "最初の質問を開く",
         onclick: () => {
           if (!ws) return;
           ws.tab = "coord";
@@ -1655,14 +1616,7 @@ function renderMain() {
       el(
         "div",
         { class: "empty-state" },
-        el("p", {
-          class: "guide-title",
-          text: started ? "まだ会話はありません" : "調整役はまだ起動していません",
-        }),
-        el("p", {
-          class: "guide-body muted small",
-          text: "下の入力欄から話しかけると作業を始められます。調整役がスレッドを手配し、確認が必要な質問はこの会話に届きます。",
-        }),
+        el("p", { class: "guide-title", text: "調整役に頼みたいことを書く" }),
       ),
     );
   }
@@ -1830,29 +1784,15 @@ function renderSubEmpty() {
   const attention = workerThreads().filter((t) => ATTENTION_STATES.has(t.state));
   fill(
     d.subGuide,
-    el(
-      "div",
-      { class: "guide-box" },
-      el("p", {
-        class: "guide-title",
-        text: "スレッドを選ぶと、ここに会話・変更差分・クローズ操作が表示されます",
-      }),
-      el("p", {
-        class: "guide-body small",
-        text: "左のスレッド一覧から選ぶか、調整役の会話にある「スレッドを開く」を押してください。質問への回答、変更差分の確認、スレッドを閉じる操作まで、この画面だけで完結します。",
-      }),
-    ),
+    el("div", { class: "guide-box" }, el("p", { class: "guide-title", text: "スレッドを選ぶ" })),
   );
   if (attention.length === 0) {
-    fill(
-      d.subScroll,
-      el("p", { class: "muted small", text: "いま確認が必要なスレッドはありません。" }),
-    );
+    fill(d.subScroll);
     return;
   }
   fill(
     d.subScroll,
-    el("h3", { class: "quick-title", text: "確認が必要なスレッド" }),
+    el("h3", { class: "quick-title", text: "あなたの確認待ち" }),
     el(
       "div",
       { class: "quick-list" },
@@ -1886,14 +1826,12 @@ function threadGuide(view, data) {
     });
 
   if (view.state === "blocked") {
-    title = "次にすること: 質問に回答する";
-    body =
-      "このスレッドはあなたの判断を待っています。会話の中の質問カードで選択肢を押し、passkey で承認してください。";
+    title = "質問に回答する";
     actions.push(
       el("button", {
         type: "button",
         class: "btn-sm btn-primary",
-        text: "質問へ移動",
+        text: "質問を開く",
         onclick: () => {
           if (!ws) return;
           setSection("chat");
@@ -1903,21 +1841,19 @@ function threadGuide(view, data) {
       }),
     );
   } else if (view.state === "review_ready") {
-    title = "次にすること: 変更差分を確認してスレッドを閉じる";
-    body =
-      "作業が完了し、あなたの確認を待っています。① 変更差分で内容を確かめ、② 問題なければ「取り込んで閉じる」でブランチを取り込んで閉じます。取り込まずに結果だけ記録するなら「スレッドを閉じる」から選べます（どちらも passkey で承認）。";
+    title = "変更差分を確かめて閉じる";
     actions.push(
-      sectionButton("diff", data.diff ? "① 変更差分を見る" : "① 変更差分（なし）", true),
-      sectionButton("close", "② スレッドを閉じる"),
+      data.diff ? sectionButton("diff", "変更差分を見る", true) : null,
+      sectionButton("close", "スレッドを閉じる", !data.diff),
     );
   } else if (view.state === "failed") {
-    title = "このスレッドは失敗しました";
-    body = `${view.reason ? `理由: ${view.reason}。` : ""}続けるなら調整役に伝えると新しいスレッドを手配できます。不要なら「スレッドを閉じる」で結果を記録してください。`;
+    title = "失敗しました";
+    body = view.reason ?? "";
     actions.push(
       el("button", {
         type: "button",
         class: "btn-sm",
-        text: "調整役に伝える",
+        text: "調整役にやり直しを頼む",
         onclick: () => {
           if (!ws) return;
           ws.tab = "coord";
@@ -1930,34 +1866,27 @@ function threadGuide(view, data) {
     );
   } else if (view.state === "done") {
     const closedEvent = data.events.filter((e) => e.kind === "thread.closed").at(-1);
-    title = "このスレッドは完了済みです";
-    body = closedEvent?.verdict
-      ? `記録された結果: ${verdictLabel(closedEvent.verdict)}`
-      : "クローズ済みです。会話と変更差分を閲覧できます。";
+    title = closedEvent?.verdict
+      ? `「${verdictLabel(closedEvent.verdict)}」で閉じました`
+      : "閉じました";
   } else if (view.state === "working") {
-    title = "作業中です";
-    body = "エージェントが作業を進めています。新しい動きは自動で反映されます。";
+    title = "作業中";
   } else if (view.state === "waiting") {
-    title = "依存スレッドの完了を待っています";
-    body =
-      view.after.length > 0
-        ? `待機対象: ${view.after.join(", ")}。完了すると自動で開始されます。`
-        : "依存先の完了を待っています。";
+    title = "先行スレッドの完了待ち";
+    body = view.after.join(", ");
   } else if (view.state === "paused") {
-    title = "一時停止中です";
-    body = `${view.reason ? `理由: ${view.reason}。` : ""}下の入力欄から追加の指示を送ると再開できます。`;
+    title = "一時停止";
+    body = view.reason ?? "";
   } else {
-    title = "待機中です";
-    body =
-      "追加で頼みたいことがあれば、下の入力欄から送れます。終わったら「スレッドを閉じる」で結果を記録できます。";
+    title = "待機中";
   }
 
   return el(
     "div",
     { class: `guide-box guide-${view.state}` },
     el("p", { class: "guide-title", text: title }),
-    el("p", { class: "guide-body small", text: body }),
-    actions.length > 0 ? el("div", { class: "guide-actions" }, ...actions) : null,
+    body ? el("p", { class: "guide-body small", text: body }) : null,
+    actions.length > 0 ? el("div", { class: "guide-actions" }, ...actions.filter(Boolean)) : null,
   );
 }
 
@@ -2074,7 +2003,7 @@ function threadChat(project, view, data) {
     } else if (e.kind === "thread.closed") {
       add(
         divider({
-          text: `スレッドを閉じました（結果: ${verdictLabel(e.verdict)}）`,
+          text: `スレッドを閉じました（結果　${verdictLabel(e.verdict)}）`,
           at: e.at,
           tone: "done",
         }),
@@ -2106,14 +2035,14 @@ function threadChat(project, view, data) {
     } else if (e.kind === "file.put") {
       add(
         divider({
-          text: `棚へ保存: ${e.path ?? ""}${e.bytes ? `（${e.bytes} bytes）` : ""}`,
+          text: `棚へ保存　${e.path ?? ""}${e.bytes ? `（${e.bytes} bytes）` : ""}`,
           at: e.at,
         }),
       );
     } else if (e.kind === "memory.proposed") {
       add(
         divider({
-          text: `記憶の提案: ${e.topic ?? ""}（${e.op === "append" ? "追記" : "置き換え"}）`,
+          text: `記憶の提案　${e.topic ?? ""}（${e.op === "append" ? "追記" : "置き換え"}）`,
           at: e.at,
         }),
       );
@@ -2258,7 +2187,7 @@ function mergeCloseBlock(project, id, view, data) {
   const btn = el("button", {
     type: "button",
     class: "btn-primary btn-merge",
-    text: "取り込んで閉じる（passkey 承認）",
+    text: "取り込んで閉じる",
   });
   btn.addEventListener("click", () =>
     closeThread(project, id, VERDICT_MAP.adopted, buttons, { merge: true }),
@@ -2270,11 +2199,7 @@ function mergeCloseBlock(project, id, view, data) {
     el(
       "div",
       { class: "merge-text" },
-      el("strong", { text: "差分に問題がなければ、取り込んで閉じる" }),
-      el("span", {
-        class: "small muted",
-        text: `ブランチ ${data.diff.branch} をリポジトリの今のブランチへ --no-ff で取り込み、「採用（adopted）」で閉じます。作業中・未コミットの変更・衝突があるときは取り込まずに理由を表示します。`,
-      }),
+      el("strong", { text: `${data.diff.branch} を取り込み、「採用」で閉じる` }),
     ),
     btn,
   );
@@ -2284,15 +2209,7 @@ function diffSection(view, data) {
   const diff = data.diff;
   if (!diff) {
     return [
-      el(
-        "div",
-        { class: "empty-state" },
-        el("p", { class: "guide-title", text: "表示できる変更差分はありません" }),
-        el("p", {
-          class: "guide-body muted small",
-          text: "このスレッドはブランチ上の変更を持っていないか、まだブランチが作られていません。会話の報告で成果を確かめてから閉じてください。",
-        }),
-      ),
+      el("div", { class: "empty-state" }, el("p", { class: "guide-title", text: "変更差分なし" })),
       view.state !== "done" ? closeCta() : null,
     ].filter(Boolean);
   }
@@ -2361,7 +2278,7 @@ function diffSection(view, data) {
     out.push(
       el("p", {
         class: "notice notice-warn small",
-        text: "差分が大きいため、途中までを表示しています。上の変更ファイル一覧は全体を表しています。",
+        text: "差分が大きいため途中まで表示しています",
       }),
     );
   }
@@ -2376,14 +2293,10 @@ function closeCta() {
   return el(
     "div",
     { class: "cta" },
-    el("span", {
-      class: "small",
-      text: "取り込まずに結果だけ記録する場合は、結果を選んでスレッドを閉じます。",
-    }),
     el("button", {
       type: "button",
       class: "btn-secondary",
-      text: "スレッドを閉じる（passkey 承認）へ",
+      text: "スレッドを閉じる",
       onclick: () => setSection("close"),
     }),
   );
@@ -2396,10 +2309,9 @@ function closeSection(project, id, view, data) {
       el(
         "div",
         { class: "notice notice-ok" },
-        el("p", { class: "guide-title", text: "このスレッドは閉じられています" }),
         el("p", {
-          class: "guide-body small",
-          text: `記録された結果: ${verdictLabel(closedEvent?.verdict)}${closedEvent?.at ? `（${formatTime(closedEvent.at)}）` : ""}`,
+          class: "guide-title",
+          text: `「${verdictLabel(closedEvent?.verdict)}」で閉じました${closedEvent?.at ? `（${formatTime(closedEvent.at)}）` : ""}`,
         }),
       ),
     ];
@@ -2425,16 +2337,9 @@ function closeSection(project, id, view, data) {
     el(
       "div",
       { class: "panel" },
-      el("h3", { class: "panel-title", text: "スレッドを閉じる（passkey 承認）" }),
-      el("p", {
-        class: "small",
-        text: "結果を選ぶと passkey の確認が出ます。承認するとこのスレッドは「完了」になり、選んだ結果が記録されます。",
-      }),
-      el("p", {
-        class: "small muted",
-        text: data.diff
-          ? `下の 4 つは結果を記録するだけで、ブランチ ${data.diff.branch} の取り込みは行いません。取り込みも一緒にするなら上の「取り込んで閉じる」を使ってください。`
-          : "この操作は結果を記録するだけです。",
+      el("h3", {
+        class: "panel-title",
+        text: data.diff ? "取り込まずに閉じる" : "スレッドを閉じる",
       }),
       data.diff
         ? el("button", {
@@ -2480,7 +2385,7 @@ function enroll() {
 
   const name = el("input", {
     type: "text",
-    placeholder: "この端末の名前（例: iPhone, MacBook）",
+    placeholder: "この端末の名前（iPhone、MacBook など）",
   });
 
   const submitBtn = el("button", {
@@ -2522,7 +2427,7 @@ function enroll() {
       });
       history.replaceState(null, "", "/");
       homeLink.setAttribute("href", "#/");
-      say(`passkey を登録しました: ${result.name}（${result.id.slice(0, 12)}…）`, "ok");
+      say(`passkey を登録しました　${result.name}（${result.id.slice(0, 12)}…）`, "ok");
       fill(
         main,
         el("h1", { text: "passkey の登録が完了しました" }),
@@ -2531,13 +2436,13 @@ function enroll() {
           { class: "notice notice-ok" },
           el("p", {
             class: "guide-body",
-            text: `端末名「${result.name}」（ID: ${result.id.slice(0, 12)}…）を登録しました。これでカードの回答やスレッドのクローズを承認できます。`,
+            text: `「${result.name}」を登録しました`,
           }),
         ),
         el("a", { href: "#/", class: "btn-link btn-primary", text: "プロジェクト一覧へ戻る" }),
       );
     } catch (error) {
-      say(`登録できなかった: ${error.message}`, "error");
+      say(`登録できなかった　${error.message}`, "error");
       submitBtn.disabled = false;
       name.disabled = false;
       submitBtn.textContent = "passkey を作る";
@@ -2547,14 +2452,7 @@ function enroll() {
   fill(
     main,
     el("h1", { text: "passkey の登録" }),
-    el(
-      "div",
-      { class: "panel" },
-      el("p", {
-        text: "この端末で passkey を作り、casm のカード回答やスレッドのクローズ承認に使えるようにします。",
-      }),
-      el("div", { class: "composer" }, name, submitBtn),
-    ),
+    el("div", { class: "panel" }, el("div", { class: "composer" }, name, submitBtn)),
   );
 }
 

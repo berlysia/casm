@@ -591,11 +591,12 @@ test("the workspace page has panes, chat bubbles, a working line, undelivered ma
   // Moving "working…" while a turn runs, and the undelivered label.
   assert.match(app, /view\.state === "working"/);
   assert.match(app, /作業中…/);
-  assert.match(app, /未配達（hub が届けるのを待っている）/);
+  assert.match(app, /UNDELIVERED_LABEL = "未配達"/);
   assert.match(app, /view\.undelivered/);
   // Cards in the main conversation lead to their thread; diff and close sit in the thread pane.
   assert.match(app, /スレッドを開く/);
-  assert.match(app, /スレッドを閉じる（passkey 承認）/);
+  assert.match(app, /取り込んで閉じる/);
+  assert.match(app, /スレッドを閉じる/);
   assert.match(app, /変更差分/);
   assert.match(app, /詳細ログを表示/);
   // Layouts: three columns when wide, two in the middle, tabs on phones; motion respects the user.
