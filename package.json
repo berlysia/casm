@@ -10,6 +10,8 @@
   "scripts": {
     "test": "node --test --test-timeout=60000 test/*.test.ts",
     "test:web": "playwright test",
+    "build:web": "node src/project/web/build.ts",
+    "prepare": "node src/project/web/build.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p src/project/web/client",
     "lint": "oxlint",
     "format": "oxfmt --write .",
@@ -18,6 +20,7 @@
   "dependencies": {
     "diff2html": "3.4.66",
     "dompurify": "3.5.0",
+    "esbuild": "0.28.2",
     "marked": "18.3.0",
     "marked-cjk-friendly": "0.1.3"
   },
