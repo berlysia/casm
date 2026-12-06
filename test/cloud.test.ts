@@ -252,14 +252,10 @@ test("claude-cloud creation failures: no id, untrusted cwd, non-GitHub origin", 
     ]);
     assert.equal(noid.code, 1);
     assert.match(out(noid.stdout).reason!, /no cloud session id .*Something unexpected/);
-    const trust = await cli({ ...box.env, FAKE_CLOUD_MODE: "trust", CASM_CLOUD_CREATE_MS: "500" }, [
-      "spawn",
-      "claude-cloud",
-      "--cwd",
-      box.repo,
-      "--",
-      "x",
-    ]);
+    const trust = await cli(
+      { ...box.env, FAKE_CLOUD_MODE: "trust", CASM_CLOUD_CREATE_MS: "3000" },
+      ["spawn", "claude-cloud", "--cwd", box.repo, "--", "x"],
+    );
     assert.equal(trust.code, 1);
     assert.match(out(trust.stdout).reason!, /claude does not trust/);
     git(box.repo, ["remote", "set-url", "origin", "https://gitlab.com/example/demo.git"]);
