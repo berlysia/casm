@@ -389,7 +389,7 @@ casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_read
 
 2. `casm web` を起動し、表示どおり `tailscale serve --bg --https=<httpsPort> http://127.0.0.1:<port>` で公開します。Funnel（インターネット公開）には使いません。macOS の Tailscale アプリで `tailscale` コマンドが無ければ、`/Applications/Tailscale.app/Contents/MacOS/Tailscale` を同じ引数で使います。
 3. 端末で `casm web enroll` を打ち、表示された URL（10 分・1 回限り）を passkey を持たせる端末で開いて登録します。端末ごとに繰り返します。
-4. `https://<host>:<httpsPort>/` を開きます。
+4. `https://<host>:<httpsPort>/` を開きます。`casm web open [<project>]` がこの URL を出し、手元のデスクトップならブラウザで開きます（ssh 越しでは URL だけ。`casm web` が動いていなければそう伝えます）。`casm web` を 2 つ目に起動しようとすると、URL を示して止まります。
 
 - **誰を通すか**: `casm web` は 127.0.0.1 で待ち、接続の相手を確かめてから HTTP を読みます。同じ uid の agent が直接つないで `Tailscale-User-Login` を偽ることを防ぐためです。Linux では `/proc/net/tcp` で相手の uid を調べ、root（tailscaled）以外は切ります。macOS には `/proc` が無いので、`lsof` で相手の socket を探し、自分と同じ uid のプロセスなら切ります（tailscaled やネットワーク拡張は別ユーザーなので、見えないか root として見えます）。macOS の判定は「同じ uid ではない」までで、同じ Mac の別ユーザーのプロセスは区別しません。リクエストは Host が `host:httpsPort`、`Tailscale-User-Login` が `owner` のときだけ通り、書き込みは Origin も同じ窓であることを求めます。
 - **passkey が要る操作**: カードへの答えとスレッドを閉じることです。サーバが選択肢（閉じるときは verdict）に結び付けた 60 秒・1 回限りの challenge に passkey で署名し、記録されるのは結び付けた値です（本文の値は使いません）。帳簿の `assurance` は `passkey` で、署名（`credential`・`authenticatorData`・`clientDataJSON`・`signature`）をそのまま残します。発言（`say`・スレッドへの送信）は passkey なしで、`assurance: tailnet` の人の発言になります。

@@ -10,6 +10,7 @@ import { watch } from "./watch.ts";
 import { loadWebConfig, publicOrigin } from "./web/config.ts";
 import { createEnrollToken, listCredentials, revokeCredential } from "./web/credentials.ts";
 import { startNotify } from "./web/notify.ts";
+import { browserOpener, listening, openInBrowser, windowUrl } from "./web/open.ts";
 import { startWeb } from "./web/server.ts";
 import {
   inboxJson,
@@ -117,6 +118,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   inbox <project> [--json]
   watch <project>   (keeps the inbox on screen; the person answers cards there)
   web   (the web window on 127.0.0.1 for Tailscale Serve; needs web.json)
+  web open [<project>] [--print]   (the running window's URL; opens it in this desktop's browser)
   web enroll | web passkeys | web revoke <id>   (enroll and revoke: person only)
   hub run [--project <p>] [--once] [--max-concurrent <n>]
   coordinator renew <project>   (person only)
@@ -253,6 +255,7 @@ ${START}
 
 使い方:
   casm web                       127.0.0.1 で待ち受ける（Tailscale Serve で公開する）
+  casm web open [<project>]      動いている窓の URL を出し、手元のデスクトップならブラウザで開く（--print で出すだけ）
   casm web enroll                passkey を登録する URL を出す（本人のみ）
   casm web passkeys              登録済みの passkey を一覧
   casm web revoke <id>           passkey を取り消す（本人のみ）
@@ -264,6 +267,7 @@ ${START}
 
 例:
   casm web
+  casm web open my-app
   casm web enroll
 `,
   coordinator: `casm coordinator — 調整役のセッションを扱う
@@ -501,6 +505,11 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     const dir = ensureState();
     if (sub === undefined) {
       const config = loadWebConfig(dir);
+      if (await listening(config.port))
+        throw failure(
+          1,
+          `casm web is already running on 127.0.0.1:${config.port}; open ${windowUrl(config, null)} (or run casm web open)`,
+        );
       const server = await startWeb(dir, config);
       const stopNotify = config.notify.ntfy === null ? () => {} : startNotify(dir, config);
       process.stderr.write(
@@ -514,6 +523,25 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         process.once("SIGINT", stop);
         process.once("SIGTERM", stop);
       });
+      return 0;
+    }
+    if (sub === "open") {
+      const parsed = parse(rest, [], ["--print"]);
+      if (parsed.positionals.length > 1)
+        throw failure(2, "usage: casm web open [<project>] [--print]");
+      const [project] = parsed.positionals;
+      if (project !== undefined) checkName(project);
+      const config = loadWebConfig(dir);
+      const url = windowUrl(config, project ?? null);
+      process.stdout.write(`${url}\n`);
+      if (!(await listening(config.port)))
+        process.stderr.write(
+          `casm web is not running on 127.0.0.1:${config.port}. Start its service, or run casm web in another terminal; then publish it once with\n  tailscale serve --bg --https=${config.httpsPort} http://127.0.0.1:${config.port}\n`,
+        );
+      const opener = parsed.flags.has("--print")
+        ? null
+        : browserOpener(process.platform, process.env);
+      if (opener !== null) openInBrowser(opener, url);
       return 0;
     }
     if (sub === "enroll") {
@@ -537,7 +565,10 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       json(revokeCredential(dir, id!).map(({ id: removed, name }) => ({ id: removed, name })));
       return 0;
     }
-    throw failure(2, `usage: casm web [enroll|passkeys|revoke <id>] (unknown subcommand: ${sub})`);
+    throw failure(
+      2,
+      `usage: casm web [open|enroll|passkeys|revoke <id>] (unknown subcommand: ${sub})`,
+    );
   },
   watch: async (args) => {
     if (wantsHelp(args)) return help("watch");

@@ -353,7 +353,9 @@ code {
   border-radius: 0.65rem;
   padding: 0.9rem 1rem;
   background: Canvas;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease;
 }
 
 .project-card:hover {
@@ -652,7 +654,9 @@ button,
   color: CanvasText;
   text-decoration: none;
   cursor: pointer;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease;
 }
 
 button:hover:not(:disabled),

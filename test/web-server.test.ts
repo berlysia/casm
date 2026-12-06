@@ -475,7 +475,10 @@ test("the page marks the recommended option by its 0-based index, as the ledger 
 });
 
 test("static UI assets satisfy CSP and hook invariants", async () => {
-  const html = readFileSync(new URL("../src/project/web/static/index.html", import.meta.url), "utf8");
+  const html = readFileSync(
+    new URL("../src/project/web/static/index.html", import.meta.url),
+    "utf8",
+  );
   const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
   // No inline script body, no <style>, no inline style= or on*= attributes.
   assert.doesNotMatch(html, /<style[\s>]/i);

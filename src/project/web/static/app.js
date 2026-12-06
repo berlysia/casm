@@ -71,7 +71,8 @@ function el(tag, props = {}, ...children) {
     else if (value === true) node.setAttribute(key, "");
     else node.setAttribute(key, String(value));
   }
-  for (const child of children) if (child !== null && child !== undefined && child !== false) node.append(child);
+  for (const child of children)
+    if (child !== null && child !== undefined && child !== false) node.append(child);
   return node;
 }
 
@@ -349,7 +350,9 @@ async function projects(seq) {
         const marks = el(
           "span",
           { class: "marks" },
-          p.cards > 0 ? el("span", { class: "badge badge-alert", text: `回答待ち ${p.cards} 件` }) : null,
+          p.cards > 0
+            ? el("span", { class: "badge badge-alert", text: `回答待ち ${p.cards} 件` })
+            : null,
           el("span", {
             class: "badge badge-subtle",
             text: `進行中 ${p.open} / 全 ${p.threads} スレッド`,
@@ -389,7 +392,8 @@ function cardBlock(project, card, ownerThread, showThreadLink) {
     }
   }
   metaLeft.append(el("span", { class: "badge badge-subtle", text: card.card }));
-  if (card.tainted) metaLeft.append(el("span", { class: "badge badge-tainted", text: "外を読んだ" }));
+  if (card.tainted)
+    metaLeft.append(el("span", { class: "badge badge-tainted", text: "外を読んだ" }));
 
   const optionList = el("div", { class: "option-list" });
   card.options.forEach((option, index) => {
@@ -457,7 +461,8 @@ function coordinatorCard(project, coord) {
   } else {
     marks.append(stateBadge(coord.state));
     if (coord.agent) marks.append(el("span", { class: "badge badge-subtle", text: coord.agent }));
-    if (coord.tainted) marks.append(el("span", { class: "badge badge-tainted", text: "外を読んだ" }));
+    if (coord.tainted)
+      marks.append(el("span", { class: "badge badge-tainted", text: "外を読んだ" }));
 
     if (coord.state === "paused") {
       if (coord.reason) {
@@ -523,7 +528,9 @@ function threadRow(project, t) {
     marks.append(el("span", { class: "badge badge-alert", text: `カード ${openCards}` }));
   }
   if (Array.isArray(t.undelivered) && t.undelivered.length > 0) {
-    marks.append(el("span", { class: "badge badge-subtle", text: `未配送 ${t.undelivered.length}` }));
+    marks.append(
+      el("span", { class: "badge badge-subtle", text: `未配送 ${t.undelivered.length}` }),
+    );
   }
 
   const reasonNode =
@@ -593,7 +600,9 @@ function drawerSection(key, title, loader) {
       body.replaceChildren(...content);
     } catch (error) {
       loaded = false;
-      body.replaceChildren(el("p", { class: "muted small", text: `読めなかった: ${error.message}` }));
+      body.replaceChildren(
+        el("p", { class: "muted small", text: `読めなかった: ${error.message}` }),
+      );
     }
   };
 
@@ -626,9 +635,7 @@ async function inbox(project, seq) {
 
   const openCardPairs = data.threads
     .filter((t) => t.state !== "done" && t.state !== "failed")
-    .flatMap((t) =>
-      t.cards.filter((c) => c.answered === null).map((card) => ({ card, owner: t })),
-    );
+    .flatMap((t) => t.cards.filter((c) => c.answered === null).map((card) => ({ card, owner: t })));
 
   if (openCardPairs.length > 0) {
     nodes.push(
@@ -642,19 +649,21 @@ async function inbox(project, seq) {
   if (data.replies.length > 0) {
     nodes.push(
       el("h3", { text: "最近の返信" }),
-      ...data.replies.slice(-5).map((r) =>
-        el(
-          "div",
-          { class: "reply-card" },
+      ...data.replies
+        .slice(-5)
+        .map((r) =>
           el(
             "div",
-            { class: "reply-meta" },
-            el("span", { text: formatTime(r.at) }),
-            r.tainted ? el("span", { class: "badge badge-tainted", text: "外を読んだ" }) : null,
+            { class: "reply-card" },
+            el(
+              "div",
+              { class: "reply-meta" },
+              el("span", { text: formatTime(r.at) }),
+              r.tainted ? el("span", { class: "badge badge-tainted", text: "外を読んだ" }) : null,
+            ),
+            el("div", { class: "reply", text: r.text }),
           ),
-          el("div", { class: "reply", text: r.text }),
         ),
-      ),
     );
   }
 
@@ -839,13 +848,17 @@ function formatEvent(event) {
     if (summary) details.push(el("div", { class: "event-detail", text: summary }));
   } else if (event.kind === "post") {
     label = "報告";
-    if (event.text) details.push(el("div", { class: "reply", text: String(event.text).slice(0, 4000) }));
+    if (event.text)
+      details.push(el("div", { class: "reply", text: String(event.text).slice(0, 4000) }));
   } else if (event.kind === "message") {
-    label = event.origin === "human" ? "人からの指示" : `メッセージ（${event.from || event.origin}）`;
-    if (event.text) details.push(el("div", { class: "reply", text: String(event.text).slice(0, 4000) }));
+    label =
+      event.origin === "human" ? "人からの指示" : `メッセージ（${event.from || event.origin}）`;
+    if (event.text)
+      details.push(el("div", { class: "reply", text: String(event.text).slice(0, 4000) }));
   } else if (event.kind === "ask") {
     label = `質問カード（c-${event.seq}）`;
-    if (event.question) details.push(el("div", { class: "event-detail", text: String(event.question) }));
+    if (event.question)
+      details.push(el("div", { class: "event-detail", text: String(event.question) }));
     if (Array.isArray(event.options) && event.options.length > 0) {
       details.push(
         el(
@@ -874,10 +887,12 @@ function formatEvent(event) {
     );
   } else if (event.kind === "thread.failed") {
     label = "スレッド失敗";
-    if (event.reason) details.push(el("div", { class: "event-detail", text: `理由: ${event.reason}` }));
+    if (event.reason)
+      details.push(el("div", { class: "event-detail", text: `理由: ${event.reason}` }));
   } else if (event.kind === "thread.paused") {
     label = "一時停止";
-    if (event.reason) details.push(el("div", { class: "event-detail", text: `理由: ${event.reason}` }));
+    if (event.reason)
+      details.push(el("div", { class: "event-detail", text: `理由: ${event.reason}` }));
   } else if (event.kind === "file.put") {
     label = "棚へ保存";
     const info = event.bytes ? `${event.path}（${event.bytes} bytes）` : String(event.path ?? "");
@@ -887,7 +902,8 @@ function formatEvent(event) {
     const opLabel = event.op === "append" ? "追記" : "置き換え";
     const head = `トピック: ${event.topic}（${opLabel}）${event.why ? ` / 理由: ${event.why}` : ""}`;
     details.push(el("div", { class: "event-detail", text: head }));
-    if (event.text) details.push(el("div", { class: "reply", text: String(event.text).slice(0, 1000) }));
+    if (event.text)
+      details.push(el("div", { class: "reply", text: String(event.text).slice(0, 1000) }));
   } else if (event.kind === "memory.accepted") {
     label = "記憶の承認";
     details.push(
@@ -927,10 +943,12 @@ function formatEvent(event) {
     if (summary) details.push(el("div", { class: "reply", text: String(summary).slice(0, 4000) }));
   } else if (event.kind === "wake.failed") {
     label = "起動失敗";
-    if (event.reason) details.push(el("div", { class: "event-detail", text: `理由: ${event.reason}` }));
+    if (event.reason)
+      details.push(el("div", { class: "event-detail", text: `理由: ${event.reason}` }));
   } else if (event.kind === "handoff") {
     label = "引き継ぎ";
-    if (event.text) details.push(el("div", { class: "reply", text: String(event.text).slice(0, 4000) }));
+    if (event.text)
+      details.push(el("div", { class: "reply", text: String(event.text).slice(0, 4000) }));
   } else {
     const body = event.text ?? event.question ?? event.state ?? event.reason ?? "";
     if (body) details.push(el("div", { class: "reply", text: String(body).slice(0, 4000) }));
@@ -959,10 +977,7 @@ function formatEvent(event) {
 
 async function thread(project, id, seq) {
   document.title = `${id} - ${project} - casm`;
-  setBreadcrumbs([
-    { label: project, href: `#/p/${encodeURIComponent(project)}` },
-    { label: id },
-  ]);
+  setBreadcrumbs([{ label: project, href: `#/p/${encodeURIComponent(project)}` }, { label: id }]);
 
   const data = await api(`/api/p/${encodeURIComponent(project)}/threads/${encodeURIComponent(id)}`);
   if (seq !== routeSeq) return;
@@ -977,7 +992,9 @@ async function thread(project, id, seq) {
     view.agent ? el("span", { class: "badge badge-subtle", text: view.agent }) : null,
     el("span", { class: "badge badge-subtle", text: id }),
     view.tainted ? el("span", { class: "badge badge-tainted", text: "外を読んだ" }) : null,
-    view.turns > 0 ? el("span", { class: "badge badge-subtle", text: `${view.turns} ターン` }) : null,
+    view.turns > 0
+      ? el("span", { class: "badge badge-subtle", text: `${view.turns} ターン` })
+      : null,
   );
 
   const nodes = [
