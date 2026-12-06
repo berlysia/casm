@@ -9,6 +9,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
@@ -30,6 +31,7 @@ const inputs = [
 ];
 const assetPath = /^\/assets\/[\w.-]+$/;
 const generationName = /^build-[A-Za-z0-9]{6,}$/;
+const generationGraceMs = 2 * 60 * 1000;
 const stagingMaxAgeMs = 60 * 60 * 1000;
 const contentTypes: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
@@ -120,17 +122,21 @@ function publishBuild(outdir: string, staging: string, output: string): string {
     } catch (error) {
       if (!isMissing(error as NodeJS.ErrnoException)) throw error;
     }
+    // Give handlers that just resolved this generation time to read it after later swaps.
+    const publishedAt = new Date();
+    utimesSync(output, publishedAt, publishedAt);
     renameSync(output, dir);
     renameSync(pointer, current);
 
-    const cutoff = Date.now() - stagingMaxAgeMs;
+    const now = publishedAt.getTime();
     for (const entry of readdirSync(outdir, { withFileTypes: true })) {
       if (!entry.isDirectory() || entry.name === name || entry.name === previous) continue;
+      const generation = generationName.test(entry.name);
+      if (!generation && !entry.name.startsWith(".build-")) continue;
+      const maxAge = generation ? generationGraceMs : stagingMaxAgeMs;
       const path = join(outdir, entry.name);
-      const mtime = entry.name.startsWith(".build-")
-        ? statSync(path, { throwIfNoEntry: false })?.mtimeMs
-        : undefined;
-      if (generationName.test(entry.name) || (mtime !== undefined && mtime < cutoff))
+      const mtime = statSync(path, { throwIfNoEntry: false })?.mtimeMs;
+      if (mtime !== undefined && mtime < now - maxAge)
         rmSync(path, { recursive: true, force: true });
     }
     return dir;

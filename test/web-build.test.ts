@@ -163,6 +163,7 @@ test("a running handler keeps serving its build after newer builds remove it", a
   });
   const handler = await createWebHandler(outdir, config, { outdir });
 
+  utimesSync(dir, 0, 0);
   for (let generation = 0; generation < 3; generation += 1) await buildWeb({ outdir });
   assert.equal(statSync(dir, { throwIfNoEntry: false }), undefined);
 
@@ -173,7 +174,7 @@ test("a running handler keeps serving its build after newer builds remove it", a
   }
 });
 
-test("three builds keep the current and previous generations and prune stale staging", async (t) => {
+test("builds keep recent generations and prune old builds and stale staging", async (t) => {
   const outdir = tempOutdir(t);
   const first = await buildWeb({ outdir });
   const second = await buildWeb({ outdir });
@@ -183,16 +184,22 @@ test("three builds keep the current and previous generations and prune stale sta
   mkdirSync(stale);
   mkdirSync(recent);
   utimesSync(stale, 0, 0);
+  const recentBuild = new Date(Date.now() - 90_000);
+  utimesSync(first.dir, recentBuild, recentBuild);
 
   const third = await buildWeb({ outdir });
-  assert.equal(readlinkSync(join(outdir, "current")), basename(third.dir));
+  assert.ok(statSync(first.dir).isDirectory());
+
+  const old = new Date(Date.now() - 3 * 60 * 1000);
+  for (const { dir } of [first, second, third]) utimesSync(dir, old, old);
+  const fourth = await buildWeb({ outdir });
+  assert.equal(readlinkSync(join(outdir, "current")), basename(fourth.dir));
   assert.deepEqual(
     readdirSync(outdir)
       .filter((name) => name.startsWith("build-"))
       .toSorted(),
-    [basename(second.dir), basename(third.dir)].toSorted(),
+    [basename(third.dir), basename(fourth.dir)].toSorted(),
   );
-  assert.equal(statSync(first.dir, { throwIfNoEntry: false }), undefined);
   assert.equal(statSync(stale, { throwIfNoEntry: false }), undefined);
   assert.ok(statSync(recent).isDirectory());
   assert.equal((await get(t, handler, "/")).status, 200);
