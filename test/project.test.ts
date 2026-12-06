@@ -72,6 +72,16 @@ test("init requires --cwd outside the state directory", async () => {
         .code,
       2,
     );
+    const agyCoord = await cli(box.env, [
+      "project",
+      "init",
+      "e",
+      "--cwd",
+      repo,
+      "--coordinator",
+      "agy",
+    ]);
+    assert.equal(agyCoord.code, 0, agyCoord.stderr);
     assert.equal(
       (await cli(box.env, ["project", "init", "d", "--cwd", repo, "--agents", "codex,foo"])).code,
       2,

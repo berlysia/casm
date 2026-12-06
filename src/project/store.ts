@@ -46,7 +46,7 @@ export type ProjectConfig = {
   name: string;
   createdAt: string;
   repo: string;
-  coordinator: "claude" | "codex";
+  coordinator: "claude" | "codex" | "agy";
   agents: Agent[];
   dailyThreads: number;
   autonomy: { coordinatorTurns: number; threadSendsPerDay: number };
@@ -116,8 +116,8 @@ export function initProject(
 ): { project: string; dir: string } {
   checkName(options.name);
   const coordinator = options.coordinator ?? "claude";
-  if (coordinator !== "claude" && coordinator !== "codex")
-    throw failure(2, "--coordinator must be claude or codex");
+  if (coordinator !== "claude" && coordinator !== "codex" && coordinator !== "agy")
+    throw failure(2, "--coordinator must be claude, codex or agy");
   const list = options.agents ?? ["claude", "codex", "opencode", "agy"];
   if (list.length === 0) throw failure(2, "--agents is empty");
   for (const agent of list)
