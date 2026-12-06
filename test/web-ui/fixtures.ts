@@ -84,6 +84,8 @@ export const test = base.extend<{ windowServer: WindowServer; enrolledPage: Page
     });
     await page.goto(`/enroll#${windowServer.token}`);
     await page.getByRole("textbox").fill("テスト端末");
+    await expect(page).toHaveURL(`${windowServer.origin}/enroll#${windowServer.token}`);
+    expect(await page.evaluate(() => history.state)).toBeNull();
     await page.getByRole("button", { name: "passkey を作る" }).click();
     await expect(page.getByRole("heading", { name: "passkey の登録が完了しました" })).toBeVisible();
     await expect(page).toHaveURL(`${windowServer.origin}/`);

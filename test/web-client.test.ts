@@ -19,3 +19,13 @@ test("the browser client keeps markup and inline styles out of React and DOM sin
     );
   }
 });
+
+test("esbuild is loaded lazily by the application", () => {
+  const dir = fileURLToPath(new URL("../src/", import.meta.url));
+  const staticEsbuild = /^\s*import\s*(?:(?:[\w$*,\s]|\{[^}]*\})*?\bfrom\s*)?["']esbuild["']/m;
+  for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;
+    const path = join(entry.parentPath, entry.name);
+    assert.doesNotMatch(readFileSync(path, "utf8"), staticEsbuild, path);
+  }
+});

@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -7,6 +8,15 @@ import { questions, review } from "./seed.ts";
 
 const project = "/#/p/demo";
 const threadPath = (id: string) => `${project}/t/${id}`;
+
+async function holdPost(page: Page, path: string) {
+  const release = Promise.withResolvers<void>();
+  await page.route(path, async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  return release.resolve;
+}
 
 test("a direct link to the project list shows demo", async ({ page }) => {
   await page.goto("/#/");
@@ -71,15 +81,24 @@ test("both sends are recorded and appear in their respective conversations", asy
   ).toBeVisible();
 });
 
-test("a registered passkey answers the recommended choice", async ({
+test("a registered passkey answers the recommended choice after the POST returns", async ({
   enrolledPage: page,
   windowServer,
 }) => {
+  const answer = "**/cards/*/answer";
+  const release = await holdPost(page, answer);
   await page.goto(project);
   const main = page.getByRole("region", { name: "調整役との会話" });
   const card = main.locator(".card").filter({ hasText: "見出しの色は？" });
-  await expect(card.getByRole("button", { name: "2. 白" })).toBeVisible();
-  await card.getByRole("button", { name: "1. 青（推奨）" }).click();
+  const choice = card.getByRole("button", { name: "1. 青（推奨）" });
+  try {
+    await expect(card.getByRole("button", { name: "2. 白" })).toBeVisible();
+    await Promise.all([page.waitForRequest(answer), choice.click()]);
+    await expect(choice).toBeDisabled();
+    await expect(card.getByText(/回答済み/)).toHaveCount(0);
+  } finally {
+    release();
+  }
   await expect(card.getByText(/回答済み\s+1\. 青/)).toBeVisible();
   await expect(main.locator(".msg-answer").filter({ hasText: "見出しの色は？" })).toContainText(
     "1. 青",
@@ -93,15 +112,27 @@ test("a registered passkey answers the recommended choice", async ({
   });
 });
 
-test("a registered passkey merges the reviewed branch and closes it as adopted", async ({
+test("a registered passkey merges and closes the reviewed branch after the POST returns", async ({
   enrolledPage: page,
   windowServer,
 }) => {
+  const close = `**/api/p/demo/threads/${review}/close`;
+  const release = await holdPost(page, close);
   await page.goto(threadPath(review));
   const pane = page.getByRole("region", { name: "スレッドの会話" });
-  await expect(pane.getByText("確認待ち", { exact: true })).toBeVisible();
-  await pane.getByRole("tab", { name: "閉じる", exact: true }).click();
-  await pane.getByRole("button", { name: "取り込んで閉じる" }).click();
+  const pending = pane.getByText("確認待ち", { exact: true });
+  const merge = pane.getByRole("button", { name: "取り込んで閉じる" });
+  try {
+    await expect(pending).toBeVisible();
+    await pane.getByRole("tab", { name: "閉じる", exact: true }).click();
+    await Promise.all([page.waitForRequest(close), merge.click()]);
+    await expect(merge).toBeDisabled();
+    await expect(pending).toBeVisible();
+    await expect(pane.getByText("完了", { exact: true })).toHaveCount(0);
+    await expect(pane.getByText(/「採用（adopted）」で閉じました/)).toHaveCount(0);
+  } finally {
+    release();
+  }
   await expect(pane.getByText(/「採用（adopted）」で閉じました/)).toBeVisible();
   await expect(pane.getByText("完了", { exact: true })).toBeVisible();
   const head = execFileSync("git", ["-C", windowServer.repo, "rev-parse", "HEAD"], {
