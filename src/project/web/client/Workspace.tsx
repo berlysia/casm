@@ -1,11 +1,10 @@
 import { Composer, DraftProvider } from "./Composer.tsx";
 import { flushSync } from "react-dom";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { Outlet } from "@tanstack/react-router";
+import { Outlet, useNavigate } from "@tanstack/react-router";
 import { Chat, ChatScroll, DetailToggle, StateBadge } from "./Chat.tsx";
-import { inboxQuery, projectKey, threadQuery, useProjectEvents } from "./data.ts";
-import { threadHash } from "./model/routes.ts";
+import { hubPolling, inboxQuery, projectKey, threadQuery, useProjectEvents } from "./data.ts";
 import { ATTENTION_STATES, workerThreads } from "./model/status.ts";
 import { clip } from "./model/text.ts";
 import { coordinatorTimeline } from "./model/timeline.ts";
@@ -13,29 +12,50 @@ import { Shell } from "./Shell.tsx";
 import { ThreadList } from "./ThreadList.tsx";
 import { WorkspaceContext, type Pane, type Section } from "./workspace-context.ts";
 
-export function Workspace({ project, thread }: { project: string; thread: string | undefined }) {
+export function Workspace({
+  project,
+  thread,
+  requestedThread,
+}: {
+  project: string;
+  thread: string | undefined;
+  requestedThread: string | undefined;
+}) {
+  const navigate = useNavigate();
   const cache = useQueryClient();
   const { data: inbox } = useSuspenseQuery(inboxQuery(project));
-  const { data: coord } = useSuspenseQuery(threadQuery(project, "coord"));
+  const hubDown = inbox.hub.running === false;
+  const { data: coord } = useSuspenseQuery({
+    ...threadQuery(project, "coord"),
+    ...hubPolling(hubDown),
+  });
   const { connection, refreshError } = useProjectEvents(project);
   const [mainDetail, setMainDetail] = useState(false);
+  const mainDetailShown = useDeferredValue(mainDetail);
   const [detail, setDetail] = useState(false);
+  const detailShown = useDeferredValue(detail);
   const [tab, setTab] = useState<Pane>(thread ? "thread" : "coord");
   const [section, setSection] = useState<Section>("chat");
-  const [selected, setSelected] = useState(thread);
+  const [lastThread, setLastThread] = useState(thread);
+  const [panePending, startPaneTransition] = useTransition();
+  const [sectionPending, startThreadTransition] = useTransition();
   const pending = useRef<{ id: string; section: Section } | null>(null);
   const passkey = useRef<AbortController | null>(null);
   const [signing, setSigning] = useState(false);
   const follow = useRef(true);
   const mainPane = useRef<HTMLElement>(null);
-  if (thread !== selected) {
-    setSelected(thread);
+  const mainPending = mainDetail !== mainDetailShown;
+  const threadSwitching = requestedThread !== thread;
+  const threadPending = threadSwitching || sectionPending || detail !== detailShown;
+  if (thread !== lastThread) {
+    setLastThread(thread);
     setTab(thread ? "thread" : tab === "thread" ? "list" : tab);
     setSection(pending.current && pending.current.id === thread ? pending.current.section : "chat");
   }
   useLayoutEffect(() => {
-    pending.current = null;
-  }, [thread]);
+    if (thread === requestedThread || pending.current?.id !== requestedThread)
+      pending.current = null;
+  }, [requestedThread, thread]);
   useLayoutEffect(() => {
     document.body.classList.add("workspace-mode");
     return () => {
@@ -44,21 +64,21 @@ export function Workspace({ project, thread }: { project: string; thread: string
     };
   }, []);
   const conversation = useMemo(
-    () => coordinatorTimeline(inbox, coord, mainDetail),
-    [inbox, coord, mainDetail],
+    () => coordinatorTimeline(inbox, coord, mainDetailShown),
+    [inbox, coord, mainDetailShown],
   );
   const threads = useMemo(() => workerThreads(inbox.threads), [inbox]);
   const attention = threads.filter((t) => ATTENTION_STATES.has(t.state));
   const waiting = conversation.waitingCards;
   const title = thread && (inbox.threads.find((t) => t.thread === thread)?.title || thread);
   const openThread = (id: string, next?: Section) => {
-    setTab("thread");
-    if (id === thread) {
-      if (next) setSection(next);
+    startPaneTransition(() => setTab("thread"));
+    if (id === thread && !threadSwitching) {
+      if (next) startThreadTransition(() => setSection(next));
       document.querySelector(".pane-sub .chat-scroll")?.scrollIntoView({ block: "nearest" });
     } else {
       pending.current = { id, section: next ?? "chat" };
-      location.hash = threadHash(project, id);
+      void navigate({ to: "/p/$project/t/$thread", params: { project, thread: id } });
     }
   };
   const jump = () => {
@@ -92,12 +112,17 @@ export function Workspace({ project, thread }: { project: string; thread: string
         value={{
           project,
           thread,
+          requestedThread,
+          threadSwitching,
+          hubDown,
           openThread,
           setTab,
           section,
           setSection,
           detail,
+          detailShown,
           setDetail,
+          startThreadTransition,
           passkey,
           signing,
           setSigning,
@@ -105,7 +130,12 @@ export function Workspace({ project, thread }: { project: string; thread: string
       >
         <DraftProvider>
           <div className={`workspace tab-${tab}`}>
-            <nav className="ws-tabs" role="tablist" aria-label="表示する欄">
+            <nav
+              className={panePending ? "ws-tabs is-pending" : "ws-tabs"}
+              role="tablist"
+              aria-label="表示する欄"
+              aria-busy={panePending || undefined}
+            >
               {tabs.map((t) => (
                 <button
                   key={t.id}
@@ -113,7 +143,7 @@ export function Workspace({ project, thread }: { project: string; thread: string
                   role="tab"
                   className={`ws-tab ws-tab-${t.id}${tab === t.id ? " is-active" : ""}`}
                   aria-selected={tab === t.id}
-                  onClick={() => setTab(t.id)}
+                  onClick={() => startPaneTransition(() => setTab(t.id))}
                 >
                   <span>{t.label}</span>
                   {"count" in t && (
@@ -126,7 +156,12 @@ export function Workspace({ project, thread }: { project: string; thread: string
             </nav>
             <div className="ws-grid">
               <ThreadList threads={threads} />
-              <section ref={mainPane} className="pane pane-main" aria-label="調整役との会話">
+              <section
+                ref={mainPane}
+                className={mainPending ? "pane pane-main is-pending" : "pane pane-main"}
+                aria-label="調整役との会話"
+                aria-busy={mainPending || undefined}
+              >
                 <div className="pane-head">
                   <div className="pane-head-row">
                     <h2 className="pane-title">調整役</h2>
@@ -143,7 +178,7 @@ export function Workspace({ project, thread }: { project: string; thread: string
                   <DetailToggle checked={mainDetail} change={setMainDetail} />
                 </div>
                 <div className="pane-notice">
-                  {inbox.hub?.running === false && (
+                  {hubDown && (
                     <div className="notice notice-error small">
                       <div>hub が止まっています</div>
                       <div>
@@ -177,7 +212,11 @@ export function Workspace({ project, thread }: { project: string; thread: string
                 </ChatScroll>
                 <Composer follow={follow} />
               </section>
-              <section className="pane pane-sub" aria-label="スレッドの会話">
+              <section
+                className={threadPending ? "pane pane-sub is-pending" : "pane pane-sub"}
+                aria-label="スレッドの会話"
+                aria-busy={threadPending || undefined}
+              >
                 {thread ? (
                   <Outlet />
                 ) : (

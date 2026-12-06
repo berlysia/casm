@@ -51,15 +51,16 @@ function Question({
   item: Extract<ConversationItem, { kind: "card" }>;
   main: boolean;
 }) {
-  const { project, signing, setSigning, passkey } = useWorkspace();
+  const { project, signing, setSigning, passkey, threadSwitching } = useWorkspace();
   const say = useStatus();
   const cache = useQueryClient();
   const active = useRef<AbortController | null>(null);
   const answerable = isCardAnswerable(card, owner);
+  const disabled = signing || (!main && threadSwitching);
   // A ledger update can withdraw this question during the challenge or the native prompt.
   useLayoutEffect(() => () => active.current?.abort(), [answerable]);
   const answer = async (option: number) => {
-    if (!answerable || passkey.current) return;
+    if (!answerable || disabled || passkey.current) return;
     const controller = new AbortController();
     passkey.current = active.current = controller;
     setSigning(true);
@@ -138,7 +139,7 @@ function Question({
                 {answerable ? (
                   <button
                     type="button"
-                    disabled={signing}
+                    disabled={disabled}
                     className={option.recommended ? "option-btn recommended" : "option-btn"}
                     title={option.consequence}
                     onClick={() => answer(option.number)}
@@ -162,7 +163,7 @@ function Question({
 }
 
 function Row({ item, main }: { item: ConversationItem; main: boolean }) {
-  const { setSection } = useWorkspace();
+  const { setSection, startThreadTransition } = useWorkspace();
   switch (item.kind) {
     case "message":
       return (
@@ -220,7 +221,11 @@ function Row({ item, main }: { item: ConversationItem; main: boolean }) {
             <Time at={item.at} />
             {item.action?.kind === "thread" && <OpenThread id={item.action.thread} />}
             {item.action?.kind === "diff" && (
-              <button type="button" className="btn-sm" onClick={() => setSection("diff")}>
+              <button
+                type="button"
+                className="btn-sm"
+                onClick={() => startThreadTransition(() => setSection("diff"))}
+              >
                 変更差分を見る
               </button>
             )}

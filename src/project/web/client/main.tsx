@@ -8,6 +8,7 @@ import {
   RouterProvider,
   useRouter,
   useMatch,
+  useMatchRoute,
 } from "@tanstack/react-router";
 import { errorText, inboxQuery, projectsQuery, threadQuery } from "./data.ts";
 import { Enroll } from "./Enroll.tsx";
@@ -112,6 +113,8 @@ const threadRoute = createRoute({
   },
   component: ThreadScreen,
   errorComponent: ThreadError,
+  // Let the router keep the committed outlet while the next thread loader runs.
+  pendingMs: Infinity,
   pendingComponent: () => (
     <div className="pane-scroll chat-scroll">
       <p className="muted small">読み込み中…</p>
@@ -134,7 +137,16 @@ function ProjectScreen() {
     shouldThrow: false,
     select: (m) => m.params.thread,
   });
-  return <Workspace key={project} project={project} thread={thread} />;
+  const matchRoute = useMatchRoute();
+  const target = matchRoute({
+    to: "/p/$project/t/$thread",
+    pending: true,
+    includeSearch: false,
+  });
+  const requestedThread = target && target.project === project ? target.thread : thread;
+  return (
+    <Workspace key={project} project={project} thread={thread} requestedThread={requestedThread} />
+  );
 }
 function Failed({ error }: { error: unknown }) {
   const router = useRouter();

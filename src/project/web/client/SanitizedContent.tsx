@@ -1,7 +1,7 @@
 import DOMPurify from "dompurify";
 import { Marked } from "marked";
 import cjk from "marked-cjk-friendly";
-import { useLayoutEffect, useRef } from "react";
+import { lazy, useLayoutEffect, useRef } from "react";
 import { isMarkdownLinkAllowed } from "./model/text.ts";
 
 const marked = new Marked({ gfm: true, breaks: true }, cjk());
@@ -53,63 +53,76 @@ function plainPatch(patch: string) {
 
 function loadDiffStyle() {
   const style = document.querySelector<HTMLLinkElement>("link[data-diff-css]");
-  if (!style?.dataset.diffCss || document.getElementById("diff-css")) return;
+  const href = style?.dataset.diffCss;
+  if (!href) return;
   const link = document.createElement("link");
   link.id = "diff-css";
   link.rel = "stylesheet";
-  link.href = style.dataset.diffCss;
-  style.before(link);
+  link.href = href;
+  return new Promise<void>((resolve, reject) => {
+    link.addEventListener("load", () => resolve(), { once: true });
+    link.addEventListener("error", () => reject(new Error("Could not load the diff stylesheet")), {
+      once: true,
+    });
+    style.before(link);
+  });
 }
+
+type ContentProps = { text: string; className: string };
 
 // The only component that gives library-generated markup to the DOM.
 export function SanitizedContent({
   text,
   className,
-  diff = false,
-}: {
-  text: string;
-  className: string;
-  diff?: boolean;
-}) {
+  renderDiff,
+}: ContentProps & { renderDiff?: (patch: string) => Node }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const host = ref.current!;
-    if (!diff) {
-      const value = text.slice(0, 8000);
+    if (renderDiff) {
       try {
-        host.replaceChildren(markdownFragment(value));
-        host.className = className + " md";
+        host.replaceChildren(renderDiff(text));
       } catch {
-        host.textContent = value;
-        host.className = className + " plain";
+        host.replaceChildren(plainPatch(text));
       }
       return;
     }
-    let active = true;
-    loadDiffStyle();
-    void import("diff2html")
-      .then(({ html }) => {
-        if (!active) return;
-        const markup = html(text, {
+    const value = text.slice(0, 8000);
+    try {
+      host.replaceChildren(markdownFragment(value));
+      host.className = className + " md";
+    } catch {
+      host.textContent = value;
+      host.className = className + " plain";
+    }
+  }, [text, renderDiff, className]);
+  return <div ref={ref} className={className} />;
+}
+
+export const SanitizedDiff = lazy(async () => {
+  let renderDiff: (patch: string) => Node;
+  try {
+    const [{ html }] = await Promise.all([import("diff2html"), loadDiffStyle()]);
+    renderDiff = (patch) =>
+      DOMPurify.sanitize(
+        html(patch, {
           drawFileList: false,
           outputFormat: "line-by-line",
           matching: "lines",
           colorScheme: "auto" as import("diff2html/lib/types").ColorSchemeType,
-        });
-        host.replaceChildren(
-          DOMPurify.sanitize(markup, {
-            RETURN_DOM_FRAGMENT: true,
-            FORBID_TAGS: ["style", "script", "form", "input", "button"],
-            FORBID_ATTR: ["style"],
-          }),
-        );
-      })
-      .catch(() => {
-        if (active) host.replaceChildren(plainPatch(text));
-      });
-    return () => {
-      active = false;
-    };
-  }, [text, diff, className]);
-  return <div ref={ref} className={className} />;
-}
+        }),
+        {
+          RETURN_DOM_FRAGMENT: true,
+          FORBID_TAGS: ["style", "script", "form", "input", "button"],
+          FORBID_ATTR: ["style"],
+        },
+      );
+  } catch {
+    renderDiff = plainPatch;
+  }
+  return {
+    default: function DiffContent(props: ContentProps) {
+      return <SanitizedContent {...props} renderDiff={renderDiff} />;
+    },
+  };
+});

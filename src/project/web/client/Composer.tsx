@@ -27,12 +27,13 @@ export function DraftProvider({ children }: { children: ReactNode }) {
 }
 
 export function Composer({ thread, follow }: { thread?: string; follow: { current: boolean } }) {
-  const { project } = useWorkspace();
+  const { project, threadSwitching } = useWorkspace();
   const state = useContext(DraftContext)!;
   const recipient = thread ? "スレッド" : "調整役";
   const key = thread ? `thread/${thread}` : "coord";
   const draft = state.values[key] ?? { text: "", busy: false };
   const { busy } = draft;
+  const disabled = busy || (thread !== undefined && threadSwitching);
   const update = (patch: Partial<Draft>) =>
     state.setValues((previous) => ({
       ...previous,
@@ -43,7 +44,7 @@ export function Composer({ thread, follow }: { thread?: string; follow: { curren
   const say = useStatus();
   async function submit() {
     const text = draft.text.trim();
-    if (busy) return;
+    if (disabled) return;
     if (!text) {
       say("内容を入力してください", "error");
       box.current?.focus();
@@ -71,7 +72,7 @@ export function Composer({ thread, follow }: { thread?: string; follow: { curren
           ref={box}
           rows={2}
           value={draft.text}
-          disabled={busy}
+          disabled={disabled}
           aria-label={recipient + "への発言"}
           placeholder={thread ? "このスレッドに指示する…" : "調整役に頼む…"}
           onChange={(e) => update({ text: e.target.value })}
@@ -84,7 +85,7 @@ export function Composer({ thread, follow }: { thread?: string; follow: { curren
         />
         <div className="composer-actions">
           <span className="muted small composer-hint">Ctrl+Enter / Cmd+Enter で送信</span>
-          <button type="button" disabled={busy} className="btn-primary" onClick={submit}>
+          <button type="button" disabled={disabled} className="btn-primary" onClick={submit}>
             {busy ? "送信中…" : recipient + "に送る"}
           </button>
         </div>

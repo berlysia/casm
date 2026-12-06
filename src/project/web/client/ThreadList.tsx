@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { STATE_LABELS } from "../../thread-state.ts";
 import type { ThreadView } from "../../types.ts";
 import { StateBadge } from "./Chat.tsx";
-import { errorText, memoryQuery, shelfQuery } from "./data.ts";
+import { errorText, hubPolling, memoryQuery, shelfQuery } from "./data.ts";
 import { openCardsOf } from "./model/cards.ts";
 import { threadHash } from "./model/routes.ts";
 import { ATTENTION_STATES } from "./model/status.ts";
@@ -15,11 +15,12 @@ const loading = (error: unknown) => (
 );
 
 function Drawers() {
-  const { project } = useWorkspace();
+  const { project, hubDown } = useWorkspace();
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [shelfOpen, setShelfOpen] = useState(false);
-  const memory = useQuery({ ...memoryQuery(project), enabled: memoryOpen });
-  const shelf = useQuery({ ...shelfQuery(project), enabled: shelfOpen });
+  const polling = hubPolling(hubDown);
+  const memory = useQuery({ ...memoryQuery(project), enabled: memoryOpen, ...polling });
+  const shelf = useQuery({ ...shelfQuery(project), enabled: shelfOpen, ...polling });
 
   return (
     <div className="list-extras">
@@ -71,14 +72,25 @@ function Drawers() {
 }
 
 function ThreadRow({ t }: { t: ThreadView }) {
-  const { project, thread, setTab } = useWorkspace();
+  const { project, requestedThread, openThread } = useWorkspace();
   const cards = openCardsOf(t).length;
-  const selected = thread === t.thread;
+  const selected = requestedThread === t.thread;
   return (
     <li>
       <a
         href={threadHash(project, t.thread)}
-        onClick={() => setTab("thread")}
+        onClick={(event) => {
+          if (
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.shiftKey
+          )
+            return;
+          event.preventDefault();
+          openThread(t.thread);
+        }}
         aria-current={selected || undefined}
         className={`thread-row${selected ? " is-selected" : ""}${ATTENTION_STATES.has(t.state) ? " needs-you" : ""}`}
       >

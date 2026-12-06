@@ -31,10 +31,16 @@ export const projectsQuery = queryOptions({
   queryFn: ({ signal }) => api<Project[]>("/api/projects", undefined, signal),
 });
 export const projectKey = (p: string) => ["p", p] as const;
+const hubPoll = { refetchInterval: 5000, refetchIntervalInBackground: true } as const;
+export function hubPolling(hubDown: boolean) {
+  return hubDown ? hubPoll : ({ refetchInterval: false } as const);
+}
 export function inboxQuery(p: string) {
   return queryOptions({
     queryKey: [...projectKey(p), "inbox"],
     queryFn: ({ signal }) => api<InboxResponse>(`${projectBase(p)}/inbox`, undefined, signal),
+    ...hubPoll,
+    refetchInterval: (query) => hubPolling(query.state.data?.hub.running === false).refetchInterval,
   });
 }
 export const threadBase = (p: string, id: string) =>
@@ -72,20 +78,28 @@ export function useProjectEvents(project: string) {
   useEffect(() => {
     const source = new EventSource(`${projectBase(project)}/events`);
     let timer: number | undefined;
-    // Reconnect/visibility refresh and hub-down polling can share this invalidation.
     const refresh = () => {
+      clearTimeout(timer);
       void cache
         .invalidateQueries({ queryKey: projectKey(project) }, { throwOnError: true })
         .catch(setRefreshError);
     };
-    source.addEventListener("open", () => setConnection("connected"));
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    source.addEventListener("open", () => {
+      setConnection("connected");
+      refresh();
+    });
     source.addEventListener("error", () => setConnection("reconnecting"));
     source.addEventListener("changed", () => {
       clearTimeout(timer);
       timer = window.setTimeout(refresh, 200);
     });
+    document.addEventListener("visibilitychange", refreshWhenVisible);
     return () => {
       clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
       source.close();
     };
   }, [cache, project]);

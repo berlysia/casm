@@ -6,7 +6,7 @@ import { canMerge, diffCounts, diffFiles, patchFiles } from "./model/diff.ts";
 import { projectBase, threadHash } from "./model/routes.ts";
 import { VERDICTS } from "./model/status.ts";
 import { verifySummary } from "./model/verify.ts";
-import { SanitizedContent } from "./SanitizedContent.tsx";
+import { SanitizedDiff } from "./SanitizedContent.tsx";
 import { useStatus } from "./Shell.tsx";
 import { useWorkspace } from "./workspace-context.ts";
 
@@ -116,7 +116,7 @@ function Patch({
               <span className="diff-count diff-count-add">+{add}</span>
               <span className="diff-count diff-count-del">−{del}</span>
             </summary>
-            <SanitizedContent diff className="d2h-host" text={file.lines.join("\n")} />
+            <SanitizedDiff className="d2h-host" text={file.lines.join("\n")} />
           </details>
         );
       })}
@@ -150,12 +150,13 @@ function Shots({ data }: { data: ThreadResponse }) {
 type Verdict = (typeof VERDICTS)[number];
 type CloseResult = { merged?: { branch: string; into: string; commit: string } };
 function useClose(data: ThreadResponse) {
-  const { project, signing, setSigning, passkey, setSection } = useWorkspace();
+  const { project, signing, setSigning, passkey, setSection, threadSwitching } = useWorkspace();
   const say = useStatus();
   const cache = useQueryClient();
   const id = data.view.thread;
+  const disabled = signing || threadSwitching;
   async function close(verdict: Verdict, merge = false) {
-    if (passkey.current) return;
+    if (disabled || passkey.current) return;
     const controller = new AbortController();
     passkey.current = controller;
     setSigning(true);
@@ -194,11 +195,11 @@ function useClose(data: ThreadResponse) {
       await cache.invalidateQueries({ queryKey: projectKey(project) });
     }
   }
-  return { signing, close };
+  return { disabled, close };
 }
 
 function MergeBox({ data }: { data: ThreadResponse }) {
-  const { signing, close } = useClose(data);
+  const { disabled, close } = useClose(data);
   if (!data.diff || !canMerge(data.view, data.diff)) return null;
   return (
     <div className="merge-box">
@@ -209,7 +210,7 @@ function MergeBox({ data }: { data: ThreadResponse }) {
       <button
         type="button"
         className="btn-primary btn-merge"
-        disabled={signing}
+        disabled={disabled}
         onClick={() => close(VERDICTS[0], true)}
       >
         取り込んで閉じる
@@ -219,7 +220,7 @@ function MergeBox({ data }: { data: ThreadResponse }) {
 }
 
 export function DiffSection({ data }: { data: ThreadResponse }) {
-  const { setSection } = useWorkspace();
+  const { setSection, startThreadTransition } = useWorkspace();
   return (
     <>
       <Shots data={data} />
@@ -232,7 +233,11 @@ export function DiffSection({ data }: { data: ThreadResponse }) {
       )}
       {data.view.state !== "done" && (
         <div className="cta">
-          <button type="button" className="btn-secondary" onClick={() => setSection("close")}>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => startThreadTransition(() => setSection("close"))}
+          >
             スレッドを閉じる
           </button>
         </div>
@@ -242,15 +247,19 @@ export function DiffSection({ data }: { data: ThreadResponse }) {
 }
 
 export function CloseSection({ data }: { data: ThreadResponse }) {
-  const { signing, close } = useClose(data);
-  const { setSection } = useWorkspace();
+  const { disabled, close } = useClose(data);
+  const { setSection, startThreadTransition } = useWorkspace();
   return (
     <>
       <MergeBox data={data} />
       <div className="panel">
         <h3 className="panel-title">{data.diff ? "取り込まずに閉じる" : "スレッドを閉じる"}</h3>
         {data.diff && (
-          <button type="button" className="btn-sm" onClick={() => setSection("diff")}>
+          <button
+            type="button"
+            className="btn-sm"
+            onClick={() => startThreadTransition(() => setSection("diff"))}
+          >
             ← 変更差分をもう一度見る
           </button>
         )}
@@ -260,7 +269,7 @@ export function CloseSection({ data }: { data: ThreadResponse }) {
               type="button"
               key={v.id}
               className={v.id === "adopted" ? "verdict-btn is-primary" : "verdict-btn"}
-              disabled={signing}
+              disabled={disabled}
               onClick={() => close(v)}
             >
               <span className="verdict-label">

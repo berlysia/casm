@@ -5,12 +5,17 @@ export type Pane = "coord" | "list" | "thread";
 export type WorkspaceState = {
   project: string;
   thread: string | undefined;
+  requestedThread: string | undefined;
+  threadSwitching: boolean;
+  hubDown: boolean;
   openThread: (id: string, section?: Section) => void;
   setTab: (tab: Pane) => void;
   section: Section;
   setSection: (section: Section) => void;
   detail: boolean;
+  detailShown: boolean;
   setDetail: (checked: boolean) => void;
+  startThreadTransition: (action: () => void) => void;
   passkey: RefObject<AbortController | null>;
   signing: boolean;
   setSigning: (busy: boolean) => void;

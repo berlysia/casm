@@ -1,10 +1,10 @@
 import { Composer } from "./Composer.tsx";
-import { useRef, type ReactNode } from "react";
+import { Suspense, useMemo, useRef, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import type { ThreadResponse } from "../types.ts";
 import { Chat, ChatScroll, DetailToggle, StateBadge } from "./Chat.tsx";
-import { errorText, threadQuery } from "./data.ts";
+import { errorText, hubPolling, threadQuery } from "./data.ts";
 import { diffFiles } from "./model/diff.ts";
 import { projectHash } from "./model/routes.ts";
 import { verdictLabel } from "./model/status.ts";
@@ -50,13 +50,21 @@ export function ThreadError({ error }: { error: unknown }) {
 }
 
 export function RetryThread({ id }: { id: string }) {
-  const { project } = useWorkspace();
-  const query = useQuery({ ...threadQuery(project, id), retryOnMount: false });
-  return query.data ? <ThreadPane id={id} /> : <ThreadError error={query.error} />;
+  const { project, hubDown } = useWorkspace();
+  const query = useQuery({
+    ...threadQuery(project, id),
+    retryOnMount: false,
+    ...hubPolling(hubDown),
+  });
+  return query.data ? (
+    <ThreadContent id={id} data={query.data} />
+  ) : (
+    <ThreadError error={query.error} />
+  );
 }
 
 function Guide({ data }: { data: ThreadResponse }) {
-  const { setSection, setTab } = useWorkspace();
+  const { setSection, setTab, startThreadTransition } = useWorkspace();
   const { view } = data;
   let title = "待機中";
   let body: string | null = null;
@@ -65,7 +73,7 @@ function Guide({ data }: { data: ThreadResponse }) {
     <button
       type="button"
       className={primary ? "btn-sm btn-primary" : "btn-sm"}
-      onClick={() => setSection(section)}
+      onClick={() => startThreadTransition(() => setSection(section))}
     >
       {label}
     </button>
@@ -147,12 +155,30 @@ function Guide({ data }: { data: ThreadResponse }) {
 }
 
 export function ThreadPane({ id }: { id: string }) {
-  const { project, section: requested, setSection, detail, setDetail } = useWorkspace();
-  const { data, error } = useSuspenseQuery(threadQuery(project, id));
+  const { project, hubDown } = useWorkspace();
+  const { data } = useSuspenseQuery({
+    ...threadQuery(project, id),
+    ...hubPolling(hubDown),
+  });
+  return <ThreadContent id={id} data={data} />;
+}
+
+function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
+  const {
+    section: requested,
+    setSection,
+    detail,
+    detailShown,
+    setDetail,
+    startThreadTransition,
+  } = useWorkspace();
   const { view, diff } = data;
   const follow = useRef(true);
-  if (error) return <ThreadError error={error} />;
   const section = requested === "close" && view.state === "done" ? "chat" : requested;
+  const conversation = useMemo(
+    () => (section === "chat" ? threadTimeline(data, detailShown) : null),
+    [data, detailShown, section],
+  );
   const sections = [
     { id: "chat", label: "会話" },
     { id: "diff", label: diff ? `差分 ${diffFiles(diff.files).length}` : "差分" },
@@ -190,7 +216,7 @@ export function ThreadPane({ id }: { id: string }) {
               className={section === s.id ? "seg-btn is-active" : "seg-btn"}
               onClick={() => {
                 follow.current = true;
-                setSection(s.id);
+                startThreadTransition(() => setSection(s.id));
               }}
             >
               {s.label}
@@ -199,18 +225,20 @@ export function ThreadPane({ id }: { id: string }) {
         </div>
         {section === "chat" && <DetailToggle checked={detail} change={setDetail} />}
       </div>
-      {section === "chat" ? (
-        <ChatScroll follow={follow}>
-          <Chat conversation={threadTimeline(data, detail)} />
-        </ChatScroll>
-      ) : (
-        <div key={section} className="pane-scroll chat-scroll">
-          {section === "diff" ? <DiffSection data={data} /> : <CloseSection data={data} />}
-        </div>
-      )}
-      {section === "chat" && view.state !== "done" && view.state !== "failed" && (
-        <Composer thread={id} follow={follow} />
-      )}
+      <Suspense fallback={<div className="pane-scroll chat-scroll muted small">読み込み中…</div>}>
+        {conversation ? (
+          <ChatScroll follow={follow}>
+            <Chat conversation={conversation} />
+          </ChatScroll>
+        ) : (
+          <div key={section} className="pane-scroll chat-scroll">
+            {section === "diff" ? <DiffSection data={data} /> : <CloseSection data={data} />}
+          </div>
+        )}
+        {section === "chat" && view.state !== "done" && view.state !== "failed" && (
+          <Composer thread={id} follow={follow} />
+        )}
+      </Suspense>
     </>
   );
 }
