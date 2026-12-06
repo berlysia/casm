@@ -614,6 +614,7 @@ test("the window serves the allow-listed library files under /vendor/ and nothin
   try {
     for (const [path, type] of [
       ["/vendor/marked.esm.js", "text/javascript; charset=utf-8"],
+      ["/vendor/marked-cjk-friendly.js", "text/javascript; charset=utf-8"],
       ["/vendor/purify.es.mjs", "text/javascript; charset=utf-8"],
       ["/vendor/diff2html.min.js", "text/javascript; charset=utf-8"],
       ["/vendor/diff2html.min.css", "text/css; charset=utf-8"],

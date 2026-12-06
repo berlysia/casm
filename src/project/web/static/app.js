@@ -113,10 +113,11 @@ function loadClassicScript(src) {
 }
 
 async function loadVendors() {
-  const [markedMod, purifyMod, diffLoaded] = await Promise.allSettled([
+  const [markedMod, purifyMod, diffLoaded, cjkMod] = await Promise.allSettled([
     import("/vendor/marked.esm.js"),
     import("/vendor/purify.es.mjs"),
     loadClassicScript("/vendor/diff2html.min.js"),
+    import("/vendor/marked-cjk-friendly.js"),
   ]);
   const purify = purifyMod.status === "fulfilled" ? purifyMod.value.default : null;
   if (!purify || purify.isSupported === false || typeof purify.sanitize !== "function") return;
@@ -124,6 +125,8 @@ async function loadVendors() {
   if (markedMod.status === "fulfilled") {
     const { Marked, marked } = markedMod.value;
     lib.marked = Marked ? new Marked({ gfm: true, breaks: true, async: false }) : marked;
+    // CommonMark does not close **…** next to Japanese punctuation such as 「」 or ：.
+    if (cjkMod.status === "fulfilled") lib.marked.use(cjkMod.value.default());
   }
   if (diffLoaded.status === "fulfilled" && typeof globalThis.Diff2Html?.html === "function") {
     lib.diff2html = globalThis.Diff2Html;

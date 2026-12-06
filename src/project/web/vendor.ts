@@ -11,6 +11,7 @@ const CSS = "text/css; charset=utf-8";
 
 export const VENDOR: Readonly<Record<string, VendorFile>> = {
   "/vendor/marked.esm.js": { pkg: "marked", file: "lib/marked.esm.js", type: JS },
+  "/vendor/marked-cjk-friendly.js": { pkg: "marked-cjk-friendly", file: "dist/index.js", type: JS },
   "/vendor/purify.es.mjs": { pkg: "dompurify", file: "dist/purify.es.mjs", type: JS },
   "/vendor/diff2html.min.js": { pkg: "diff2html", file: "bundles/js/diff2html.min.js", type: JS },
   "/vendor/diff2html.min.css": {
