@@ -2,14 +2,16 @@ import { acquireKeyedLock } from "../src/state.ts";
 import assert from "node:assert/strict";
 import { createServer, request } from "node:http";
 import type { Server } from "node:http";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after as afterAll, before as beforeAll, test } from "node:test";
 import { appendEvents, readEvents } from "../src/project/store.ts";
 import { inboxJson } from "../src/project/render.ts";
 import { shelfRoot } from "../src/project/files.ts";
 import { allThreads } from "../src/project/thread.ts";
 import { checkRequest, Forbidden } from "../src/project/web/auth.ts";
+import { buildWeb } from "../src/project/web/build.ts";
 import type { WebConfig } from "../src/project/web/config.ts";
 import {
   consumeEnrollToken,
@@ -36,6 +38,12 @@ const config: WebConfig = {
 const ORIGIN = `https://${HOST}:8444`;
 const T = "t-0123abcd";
 const good = { host: `${HOST}:8444`, "tailscale-user-login": OWNER, origin: ORIGIN };
+
+const outdir = mkdtempSync(join(tmpdir(), "casm-web-server-"));
+beforeAll(async () => {
+  await buildWeb({ outdir });
+});
+afterAll(() => rmSync(outdir, { recursive: true, force: true }));
 
 test("checkRequest lets the owner in through Serve and refuses everything else", () => {
   assert.equal(
@@ -106,7 +114,7 @@ test("enroll tokens: only the hash is kept, 0600, single use, and they expire", 
 // A running window on an ephemeral port plus a soft passkey enrolled through it.
 async function windowBox() {
   const box = projectBox();
-  const server: Server = createServer(await createWebHandler(box.dir, config));
+  const server: Server = createServer(await createWebHandler(box.dir, config, { outdir }));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as { port: number }).port;
   const call = (
@@ -459,7 +467,7 @@ test("startWeb serves only connections the peer check lets in", async () => {
       const server = await startWeb(
         box.dir,
         { ...config, port: 0 },
-        { allowPeer: async () => allow },
+        { outdir, allowPeer: async () => allow },
       );
       try {
         assert.equal(await getProjects(server.port), expected);

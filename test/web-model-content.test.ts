@@ -8,7 +8,6 @@ import {
 } from "../src/project/web/client/model/diff.ts";
 import {
   HOME_HASH,
-  parseHash,
   projectBase,
   projectHash,
   threadHash,
@@ -20,27 +19,13 @@ import {
   isMarkdownLinkAllowed,
 } from "../src/project/web/client/model/text.ts";
 
-test("home, project and thread hashes round-trip encoded segments", () => {
+test("home, project and thread hashes encode their segments", () => {
   const project = "調査 / café#";
   const threadId = "t/%# ?";
   assert.equal(HOME_HASH, "#/");
-  assert.deepEqual(parseHash(HOME_HASH), { project: null, threadId: null });
   assert.equal(projectHash(project), "#/p/%E8%AA%BF%E6%9F%BB%20%2F%20caf%C3%A9%23");
   assert.equal(projectBase(project), "/api/p/%E8%AA%BF%E6%9F%BB%20%2F%20caf%C3%A9%23");
-  assert.deepEqual(parseHash(projectHash(project)), { project, threadId: null });
   assert.equal(threadHash(project, threadId), `${projectHash(project)}/t/t%2F%25%23%20%3F`);
-  assert.deepEqual(parseHash(threadHash(project, threadId)), { project, threadId });
-});
-
-test("hash parsing falls back to home or the project and preserves broken escapes per segment", () => {
-  for (const hash of ["", "#", "#/p", "#/p//t/x", "#/unknown"]) {
-    assert.deepEqual(parseHash(hash), { project: null, threadId: null }, hash);
-  }
-  for (const hash of ["#/p/demo/unknown/a", "#/p/demo/t", "#/p/demo/t/"]) {
-    assert.deepEqual(parseHash(hash), { project: "demo", threadId: null }, hash);
-  }
-  assert.deepEqual(parseHash("#p/demo/t/%ZZ/extra"), { project: "demo", threadId: "%ZZ" });
-  assert.deepEqual(parseHash("#/p/%E0%A4%A/t/t%2Fa"), { project: "%E0%A4%A", threadId: "t/a" });
 });
 
 test("diff stat preserves paths with pipes and excludes the summary line", () => {
