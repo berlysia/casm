@@ -5,31 +5,22 @@ import { codex as codexAdapter } from "../src/adapters/codex.ts";
 import { start } from "../src/run.ts";
 import { boardOf, event, line, parentRecord, sandbox, say } from "./helpers.ts";
 
-test("init tools, same-line tool_use and board reads taint; grep curl does not", async () => {
+test("init tools and same-line tool_use taint; grep curl and board reads do not", async () => {
   const root = "/data/agent-board";
-  assert(taints(event({ tools: ["Read", "mcp__x__y"] }), root));
+  assert(taints(event({ tools: ["Read", "mcp__x__y"] })));
   assert(
-    taints(
-      event({ toolUses: [{ name: "Bash", input: { command: "cd x && FOO=1 curl -s y" } }] }),
-      root,
-    ),
+    taints(event({ toolUses: [{ name: "Bash", input: { command: "cd x && FOO=1 curl -s y" } }] })),
   );
-  assert(taints(event({ toolUses: [{ name: "Bash", input: { command: "env wget y" } }] }), root));
+  assert(taints(event({ toolUses: [{ name: "Bash", input: { command: "env wget y" } }] })));
+  assert(!taints(event({ toolUses: [{ name: "Bash", input: { command: "grep curl file" } }] })));
+  // The mark describes the direct writer only, so reading the board does not pass it on.
   assert(
-    !taints(event({ toolUses: [{ name: "Bash", input: { command: "grep curl file" } }] }), root),
-  );
-  assert(
-    taints(
+    !taints(
       event({ toolUses: [{ name: "Read", input: { file_path: `${root}/boards/b1.jsonl` } }] }),
-      root,
     ),
   );
-  assert(
-    taints(event({ toolUses: [{ name: "Bash", input: { command: "agent-board show" } }] }), root),
-  );
-  assert(
-    !taints(event({ toolUses: [{ name: "Read", input: { file_path: "/work/a.ts" } }] }), root),
-  );
+  assert(!taints(event({ toolUses: [{ name: "Bash", input: { command: "agent-board show" } }] })));
+  assert(!taints(event({ toolUses: [{ name: "Read", input: { file_path: "/work/a.ts" } }] })));
   assert.deepEqual(commandHeads("a | /usr/bin/gh x; b & c || d"), ["a", "gh", "b", "c", "d"]);
 
   const box = sandbox({

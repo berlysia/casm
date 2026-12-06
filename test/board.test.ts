@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { test } from "node:test";
-import { block } from "../src/board.ts";
+import { block, OUTSIDE_MARK } from "../src/board.ts";
 import { resume, start, status } from "../src/run.ts";
 import { listRecords, recordPath } from "../src/state.ts";
 import type { SessionRecord } from "../src/state.ts";
@@ -159,7 +159,7 @@ test("a record without the board field reads as null and resumes as none", async
   }
 });
 
-test("rw prepends tier-1 entries, newest 12 within 16384 bytes, and resume excludes own entries", async () => {
+test("rw prepends entries, newest 12 within 16384 bytes, and resume excludes own entries", async () => {
   const entries = Array.from({ length: 13 }, (_, i) =>
     entry(`e${i}`, `2026-11-29T00:00:${String(i).padStart(2, "0")}Z`),
   );
@@ -184,7 +184,7 @@ test("rw prepends tier-1 entries, newest 12 within 16384 bytes, and resume exclu
     assert(prompt.includes("\n\ntask\n\n[casm] 作業場"));
     await resume(record.aliases[0]!, "more", 5, box.env, box.dir);
     const digests = box.boardLogs().filter((log) => log.command === "digest");
-    assert.deepEqual(digests.at(-1)!.args, [`--exclude-writer=${record.casmId}`]);
+    assert.deepEqual(digests.at(-1)!.args, ["--all", `--exclude-writer=${record.casmId}`]);
     assert.equal(digests.at(-1)!.board, "b1");
     assert(box.logs()[1]!.args.at(-1)!.startsWith("[casm] agent-board の件"));
   } finally {
@@ -196,6 +196,38 @@ test("rw prepends tier-1 entries, newest 12 within 16384 bytes, and resume exclu
   const chosen = block({ board: "b1", callerTainted: false, entries: big, withheld: 0 })!;
   assert.equal(chosen.split("\n").length - 1, 8);
   assert.equal(block({ board: "b1", callerTainted: false, entries: [], withheld: 0 }), null);
+  const marked = block({
+    board: "b1",
+    callerTainted: false,
+    entries: [
+      { ...entry("one", "2026-11-29T00:00:01Z"), tier: 1 },
+      { ...entry("two", "2026-11-29T00:00:02Z"), tier: 2 },
+      { ...entry("three", "2026-11-29T00:00:03Z"), tier: undefined },
+    ],
+    withheld: 0,
+  })!.split("\n");
+  assert.deepEqual(marked.slice(1), [
+    "finding claude:s9 one",
+    `finding claude:s9 two ${OUTSIDE_MARK}`,
+    `finding claude:s9 three ${OUTSIDE_MARK}`,
+  ]);
+});
+
+test("an agent-board without digest --all is asked again without it", async () => {
+  const box = sandbox({
+    AGENT_BOARD: "b1",
+    FAKE_DIGEST_REJECT_ALL: "1",
+    FAKE_DIGEST: digest([entry("old", "2026-11-29T00:00:01Z")]),
+  });
+  try {
+    await start({ agent: "claude", prompt: "task", cwd: box.root, board: "rw" }, box.env, box.dir);
+    const digests = box.boardLogs().filter((log) => log.command === "digest");
+    assert(digests.some((log) => log.args.includes("--all")));
+    assert(digests.some((log) => !log.args.includes("--all")));
+    assert(box.logs()[0]!.args.at(-1)!.includes("finding claude:s9 old"));
+  } finally {
+    box.cleanup();
+  }
 });
 
 test("a digest failure at launch still starts the worker and records the reason", async () => {
