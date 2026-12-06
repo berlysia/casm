@@ -38,7 +38,6 @@ import {
 import { allThreads, threadView } from "../thread.ts";
 import { checkRequest, Forbidden } from "./auth.ts";
 import { ensureWebBuild } from "./build.ts";
-import type { WebBuild } from "./build.ts";
 import { Challenges, signedChallenge } from "./challenges.ts";
 import type { Bound } from "./challenges.ts";
 import { publicOrigin } from "./config.ts";
@@ -100,7 +99,15 @@ export async function createWebHandler(
   config: WebConfig,
   options: WebOptions = {},
 ): Promise<(req: IncomingMessage, res: ServerResponse) => void> {
-  const build = await ensureWebBuild(options);
+  const { dir: buildDir, assets: manifest } = await ensureWebBuild(options);
+  // Later builds can remove this generation while the handler is still serving it.
+  const indexHtml = readFileSync(join(buildDir, "index.html"));
+  const assets = new Map(
+    Object.entries(manifest).map(([path, type]) => [
+      path,
+      { type, body: readFileSync(join(buildDir, path.slice(1))) },
+    ]),
+  );
   const challenges = new Challenges(options.now);
   const expected = (challenge: string): Expected => ({
     challenge,
@@ -416,7 +423,13 @@ export async function createWebHandler(
     const target = req.url ?? "/";
     const path = new URL(target, "http://casm.invalid").pathname;
     if (target.startsWith("/assets/") && target.split("?", 1)[0] !== path) throw new NotFound(path);
-    if (method === "GET" && !path.startsWith("/api/")) return serveStatic(build, path, res);
+    if (method === "GET" && !path.startsWith("/api/")) {
+      if (path === "/" || path === "/enroll")
+        return sendStatic(res, "text/html; charset=utf-8", indexHtml);
+      const asset = assets.get(path);
+      if (asset === undefined) throw new NotFound(path);
+      return sendStatic(res, asset.type, asset.body, "private, max-age=31536000, immutable");
+    }
     const shelf = /^\/api\/p\/([^/]+)\/shelf\/(.+)$/.exec(path);
     if (method === "GET" && shelf !== null)
       return serveShelfImage(dir, project(decode(shelf[1]!)), decode(shelf[2]!), res);
@@ -486,21 +499,6 @@ async function readBody(req: IncomingMessage): Promise<Json> {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw failure(2, "Body must be a JSON object");
   return value as Json;
-}
-function serveStatic(build: WebBuild, path: string, res: ServerResponse): void {
-  if (path === "/" || path === "/enroll")
-    return sendStatic(res, "text/html; charset=utf-8", readFileSync(join(build.dir, "index.html")));
-  if (path.startsWith("/assets/")) {
-    const type = build.assets[path];
-    if (type === undefined) throw new NotFound(path);
-    return sendStatic(
-      res,
-      type,
-      readFileSync(join(build.dir, path.slice(1))),
-      "private, max-age=31536000, immutable",
-    );
-  }
-  throw new NotFound(path);
 }
 // Pictures on the shelf (screenshots a thread put there), raster formats only: no SVG, which can
 // carry script.

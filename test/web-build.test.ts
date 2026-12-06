@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  appendFileSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -145,6 +146,31 @@ test("handler startup builds missing output and reuses fresh output", async (t) 
   assert.notEqual(statSync(manifest).ino, before.ino);
   assert.equal(statSync(manifest).ino, statSync(join(rebuilt.dir, "manifest.json")).ino);
   assert.equal((await get(t, handler, "/enroll")).status, 200);
+});
+
+test("a running handler keeps serving its build after newer builds remove it", async (t) => {
+  const outdir = tempOutdir(t);
+  const { dir, assets } = await buildWeb({ outdir });
+
+  // Mark the original files so serving the same paths from a newer build would fail the test.
+  const index = join(dir, "index.html");
+  appendFileSync(index, "\n<!-- original build -->\n");
+  const html = readFileSync(index);
+  const originalAssets = Object.keys(assets).map((path) => {
+    const file = join(dir, path.slice(1));
+    appendFileSync(file, "\n/* original build */\n");
+    return [path, readFileSync(file)] as const;
+  });
+  const handler = await createWebHandler(outdir, config, { outdir });
+
+  for (let generation = 0; generation < 3; generation += 1) await buildWeb({ outdir });
+  assert.equal(statSync(dir, { throwIfNoEntry: false }), undefined);
+
+  for (const [path, expected] of [["/", html], ["/enroll", html], ...originalAssets] as const) {
+    const { body, status } = await get(t, handler, path);
+    assert.equal(status, 200, path);
+    assert.deepEqual(body, expected, path);
+  }
 });
 
 test("three builds keep the current and previous generations and prune stale staging", async (t) => {
