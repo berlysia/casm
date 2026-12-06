@@ -203,12 +203,13 @@ function readsOutside(name: string): boolean {
     name === "WebFetch" ||
     name === "WebSearch" ||
     name.startsWith("mcp__") ||
-    // A codex item type casm does not know yet.
-    name.startsWith("codex:")
+    // A codex item type or an agy tool casm does not know to stay local.
+    name.startsWith("codex:") ||
+    name.startsWith("agy:")
   );
 }
-// Whether one output event taints the worker (claude, opencode and codex; agy and grok are
-// always tier 2).
+// Whether one output event taints the worker (claude, opencode, codex and agy; grok is always
+// tier 2).
 export function taints(event: OutputEvent): boolean {
   if (event.tools?.some(readsOutside)) return true;
   for (const use of event.toolUses) {
@@ -364,7 +365,7 @@ export function workerEnv(env: NodeJS.ProcessEnv, board: BoardState | null): Nod
 export function handleOf(record: SessionRecord): string {
   return record.nativeId === null ? record.aliases[0]! : `${record.agent}:${record.nativeId}`;
 }
-// claude and opencode report each tool call in their output; codex does not show web searches.
+// claude, opencode, codex and agy report each tool call in their output; grok does not.
 export function alwaysTainted(agent: Agent): boolean {
-  return agent !== "claude" && agent !== "opencode" && agent !== "codex";
+  return agent !== "claude" && agent !== "opencode" && agent !== "codex" && agent !== "agy";
 }

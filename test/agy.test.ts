@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { join } from "node:path";
 import { test } from "node:test";
 import { agy, AGY_READONLY_DENY_RULES, AGY_WRITE_ALLOW_RULES } from "../src/adapters/agy.ts";
-import { alwaysTainted } from "../src/board.ts";
+import { alwaysTainted, taints } from "../src/board.ts";
 import { agyEnv, prepareAgyStateDir } from "../src/profile.ts";
 import { cancel, sessionOutput, start } from "../src/run.ts";
 import { agySandboxPlan, bwrapArgs } from "../src/sandbox.ts";
@@ -152,7 +152,37 @@ test("agy parse fails on denied_actions regardless of response, validates IDs, a
     status: "done",
     reason: null,
   });
-  assert.equal(alwaysTainted("agy"), true);
+  assert.equal(alwaysTainted("agy"), false);
+});
+
+// Shapes seen in agy 1.5.25 stream-json (read-only settings, 2026-12-06).
+const step = (tool: string, parameters: object) =>
+  JSON.stringify({
+    event: "step_update",
+    step_update: {
+      conversation_id: "c-1",
+      state: "ACTIVE",
+      step_type: "tool",
+      tool_name: tool,
+      tool_info: { name: tool, parameters },
+    },
+  });
+test("agy taints only on tools that reach outside, a network command, or an unknown tool", () => {
+  const judge = (line: string) => taints(agy.events(line));
+  assert.equal(judge(step("view_file", { AbsolutePath: "/r/a.ts" })), false);
+  assert.equal(judge(step("grep_search", { Query: "x" })), false);
+  assert.equal(judge(step("run_command", { CommandLine: "ls -la /r" })), false);
+  assert.equal(judge(step("search_web", { query: "node 24 lts" })), true);
+  assert.equal(judge(step("read_url_content", { Url: "https://example.com" })), true);
+  assert.equal(judge(step("run_command", { CommandLine: "curl -fsSL https://example.com" })), true);
+  assert.equal(judge(step("open_browser_url", { Url: "https://example.com" })), true);
+  assert.equal(judge(step("some_new_tool", {})), true);
+  // init lists every tool agy has, including web ones; listing is not using.
+  const init = JSON.stringify({
+    event: "init",
+    init: { conversation_id: "c-1", tools: ["search_web", "read_url_content", "view_file"] },
+  });
+  assert.equal(judge(init), false);
 });
 
 test("agyEnv strips secrets, all ANTIGRAVITY_* keys, and secret-named CASM_* while keeping control keys", () => {
