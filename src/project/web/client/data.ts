@@ -76,10 +76,15 @@ export function useProjectEvents(project: string) {
   );
   const [refreshError, setRefreshError] = useState<Error | null>(null);
   useEffect(() => {
-    const source = new EventSource(`${projectBase(project)}/events`);
-    let timer: number | undefined;
+    const url = `${projectBase(project)}/events`;
+    const initialRetryDelay = 1000;
+    const maxRetryDelay = 30_000;
+    let source: EventSource | undefined;
+    let refreshTimer: number | undefined;
+    let retryTimer: number | undefined;
+    let retryDelay = initialRetryDelay;
     const refresh = () => {
-      clearTimeout(timer);
+      clearTimeout(refreshTimer);
       void cache
         .invalidateQueries({ queryKey: projectKey(project) }, { throwOnError: true })
         .catch(setRefreshError);
@@ -87,20 +92,34 @@ export function useProjectEvents(project: string) {
     const refreshWhenVisible = () => {
       if (document.visibilityState === "visible") refresh();
     };
-    source.addEventListener("open", () => {
-      setConnection("connected");
-      refresh();
-    });
-    source.addEventListener("error", () => setConnection("reconnecting"));
-    source.addEventListener("changed", () => {
-      clearTimeout(timer);
-      timer = window.setTimeout(refresh, 200);
-    });
+    const connect = () => {
+      const stream = new EventSource(url);
+      source = stream;
+      stream.addEventListener("open", () => {
+        retryDelay = initialRetryDelay;
+        setConnection("connected");
+        refresh();
+      });
+      stream.addEventListener("error", () => {
+        setConnection("reconnecting");
+        // CONNECTING means the browser is still retrying this stream.
+        if (stream.readyState === EventSource.CLOSED) {
+          retryTimer = window.setTimeout(connect, retryDelay);
+          retryDelay = Math.min(retryDelay * 2, maxRetryDelay);
+        }
+      });
+      stream.addEventListener("changed", () => {
+        clearTimeout(refreshTimer);
+        refreshTimer = window.setTimeout(refresh, 200);
+      });
+    };
+    connect();
     document.addEventListener("visibilitychange", refreshWhenVisible);
     return () => {
-      clearTimeout(timer);
+      clearTimeout(refreshTimer);
+      clearTimeout(retryTimer);
       document.removeEventListener("visibilitychange", refreshWhenVisible);
-      source.close();
+      source?.close();
     };
   }, [cache, project]);
   return { connection, refreshError };
