@@ -12,7 +12,9 @@ import { failure, keyedLockHeld } from "../../state.ts";
 import type { Failure } from "../../state.ts";
 import { filesOf, listShelf, shelfPath, shelfRoot } from "../files.ts";
 import { verifyConfig, verifyOf } from "../verify.ts";
+import type { VerifyView } from "../verify.ts";
 import { isOpen } from "../derive.ts";
+import type { ThreadView } from "../derive.ts";
 import { adoptionTarget } from "../adopt.ts";
 import type { Adoption } from "../adopt.ts";
 import {
@@ -25,6 +27,7 @@ import {
 } from "../human.ts";
 import { indexText, topics } from "../memory.ts";
 import { inboxJson, threadEvents, threadListJson } from "../render.ts";
+import type { InboxJson } from "../render.ts";
 import {
   checkCard,
   checkName,
@@ -35,6 +38,7 @@ import {
   readConfig,
   readEvents,
 } from "../store.ts";
+import type { Event } from "../store.ts";
 import { allThreads, threadView } from "../thread.ts";
 import { checkRequest, Forbidden } from "./auth.ts";
 import { Challenges, signedChallenge } from "./challenges.ts";
@@ -49,11 +53,12 @@ import {
   updateSignCount,
 } from "./credentials.ts";
 import { threadDiff } from "./diff.ts";
+import type { ThreadDiff } from "./diff.ts";
 import { vendorFile } from "./vendor.ts";
 import { macPeerOwner, peerUid } from "./peer.ts";
 import type { Runner } from "./peer.ts";
 import { verifyAssertion, verifyRegistration, WebAuthnError } from "./webauthn.ts";
-import type { Expected } from "./webauthn.ts";
+import type { Assertion, Expected, Registration } from "./webauthn.ts";
 
 const BODY_LIMIT = 64 * 1024;
 const STATIC: Record<string, string> = {
@@ -80,6 +85,34 @@ export type WebOptions = {
   now?: () => number;
 };
 
+export type InboxResponse = InboxJson & { hub: { running: boolean } };
+export type ThreadResponse = {
+  view: ThreadView;
+  events: Event[];
+  diff: ThreadDiff;
+  verify: VerifyView | null;
+  verifyCommand: string | null;
+  images: string[];
+};
+
+type CredentialDescriptor = { type: "public-key"; id: string };
+export type ChallengeResponse = {
+  challenge: string;
+  rpId: string;
+  allowCredentials: CredentialDescriptor[];
+};
+export type EnrollOptionsResponse = {
+  challenge: string;
+  rp: { id: string; name: string };
+  user: { id: string; name: string; displayName: string };
+  pubKeyCredParams: { type: "public-key"; alg: number }[];
+  authenticatorSelection: { residentKey: "preferred"; userVerification: "required" };
+  attestation: "none";
+  excludeCredentials: CredentialDescriptor[];
+};
+export type AssertionCredential = { id: string; response: Omit<Assertion, "id"> };
+export type RegistrationCredential = { id: string; response: Omit<Registration, "id"> };
+
 export function createWebHandler(
   dir: string,
   config: WebConfig,
@@ -96,7 +129,7 @@ export function createWebHandler(
     readConfig(dir, name);
     return name;
   };
-  const allowCredentials = (): { type: string; id: string }[] =>
+  const allowCredentials = (): CredentialDescriptor[] =>
     listCredentials(dir).map((c) => ({ type: "public-key", id: c.id }));
 
   // Verifies an assertion against a live challenge of the expected kind; returns its bound value.
@@ -105,7 +138,7 @@ export function createWebHandler(
     kind: K,
   ): { bound: Extract<Bound, { kind: K }>; challenge: string; proof: Json } => {
     const credential = body.credential as
-      | { id?: unknown; response?: Record<string, unknown> }
+      | { id?: unknown; response?: Partial<Record<keyof AssertionCredential["response"], unknown>> }
       | undefined;
     const response = credential?.response ?? {};
     const fields = ["clientDataJSON", "authenticatorData", "signature"] as const;
@@ -154,7 +187,7 @@ export function createWebHandler(
     {
       method: "GET",
       pattern: /^\/api\/p\/([^/]+)\/inbox$/,
-      run: ([name]) => {
+      run: ([name]): InboxResponse => {
         const p = project(name!);
         return {
           ...inboxJson(allThreads(dir, p), readEvents(dir, p)),
@@ -170,7 +203,7 @@ export function createWebHandler(
     {
       method: "GET",
       pattern: /^\/api\/p\/([^/]+)\/threads\/([^/]+)$/,
-      run: ([name, thread]) => {
+      run: ([name, thread]): ThreadResponse => {
         const p = project(name!);
         checkThread(thread!);
         const view = threadView(dir, p, thread!);
@@ -229,7 +262,7 @@ export function createWebHandler(
     {
       method: "POST",
       pattern: /^\/api\/p\/([^/]+)\/cards\/([^/]+)\/challenge$/,
-      run: ([name, cardId], { body }) => {
+      run: ([name, cardId], { body }): ChallengeResponse => {
         const p = project(name!);
         checkCard(cardId!);
         const card = findCard(readEvents(dir, p), cardId!);
@@ -273,7 +306,7 @@ export function createWebHandler(
     {
       method: "POST",
       pattern: /^\/api\/p\/([^/]+)\/threads\/([^/]+)\/close-challenge$/,
-      run: ([name, thread], { body }) => {
+      run: ([name, thread], { body }): ChallengeResponse => {
         const p = project(name!);
         const verdict = body.verdict === undefined || body.verdict === null ? null : body.verdict;
         if (verdict !== null && typeof verdict !== "string") throw failure(2, "Bad verdict");
@@ -329,7 +362,7 @@ export function createWebHandler(
     {
       method: "POST",
       pattern: /^\/api\/enroll\/options$/,
-      run: (_match, { body }) => {
+      run: (_match, { body }): EnrollOptionsResponse => {
         const token = typeof body.token === "string" ? body.token : "";
         if (!enrollTokenLive(dir, token)) throw new Forbidden("enroll token");
         const challenge = challenges.issue({ kind: "enroll", token });
@@ -354,7 +387,10 @@ export function createWebHandler(
       run: (_match, { body }) => {
         const token = typeof body.token === "string" ? body.token : "";
         const credential = body.credential as
-          | { id?: unknown; response?: Record<string, unknown> }
+          | {
+              id?: unknown;
+              response?: Partial<Record<keyof RegistrationCredential["response"], unknown>>;
+            }
           | undefined;
         const response = credential?.response ?? {};
         if (

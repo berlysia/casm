@@ -7,17 +7,9 @@ import { overThreshold } from "./compact.ts";
 import { filesOf } from "./files.ts";
 import { COORD } from "./store.ts";
 import type { Event, ProjectConfig } from "./store.ts";
+import { STATE_LABELS } from "./thread-state.ts";
 
-export const STATE_LABELS: Record<ThreadState, string> = {
-  blocked: "回答待ち",
-  review_ready: "確認待ち",
-  failed: "失敗",
-  paused: "一時停止",
-  working: "作業中",
-  waiting: "依存待ち",
-  idle: "待機中",
-  done: "完了",
-};
+export { STATE_LABELS };
 const ORDER = Object.keys(STATE_LABELS) as ThreadState[];
 const stateLabel = (state: ThreadState): string => `${state}（${STATE_LABELS[state]}）`;
 const sayExample = (project: string): string => `casm say ${project} -- "依頼内容"`;
@@ -164,7 +156,12 @@ export function threadListJson(list: ThreadView[]): object[] {
       after: view.after,
     }));
 }
-export function inboxJson(list: ThreadView[], events: Event[]): object {
+export type InboxJson = {
+  replies: Pick<Event, "seq" | "at" | "text" | "tainted">[];
+  threads: ThreadView[];
+};
+
+export function inboxJson(list: ThreadView[], events: Event[]): InboxJson {
   return {
     replies: replies(events).map((e) => ({
       seq: e.seq,
