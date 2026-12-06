@@ -30,7 +30,15 @@ export function threadDiff(dir: string, view: ThreadView): ThreadDiff {
     });
   const range = `${worktree.base}..refs/heads/${worktree.branch}`;
   try {
-    const files = git(["diff", "--no-color", "--no-ext-diff", "--stat", range]);
+    // Wide enough that git never abbreviates a path to ".../name"; the window wraps it.
+    const files = git([
+      "diff",
+      "--no-color",
+      "--no-ext-diff",
+      "--stat=10000,10000",
+      "--stat-graph-width=10",
+      range,
+    ]);
     const full = git(["diff", "--no-color", "--no-ext-diff", range]);
     const truncated = Buffer.byteLength(full) > DIFF_LIMIT;
     const patch = truncated ? Buffer.from(full).subarray(0, DIFF_LIMIT).toString("utf8") : full;

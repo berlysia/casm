@@ -8,7 +8,7 @@ import { createServer as createNetServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
-import { failure } from "../../state.ts";
+import { failure, keyedLockHeld } from "../../state.ts";
 import type { Failure } from "../../state.ts";
 import { listShelf } from "../files.ts";
 import { adoptionTarget } from "../adopt.ts";
@@ -47,6 +47,7 @@ import {
   updateSignCount,
 } from "./credentials.ts";
 import { threadDiff } from "./diff.ts";
+import { vendorFile } from "./vendor.ts";
 import { macPeerOwner, peerUid } from "./peer.ts";
 import type { Runner } from "./peer.ts";
 import { verifyAssertion, verifyRegistration, WebAuthnError } from "./webauthn.ts";
@@ -156,7 +157,10 @@ export function createWebHandler(
       pattern: /^\/api\/p\/([^/]+)\/inbox$/,
       run: ([name]) => {
         const p = project(name!);
-        return inboxJson(allThreads(dir, p), readEvents(dir, p));
+        return {
+          ...inboxJson(allThreads(dir, p), readEvents(dir, p)),
+          hub: { running: keyedLockHeld(dir, "casm-hub") },
+        };
       },
     },
     {
@@ -454,11 +458,18 @@ async function readBody(req: IncomingMessage): Promise<Json> {
   return value as Json;
 }
 function serveStatic(path: string, res: ServerResponse): void {
+  if (path.startsWith("/vendor/")) {
+    const vendor = vendorFile(path);
+    if (vendor === null) throw new NotFound(path);
+    return sendStatic(res, vendor.type, vendor.body);
+  }
   const type = STATIC[path];
   const file = type === undefined ? "index.html" : path.slice(1);
-  const body = readFileSync(new URL(file, staticDir));
+  sendStatic(res, type ?? "text/html; charset=utf-8", readFileSync(new URL(file, staticDir)));
+}
+function sendStatic(res: ServerResponse, type: string, body: Buffer): void {
   res.writeHead(200, {
-    "content-type": type ?? "text/html; charset=utf-8",
+    "content-type": type,
     "cache-control": "no-store",
     "content-security-policy":
       "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",

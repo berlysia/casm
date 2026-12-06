@@ -341,6 +341,16 @@ export function pauseSync(ms: number): void {
 // A lock named by a free-form key (acquireLock takes only session handles). Contention is retried
 // quietly every retryMs, up to attempts times, then fails with exit 4. A lock whose owner process
 // is gone is taken over.
+// Whether a live process holds the keyed lock (for example "casm-hub" while `casm hub run` runs).
+export function keyedLockHeld(dir: string, key: string): boolean {
+  try {
+    const owner = JSON.parse(privateRead(join(dir, "locks", key.replace(":", "_")))) as Owner;
+    return processMatches(owner.pid, owner.start);
+  } catch {
+    return false;
+  }
+}
+
 export function acquireKeyedLock(
   dir: string,
   key: string,

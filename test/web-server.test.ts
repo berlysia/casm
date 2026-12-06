@@ -1,3 +1,4 @@
+import { acquireKeyedLock } from "../src/state.ts";
 import assert from "node:assert/strict";
 import { createServer, request } from "node:http";
 import type { Server } from "node:http";
@@ -218,12 +219,19 @@ test("reads match the CLI views and the page ships a CSP", async () => {
   try {
     seedCard(w.box.dir);
     const inbox = await w.call("GET", "/api/p/demo/inbox");
-    assert.deepEqual(
-      inbox.json,
-      JSON.parse(
+    assert.deepEqual(inbox.json, {
+      ...JSON.parse(
         JSON.stringify(inboxJson(allThreads(w.box.dir, "demo"), readEvents(w.box.dir, "demo"))),
       ),
-    );
+      hub: { running: false },
+    });
+    // A live `casm hub run` holds the casm-hub lock; the window reports it.
+    const release = acquireKeyedLock(w.box.dir, "casm-hub", { attempts: 1 });
+    try {
+      assert.deepEqual((await w.call("GET", "/api/p/demo/inbox")).json.hub, { running: true });
+    } finally {
+      release();
+    }
     const projects = await w.call("GET", "/api/projects");
     assert.deepEqual(projects.json, [{ name: "demo", threads: 1, open: 1, cards: 1 }]);
     const thread = await w.call("GET", `/api/p/demo/threads/${T}`);
@@ -552,6 +560,115 @@ test("memory and files endpoints return the shapes the inbox drawers read", asyn
   } finally {
     await w.close();
   }
+});
+
+test("the coordinator conversation is readable before and after the person speaks", async () => {
+  const w = await windowBox();
+  try {
+    const before = await w.call("GET", "/api/p/demo/threads/coord");
+    assert.equal(before.status, 200, before.text);
+    assert.equal(before.json.view.thread, "coord");
+    assert.equal(before.json.view.casmId, null);
+    assert.ok(Array.isArray(before.json.events));
+    const said = await w.call("POST", "/api/p/demo/say", { text: "hello" });
+    assert.equal(said.status, 200, said.text);
+    const after = await w.call("GET", "/api/p/demo/threads/coord");
+    assert.equal(after.status, 200, after.text);
+    const message = after.json.events.find((e: any) => e.seq === said.json.seq);
+    assert.equal(message.kind, "message");
+    assert.equal(message.origin, "human");
+    assert.equal(message.text, "hello");
+    // Not yet delivered by the hub: the page marks it as such.
+    assert.ok(after.json.view.undelivered.some((e: any) => e.seq === said.json.seq));
+  } finally {
+    await w.close();
+  }
+});
+
+test("the workspace page has panes, chat bubbles, a working line, undelivered marks and open-thread links", () => {
+  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/project/web/static/style.css", import.meta.url), "utf8");
+  // Three panes, the coordinator conversation and its endpoint.
+  for (const needle of ["pane-list", "pane-main", "pane-sub", "workspace-mode", "/threads/coord"])
+    assert.ok(app.includes(needle), needle);
+  // Chat bubbles: the person on the right, agents on the left, with a time.
+  assert.match(app, /event\.origin === "human" \|\| event\.vouched === true/);
+  assert.match(app, /msg-right/);
+  assert.match(app, /msg-left/);
+  assert.match(app, /el\("time"/);
+  // Moving "working…" while a turn runs, and the undelivered label.
+  assert.match(app, /view\.state === "working"/);
+  assert.match(app, /作業中…/);
+  assert.match(app, /UNDELIVERED_LABEL = "未配達"/);
+  assert.match(app, /view\.undelivered/);
+  // Cards in the main conversation lead to their thread; diff and close sit in the thread pane.
+  assert.match(app, /スレッドを開く/);
+  assert.match(app, /取り込んで閉じる/);
+  assert.match(app, /スレッドを閉じる/);
+  assert.match(app, /変更差分/);
+  assert.match(app, /詳細ログを表示/);
+  // Layouts: three columns when wide, two in the middle, tabs on phones; motion respects the user.
+  assert.match(css, /\.workspace-mode/);
+  assert.match(css, /@media \(min-width: 1100px\)/);
+  assert.match(css, /@media \(min-width: 760px\) and \(max-width: 1099px\)/);
+  assert.match(css, /@media \(max-width: 759px\)/);
+  assert.match(css, /\.msg-right/);
+  assert.match(css, /@keyframes working-/);
+  assert.match(css, /prefers-reduced-motion: reduce/);
+  assert.match(css, /\.thread-row\.is-selected/);
+});
+
+test("the window serves the allow-listed library files under /vendor/ and nothing else there", async () => {
+  const w = await windowBox();
+  try {
+    for (const [path, type] of [
+      ["/vendor/marked.esm.js", "text/javascript; charset=utf-8"],
+      ["/vendor/marked-cjk-friendly.js", "text/javascript; charset=utf-8"],
+      ["/vendor/purify.es.mjs", "text/javascript; charset=utf-8"],
+      ["/vendor/diff2html.min.js", "text/javascript; charset=utf-8"],
+      ["/vendor/diff2html.min.css", "text/css; charset=utf-8"],
+    ] as const) {
+      const res = await w.call("GET", path);
+      assert.equal(res.status, 200, `${path} (is the package installed?)`);
+      assert.equal(res.headers["content-type"], type);
+      assert.match(String(res.headers["content-security-policy"]), /script-src 'self'/);
+      assert.ok(res.text.length > 0);
+    }
+    for (const path of [
+      "/vendor/",
+      "/vendor/marked/package.json",
+      "/vendor/%2e%2e%2fpackage.json",
+      "/vendor/..%2f..%2fpackage.json",
+      "/vendor/constructor",
+    ])
+      assert.equal((await w.call("GET", path)).status, 404, path);
+  } finally {
+    await w.close();
+  }
+});
+
+test("Markdown and diffs go through the vendored libraries and DOMPurify; merge-and-close is offered", () => {
+  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
+  const html = readFileSync(
+    new URL("../src/project/web/static/index.html", import.meta.url),
+    "utf8",
+  );
+  // Loaded from casm web itself, never from another origin.
+  assert.match(app, /import\("\/vendor\/marked\.esm\.js"\)/);
+  assert.match(app, /import\("\/vendor\/purify\.es\.mjs"\)/);
+  assert.match(app, /"\/vendor\/diff2html\.min\.js"/);
+  assert.match(html, /href="\/vendor\/diff2html\.min\.css"/);
+  assert.doesNotMatch(app + html, /https?:\/\/(?!127\.0\.0\.1)[a-z0-9.-]+\.[a-z]{2,}\//i);
+  // Sanitized into a DOM fragment; links limited to http(s), new tab, no opener or referrer.
+  assert.match(app, /RETURN_DOM_FRAGMENT: true/);
+  assert.match(app, /url\.protocol === "http:" \|\| url\.protocol === "https:"/);
+  assert.match(app, /"noopener noreferrer"/);
+  assert.match(app, /"_blank"/);
+  for (const tag of ["h1", "ul", "ol", "strong", "em", "code", "pre", "a", "table", "blockquote"])
+    assert.match(app, new RegExp(`"${tag}"`), tag);
+  // Merge-and-close sends the merge flag with the adopted verdict.
+  assert.match(app, /merge: true/);
+  assert.match(app, /取り込んで閉じる/);
 });
 
 test("a merge close is refused before signing when there is no branch, and binds merge", async () => {
