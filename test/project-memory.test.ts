@@ -71,6 +71,7 @@ test("a tainted proposal becomes a card and a no rejects it", async () => {
       .find((v) => v.thread === "coord")!
       .cards.find((c) => c.about === proposed.seq)!;
     assert.ok(card);
+    assert.equal(card.recommended, null);
     answer(box.dir, "demo", card.card, "2", {}, human);
     await runHub(box.dir, box.env, hubOnce);
     await settle(box.dir);

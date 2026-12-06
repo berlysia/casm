@@ -21,7 +21,8 @@ export type Card = {
   thread: string;
   question: string;
   options: Option[];
-  recommended: number;
+  // null: the hub asks without a recommendation (it does not judge the content it gates).
+  recommended: number | null;
   cardSha256: string;
   origin: string;
   about: number | null;
@@ -91,7 +92,11 @@ export const KNOWN = new Set([
 export function visible(events: Event[]): Event[] {
   return events.filter((event) => event.v <= LEDGER_VERSION && KNOWN.has(event.kind));
 }
-export function cardSha256(question: string, options: Option[], recommended: number): string {
+export function cardSha256(
+  question: string,
+  options: Option[],
+  recommended: number | null,
+): string {
   const canonical = JSON.stringify({
     question,
     options: options.map((option) => ({ label: option.label, consequence: option.consequence })),
@@ -105,7 +110,7 @@ export function cardsOf(events: Event[]): Map<string, Card> {
     if (event.kind === "ask") {
       const options = event.options as Option[];
       const question = event.question as string;
-      const recommended = event.recommended as number;
+      const recommended = typeof event.recommended === "number" ? event.recommended : null;
       cards.set(`c-${event.seq}`, {
         card: `c-${event.seq}`,
         seq: event.seq,
