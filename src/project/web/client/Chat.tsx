@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useOutgoingMessages } from "./Composer.tsx";
 import type { Conversation, ConversationItem } from "./model/timeline.ts";
 import { UNDELIVERED_LABEL } from "./model/timeline.ts";
 import { cardOptions, isCardAnswerable } from "./model/cards.ts";
@@ -162,27 +163,42 @@ function Question({
   );
 }
 
+function MessageBubble({
+  item: { text, side = "right", who = "あなた", tone, at = null, tainted, undelivered },
+  sending = false,
+}: {
+  item: Partial<Extract<ConversationItem, { kind: "message" }>> & { text: string };
+  sending?: boolean;
+}) {
+  return (
+    <div
+      className={`msg msg-${side}${tone ? " msg-" + tone : ""}${undelivered ? " is-undelivered" : ""}`}
+    >
+      <div className="msg-meta">
+        <span className="msg-who">{who}</span>
+        <Time at={at} />
+        {tainted && <span className="badge badge-tainted">外を読んだ</span>}
+      </div>
+      <SanitizedContent className="msg-bubble" text={text} />
+      {sending && (
+        <div className="msg-flag" role="status">
+          送信中
+        </div>
+      )}
+      {undelivered && (
+        <div className="msg-flag" role="note">
+          {UNDELIVERED_LABEL}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Row({ item, main }: { item: ConversationItem; main: boolean }) {
   const { setSection, startThreadTransition } = useWorkspace();
   switch (item.kind) {
     case "message":
-      return (
-        <div
-          className={`msg msg-${item.side}${item.tone ? " msg-" + item.tone : ""}${item.undelivered ? " is-undelivered" : ""}`}
-        >
-          <div className="msg-meta">
-            <span className="msg-who">{item.who}</span>
-            <Time at={item.at} />
-            {item.tainted && <span className="badge badge-tainted">外を読んだ</span>}
-          </div>
-          <SanitizedContent className="msg-bubble" text={item.text} />
-          {item.undelivered && (
-            <div className="msg-flag" role="note">
-              {UNDELIVERED_LABEL}
-            </div>
-          )}
-        </div>
-      );
+      return <MessageBubble item={item} />;
     case "answer":
       return (
         <div className="msg msg-right msg-answer">
@@ -237,17 +253,24 @@ function Row({ item, main }: { item: ConversationItem; main: boolean }) {
 
 export function Chat({
   conversation,
+  thread,
   main = false,
 }: {
   conversation: Conversation;
+  thread?: string;
   main?: boolean;
 }) {
+  const outgoing = useOutgoingMessages(thread, conversation.items);
   return (
     <div className="chat" aria-live={main ? "off" : undefined}>
       {conversation.items.map((item) => (
         <Row key={`${item.seq}-${item.kind}`} item={item} main={main} />
       ))}
+      {outgoing.map((item) => (
+        <MessageBubble key={`sending-${item.attempt}`} item={item} sending />
+      ))}
       {!conversation.items.length &&
+        !outgoing.length &&
         (main ? (
           <div className="empty-state">
             <p className="guide-title">調整役に頼みたいことを書く</p>
