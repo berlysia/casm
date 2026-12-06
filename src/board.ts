@@ -29,6 +29,9 @@ export type DigestEntry = {
   kind: string;
   body: string;
   basis: string | null;
+  // 1 means the direct writer had not read outside content. Anything else, a missing value
+  // included, gets OUTSIDE_MARK. Older agent-board without `digest --all` sends tier-1 only.
+  tier?: unknown;
 };
 export type Digest = {
   board: string;
@@ -112,8 +115,16 @@ export function readDigest(
   board: string,
   excludeWriter: string | null,
 ): Digest {
-  const args = ["digest", ...(excludeWriter === null ? [] : [`--exclude-writer=${excludeWriter}`])];
-  const value = JSON.parse(callSync(args, { ...env, AGENT_BOARD: board }, cwd)) as Digest;
+  const exclude = excludeWriter === null ? [] : [`--exclude-writer=${excludeWriter}`];
+  const boardEnv = { ...env, AGENT_BOARD: board };
+  let raw: string;
+  try {
+    raw = callSync(["digest", "--all", ...exclude], boardEnv, cwd);
+  } catch {
+    // agent-board before `digest --all` rejects the flag; it then returns tier-1 entries only.
+    raw = callSync(["digest", ...exclude], boardEnv, cwd);
+  }
+  const value = JSON.parse(raw) as Digest;
   if (
     typeof value !== "object" ||
     value === null ||
@@ -198,7 +209,7 @@ function readsOutside(name: string): boolean {
 }
 // Whether one output event taints the worker (claude, opencode and codex; agy and grok are
 // always tier 2).
-export function taints(event: OutputEvent, root: string): boolean {
+export function taints(event: OutputEvent): boolean {
   if (event.tools?.some(readsOutside)) return true;
   for (const use of event.toolUses) {
     if (readsOutside(use.name)) return true;
@@ -209,9 +220,6 @@ export function taints(event: OutputEvent, root: string): boolean {
       commandHeads(input.command).some((head) => NETWORK_COMMANDS.has(head))
     )
       return true;
-    // Reading the board directly (its files or the CLI) would carry tier-2 bodies into tier 1.
-    const text = JSON.stringify(use.input ?? null);
-    if (text.includes(root) || text.includes(COMMAND)) return true;
   }
   return false;
 }
@@ -299,6 +307,9 @@ function writer(entry: DigestEntry): string {
   return entry.agent ?? `${entry.harness}:${String(entry.session).slice(0, 8)}`;
 }
 const oneLine = (text: string): string => text.replace(/[\r\n]+/g, " ");
+// A label, not a guard: the mark tells the reader the direct writer read outside content (or
+// casm could not tell). The long-lived layers stop such content at their own entry points.
+export const OUTSIDE_MARK = "［外部由来の可能性］";
 export function block(digest: Digest): string | null {
   const chosen: string[] = [];
   let bytes = 0;
@@ -308,7 +319,8 @@ export function block(digest: Digest): string | null {
       typeof entry.basis === "string" && entry.basis !== ""
         ? `（根拠: ${oneLine(entry.basis)}）`
         : "";
-    const line = `${entry.kind} ${oneLine(writer(entry))} ${oneLine(entry.body)}${basis}`;
+    const mark = entry.tier === 1 ? "" : ` ${OUTSIDE_MARK}`;
+    const line = `${entry.kind} ${oneLine(writer(entry))} ${oneLine(entry.body)}${basis}${mark}`;
     const size = Buffer.byteLength(line) + 1;
     if (bytes + size > BLOCK_BYTES) break;
     bytes += size;

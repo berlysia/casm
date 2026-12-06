@@ -11,7 +11,9 @@ const failExclude =
   process.env.FAKE_DIGEST_FAIL_WITH_EXCLUDE === "1" &&
   command === "digest" &&
   args.some((arg) => arg.startsWith("--exclude-writer="));
-if (failExclude || (process.env.FAKE_BOARD_FAIL || "").split(",").includes(command!)) {
+const rejectAll =
+  process.env.FAKE_DIGEST_REJECT_ALL === "1" && command === "digest" && args.includes("--all");
+if (rejectAll || failExclude || (process.env.FAKE_BOARD_FAIL || "").split(",").includes(command!)) {
   console.error(`fake ${command} failed`);
   process.exitCode = 1;
 } else if (command === "id") console.log(process.env.FAKE_BOARD_ID || "b-default");

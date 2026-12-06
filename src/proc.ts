@@ -5,7 +5,6 @@ import { getAdapter } from "./adapters/index.ts";
 import {
   alwaysTainted,
   ancestorsTainted,
-  boardRoot,
   candidates,
   composePrompt,
   handleOf,
@@ -291,7 +290,6 @@ export async function worker(dir: string, id: string): Promise<void> {
     }
   }
   if (boardActive) saveRecord(dir, record);
-  const root = boardRoot(process.env);
   let relays: Promise<void> = Promise.resolve();
   let attempts = 0;
   // casm project: the turn is tainted when the worker reads outside content, and also when the hub
@@ -362,12 +360,12 @@ export async function worker(dir: string, id: string): Promise<void> {
       rethrow(error as Error);
     }
     rememberId(event.nativeId);
-    if (projectActive && !projectTainted && taints(event, root)) projectTainted = true;
+    if (projectActive && !projectTainted && taints(event)) projectTainted = true;
     if (projectActive && !finished)
       for (const text of event.texts)
         ingestLive(dir, record, text, projectTainted, projectBudget, projectLive);
     if (!boardActive) return;
-    if (!board.tainted && !alwaysTainted(record.agent) && taints(event, root)) {
+    if (!board.tainted && !alwaysTainted(record.agent) && taints(event)) {
       board.tainted = true;
       saveRecord(dir, record);
     }

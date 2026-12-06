@@ -8,7 +8,7 @@ import { failure } from "./state.ts";
 
 // Relative to $HOME. Directories get an empty tmpfs (Linux) or a read deny (macOS); files get
 // /dev/null bound over them. Other people's sessions (casm records, agent-board) are hidden too:
-// a worker reading the board directly would carry tier-2 bodies into tier 1.
+// a worker gets board entries only through the digest casm prepends.
 export const HIDDEN_HOME_PATHS = [
   ".ssh",
   ".aws",

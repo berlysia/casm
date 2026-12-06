@@ -212,6 +212,7 @@ export const entry = (body: string, ts: string) => ({
   harness: "claude",
   agent: null,
   kind: "finding",
+  tier: 1,
   body,
   basis: null,
 });

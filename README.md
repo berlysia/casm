@@ -174,17 +174,18 @@ node src/cli.ts resume claude-cloud:session_01… --collect   # 期限切れの�
 
 `--board` で、worker に呼び出し元の作業場（dotfiles の `agent-board`）を見せるかを決めます。既定は `none` です。
 
-| 権限    | worker が読む                                  | worker が書く |
-| ------- | ---------------------------------------------- | ------------- |
-| `rw`    | 段階 1 の件を、casm がプロンプトの前に添えます | できます      |
-| `write` | 読みません                                     | できます      |
-| `none`  | 読みません（作業場の id も渡しません）         | できません    |
+| 権限    | worker が読む                                 | worker が書く |
+| ------- | --------------------------------------------- | ------------- |
+| `rw`    | 作業場の件を、casm がプロンプトの前に添えます | できます      |
+| `write` | 読みません                                    | できます      |
+| `none`  | 読みません（作業場の id も渡しません）        | できません    |
 
 - 実際の権限は、指定、環境変数 `CASM_BOARD_ACCESS`、`CASM_SELF` が指す親の worker の記録の権限のうち最も狭いものです。環境変数と記録による協調的な上限で、環境変数を消した入れ子の spawn は防ぎません。
 - `rw`・`write` では、`CASM_BOARD`、`AGENT_BOARD`、`agent-board id` の順に作業場を決め、`agent-board digest` が動くことを確かめます。`agent-board` が無い・古い・呼び出し元のセッション id が無いときは、終了コード 11 で起動しません。`chezmoi apply` で `agent-board` を更新してください。
 - worker の CLI には `AGENT_BOARD` を渡さず、`CASM_BOARD` で作業場の id を渡します。codex の worker は利用者の `~/.codex/hooks.json` を読むため、`AGENT_BOARD` を渡すと段 1 の注入の hook が `write` の worker にも件を入れてしまいます。
 - worker は発言の中に `@agent-board {"kind":"finding","body":"…","basis":"…"}` の 1 行を書きます（説明は casm がプロンプトの末尾に足します）。監督プロセスがその行を出た順に `agent-board relay` で追記し、結果の本文からは除きます。1 ターン 20 行まで、形の合わない行と relay の失敗は `board.rejected` に数えます。
-- 段階は監督プロセスが付けます。claude の worker の出力を `stream-json` で読み、Web・MCP の道具、先頭の語が `curl`・`wget`・`gh` の Bash、作業場の保存先か `agent-board` を含む入力の呼び出しがあれば、それ以後の件を段階 2 にします。spawn・resume のときの呼び出し元の印と親の worker の印も記録に写し、relay のときは祖先の記録も見ます。codex の worker は `--json` の item（`web_search`・`mcp_tool_call`・コマンド、casm の知らない種類）で同じように判定します。codex のコマンドは `sandbox_workspace_write.network_access=false` でネットワークを切って起動するので、外へ出る道は item に現れるものだけです。agy と grok の worker の件は常に段階 2 です。
+- 段階は監督プロセスが付けます。claude の worker の出力を `stream-json` で読み、Web・MCP の道具、先頭の語が `curl`・`wget`・`gh` の Bash の呼び出しがあれば、それ以後の件を段階 2 にします。spawn・resume のときの呼び出し元の印と親の worker の印も記録に写し、relay のときは祖先の記録も見ます。codex の worker は `--json` の item（`web_search`・`mcp_tool_call`・コマンド、casm の知らない種類）で同じように判定します。codex のコマンドは `sandbox_workspace_write.network_access=false` でネットワークを切って起動するので、外へ出る道は item に現れるものだけです。agy と grok の worker の件は常に段階 2 です。
+- 段階は表示です。`rw` の worker に添える件は段階にかかわらず本文を出し、段階 1 以外の件には `［外部由来の可能性］` を付けます（`agent-board digest --all`。`--all` を知らない古い agent-board では段階 1 の件だけになります）。印は件の直接の書き手だけを表し、作業場を読んだ worker には付きません。
 - 残るリスク: 印の付いた worker の結果を `wait` で受け取った親には印が付きません（`board.tainted` で見えますが強制しません）。worktree の中のファイルに書かれた指示は外の内容に数えません。
 
 ### 送信
