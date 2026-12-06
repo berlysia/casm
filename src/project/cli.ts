@@ -40,11 +40,13 @@ type Parsed = {
   text: string | null;
   stdinBody: boolean;
 };
+// example: a whole command line that shows where the text goes, for the error messages.
 export function parse(
   args: string[],
   values: string[],
   flags: string[],
   needsText = false,
+  example = 'casm say <project> -- "README を直して"',
 ): Parsed {
   const result: Parsed = {
     positionals: [],
@@ -53,11 +55,15 @@ export function parse(
     text: null,
     stdinBody: false,
   };
+  const rule = `本文は -- の後ろに 1 つの引数で渡す（空白を含むなら引用符で囲む。標準入力から読むなら -- -）。例: ${example}`;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!;
     if (arg === "--") {
       const rest = args.slice(index + 1);
-      if (!needsText || rest.length !== 1) throw failure(2, "Expected one text after --");
+      if (!needsText)
+        throw failure(2, "This command takes no text after -- （このコマンドは本文を取らない）");
+      if (rest.length !== 1)
+        throw failure(2, `Expected one text after -- (got ${rest.length}) — ${rule}`);
       result.stdinBody = rest[0] === "-";
       result.text = result.stdinBody ? readFileSync(0, "utf8") : rest[0]!;
       break;
@@ -66,13 +72,27 @@ export function parse(
     else if (values.includes(arg)) {
       const value = args[++index];
       if (value === undefined || value.startsWith("--"))
-        throw failure(2, `Missing value for ${arg}`);
+        throw failure(
+          2,
+          `Missing value for ${arg} — ${arg} <値> の形で、すぐ後ろに値を書く${needsText ? `。${rule}` : ""}`,
+        );
       (result.values[arg] ??= []).push(value);
     } else if (arg.startsWith("-")) throw failure(2, `Unknown option: ${arg}`);
     else result.positionals.push(arg);
   }
-  if (needsText && result.text === null) throw failure(2, "Expected -- <text|->");
+  if (needsText && result.text === null) throw failure(2, `Expected -- <text|-> — ${rule}`);
   return result;
+}
+// casm <command> help, or -h / --help before any --.
+function wantsHelp(args: string[]): boolean {
+  const end = args.indexOf("--");
+  const head = end === -1 ? args : args.slice(0, end);
+  return head[0] === "help" || head.includes("-h") || head.includes("--help");
+}
+// Prints casm <name> --help; exit 0 when asked for, 2 when the subcommand was missing.
+function help(name: string, code = 0): number {
+  process.stdout.write(HELP[name]!);
+  return code;
 }
 const value = (parsed: Parsed, name: string): string | undefined => parsed.values[name]?.at(-1);
 function tty(): Tty {
@@ -86,7 +106,7 @@ function positionals(parsed: Parsed, count: number, usage: string): string[] {
   return parsed.positionals;
 }
 
-export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--agents <a,b,...>]
+export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--coordinator-model <m>] [--coordinator-effort <e>] [--agents <a,b,...>]
   project list [--json]
   thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
   thread send <project> <thread> -- <message|->
@@ -107,9 +127,200 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   files list <project>
   files add <project> <name> <source-file>   (person only)`;
 
+const START = `はじめ方（4 ステップ）:
+  1. casm project init <name> --cwd <repo>
+       プロジェクトを作る。<repo> はエージェントが作業するリポジトリ
+  2. casm hub run --project <name>
+       調整役とスレッドを動かす。別の端末で起動したままにする（Ctrl-C で止まる）
+  3. casm say <name> -- "依頼内容"
+       調整役に頼む。本文は -- の後ろに 1 つの引数で渡す
+  4. casm watch <name>   （一覧を一度だけ見るなら casm inbox <name>）
+       受信箱を見て、調整役やスレッドからの質問カードに答える
+`;
+
+// What casm <command> --help prints. "(person only)" commands refuse agent sessions (exit 13).
+const HELP: Record<string, string> = {
+  project: `casm project — 調整役（coordinator）とスレッドで仕事を進める
+
+${START}
+使い方:
+  casm project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--coordinator-model <m>] [--coordinator-effort <e>] [--agents <a,b,...>]
+  casm project list [--json]
+
+  <name> は小文字英数字とハイフンで 1〜40 文字（先頭は英数字）。
+  --coordinator は調整役のエージェント（既定 claude）、--agents はスレッドに使ってよい
+  エージェント（既定 claude,codex,opencode,agy）。
+  --coordinator-model・--coordinator-effort は調整役の CLI に渡すモデルと effort（既定は各 CLI の既定）。
+  作った後で変えるときは project.json の coordinatorModel・coordinatorEffort を書き換え、
+  casm coordinator renew <project> で調整役を替える。
+
+例:
+  casm project init my-app --cwd ~/src/my-app
+  casm project init my-app --cwd ~/src/my-app --coordinator agy --coordinator-model gemini-4-carbon-high
+  casm project list
+
+主なコマンド（それぞれ --help で説明と例）:
+  casm say <project> -- "..."        調整役に話しかける
+  casm inbox <project>               受信箱（質問カードと各スレッドの様子）を一度表示
+  casm watch <project>               受信箱を表示し続け、その場でカードに答える
+  casm answer <project> <card> <n>   カードに番号で答える（本人のみ）
+  casm thread list|read|send|new|close ...   スレッドを見る・話す・作る・閉じる
+  casm hub run [--project <p>]       調整役とスレッドを動かす常駐プロセス
+  casm coordinator renew <project>   調整役のセッションを新しくする（本人のみ）
+  casm memory read|write ...         プロジェクトの記憶
+  casm files list|add ...            プロジェクトの棚（共有ファイル）
+  casm web ...                       Tailscale 越しの Web の窓（passkey で本人確認）
+
+「本人のみ」のコマンドは、自分の端末から直接実行する（エージェントのセッションからは拒まれる）。
+`,
+  thread: `casm thread — スレッド（調整役が任せた個々の作業）を扱う
+
+使い方:
+  casm thread list <project> [--json]
+  casm thread read <project> <thread> [--json]
+  casm thread send <project> <thread> -- <message|->
+  casm thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place]
+                  [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
+  casm thread close <project> <thread> [--verdict adopted|patched|redone|discarded]   （本人のみ）
+
+  <thread> は t- と 16 進 8 桁（例: t-0123abcd）。casm thread list <project> で確かめる。
+  ふだんスレッドは調整役が作る。人は list / read で様子を見て、send で伝え、close で閉じる。
+
+例:
+  casm thread list my-app
+  casm thread read my-app t-0123abcd
+  casm thread send my-app t-0123abcd -- "テストも足して"
+  casm thread close my-app t-0123abcd --verdict adopted
+`,
+  say: `casm say — 調整役に話しかける（依頼・追加の指示・質問）
+
+使い方:
+  casm say <project> -- <message|->
+
+  本文は -- の後ろに 1 つの引数で渡す（空白を含むなら引用符で囲む）。
+  -- - なら標準入力から読む。調整役は casm hub run が動いていれば次の巡回で読む。
+
+例:
+  casm say my-app -- "ログイン画面のバグを直して、テストも足して"
+  cat request.md | casm say my-app -- -
+`,
+  answer: `casm answer — 質問カードに番号で答える（本人のみ）
+
+使い方:
+  casm answer <project> <card> <number>
+
+  <card> は c- と数字（例: c-12）、<number> は選択肢の番号（1 から）。
+  開いているカードと選択肢は casm inbox <project> で確かめる。
+  自分の端末から直接実行する。エージェントのセッションからは拒まれる（exit 13）。
+
+例:
+  casm inbox my-app
+  casm answer my-app c-12 1
+`,
+  inbox: `casm inbox — 受信箱を一度表示する
+
+使い方:
+  casm inbox <project> [--json]
+
+  答えを待つ質問カード（c-12 など）と、各スレッドの状態を表示する。
+  表示し続けてその場で答えるなら casm watch <project>。
+
+例:
+  casm inbox my-app
+  casm answer my-app c-12 1
+`,
+  watch: `casm watch — 受信箱を表示し続け、その場で質問カードに答える
+
+使い方:
+  casm watch <project>
+
+  端末で動かすと受信箱を表示し続け、変化があれば描き直す。
+  プロンプト（> ）に「カード 番号」と書くと答えになる（例: c-12 1）。q で終わる。
+  端末でない（パイプなど）ときは一度だけ表示して終わる。
+
+例:
+  casm watch my-app
+  > c-12 1
+`,
+  hub: `casm hub — 調整役とスレッドを動かす常駐プロセス
+
+使い方:
+  casm hub run [--project <p>] [--once] [--max-concurrent <n>]
+
+  新しい依頼や答えを見つけて、調整役とスレッドのエージェントを起こす。別の端末で起動したままにする。
+  --project を省くと全プロジェクトを巡回する。--once は一巡して終わる。
+  --max-concurrent は同時に動かすエージェントの数（1〜16、既定 3）。
+
+例:
+  casm hub run --project my-app
+  casm hub run --once
+`,
+  web: `casm web — Tailscale 越しに使う Web の窓（passkey で本人確認）
+
+使い方:
+  casm web                       127.0.0.1 で待ち受ける（Tailscale Serve で公開する）
+  casm web open [<project>]      動いている窓の URL を出し、手元のデスクトップならブラウザで開く（--print で出すだけ）
+  casm web enroll                passkey を登録する URL を出す（本人のみ）
+  casm web passkeys              登録済みの passkey を一覧
+  casm web revoke <id>           passkey を取り消す（本人のみ）
+
+  事前に状態ディレクトリへ web.json（権限 0600）を置く:
+    {"owner": "you@example.com", "host": "machine.tailnet.ts.net", "httpsPort": 443, "port": 7417}
+  host は tailscale status --json の Self.DNSName（末尾の . を除く）、
+  owner は自分の Tailscale ログイン名（同じ出力の User にある LoginName）。
+
+例:
+  casm web
+  casm web open my-app
+  casm web enroll
+`,
+  coordinator: `casm coordinator — 調整役のセッションを扱う
+
+使い方:
+  casm coordinator renew <project>   （本人のみ）
+
+  調整役のセッションを新しく始め直す。文脈が長くなりすぎたときや、やり直したいときに使う。
+
+例:
+  casm coordinator renew my-app
+`,
+  memory: `casm memory — プロジェクトの記憶（エージェントに渡る覚え書き）
+
+使い方:
+  casm memory read <project> [<topic>]
+  casm memory write <project> <topic> [--append] [--description <d>] -- <text|->   （本人のみ）
+
+  topic を省くと目次を表示する。write は既定で置き換え、--append で追記する。
+
+例:
+  casm memory read my-app
+  casm memory write my-app style --description "書き方の約束" -- "テストは node:test で書く"
+`,
+  files: `casm files — プロジェクトの棚（スレッドと共有するファイル）
+
+使い方:
+  casm files list <project>
+  casm files add <project> <name> <source-file>   （本人のみ）
+
+例:
+  casm files list my-app
+  casm files add my-app spec.md ./docs/spec.md
+`,
+};
+// The 3 next steps after project init, on stderr so stdout stays JSON.
+function nextSteps(name: string): string {
+  return `プロジェクト ${name} を作った。次の一手:
+  1. casm hub run --project ${name}      （別の端末で起動したままにする）
+  2. casm say ${name} -- "依頼内容"       （調整役に頼む）
+  3. casm watch ${name}                  （受信箱を見て質問カードに答える。一度だけなら casm inbox ${name}）
+`;
+}
+
 export const projectCommands: Record<string, (args: string[]) => Promise<number>> = {
   project: async (args) => {
+    if (wantsHelp(args)) return help("project");
     const [sub, ...rest] = args;
+    if (sub === undefined) return help("project", 2);
     if (sub === "list") {
       const parsed = parse(rest, [], ["--json"]);
       positionals(parsed, 0, "casm project list [--json]");
@@ -129,32 +340,51 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       else
         process.stdout.write(
           rows.length === 0
-            ? "（プロジェクトはまだない。casm project init で作る）\n"
+            ? "（プロジェクトはまだない。次のように作る）\n  casm project init <name> --cwd <repo>\n  例: casm project init my-app --cwd ~/src/my-app\n"
             : `${rows.map((r) => `${r.name}  スレッド ${r.threads}（閉じていない ${r.open}）  ${r.repo}`).join("\n")}\n`,
         );
       return 0;
     }
-    if (sub !== "init") throw failure(2, "usage: casm project init|list ...");
-    const parsed = parse(rest, ["--cwd", "--coordinator", "--agents"], []);
+    if (sub !== "init")
+      throw failure(2, `usage: casm project init|list ... (unknown subcommand: ${sub})`);
+    const parsed = parse(
+      rest,
+      ["--cwd", "--coordinator", "--coordinator-model", "--coordinator-effort", "--agents"],
+      [],
+    );
     const [name] = positionals(parsed, 1, "casm project init <name> --cwd <repo>");
     checkName(name!);
+    // casm <command> help shows the help, so a project named help could not be reached.
+    if (name === "help") throw failure(2, 'Project name "help" is reserved — 別の名前にする');
     const cwd = value(parsed, "--cwd");
-    if (cwd === undefined) throw failure(2, "--cwd is required");
+    if (cwd === undefined)
+      throw failure(
+        2,
+        `--cwd is required — エージェントが作業するリポジトリを渡す。例: casm project init ${name} --cwd ~/src/${name}`,
+      );
     const agents = value(parsed, "--agents");
-    json(
-      initProject(ensureState(), {
-        name: name!,
-        repo: cwd,
-        ...(value(parsed, "--coordinator") === undefined
-          ? {}
-          : { coordinator: value(parsed, "--coordinator")! }),
-        ...(agents === undefined ? {} : { agents: agents.split(",").filter(Boolean) }),
-      }),
-    );
+    const created = initProject(ensureState(), {
+      name: name!,
+      repo: cwd,
+      ...(value(parsed, "--coordinator") === undefined
+        ? {}
+        : { coordinator: value(parsed, "--coordinator")! }),
+      ...(value(parsed, "--coordinator-model") === undefined
+        ? {}
+        : { coordinatorModel: value(parsed, "--coordinator-model")! }),
+      ...(value(parsed, "--coordinator-effort") === undefined
+        ? {}
+        : { coordinatorEffort: value(parsed, "--coordinator-effort")! }),
+      ...(agents === undefined ? {} : { agents: agents.split(",").filter(Boolean) }),
+    });
+    json(created);
+    process.stderr.write(nextSteps(created.project));
     return 0;
   },
   thread: async (args) => {
+    if (wantsHelp(args)) return help("thread");
     const [sub, ...rest] = args;
+    if (sub === undefined) return help("thread", 2);
     const dir = ensureState();
     if (sub === "new") {
       const parsed = parse(
@@ -162,6 +392,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         ["--title", "--cwd", "--model", "--effort", "--after"],
         ["--read-only", "--in-place"],
         true,
+        'casm thread new my-app codex -- "README の誤字を直す"',
       );
       const [project, agent] = positionals(
         parsed,
@@ -194,7 +425,13 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       return 0;
     }
     if (sub === "send") {
-      const parsed = parse(rest, [], [], true);
+      const parsed = parse(
+        rest,
+        [],
+        [],
+        true,
+        'casm thread send my-app t-0123abcd -- "テストも足して"',
+      );
       const [project, thread] = positionals(
         parsed,
         2,
@@ -242,10 +479,14 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       json({ seq: event.seq, thread });
       return 0;
     }
-    throw failure(2, "usage: casm thread new|send|list|read|close ...");
+    throw failure(
+      2,
+      `usage: casm thread new|send|list|read|close ... (unknown subcommand: ${sub})`,
+    );
   },
   say: async (args) => {
-    const parsed = parse(args, [], [], true);
+    if (wantsHelp(args)) return help("say");
+    const parsed = parse(args, [], [], true, 'casm say my-app -- "ログイン画面のバグを直して"');
     const [project] = positionals(parsed, 1, "casm say <project> -- <message|->");
     checkName(project!);
     const event = say(ensureState(), project!, parsed.text!, process.env, tty(), parsed.stdinBody);
@@ -253,6 +494,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     return 0;
   },
   answer: async (args) => {
+    if (wantsHelp(args)) return help("answer");
     const parsed = parse(args, [], []);
     const [project, card, option] = positionals(parsed, 3, "casm answer <project> <card> <number>");
     checkName(project!);
@@ -260,6 +502,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     return 0;
   },
   inbox: async (args) => {
+    if (wantsHelp(args)) return help("inbox");
     const parsed = parse(args, [], ["--json"]);
     const [project] = positionals(parsed, 1, "casm inbox <project>");
     checkName(project!);
@@ -271,6 +514,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     return 0;
   },
   web: async (args) => {
+    if (wantsHelp(args)) return help("web");
     const [sub, ...rest] = args;
     const dir = ensureState();
     if (sub === undefined) {
@@ -335,9 +579,13 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       json(revokeCredential(dir, id!).map(({ id: removed, name }) => ({ id: removed, name })));
       return 0;
     }
-    throw failure(2, "usage: casm web [open|enroll|passkeys|revoke <id>]");
+    throw failure(
+      2,
+      `usage: casm web [open|enroll|passkeys|revoke <id>] (unknown subcommand: ${sub})`,
+    );
   },
   watch: async (args) => {
+    if (wantsHelp(args)) return help("watch");
     const parsed = parse(args, [], []);
     const [project] = positionals(parsed, 1, "casm watch <project>");
     checkName(project!);
@@ -351,15 +599,18 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     );
   },
   hub: async (args) => {
+    if (wantsHelp(args)) return help("hub");
     const [sub, ...rest] = args;
-    if (sub !== "run") throw failure(2, "usage: casm hub run [--project <p>] [--once]");
+    if (sub === undefined) return help("hub", 2);
+    if (sub !== "run")
+      throw failure(2, `usage: casm hub run [--project <p>] [--once] (unknown subcommand: ${sub})`);
     const parsed = parse(rest, ["--project", "--max-concurrent"], ["--once"]);
     positionals(parsed, 0, "casm hub run [--project <p>] [--once] [--max-concurrent <n>]");
     const project = value(parsed, "--project");
     if (project !== undefined) checkName(project);
     const raw = value(parsed, "--max-concurrent") ?? "3";
     if (!/^[0-9]+$/.test(raw) || Number(raw) < 1 || Number(raw) > 16)
-      throw failure(2, "--max-concurrent must be 1-16");
+      throw failure(2, `--max-concurrent must be 1-16 (got ${raw}); 例: --max-concurrent 3`);
     const result = await runHub(ensureState(), process.env, {
       ...(project === undefined ? {} : { project }),
       once: parsed.flags.has("--once"),
@@ -369,8 +620,11 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     return 0;
   },
   coordinator: async (args) => {
+    if (wantsHelp(args)) return help("coordinator");
     const [sub, ...rest] = args;
-    if (sub !== "renew") throw failure(2, "usage: casm coordinator renew <project>");
+    if (sub === undefined) return help("coordinator", 2);
+    if (sub !== "renew")
+      throw failure(2, `usage: casm coordinator renew <project> (unknown subcommand: ${sub})`);
     const parsed = parse(rest, [], []);
     const [project] = positionals(parsed, 1, "casm coordinator renew <project>");
     checkName(project!);
@@ -378,7 +632,9 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     return 0;
   },
   memory: async (args) => {
+    if (wantsHelp(args)) return help("memory");
     const [sub, ...rest] = args;
+    if (sub === undefined) return help("memory", 2);
     const dir = ensureState();
     if (sub === "read") {
       const parsed = parse(rest, [], []);
@@ -389,12 +645,23 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       readConfig(dir, project);
       const text = topic === undefined ? indexText(dir, project) : topicBody(dir, project, topic);
       if (text === null)
-        throw failure(3, topic === undefined ? "No memory yet" : `No topic: ${topic}`);
+        throw failure(
+          3,
+          topic === undefined
+            ? `No memory yet — 記憶はまだない。本人が書くなら casm memory write ${project} <topic> -- "..."`
+            : `No topic: ${topic} — 目次は casm memory read ${project} で見る`,
+        );
       process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
       return 0;
     }
     if (sub === "write") {
-      const parsed = parse(rest, ["--description"], ["--append"], true);
+      const parsed = parse(
+        rest,
+        ["--description"],
+        ["--append"],
+        true,
+        'casm memory write my-app style -- "テストは node:test で書く"',
+      );
       const [project, topic] = positionals(
         parsed,
         2,
@@ -413,10 +680,12 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       );
       return 0;
     }
-    throw failure(2, "usage: casm memory read|write <project> ...");
+    throw failure(2, `usage: casm memory read|write <project> ... (unknown subcommand: ${sub})`);
   },
   files: async (args) => {
+    if (wantsHelp(args)) return help("files");
     const [sub, ...rest] = args;
+    if (sub === undefined) return help("files", 2);
     const dir = ensureState();
     if (sub === "list") {
       const [project] = positionals(parse(rest, [], []), 1, "casm files list <project>");
@@ -437,6 +706,6 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       json(append(dir, project!, putByPerson(dir, project!, name!, source!)));
       return 0;
     }
-    throw failure(2, "usage: casm files list|add <project> ...");
+    throw failure(2, `usage: casm files list|add <project> ... (unknown subcommand: ${sub})`);
   },
 };

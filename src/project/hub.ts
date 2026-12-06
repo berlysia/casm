@@ -170,6 +170,8 @@ async function wake(
         const created = await newThread(dir, workerEnv, {
           project,
           agent: config.coordinator,
+          ...(config.coordinatorModel === undefined ? {} : { model: config.coordinatorModel }),
+          ...(config.coordinatorEffort === undefined ? {} : { effort: config.coordinatorEffort }),
           brief: body.text,
           title: "調整役",
           role: "coordinator",

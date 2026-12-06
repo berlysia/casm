@@ -101,6 +101,8 @@ export async function renewCoordinator(
         prompt: body,
         mode: "read-only",
         cwd: config.repo,
+        ...(config.coordinatorModel === undefined ? {} : { model: config.coordinatorModel }),
+        ...(config.coordinatorEffort === undefined ? {} : { effort: config.coordinatorEffort }),
         background: true,
         casmId,
         project: { name: project, thread: COORD, role: "coordinator" },
@@ -216,8 +218,10 @@ export async function processRequests(
       continue;
     }
     let agent = String(request.agent);
-    let model: string | undefined;
-    let effort: string | undefined;
+    // The coordinator may name the model and effort of a thread it asks for; a routed request
+    // takes the router's instead.
+    let model = typeof request.model === "string" ? request.model : undefined;
+    let effort = typeof request.effort === "string" ? request.effort : undefined;
     if (agent === "auto") {
       // The routing decision is kept in the ledger, so a retried request reuses it.
       let routed = readEvents(dir, project).find(
@@ -250,8 +254,8 @@ export async function processRequests(
         });
       }
       agent = String(routed.agent);
-      if (typeof routed.model === "string") model = routed.model;
-      if (typeof routed.effort === "string") effort = routed.effort;
+      model = typeof routed.model === "string" ? routed.model : undefined;
+      effort = typeof routed.effort === "string" ? routed.effort : undefined;
     }
     if (!config.agents.includes(agent as Agent)) {
       refuse(dir, project, request.seq, "agent not allowed");

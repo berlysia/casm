@@ -8,18 +8,24 @@ import { filesOf } from "./files.ts";
 import { COORD } from "./store.ts";
 import type { Event, ProjectConfig } from "./store.ts";
 
-const ORDER: ThreadState[] = [
-  "blocked",
-  "review_ready",
-  "failed",
-  "paused",
-  "working",
-  "waiting",
-  "idle",
-  "done",
-];
+export const STATE_LABELS: Record<ThreadState, string> = {
+  blocked: "回答待ち",
+  review_ready: "確認待ち",
+  failed: "失敗",
+  paused: "一時停止",
+  working: "作業中",
+  waiting: "依存待ち",
+  idle: "待機中",
+  done: "完了",
+};
+const ORDER = Object.keys(STATE_LABELS) as ThreadState[];
+const stateLabel = (state: ThreadState): string => `${state}（${STATE_LABELS[state]}）`;
+const sayExample = (project: string): string => `casm say ${project} -- "依頼内容"`;
 const line = (text: string): string => sanitize(text);
-function cardBlock(card: Card, closed: boolean): string[] {
+function cardBlock(
+  card: Pick<Card, "card" | "question" | "options" | "recommended">,
+  closed: boolean,
+): string[] {
   const out = [`    ${card.card} ${line(card.question)}${closed ? "（閉じた）" : ""}`];
   card.options.forEach((option, index) => {
     const mark = index === card.recommended ? "（推奨）" : "";
@@ -27,6 +33,14 @@ function cardBlock(card: Card, closed: boolean): string[] {
     out.push(`${prefix} ${line(option.label)}${mark} — ${line(option.consequence)}`);
   });
   return out;
+}
+function openCardLines(view: ThreadView, project: string, closed = false): string[] {
+  return view.cards
+    .filter((card) => card.answered === null)
+    .flatMap((card) => [
+      ...cardBlock(card, closed),
+      ...(closed ? [] : [`      回答: casm answer ${project} ${card.card} <番号>`]),
+    ]);
 }
 export function replies(events: Event[], count = 5): Event[] {
   return visible(events)
@@ -38,65 +52,100 @@ export function inboxText(
   list: ThreadView[],
   events: Event[],
   config: Pick<ProjectConfig, "compact"> = {},
+  options?: { hubRunning?: boolean },
 ): string {
+  project = line(project);
   const out: string[] = [`プロジェクト ${project}`];
+  const hubCommand = `casm hub run --project ${project}`;
+  if (options?.hubRunning === false)
+    out.push(`hub が動いていません。別端末で ${hubCommand} を起動してください`);
   const coord = list.find((view) => view.thread === COORD);
-  out.push(
-    "",
-    `調整役 ${coord?.casmId === null ? "（未起動。casm say で話しかける）" : (coord?.state ?? "")}`,
-  );
+  const unstarted = coord === undefined || (coord.casmId === null && coord.state === "idle");
+  out.push("", `調整役 ${unstarted ? "（未起動）" : stateLabel(coord.state)}`);
+  if (unstarted) out.push(`  依頼: ${sayExample(project)}`);
+  if (coord !== undefined && coord.undelivered.length > 0)
+    out.push(
+      `  未配送 ${coord.undelivered.length} 件。${
+        options?.hubRunning === true ? "hub が配送します" : `配送するには ${hubCommand}`
+      }`,
+    );
   if (coord !== undefined && (coord.state === "paused" || coord.state === "failed")) {
     out.push(`  理由: ${line(coord.reason ?? "")}`);
     out.push(
       coord.state === "paused"
-        ? `  再開: casm say ${project} -- <発言>`
+        ? `  再開: casm say ${project} -- "<発言>"`
         : `  立て直し: casm coordinator renew ${project}`,
     );
   }
   for (const reply of replies(events))
     for (const text of sanitize(reply.text as string, true).split("\n")) out.push(`│ ${text}`);
-  for (const card of coord?.cards.filter((c) => c.answered === null) ?? [])
-    out.push(...cardBlock(card, false));
+  if (coord !== undefined) out.push(...openCardLines(coord, project));
   const threads = list.filter((view) => view.thread !== COORD);
+  if (threads.length === 0 && unstarted) {
+    out.push("", "スレッドはまだありません。");
+    if (options?.hubRunning === undefined) out.push(`  別端末で hub を起動: ${hubCommand}`);
+    out.push(`  状況を見る: casm watch ${project}`);
+  }
   for (const state of ORDER) {
     const group = threads.filter((view) => view.state === state);
     if (group.length === 0) continue;
-    out.push("", state);
+    out.push("", stateLabel(state));
     for (const view of group) {
       const marks = [
         view.tainted ? "外を読んだ" : null,
         view.rejected > 0 ? `拒否 ${view.rejected}` : null,
         overThreshold(events, view, config) ? "長い" : null,
-        view.after.length > 0 && state === "waiting" ? `待ち: ${view.after.join(", ")}` : null,
+        view.after.length > 0 && state === "waiting"
+          ? `待ち: ${line(view.after.join(", "))}`
+          : null,
       ].filter(Boolean);
       out.push(
-        `  ${view.thread}  ${line(view.title)}  (${view.agent})${marks.length > 0 ? `  ${marks.join("  ")}` : ""}`,
+        `  ${line(view.thread)}  ${line(view.title)}  (${line(view.agent)})${marks.length > 0 ? `  ${marks.join("  ")}` : ""}`,
       );
       if (view.reason !== null && (state === "failed" || state === "paused"))
         out.push(`    理由: ${line(view.reason)}`);
       if (view.lastPost !== null) out.push(`    最後の post: ${line(view.lastPost).slice(0, 300)}`);
       for (const path of filesOf(events, view.thread)) out.push(`    棚: ${line(path)}`);
-      const closed = state === "done" || state === "failed";
-      for (const card of view.cards.filter((c) => c.answered === null))
-        out.push(...cardBlock(card, closed));
+      out.push(...openCardLines(view, project, state === "done" || state === "failed"));
+      const thread = line(view.thread);
+      if (state === "review_ready") {
+        if (view.branch) out.push(`    ブランチ: ${line(view.branch)}`);
+        out.push(
+          `    確認して取り込んだら: casm thread close ${project} ${thread} --verdict adopted`,
+        );
+      }
+      if (state === "paused")
+        out.push(`    再開: casm thread send ${project} ${thread} -- "<発言>"`);
+      if (state === "working")
+        for (const item of view.progress ?? []) {
+          const mark = item.status === "done" ? "x" : item.status === "doing" ? "~" : " ";
+          out.push(`    [${mark}] ${line(item.text)}`);
+        }
     }
   }
   return `${out.join("\n")}\n`;
 }
 // One line per thread (closed ones included), in creation order: the short view of `inbox`.
-export function threadListText(list: ThreadView[]): string {
+export function threadListText(list: ThreadView[], project = "<プロジェクト>"): string {
   const threads = list
     .filter((view) => view.thread !== COORD)
     .toSorted((a, b) => (a.createdSeq ?? 0) - (b.createdSeq ?? 0));
-  if (threads.length === 0) return "（スレッドはまだない）\n";
+  if (threads.length === 0)
+    return `（スレッドはまだない。調整役への依頼は ${sayExample(line(project))}）\n`;
   return `${threads
     .map((view) => {
+      const openCards = view.cards.filter((card) => card.answered === null);
       const marks = [
         view.tainted ? "外を読んだ" : null,
-        view.cards.some((c) => c.answered === null) ? "カード" : null,
-        view.after.length > 0 && view.state === "waiting" ? `待ち: ${view.after.join(", ")}` : null,
+        view.branch ? `ブランチ: ${line(view.branch)}` : null,
+        openCards.length > 0
+          ? `未回答カード: ${openCards.map((card) => card.card).join(", ")}`
+          : null,
+        view.after.length > 0 && view.state === "waiting"
+          ? `待ち: ${line(view.after.join(", "))}`
+          : null,
       ].filter(Boolean);
-      return `${view.thread}  ${view.state.padEnd(12)}  ${view.agent.padEnd(8)}  ${line(view.title)}${marks.length > 0 ? `  ${marks.join("  ")}` : ""}`;
+      return `${line(view.thread)}  ${stateLabel(view.state)}  ${line(view.agent)}  ${line(view.title)}${marks.length > 0 ? `  ${marks.join("  ")}` : ""}`;
     })
     .join("\n")}\n`;
 }
@@ -127,28 +176,77 @@ export function inboxJson(list: ThreadView[], events: Event[]): object {
   };
 }
 export function threadEvents(events: Event[], thread: string): Event[] {
-  const cards = cardsOf(visible(events));
+  const known = visible(events);
+  const cards = cardsOf(known);
+  const proposals = new Set(
+    known.filter((e) => e.kind === "memory.proposed" && e.thread === thread).map((e) => e.seq),
+  );
   return events.filter(
     (e) =>
       e.thread === thread ||
       (e.kind === "card.answered" && cards.get(e.card as string)?.thread === thread) ||
-      (e.kind === "report" && e.about === thread),
+      (e.kind === "report" && e.about === thread) ||
+      ((e.kind === "memory.accepted" || e.kind === "memory.applied") &&
+        typeof e.proposal === "number" &&
+        proposals.has(e.proposal)) ||
+      (e.kind === "memory.rejected" && typeof e.about === "number" && proposals.has(e.about)),
   );
+}
+function eventSummary(event: Event): string {
+  const field = (name: string): string => {
+    const value = event[name];
+    return typeof value === "string" || typeof value === "number" ? line(String(value)) : "";
+  };
+  switch (event.kind) {
+    case "thread.created":
+      return [field("title"), field("agent"), field("mode")].filter(Boolean).join("  ");
+    case "card.answered":
+      return `${field("card")} ${field("option")}（${field("label")}）`;
+    case "thread.closed":
+      return field("verdict");
+    case "state": {
+      const state = field("state") as ThreadState;
+      return [ORDER.includes(state) ? stateLabel(state) : state, field("reason")]
+        .filter(Boolean)
+        .join("  ");
+    }
+    case "file.put":
+      return field("path");
+    case "memory.proposed":
+      return [field("topic"), field("op"), field("why"), field("text")].filter(Boolean).join("  ");
+    case "memory.accepted":
+    case "memory.applied":
+    case "memory.rejected": {
+      const proposal = field("proposal") || field("about");
+      return [field("topic"), proposal && `提案 seq ${proposal}`, field("reason")]
+        .filter(Boolean)
+        .join("  ");
+    }
+    default:
+      if (typeof event.text === "string")
+        return sanitize(event.text, true).replaceAll("\n", "\n  ");
+      return field("question") || field("reason");
+  }
 }
 export function threadText(events: Event[]): string {
   return `${events
-    .map((e) => {
-      const summary =
-        typeof e.text === "string"
-          ? line(e.text).slice(0, 500)
-          : typeof e.question === "string"
-            ? line(e.question)
-            : typeof e.state === "string"
-              ? String(e.state)
-              : typeof e.reason === "string"
-                ? line(e.reason)
-                : "";
-      return `[seq ${e.seq}] ${e.at} ${e.kind} ${e.origin}${e.tainted === true ? " 外を読んだ" : ""} ${summary}`.trimEnd();
+    .flatMap((event) => {
+      const header = `[seq ${event.seq}] ${line(event.at)} ${line(event.kind)} ${line(event.origin)}${event.tainted === true ? " 外を読んだ" : ""}`;
+      if (event.kind === "ask" && Array.isArray(event.options)) {
+        return [
+          header,
+          ...cardBlock(
+            {
+              card: `c-${event.seq}`,
+              question: String(event.question ?? ""),
+              options: event.options as Card["options"],
+              recommended: event.recommended as number,
+            },
+            false,
+          ),
+        ];
+      }
+      return [`${header} ${eventSummary(event)}`.trimEnd()];
     })
     .join("\n")}\n`;
 }
