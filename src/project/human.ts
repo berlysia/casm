@@ -127,6 +127,11 @@ export function findCard(events: Event[], cardId: string, seq = checkCard(cardId
       2,
       `Card already answered: ${cardId} — 答えは取り消せない。続きは受信箱で確かめる`,
     );
+  if (card.withdrawn !== null)
+    throw failure(
+      2,
+      `Card withdrawn: ${cardId} — スレッドが答えを待たずに先へ進んだので答えなくてよい`,
+    );
   if (closedOrFailed(events, card.thread))
     throw failure(
       2,

@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { failure, keyedLockHeld } from "../../state.ts";
 import type { Failure } from "../../state.ts";
 import { listShelf } from "../files.ts";
+import { isOpen } from "../derive.ts";
 import { adoptionTarget } from "../adopt.ts";
 import type { Adoption } from "../adopt.ts";
 import {
@@ -145,10 +146,7 @@ export function createWebHandler(
             name,
             threads: threads.length,
             open: threads.filter((v) => v.state !== "done").length,
-            cards: allThreads(dir, name).reduce(
-              (n, v) => n + v.cards.filter((c) => c.answered === null).length,
-              0,
-            ),
+            cards: allThreads(dir, name).reduce((n, v) => n + v.cards.filter(isOpen).length, 0),
           };
         }),
     },

@@ -9,7 +9,7 @@ import type { Failure } from "../state.ts";
 import { wakeBody } from "./body.ts";
 import { compactStep, compacting } from "./compact.ts";
 import { processRequests } from "./coordinator.ts";
-import { cardsOf, deriveAll, isHumanInput, isPersonMessage, visible } from "./derive.ts";
+import { cardsOf, deriveAll, isHumanInput, isOpen, isPersonMessage, visible } from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
 import { append, appendEvents, COORD, listProjects, readConfig, readEvents } from "./store.ts";
 import type { Event, ProjectConfig } from "./store.ts";
@@ -42,7 +42,7 @@ function failOrphans(dir: string, project: string, list: ThreadView[], graceMs: 
 function report(dir: string, project: string, list: ThreadView[]): void {
   for (const view of list) {
     if (view.thread === COORD || !REPORTED.has(view.state)) continue;
-    const card = view.cards.find((c) => c.answered === null);
+    const card = view.cards.find(isOpen);
     appendEvents(dir, project, (events) =>
       events.some(
         (e) =>

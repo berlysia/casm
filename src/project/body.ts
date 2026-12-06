@@ -4,7 +4,7 @@
 import { filesOf } from "./files.ts";
 import { pendingProposals } from "./memory.ts";
 import { splitLines } from "./protocol.ts";
-import { isHumanInput } from "./derive.ts";
+import { isHumanInput, isOpen } from "./derive.ts";
 import type { Card, ThreadView } from "./derive.ts";
 import { COORD } from "./store.ts";
 import type { Event } from "./store.ts";
@@ -74,8 +74,7 @@ export function eventBody(
     ];
     if (about?.reason) lines.push(quote(`理由: ${about.reason}`));
     if (about?.lastPost) lines.push(quote(`最後の post: ${clip(about.lastPost, 2000)}`));
-    for (const card of about?.cards.filter((c) => c.answered === null) ?? [])
-      lines.push(cardLines(card));
+    for (const card of about?.cards.filter(isOpen) ?? []) lines.push(cardLines(card));
     for (const proposal of pendingProposals(all, event.about as string))
       lines.push(
         quote(

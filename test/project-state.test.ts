@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deriveThread } from "../src/project/derive.ts";
+import { findCard } from "../src/project/human.ts";
 import type { Event } from "../src/project/store.ts";
 import type { SessionRecord } from "../src/state.ts";
 
@@ -68,6 +69,16 @@ test("derived thread states follow the table", () => {
     finished(1),
   ];
   assert.equal(state(both, record("done", ["done"])), "blocked");
+  // Going on in a later turn without the answer withdraws the question (it no longer blocks).
+  const movedOn = [
+    ...both,
+    ev("state", { casmId: "A", turn: 2, state: "review_ready" }),
+    finished(2),
+  ];
+  const movedView = deriveThread(movedOn, T, () => record("done", ["done", "done"]));
+  assert.equal(movedView.state, "review_ready");
+  assert.equal(movedView.cards[0]!.withdrawn !== null, true);
+  assert.throws(() => findCard(movedOn, movedView.cards[0]!.card), { message: /Card withdrawn/ });
   const ready = [c, ev("state", { casmId: "A", turn: 1, state: "review_ready" }), finished(1)];
   assert.equal(state(ready, record("done", ["done"])), "review_ready");
   const withMessage = [...ready, ev("message", { text: "more", from: "human" }, "human")];
