@@ -475,7 +475,10 @@ test("the page marks the recommended option by its 0-based index, as the ledger 
 });
 
 test("static UI assets satisfy CSP and hook invariants", async () => {
-  const html = readFileSync(new URL("../src/project/web/static/index.html", import.meta.url), "utf8");
+  const html = readFileSync(
+    new URL("../src/project/web/static/index.html", import.meta.url),
+    "utf8",
+  );
   const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
   // No inline script body, no <style>, no inline style= or on*= attributes.
   assert.doesNotMatch(html, /<style[\s>]/i);
@@ -636,7 +639,10 @@ test("the window serves the allow-listed library files under /vendor/ and nothin
 
 test("Markdown and diffs go through the vendored libraries and DOMPurify; merge-and-close is offered", () => {
   const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
-  const html = readFileSync(new URL("../src/project/web/static/index.html", import.meta.url), "utf8");
+  const html = readFileSync(
+    new URL("../src/project/web/static/index.html", import.meta.url),
+    "utf8",
+  );
   // Loaded from casm web itself, never from another origin.
   assert.match(app, /import\("\/vendor\/marked\.esm\.js"\)/);
   assert.match(app, /import\("\/vendor\/purify\.es\.mjs"\)/);
@@ -653,4 +659,27 @@ test("Markdown and diffs go through the vendored libraries and DOMPurify; merge-
   // Merge-and-close sends the merge flag with the adopted verdict.
   assert.match(app, /merge: true/);
   assert.match(app, /取り込んで閉じる/);
+});
+
+test("a merge close is refused before signing when there is no branch, and binds merge", async () => {
+  const w = await windowBox();
+  try {
+    await w.enroll();
+    seedCard(w.box.dir);
+    // T is a seeded thread without a branch to merge.
+    const refused = await w.call("POST", `/api/p/demo/threads/${T}/close-challenge`, {
+      verdict: "adopted",
+      merge: true,
+    });
+    assert.equal(refused.status, 400);
+    assert.match(refused.json.error, /working|no worker|no worktree branch/);
+    assert.equal(refused.json.challenge, undefined);
+    const wrongVerdict = await w.call("POST", `/api/p/demo/threads/${T}/close-challenge`, {
+      verdict: "patched",
+      merge: true,
+    });
+    assert.equal(wrongVerdict.status, 400);
+  } finally {
+    await w.close();
+  }
 });

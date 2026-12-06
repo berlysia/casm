@@ -13,7 +13,11 @@ export const VENDOR: Readonly<Record<string, VendorFile>> = {
   "/vendor/marked.esm.js": { pkg: "marked", file: "lib/marked.esm.js", type: JS },
   "/vendor/purify.es.mjs": { pkg: "dompurify", file: "dist/purify.es.mjs", type: JS },
   "/vendor/diff2html.min.js": { pkg: "diff2html", file: "bundles/js/diff2html.min.js", type: JS },
-  "/vendor/diff2html.min.css": { pkg: "diff2html", file: "bundles/css/diff2html.min.css", type: CSS },
+  "/vendor/diff2html.min.css": {
+    pkg: "diff2html",
+    file: "bundles/css/diff2html.min.css",
+    type: CSS,
+  },
 };
 
 const require = createRequire(import.meta.url);

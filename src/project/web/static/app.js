@@ -72,8 +72,34 @@ const PASSKEY_MISSING_MESSAGE =
 const lib = { marked: null, purify: null, diff2html: null };
 
 const MD_TAGS = [
-  "p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "strong", "em", "b",
-  "i", "del", "s", "code", "pre", "a", "table", "thead", "tbody", "tr", "th", "td", "blockquote",
+  "p",
+  "br",
+  "hr",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "ul",
+  "ol",
+  "li",
+  "strong",
+  "em",
+  "b",
+  "i",
+  "del",
+  "s",
+  "code",
+  "pre",
+  "a",
+  "table",
+  "thead",
+  "tbody",
+  "tr",
+  "th",
+  "td",
+  "blockquote",
 ];
 const MD_ATTRS = ["href", "title", "align", "start"];
 
@@ -168,7 +194,8 @@ function el(tag, props = {}, ...children) {
     else if (value === true) node.setAttribute(key, "");
     else node.setAttribute(key, String(value));
   }
-  for (const child of children) if (child !== null && child !== undefined && child !== false) node.append(child);
+  for (const child of children)
+    if (child !== null && child !== undefined && child !== false) node.append(child);
   return node;
 }
 
@@ -217,7 +244,12 @@ function chatTime(iso) {
 
 function timeNode(iso) {
   if (!iso) return null;
-  return el("time", { class: "msg-time", datetime: iso, title: formatTime(iso), text: chatTime(iso) });
+  return el("time", {
+    class: "msg-time",
+    datetime: iso,
+    title: formatTime(iso),
+    text: chatTime(iso),
+  });
 }
 
 function clip(text, max) {
@@ -388,7 +420,10 @@ function progressList(items) {
 function composerBlock({ placeholder, buttonLabel, onSubmit, label }) {
   const box = el("textarea", { placeholder, rows: "2", "aria-label": label ?? placeholder });
   const button = el("button", { type: "button", class: "btn-primary", text: buttonLabel });
-  const hint = el("span", { class: "muted small composer-hint", text: "Ctrl+Enter / Cmd+Enter で送信" });
+  const hint = el("span", {
+    class: "muted small composer-hint",
+    text: "Ctrl+Enter / Cmd+Enter で送信",
+  });
   let busy = false;
 
   const submit = async () => {
@@ -484,7 +519,9 @@ async function projects(seq) {
         const marks = el(
           "span",
           { class: "marks" },
-          p.cards > 0 ? el("span", { class: "badge badge-alert", text: `回答待ち ${p.cards} 件` }) : null,
+          p.cards > 0
+            ? el("span", { class: "badge badge-alert", text: `回答待ち ${p.cards} 件` })
+            : null,
           el("span", {
             class: "badge badge-subtle",
             text: `進行中 ${p.open} / 全 ${p.threads} スレッド`,
@@ -571,9 +608,15 @@ function eventSummary(event) {
     if (event.state) parts.push(stateLabel(event.state));
     if (event.card) parts.push(event.card);
   } else if (event.kind === "state") {
-    parts.push(`${stateLabel(String(event.state ?? ""))}${event.reason ? ` — ${event.reason}` : ""}`);
+    parts.push(
+      `${stateLabel(String(event.state ?? ""))}${event.reason ? ` — ${event.reason}` : ""}`,
+    );
   } else if (event.kind === "progress" && Array.isArray(event.items)) {
-    parts.push(event.items.map((i) => `${i.status === "done" ? "✓" : i.status === "doing" ? "▶" : "○"} ${i.text}`).join(" / "));
+    parts.push(
+      event.items
+        .map((i) => `${i.status === "done" ? "✓" : i.status === "doing" ? "▶" : "○"} ${i.text}`)
+        .join(" / "),
+    );
   } else if (event.kind === "card.answered") {
     parts.push(`${event.card ?? ""}: ${event.option}. ${event.label ?? ""}`);
   } else {
@@ -643,7 +686,8 @@ function cardBlock(project, card, owner, { inMain }) {
     }
   }
   metaLeft.append(el("span", { class: "badge badge-subtle", text: card.card }));
-  if (card.tainted) metaLeft.append(el("span", { class: "badge badge-tainted", text: "外を読んだ" }));
+  if (card.tainted)
+    metaLeft.append(el("span", { class: "badge badge-tainted", text: "外を読んだ" }));
   const metaRight =
     inMain && owner && owner.role !== "coordinator" && owner.thread !== "coord"
       ? openThreadButton(owner.thread)
@@ -675,7 +719,12 @@ function cardBlock(project, card, owner, { inMain }) {
       optionList.append(
         el(
           "div",
-          { class: chosen === number ? "option-item option-static is-chosen" : "option-item option-static" },
+          {
+            class:
+              chosen === number
+                ? "option-item option-static is-chosen"
+                : "option-item option-static",
+          },
           el("div", {
             class: "option-static-label",
             text: `${chosen === number ? "✓ " : ""}${number}. ${option.label}${recommended ? "（推奨）" : ""}`,
@@ -751,7 +800,10 @@ async function closeThread(project, id, verdict, buttons, { merge = false } = {}
   for (const btn of buttons) btn.disabled = true;
   if (ws) ws.busy += 1;
   try {
-    say(merge ? "取り込みの準備を確かめ、passkey で承認します…" : "passkey で確かめています…", "info");
+    say(
+      merge ? "取り込みの準備を確かめ、passkey で承認します…" : "passkey で確かめています…",
+      "info",
+    );
     const base = `${projectBase(project)}/threads/${encodeURIComponent(id)}`;
     const options = await api(
       `${base}/close-challenge`,
@@ -800,7 +852,9 @@ function drawerSection(key, title, loader) {
       body.replaceChildren(...content);
     } catch (error) {
       loaded = false;
-      body.replaceChildren(el("p", { class: "muted small", text: `読めなかった: ${error.message}` }));
+      body.replaceChildren(
+        el("p", { class: "muted small", text: `読めなかった: ${error.message}` }),
+      );
     }
   };
 
@@ -887,7 +941,8 @@ function createWorkspace(project) {
           ),
         );
       }
-      if (out.length === 0) out.push(el("p", { class: "muted small", text: "記憶はまだ記録されていません。" }));
+      if (out.length === 0)
+        out.push(el("p", { class: "muted small", text: "記憶はまだ記録されていません。" }));
       return out;
     }),
     drawerSection("files", "棚のファイル", async () => {
@@ -907,7 +962,12 @@ function createWorkspace(project) {
   const listPane = el(
     "section",
     { class: "pane pane-list", "aria-label": "スレッド一覧" },
-    el("div", { class: "pane-head" }, el("h2", { class: "pane-title", text: "スレッド" }), d.listCount),
+    el(
+      "div",
+      { class: "pane-head" },
+      el("h2", { class: "pane-title", text: "スレッド" }),
+      d.listCount,
+    ),
     el(
       "div",
       { class: "pane-scroll" },
@@ -946,7 +1006,12 @@ function createWorkspace(project) {
     el(
       "div",
       { class: "pane-head" },
-      el("div", { class: "pane-head-row" }, el("h2", { class: "pane-title", text: "調整役" }), d.mainMarks),
+      el(
+        "div",
+        { class: "pane-head-row" },
+        el("h2", { class: "pane-title", text: "調整役" }),
+        d.mainMarks,
+      ),
       d.mainToggle.node,
     ),
     d.mainNotice,
@@ -958,7 +1023,11 @@ function createWorkspace(project) {
   // Right: the selected thread's conversation, diff and close.
   d.subHead = el("div", { class: "pane-head sub-head" });
   d.subGuide = el("div", { class: "sub-guide" });
-  d.subSections = el("div", { class: "segmented", role: "tablist", "aria-label": "スレッドの表示" });
+  d.subSections = el("div", {
+    class: "segmented",
+    role: "tablist",
+    "aria-label": "スレッドの表示",
+  });
   d.subToggle = detailToggle("sub");
   d.subScroll = el("div", { class: "pane-scroll chat-scroll" });
   d.subComposer = composerBlock({
@@ -1212,7 +1281,10 @@ function renderList() {
   const nodes = [];
   if (attention > 0) {
     nodes.push(
-      el("p", { class: "list-lead", text: `あなたの確認が必要なスレッドが ${attention} 件あります` }),
+      el("p", {
+        class: "list-lead",
+        text: `あなたの確認が必要なスレッドが ${attention} 件あります`,
+      }),
     );
   }
   for (const key of [...STATE_ORDER, "other"]) {
@@ -1255,7 +1327,9 @@ function threadRow(t) {
   const selected = ws.threadId === t.thread;
   const preview = t.lastPost ? clip(t.lastPost.replace(/\s+/g, " "), 90) : null;
   const reason =
-    (t.state === "failed" || t.state === "paused") && t.reason ? `理由: ${clip(t.reason, 90)}` : null;
+    (t.state === "failed" || t.state === "paused") && t.reason
+      ? `理由: ${clip(t.reason, 90)}`
+      : null;
   const waiting =
     t.state === "waiting" && Array.isArray(t.after) && t.after.length > 0
       ? `依存待ち: ${t.after.join(", ")}`
@@ -1370,12 +1444,36 @@ function renderMain() {
   for (const e of events) {
     if (e.kind === "message") {
       if (isPerson(e)) {
-        push(e.seq, bubble({ side: "right", who: personLabel(e), text: e.text, at: e.at, undelivered: undelivered.has(e.seq), tainted: e.tainted }));
+        push(
+          e.seq,
+          bubble({
+            side: "right",
+            who: personLabel(e),
+            text: e.text,
+            at: e.at,
+            undelivered: undelivered.has(e.seq),
+            tainted: e.tainted,
+          }),
+        );
       } else {
-        push(e.seq, bubble({ side: "left", who: `${e.from || "エージェント"} からの伝言`, text: e.text, at: e.at, undelivered: undelivered.has(e.seq), tainted: e.tainted, tone: "relay" }));
+        push(
+          e.seq,
+          bubble({
+            side: "left",
+            who: `${e.from || "エージェント"} からの伝言`,
+            text: e.text,
+            at: e.at,
+            undelivered: undelivered.has(e.seq),
+            tainted: e.tainted,
+            tone: "relay",
+          }),
+        );
       }
     } else if (e.kind === "reply") {
-      push(e.seq, bubble({ side: "left", who: "調整役", text: e.text, at: e.at, tainted: e.tainted }));
+      push(
+        e.seq,
+        bubble({ side: "left", who: "調整役", text: e.text, at: e.at, tainted: e.tainted }),
+      );
     } else if (e.kind === "report") {
       const owner = owners.get(e.about);
       const name = owner?.title || e.about || "スレッド";
@@ -1390,27 +1488,72 @@ function renderMain() {
           }),
         );
       } else if (e.state === "blocked" && !e.card) {
-        push(e.seq, divider({ text: `${name} が「${stateLabel(e.state)}」になりました`, at: e.at, tone: e.state, actions: e.about ? [openThreadButton(e.about)] : [] }));
+        push(
+          e.seq,
+          divider({
+            text: `${name} が「${stateLabel(e.state)}」になりました`,
+            at: e.at,
+            tone: e.state,
+            actions: e.about ? [openThreadButton(e.about)] : [],
+          }),
+        );
       } else {
         push(e.seq, logLine(e), true);
       }
     } else if (e.kind === "thread.requested") {
-      push(e.seq, divider({ text: `調整役がスレッドを手配: ${e.title || e.agent || ""}`, at: e.at }));
+      push(
+        e.seq,
+        divider({ text: `調整役がスレッドを手配: ${e.title || e.agent || ""}`, at: e.at }),
+      );
     } else if (e.kind === "thread.refused") {
-      push(e.seq, divider({ text: `スレッドの手配が見送られました${e.reason ? `: ${e.reason}` : ""}`, at: e.at, tone: "failed" }));
+      push(
+        e.seq,
+        divider({
+          text: `スレッドの手配が見送られました${e.reason ? `: ${e.reason}` : ""}`,
+          at: e.at,
+          tone: "failed",
+        }),
+      );
     } else if (e.kind === "coordinator.failed") {
-      push(e.seq, divider({ text: `調整役が失敗しました${e.reason ? `: ${e.reason}` : ""}`, at: e.at, tone: "failed" }));
+      push(
+        e.seq,
+        divider({
+          text: `調整役が失敗しました${e.reason ? `: ${e.reason}` : ""}`,
+          at: e.at,
+          tone: "failed",
+        }),
+      );
     } else if (e.kind === "coordinator.paused") {
-      push(e.seq, divider({ text: `調整役が一時停止しました${e.reason ? `: ${e.reason}` : ""}`, at: e.at, tone: "paused" }));
-    } else if (e.kind === "coordinator.renewed" || (e.kind === "thread.created" && e.thread === "coord")) {
+      push(
+        e.seq,
+        divider({
+          text: `調整役が一時停止しました${e.reason ? `: ${e.reason}` : ""}`,
+          at: e.at,
+          tone: "paused",
+        }),
+      );
+    } else if (
+      e.kind === "coordinator.renewed" ||
+      (e.kind === "thread.created" && e.thread === "coord")
+    ) {
       push(e.seq, divider({ text: "調整役が起動しました", at: e.at }));
     } else if (e.kind === "wake.failed") {
-      push(e.seq, divider({ text: `調整役を起こせませんでした${e.reason ? `: ${e.reason}` : ""}`, at: e.at, tone: "failed" }));
+      push(
+        e.seq,
+        divider({
+          text: `調整役を起こせませんでした${e.reason ? `: ${e.reason}` : ""}`,
+          at: e.at,
+          tone: "failed",
+        }),
+      );
     } else if (e.kind === "ask") {
       // Cards come from the inbox below, with their owner's state.
       continue;
     } else if (e.kind === "post" || e.kind === "handoff") {
-      push(e.seq, bubble({ side: "left", who: "調整役", text: e.text, at: e.at, tainted: e.tainted }));
+      push(
+        e.seq,
+        bubble({ side: "left", who: "調整役", text: e.text, at: e.at, tainted: e.tainted }),
+      );
     } else if (INTERNAL_EVENTS.has(e.kind)) {
       push(e.seq, logLine(e), true);
     } else {
@@ -1432,15 +1575,24 @@ function renderMain() {
       );
     }
     for (const card of t.cards) {
-      const node = el("div", { class: "msg msg-left msg-card" }, cardBlock(project, card, t, { inMain: true }));
+      const node = el(
+        "div",
+        { class: "msg msg-left msg-card" },
+        cardBlock(project, card, t, { inMain: true }),
+      );
       w.cardNodes.set(card.card, node);
       push(card.seq, node);
-      if (card.answered === null && t.state !== "done" && t.state !== "failed") answerable.push(card);
+      if (card.answered === null && t.state !== "done" && t.state !== "failed")
+        answerable.push(card);
     }
   }
   if (!owners.has("coord")) {
     for (const card of view.cards ?? []) {
-      const node = el("div", { class: "msg msg-left msg-card" }, cardBlock(project, card, coordOwner, { inMain: true }));
+      const node = el(
+        "div",
+        { class: "msg msg-left msg-card" },
+        cardBlock(project, card, coordOwner, { inMain: true }),
+      );
       w.cardNodes.set(card.card, node);
       push(card.seq, node);
       if (card.answered === null) answerable.push(card);
@@ -1455,7 +1607,10 @@ function renderMain() {
   if (answerable.length > 0) {
     d.mainBanner.hidden = false;
     d.mainBanner.replaceChildren(
-      el("span", { class: "attention-text", text: `確認待ちの質問が ${answerable.length} 件あります` }),
+      el("span", {
+        class: "attention-text",
+        text: `確認待ちの質問が ${answerable.length} 件あります`,
+      }),
       el("button", {
         type: "button",
         class: "btn-sm btn-primary",
@@ -1478,7 +1633,9 @@ function renderMain() {
     d.mainBanner.replaceChildren();
   }
 
-  const visible = ordered.filter((item) => w.detail.main || !item.internal).map((item) => item.node);
+  const visible = ordered
+    .filter((item) => w.detail.main || !item.internal)
+    .map((item) => item.node);
   const tail = [];
   if (visible.length === 0) {
     tail.push(
@@ -1536,7 +1693,12 @@ function renderSub() {
 
   if (w.data.threadError) {
     d.subHead.replaceChildren(
-      el("div", { class: "pane-head-row" }, el("h2", { class: "pane-title", text: w.threadId }), clearButton),
+      el(
+        "div",
+        { class: "pane-head-row" },
+        el("h2", { class: "pane-title", text: w.threadId }),
+        clearButton,
+      ),
     );
     d.subGuide.replaceChildren(
       el(
@@ -1556,7 +1718,12 @@ function renderSub() {
   const data = w.data.thread;
   if (!data) {
     d.subHead.replaceChildren(
-      el("div", { class: "pane-head-row" }, el("h2", { class: "pane-title", text: w.threadId }), clearButton),
+      el(
+        "div",
+        { class: "pane-head-row" },
+        el("h2", { class: "pane-title", text: w.threadId }),
+        clearButton,
+      ),
     );
     d.subGuide.replaceChildren();
     d.subSections.replaceChildren();
@@ -1582,7 +1749,9 @@ function renderSub() {
       view.agent ? el("span", { class: "badge badge-subtle", text: view.agent }) : null,
       el("span", { class: "badge badge-subtle", text: id }),
       view.branch ? el("span", { class: "badge badge-subtle", text: view.branch }) : null,
-      view.turns > 0 ? el("span", { class: "badge badge-subtle", text: `${view.turns} ターン` }) : null,
+      view.turns > 0
+        ? el("span", { class: "badge badge-subtle", text: `${view.turns} ターン` })
+        : null,
       view.tainted ? el("span", { class: "badge badge-tainted", text: "外を読んだ" }) : null,
     ),
   );
@@ -1595,7 +1764,9 @@ function renderSub() {
   const sections = [
     { id: "chat", label: "会話" },
     { id: "diff", label: data.diff ? `変更差分（${fileCount} ファイル）` : "変更差分" },
-    canClose ? { id: "close", label: "スレッドを閉じる" } : { id: "close", label: "記録された結果" },
+    canClose
+      ? { id: "close", label: "スレッドを閉じる" }
+      : { id: "close", label: "記録された結果" },
   ];
   d.subSections.replaceChildren(
     ...sections.map((s) =>
@@ -1642,7 +1813,10 @@ function renderSubEmpty() {
     el(
       "div",
       { class: "guide-box" },
-      el("p", { class: "guide-title", text: "スレッドを選ぶと、ここに会話・変更差分・クローズ操作が表示されます" }),
+      el("p", {
+        class: "guide-title",
+        text: "スレッドを選ぶと、ここに会話・変更差分・クローズ操作が表示されます",
+      }),
       el("p", {
         class: "guide-body small",
         text: "左のスレッド一覧から選ぶか、調整役の会話にある「スレッドを開く」を押してください。質問への回答、変更差分の確認、スレッドを閉じる操作まで、この画面だけで完結します。",
@@ -1691,7 +1865,8 @@ function threadGuide(view, data) {
 
   if (view.state === "blocked") {
     title = "次にすること: 質問に回答する";
-    body = "このスレッドはあなたの判断を待っています。会話の中の質問カードで選択肢を押し、passkey で承認してください。";
+    body =
+      "このスレッドはあなたの判断を待っています。会話の中の質問カードで選択肢を押し、passkey で承認してください。";
     actions.push(
       el("button", {
         type: "button",
@@ -1707,7 +1882,8 @@ function threadGuide(view, data) {
     );
   } else if (view.state === "review_ready") {
     title = "次にすること: 変更差分を確認してスレッドを閉じる";
-    body = "作業が完了し、あなたの確認を待っています。① 変更差分で内容を確かめ、② 問題なければ「取り込んで閉じる」でブランチを取り込んで閉じます。取り込まずに結果だけ記録するなら「スレッドを閉じる」から選べます（どちらも passkey で承認）。";
+    body =
+      "作業が完了し、あなたの確認を待っています。① 変更差分で内容を確かめ、② 問題なければ「取り込んで閉じる」でブランチを取り込んで閉じます。取り込まずに結果だけ記録するなら「スレッドを閉じる」から選べます（どちらも passkey で承認）。";
     actions.push(
       sectionButton("diff", data.diff ? "① 変更差分を見る" : "① 変更差分（なし）", true),
       sectionButton("close", "② スレッドを閉じる"),
@@ -1750,7 +1926,8 @@ function threadGuide(view, data) {
     body = `${view.reason ? `理由: ${view.reason}。` : ""}下の入力欄から追加の指示を送ると再開できます。`;
   } else {
     title = "待機中です";
-    body = "追加で頼みたいことがあれば、下の入力欄から送れます。終わったら「スレッドを閉じる」で結果を記録できます。";
+    body =
+      "追加で頼みたいことがあれば、下の入力欄から送れます。終わったら「スレッドを閉じる」で結果を記録できます。";
   }
 
   return el(
@@ -1789,21 +1966,62 @@ function threadChat(project, view, data) {
       }
     } else if (e.kind === "message") {
       if (isPerson(e)) {
-        add(bubble({ side: "right", who: personLabel(e), text: e.text, at: e.at, undelivered: undelivered.has(e.seq), tainted: e.tainted }));
+        add(
+          bubble({
+            side: "right",
+            who: personLabel(e),
+            text: e.text,
+            at: e.at,
+            undelivered: undelivered.has(e.seq),
+            tainted: e.tainted,
+          }),
+        );
       } else {
-        add(bubble({ side: "left", who: `${e.from || "エージェント"} からの伝言`, text: e.text, at: e.at, undelivered: undelivered.has(e.seq), tainted: e.tainted, tone: "relay" }));
+        add(
+          bubble({
+            side: "left",
+            who: `${e.from || "エージェント"} からの伝言`,
+            text: e.text,
+            at: e.at,
+            undelivered: undelivered.has(e.seq),
+            tainted: e.tainted,
+            tone: "relay",
+          }),
+        );
       }
     } else if (e.kind === "post") {
       add(bubble({ side: "left", who: agentName, text: e.text, at: e.at, tainted: e.tainted }));
     } else if (e.kind === "handoff") {
-      add(bubble({ side: "left", who: `${agentName}・引き継ぎ`, text: e.text, at: e.at, tainted: e.tainted, tone: "relay" }));
+      add(
+        bubble({
+          side: "left",
+          who: `${agentName}・引き継ぎ`,
+          text: e.text,
+          at: e.at,
+          tainted: e.tainted,
+          tone: "relay",
+        }),
+      );
     } else if (e.kind === "ask") {
       const card = cards.get(`c-${e.seq}`);
-      if (card) add(el("div", { class: "msg msg-left msg-card" }, cardBlock(project, card, view, { inMain: false })));
+      if (card)
+        add(
+          el(
+            "div",
+            { class: "msg msg-left msg-card" },
+            cardBlock(project, card, view, { inMain: false }),
+          ),
+        );
       else add(logLine(e), true);
     } else if (e.kind === "card.answered") {
       if (undelivered.has(e.seq)) {
-        add(divider({ text: `${e.card ?? "質問"} への回答は${UNDELIVERED_LABEL}`, at: e.at, tone: "pending" }));
+        add(
+          divider({
+            text: `${e.card ?? "質問"} への回答は${UNDELIVERED_LABEL}`,
+            at: e.at,
+            tone: "pending",
+          }),
+        );
       } else {
         add(logLine(e), true);
       }
@@ -1812,27 +2030,81 @@ function threadChat(project, view, data) {
         const actions =
           e.state === "review_ready"
             ? [
-                el("button", { type: "button", class: "btn-sm", text: "変更差分を見る", onclick: () => setSection("diff") }),
+                el("button", {
+                  type: "button",
+                  class: "btn-sm",
+                  text: "変更差分を見る",
+                  onclick: () => setSection("diff"),
+                }),
               ]
             : [];
-        add(divider({ text: `状態が「${stateLabel(e.state)}」になりました`, at: e.at, tone: e.state, actions }));
+        add(
+          divider({
+            text: `状態が「${stateLabel(e.state)}」になりました`,
+            at: e.at,
+            tone: e.state,
+            actions,
+          }),
+        );
       } else {
         add(logLine(e), true);
       }
     } else if (e.kind === "thread.closed") {
-      add(divider({ text: `スレッドを閉じました（結果: ${verdictLabel(e.verdict)}）`, at: e.at, tone: "done" }));
+      add(
+        divider({
+          text: `スレッドを閉じました（結果: ${verdictLabel(e.verdict)}）`,
+          at: e.at,
+          tone: "done",
+        }),
+      );
     } else if (e.kind === "thread.failed") {
-      add(divider({ text: `スレッドが失敗しました${e.reason ? `: ${e.reason}` : ""}`, at: e.at, tone: "failed" }));
+      add(
+        divider({
+          text: `スレッドが失敗しました${e.reason ? `: ${e.reason}` : ""}`,
+          at: e.at,
+          tone: "failed",
+        }),
+      );
     } else if (e.kind === "thread.paused") {
-      add(divider({ text: `一時停止しました${e.reason ? `: ${e.reason}` : ""}`, at: e.at, tone: "paused" }));
+      add(
+        divider({
+          text: `一時停止しました${e.reason ? `: ${e.reason}` : ""}`,
+          at: e.at,
+          tone: "paused",
+        }),
+      );
     } else if (e.kind === "wake.failed") {
-      add(divider({ text: `起動できませんでした${e.reason ? `: ${e.reason}` : ""}`, at: e.at, tone: "failed" }));
+      add(
+        divider({
+          text: `起動できませんでした${e.reason ? `: ${e.reason}` : ""}`,
+          at: e.at,
+          tone: "failed",
+        }),
+      );
     } else if (e.kind === "file.put") {
-      add(divider({ text: `棚へ保存: ${e.path ?? ""}${e.bytes ? `（${e.bytes} bytes）` : ""}`, at: e.at }));
+      add(
+        divider({
+          text: `棚へ保存: ${e.path ?? ""}${e.bytes ? `（${e.bytes} bytes）` : ""}`,
+          at: e.at,
+        }),
+      );
     } else if (e.kind === "memory.proposed") {
-      add(divider({ text: `記憶の提案: ${e.topic ?? ""}（${e.op === "append" ? "追記" : "置き換え"}）`, at: e.at }));
-    } else if (e.kind === "memory.accepted" || e.kind === "memory.applied" || e.kind === "memory.rejected") {
-      const label = { "memory.accepted": "記憶の承認", "memory.applied": "記憶へ反映", "memory.rejected": "記憶の却下" }[e.kind];
+      add(
+        divider({
+          text: `記憶の提案: ${e.topic ?? ""}（${e.op === "append" ? "追記" : "置き換え"}）`,
+          at: e.at,
+        }),
+      );
+    } else if (
+      e.kind === "memory.accepted" ||
+      e.kind === "memory.applied" ||
+      e.kind === "memory.rejected"
+    ) {
+      const label = {
+        "memory.accepted": "記憶の承認",
+        "memory.applied": "記憶へ反映",
+        "memory.rejected": "記憶の却下",
+      }[e.kind];
       add(divider({ text: `${label}${e.topic ? `: ${e.topic}` : ""}`, at: e.at }));
     } else if (INTERNAL_EVENTS.has(e.kind)) {
       add(logLine(e), true);
@@ -1916,7 +2188,13 @@ function patchBlock(lines) {
   const pre = el("pre", { class: "diff" });
   for (const line of lines) {
     let cls = "diff-line";
-    if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff --git") || line.startsWith("index ")) cls += " diff-file";
+    if (
+      line.startsWith("+++") ||
+      line.startsWith("---") ||
+      line.startsWith("diff --git") ||
+      line.startsWith("index ")
+    )
+      cls += " diff-file";
     else if (line.startsWith("@@")) cls += " diff-hunk";
     else if (line.startsWith("+")) cls += " diff-add";
     else if (line.startsWith("-")) cls += " diff-del";
@@ -2023,8 +2301,11 @@ function diffSection(view, data) {
                   class: "link-btn",
                   text: f.path,
                   onclick: () => {
-                    const target = fileNodes.get(f.path) ??
-                      [...fileNodes.entries()].find(([p]) => f.path.endsWith(p.split("/").pop() ?? ""))?.[1];
+                    const target =
+                      fileNodes.get(f.path) ??
+                      [...fileNodes.entries()].find(([p]) =>
+                        f.path.endsWith(p.split("/").pop() ?? ""),
+                      )?.[1];
                     if (target) {
                       target.open = true;
                       target.scrollIntoView({ block: "start" });
@@ -2058,7 +2339,10 @@ function closeCta() {
   return el(
     "div",
     { class: "cta" },
-    el("span", { class: "small", text: "取り込まずに結果だけ記録する場合は、結果を選んでスレッドを閉じます。" }),
+    el("span", {
+      class: "small",
+      text: "取り込まずに結果だけ記録する場合は、結果を選んでスレッドを閉じます。",
+    }),
     el("button", {
       type: "button",
       class: "btn-secondary",
@@ -2088,7 +2372,10 @@ function closeSection(project, id, view, data) {
   for (const verdict of VERDICTS) {
     const btn = el(
       "button",
-      { type: "button", class: verdict.id === "adopted" ? "verdict-btn is-primary" : "verdict-btn" },
+      {
+        type: "button",
+        class: verdict.id === "adopted" ? "verdict-btn is-primary" : "verdict-btn",
+      },
       el("span", { class: "verdict-label", text: `${verdict.label}（${verdict.id}）` }),
       el("span", { class: "verdict-desc", text: verdict.desc }),
     );
@@ -2113,7 +2400,12 @@ function closeSection(project, id, view, data) {
           : "この操作は結果を記録するだけです。",
       }),
       data.diff
-        ? el("button", { type: "button", class: "btn-sm", text: "← 変更差分をもう一度見る", onclick: () => setSection("diff") })
+        ? el("button", {
+            type: "button",
+            class: "btn-sm",
+            text: "← 変更差分をもう一度見る",
+            onclick: () => setSection("diff"),
+          })
         : null,
       grid,
     ),
@@ -2229,13 +2521,16 @@ function enroll() {
 /* ---------- Routing ---------- */
 
 function parseHash() {
-  const parts = location.hash.replace(/^#\/?/, "").split("/").map((part) => {
-    try {
-      return decodeURIComponent(part);
-    } catch {
-      return part;
-    }
-  });
+  const parts = location.hash
+    .replace(/^#\/?/, "")
+    .split("/")
+    .map((part) => {
+      try {
+        return decodeURIComponent(part);
+      } catch {
+        return part;
+      }
+    });
   if (parts[0] === "p" && parts[1]) {
     return { project: parts[1], threadId: parts[2] === "t" && parts[3] ? parts[3] : null };
   }
