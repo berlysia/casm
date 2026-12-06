@@ -550,3 +550,58 @@ test("memory and files endpoints return the shapes the inbox drawers read", asyn
     await w.close();
   }
 });
+
+test("the coordinator conversation is readable before and after the person speaks", async () => {
+  const w = await windowBox();
+  try {
+    const before = await w.call("GET", "/api/p/demo/threads/coord");
+    assert.equal(before.status, 200, before.text);
+    assert.equal(before.json.view.thread, "coord");
+    assert.equal(before.json.view.casmId, null);
+    assert.ok(Array.isArray(before.json.events));
+    const said = await w.call("POST", "/api/p/demo/say", { text: "hello" });
+    assert.equal(said.status, 200, said.text);
+    const after = await w.call("GET", "/api/p/demo/threads/coord");
+    assert.equal(after.status, 200, after.text);
+    const message = after.json.events.find((e: any) => e.seq === said.json.seq);
+    assert.equal(message.kind, "message");
+    assert.equal(message.origin, "human");
+    assert.equal(message.text, "hello");
+    // Not yet delivered by the hub: the page marks it as such.
+    assert.ok(after.json.view.undelivered.some((e: any) => e.seq === said.json.seq));
+  } finally {
+    await w.close();
+  }
+});
+
+test("the workspace page has panes, chat bubbles, a working line, undelivered marks and open-thread links", () => {
+  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/project/web/static/style.css", import.meta.url), "utf8");
+  // Three panes, the coordinator conversation and its endpoint.
+  for (const needle of ["pane-list", "pane-main", "pane-sub", "workspace-mode", "/threads/coord"])
+    assert.ok(app.includes(needle), needle);
+  // Chat bubbles: the person on the right, agents on the left, with a time.
+  assert.match(app, /event\.origin === "human" \|\| event\.vouched === true/);
+  assert.match(app, /msg-right/);
+  assert.match(app, /msg-left/);
+  assert.match(app, /el\("time"/);
+  // Moving "working…" while a turn runs, and the undelivered label.
+  assert.match(app, /view\.state === "working"/);
+  assert.match(app, /作業中…/);
+  assert.match(app, /未配達（hub が届けるのを待っている）/);
+  assert.match(app, /view\.undelivered/);
+  // Cards in the main conversation lead to their thread; diff and close sit in the thread pane.
+  assert.match(app, /スレッドを開く/);
+  assert.match(app, /スレッドを閉じる（passkey 承認）/);
+  assert.match(app, /変更差分/);
+  assert.match(app, /詳細ログを表示/);
+  // Layouts: three columns when wide, two in the middle, tabs on phones; motion respects the user.
+  assert.match(css, /\.workspace-mode/);
+  assert.match(css, /@media \(min-width: 1100px\)/);
+  assert.match(css, /@media \(min-width: 760px\) and \(max-width: 1099px\)/);
+  assert.match(css, /@media \(max-width: 759px\)/);
+  assert.match(css, /\.msg-right/);
+  assert.match(css, /@keyframes working-/);
+  assert.match(css, /prefers-reduced-motion: reduce/);
+  assert.match(css, /\.thread-row\.is-selected/);
+});
