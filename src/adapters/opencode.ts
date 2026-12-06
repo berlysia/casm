@@ -48,7 +48,7 @@ export const opencode: Adapter = {
     supports: { live: true, mailbox: true },
     enabled: { live: true, mailbox: true },
     // Every write goes through the OS sandbox around the opencode process, so the boundary is bwrap's
-    // (checked 2026-11-30 with a shell under the same bwrapArgs, bubblewrap 0.9.0: README). The
+    // (checked 2026-11-30 with a shell under the same bwrapArgs, bubblewrap 0.9.0: docs/workers.md). The
     // version pins the argv and JSON shape (v2.2.5 sources, dotfiles' mise pin). macOS (sandbox-exec)
     // stays unlisted until it is checked on a Mac.
     writeConfined: {
