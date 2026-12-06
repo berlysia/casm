@@ -1,6 +1,8 @@
 // casm project: entry points that record the person's own word (answer, close, human send/say).
 // The check is a fence, not a boundary: a process with the user's uid can allocate a terminal and
 // clear these variables. Stage 5 adds presence-bound approval; until then assurance is "tty".
+import { adopt } from "./adopt.ts";
+import type { Adoption } from "./adopt.ts";
 import { AGENT_HINTS, localAgentName } from "../envelope.ts";
 import { failure } from "../state.ts";
 import { cardsOf, visible } from "./derive.ts";
@@ -229,13 +231,30 @@ export function close(
   verdict: string | undefined,
   env: NodeJS.ProcessEnv,
   tty: Tty,
+  options: { merge?: boolean } = {},
 ): Event {
-  checkClose(thread, verdict);
+  checkClose(thread, verdict, options.merge === true);
   requireHuman(env, tty, "thread close");
-  return recordClose(dir, project, thread, verdict, { assurance: "tty" });
+  const merged = options.merge === true ? adoptOpen(dir, project, thread) : undefined;
+  return recordClose(dir, project, thread, verdict, {
+    assurance: "tty",
+    ...(merged === undefined ? {} : { merged }),
+  });
 }
-export function checkClose(thread: string, verdict: string | undefined): void {
+// Merges an open thread's branch (closing it is the caller's next step).
+export function adoptOpen(dir: string, project: string, thread: string): Adoption {
+  const view = threadView(dir, project, thread);
+  if (view.state === "done")
+    throw failure(
+      2,
+      `Thread already closed: ${thread} — 様子は casm thread read <project> ${thread}`,
+    );
+  return adopt(dir, view);
+}
+export function checkClose(thread: string, verdict: string | undefined, merge = false): void {
   checkThread(thread);
+  if (merge && verdict !== "adopted")
+    throw failure(2, "--merge goes with --verdict adopted — 取り込むのは採用したときだけ");
   if (thread === COORD)
     throw failure(
       2,

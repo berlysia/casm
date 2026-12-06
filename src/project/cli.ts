@@ -112,7 +112,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   thread send <project> <thread> -- <message|->
   thread list <project> [--json]
   thread read <project> <thread> [--json]
-  thread close <project> <thread> [--verdict adopted|patched|redone|discarded]   (person only)
+  thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--merge]   (person only; --merge merges the branch first)
   say <project> -- <message|->
   answer <project> <card> <number>   (person only)
   inbox <project> [--json]
@@ -181,7 +181,8 @@ ${START}
   casm thread send <project> <thread> -- <message|->
   casm thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place]
                   [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
-  casm thread close <project> <thread> [--verdict adopted|patched|redone|discarded]   （本人のみ）
+  casm thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--merge]   （本人のみ）
+      --merge はブランチをリポジトリの今のブランチへ --no-ff で取り込んでから閉じる（--verdict adopted のときだけ）
 
   <thread> は t- と 16 進 8 桁（例: t-0123abcd）。casm thread list <project> で確かめる。
   ふだんスレッドは調整役が作る。人は list / read で様子を見て、send で伝え、close で閉じる。
@@ -190,7 +191,7 @@ ${START}
   casm thread list my-app
   casm thread read my-app t-0123abcd
   casm thread send my-app t-0123abcd -- "テストも足して"
-  casm thread close my-app t-0123abcd --verdict adopted
+  casm thread close my-app t-0123abcd --verdict adopted --merge
 `,
   say: `casm say — 調整役に話しかける（依頼・追加の指示・質問）
 
@@ -472,11 +473,17 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       return 0;
     }
     if (sub === "close") {
-      const parsed = parse(rest, ["--verdict"], []);
+      const parsed = parse(rest, ["--verdict"], ["--merge"]);
       const [project, thread] = positionals(parsed, 2, "casm thread close <project> <thread>");
       checkName(project!);
-      const event = close(dir, project!, thread!, value(parsed, "--verdict"), process.env, tty());
-      json({ seq: event.seq, thread });
+      const event = close(dir, project!, thread!, value(parsed, "--verdict"), process.env, tty(), {
+        merge: parsed.flags.has("--merge"),
+      });
+      json({
+        seq: event.seq,
+        thread,
+        ...(event.merged === undefined ? {} : { merged: event.merged }),
+      });
       return 0;
     }
     throw failure(

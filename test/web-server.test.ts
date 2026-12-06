@@ -553,3 +553,26 @@ test("memory and files endpoints return the shapes the inbox drawers read", asyn
     await w.close();
   }
 });
+
+test("a merge close is refused before signing when there is no branch, and binds merge", async () => {
+  const w = await windowBox();
+  try {
+    await w.enroll();
+    seedCard(w.box.dir);
+    // T is a seeded thread without a branch to merge.
+    const refused = await w.call("POST", `/api/p/demo/threads/${T}/close-challenge`, {
+      verdict: "adopted",
+      merge: true,
+    });
+    assert.equal(refused.status, 400);
+    assert.match(refused.json.error, /working|no worker|no worktree branch/);
+    assert.equal(refused.json.challenge, undefined);
+    const wrongVerdict = await w.call("POST", `/api/p/demo/threads/${T}/close-challenge`, {
+      verdict: "patched",
+      merge: true,
+    });
+    assert.equal(wrongVerdict.status, 400);
+  } finally {
+    await w.close();
+  }
+});

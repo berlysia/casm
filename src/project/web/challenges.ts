@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 
 export type Bound =
   | { kind: "card"; project: string; card: string; option: number; cardSha256: string }
-  | { kind: "close"; project: string; thread: string; verdict: string | null }
+  | { kind: "close"; project: string; thread: string; verdict: string | null; merge: boolean }
   | { kind: "enroll"; token: string };
 
 export const CHALLENGE_TTL_MS = 60 * 1000;
