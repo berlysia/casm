@@ -37,6 +37,8 @@ import {
 } from "../store.ts";
 import { allThreads, threadView } from "../thread.ts";
 import { checkRequest, Forbidden } from "./auth.ts";
+import { ensureWebBuild } from "./build.ts";
+import type { WebBuild } from "./build.ts";
 import { Challenges, signedChallenge } from "./challenges.ts";
 import type { Bound } from "./challenges.ts";
 import { publicOrigin } from "./config.ts";
@@ -74,11 +76,6 @@ export type {
 } from "./types.ts";
 
 const BODY_LIMIT = 64 * 1024;
-const STATIC: Record<string, string> = {
-  "/app.js": "text/javascript; charset=utf-8",
-  "/style.css": "text/css; charset=utf-8",
-};
-const staticDir = new URL("./static/", import.meta.url);
 
 class NotFound extends Error {}
 type Json = Record<string, unknown>;
@@ -96,13 +93,15 @@ export type WebOptions = {
   // Replaces the platform check (tests).
   allowPeer?: PeerCheck;
   now?: () => number;
+  outdir?: string;
 };
 
-export function createWebHandler(
+export async function createWebHandler(
   dir: string,
   config: WebConfig,
   options: WebOptions = {},
-): (req: IncomingMessage, res: ServerResponse) => void {
+): Promise<(req: IncomingMessage, res: ServerResponse) => void> {
+  const build = await ensureWebBuild(options);
   const challenges = new Challenges(options.now);
   const expected = (challenge: string): Expected => ({
     challenge,
@@ -415,8 +414,10 @@ export function createWebHandler(
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const method = req.method ?? "GET";
     const login = checkRequest(method, req.headers, config);
-    const path = new URL(req.url ?? "/", "http://casm.invalid").pathname;
-    if (method === "GET" && !path.startsWith("/api/")) return serveStatic(path, res);
+    const target = req.url ?? "/";
+    const path = new URL(target, "http://casm.invalid").pathname;
+    if (target.startsWith("/assets/") && target.split("?", 1)[0] !== path) throw new NotFound(path);
+    if (method === "GET" && !path.startsWith("/api/")) return serveStatic(build, path, res);
     const shelf = /^\/api\/p\/([^/]+)\/shelf\/(.+)$/.exec(path);
     if (method === "GET" && shelf !== null)
       return serveShelfImage(dir, project(decode(shelf[1]!)), decode(shelf[2]!), res);
@@ -487,15 +488,25 @@ async function readBody(req: IncomingMessage): Promise<Json> {
     throw failure(2, "Body must be a JSON object");
   return value as Json;
 }
-function serveStatic(path: string, res: ServerResponse): void {
+function serveStatic(build: WebBuild, path: string, res: ServerResponse): void {
+  if (path === "/" || path === "/enroll")
+    return sendStatic(res, "text/html; charset=utf-8", readFileSync(join(build.dir, "index.html")));
+  if (path.startsWith("/assets/")) {
+    const type = build.assets[path];
+    if (type === undefined) throw new NotFound(path);
+    return sendStatic(
+      res,
+      type,
+      readFileSync(join(build.dir, path.slice(1))),
+      "private, max-age=31536000, immutable",
+    );
+  }
   if (path.startsWith("/vendor/")) {
     const vendor = vendorFile(path);
     if (vendor === null) throw new NotFound(path);
     return sendStatic(res, vendor.type, vendor.body);
   }
-  const type = STATIC[path];
-  const file = type === undefined ? "index.html" : path.slice(1);
-  sendStatic(res, type ?? "text/html; charset=utf-8", readFileSync(new URL(file, staticDir)));
+  throw new NotFound(path);
 }
 // Pictures on the shelf (screenshots a thread put there), raster formats only: no SVG, which can
 // carry script.
@@ -518,10 +529,15 @@ function serveShelfImage(dir: string, name: string, path: string, res: ServerRes
   }
   sendStatic(res, IMAGE_TYPES[safe.split(".").pop()!.toLowerCase()]!, body);
 }
-function sendStatic(res: ServerResponse, type: string, body: Buffer): void {
+function sendStatic(
+  res: ServerResponse,
+  type: string,
+  body: Buffer,
+  cacheControl = "no-store",
+): void {
   res.writeHead(200, {
     "content-type": type,
-    "cache-control": "no-store",
+    "cache-control": cacheControl,
     "content-security-policy":
       "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     "x-content-type-options": "nosniff",
@@ -558,7 +574,7 @@ export async function startWeb(
   options: WebOptions = {},
 ): Promise<WebServer> {
   const allow = options.allowPeer ?? platformPeerCheck(options.peerUid ?? 0);
-  const http = createServer(createWebHandler(dir, config, options));
+  const http = createServer(await createWebHandler(dir, config, options));
   const server = createNetServer({ pauseOnConnect: true }, (socket) => {
     const { remotePort, localPort } = socket;
     void (async () => {

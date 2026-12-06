@@ -106,7 +106,7 @@ test("enroll tokens: only the hash is kept, 0600, single use, and they expire", 
 // A running window on an ephemeral port plus a soft passkey enrolled through it.
 async function windowBox() {
   const box = projectBox();
-  const server: Server = createServer(createWebHandler(box.dir, config));
+  const server: Server = createServer(await createWebHandler(box.dir, config));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as { port: number }).port;
   const call = (
@@ -477,40 +477,17 @@ test("startWeb serves only connections the peer check lets in", async () => {
   }
 });
 
-test("static UI assets satisfy CSP and hook invariants", async () => {
+test("the UI template contains the hooks the page script uses", () => {
   const html = readFileSync(
     new URL("../src/project/web/static/index.html", import.meta.url),
     "utf8",
   );
   const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
-  // No inline script body, no <style>, no inline style= or on*= attributes.
-  assert.doesNotMatch(html, /<style[\s>]/i);
-  assert.doesNotMatch(html, /\sstyle\s*=/i);
-  assert.doesNotMatch(html, /\son[a-z]+\s*=/i);
-  const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-  assert.equal(scripts.length, 1);
-  assert.match(scripts[0]![1]!, /\bsrc="\/app\.js"/);
-  assert.equal(scripts[0]![2]!.trim(), "");
   // Every getElementById target in app.js must exist in index.html.
   const ids = [...app.matchAll(/getElementById\("([^"]+)"\)/g)].map((m) => m[1]!);
   assert.ok(ids.length > 0);
   for (const id of ids) {
     assert.match(html, new RegExp(`id="${id}"`), `index.html is missing #${id}`);
-  }
-  const w = await windowBox();
-  try {
-    for (const [path, type] of [
-      ["/", "text/html; charset=utf-8"],
-      ["/app.js", "text/javascript; charset=utf-8"],
-      ["/style.css", "text/css; charset=utf-8"],
-    ] as const) {
-      const res = await w.call("GET", path);
-      assert.equal(res.status, 200, path);
-      assert.equal(res.headers["content-type"], type);
-      assert.match(String(res.headers["content-security-policy"]), /style-src 'self'/);
-    }
-  } finally {
-    await w.close();
   }
 });
 

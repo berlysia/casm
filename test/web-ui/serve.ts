@@ -44,7 +44,7 @@ server.listen(0, "127.0.0.1");
 await once(server, "listening");
 const { port } = server.address() as AddressInfo;
 const owner = "owner@example.test";
-const handler = createWebHandler(dir, {
+const handler = await createWebHandler(dir, {
   owner,
   host: "localhost",
   httpsPort: port,
