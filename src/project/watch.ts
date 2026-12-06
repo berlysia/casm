@@ -4,14 +4,43 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { answer } from "./human.ts";
+import { isMissing, privateRead, processMatches } from "../state.ts";
+import { sanitize } from "./protocol.ts";
+import { answer, say } from "./human.ts";
 import type { Tty } from "./human.ts";
 import { inboxText } from "./render.ts";
 import { projectPath, readConfig, readEvents } from "./store.ts";
 import { allThreads } from "./thread.ts";
 
 const CLEAR = "\u001b[2J\u001b[H";
-const HELP = "カードに答える: <カード> <番号>（例: c-12 1）  終了: q";
+const HELP =
+  "回答: <カード> <番号>（例: c-12 1）  調整役へ発言: say <発言>  更新: r  ヘルプ: ?  終了: q";
+const COMMANDS = [
+  "回答: <カード> <番号>（例: c-12 1）",
+  "調整役へ発言: say <発言>（例: say README を確認して）",
+  "更新: r / reload  ヘルプ: ? / help  終了: q / quit",
+].join("\n");
+
+export function isHubRunning(dir: string): boolean {
+  try {
+    const owner: unknown = JSON.parse(privateRead(join(dir, "locks", "casm-hub")));
+    return (
+      typeof owner === "object" &&
+      owner !== null &&
+      "pid" in owner &&
+      typeof owner.pid === "number" &&
+      Number.isSafeInteger(owner.pid) &&
+      owner.pid > 0 &&
+      "start" in owner &&
+      typeof owner.start === "string" &&
+      processMatches(owner.pid, owner.start)
+    );
+  } catch (error) {
+    // The lock can disappear or still be empty while the hub starts.
+    if (error instanceof SyntaxError || isMissing(error as NodeJS.ErrnoException)) return false;
+    throw error;
+  }
+}
 
 export function screen(dir: string, project: string, note: string): string {
   const text = inboxText(
@@ -19,8 +48,9 @@ export function screen(dir: string, project: string, note: string): string {
     allThreads(dir, project),
     readEvents(dir, project),
     readConfig(dir, project),
+    { hubRunning: isHubRunning(dir) },
   );
-  return `${CLEAR}${text}\n${note === "" ? "" : `${note}\n`}${HELP}\n`;
+  return `${CLEAR}${text}\n${note === "" ? "" : `${sanitize(note, true)}\n`}${HELP}\n`;
 }
 
 // What a typed line does: null to quit, otherwise the note shown under the inbox.
@@ -31,9 +61,20 @@ export function handleLine(
   env: NodeJS.ProcessEnv,
   tty: Tty,
 ): string | null {
-  const words = line.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return "";
+  const input = line.trim();
+  if (input === "") return "";
+  const words = input.split(/\s+/);
   if (words[0] === "q" || words[0] === "quit") return null;
+  if (input === "r" || input === "reload") return "更新しました";
+  if (input === "?" || input === "help") return COMMANDS;
+  if (words[0] === "say" && words.length > 1) {
+    try {
+      say(dir, project, input.slice(3).trimStart(), env, tty, false);
+      return "調整役への発言を受け付けました";
+    } catch (error) {
+      return `発言できなかった: ${(error as Error).message}`;
+    }
+  }
   if (words.length !== 2) return `分からない入力: ${line.trim()}`;
   try {
     const result = answer(dir, project, words[0]!, words[1]!, env, tty);

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { appendEvents, readEvents } from "../src/project/store.ts";
-import { handleLine, screen } from "../src/project/watch.ts";
+import { handleLine, isHubRunning, screen } from "../src/project/watch.ts";
+import { acquireKeyedLock } from "../src/state.ts";
 import { cli } from "./helpers.ts";
 import { human, projectBox } from "./project-helpers.ts";
 
@@ -38,7 +41,7 @@ test("watch shows the inbox with the answer help under it", () => {
     const text = screen(box.dir, "demo", "メモ");
     assert.match(text, /プロジェクト demo/);
     assert(text.includes(card));
-    assert.match(text, /メモ\nカードに答える: <カード> <番号>/);
+    assert.match(text, /メモ\n回答: <カード> <番号>.*say <発言>.*更新: r.*ヘルプ: \?.*終了: q/);
   } finally {
     box.cleanup();
   }
@@ -70,6 +73,51 @@ test("without a terminal, casm watch prints the inbox once and exits", async () 
     const out = await cli(box.env, ["watch", "demo"]);
     assert.equal(out.code, 0, out.stderr);
     assert.match(out.stdout, /^プロジェクト demo/);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("watch detects a live hub lock without creating state", () => {
+  const box = projectBox();
+  try {
+    const absent = join(box.dir, "absent");
+    assert.equal(isHubRunning(absent), false);
+    assert.equal(existsSync(absent), false);
+    assert.match(screen(box.dir, "demo", ""), /hub が動いていません/);
+    const release = acquireKeyedLock(box.dir, "casm-hub");
+    try {
+      assert.equal(isHubRunning(box.dir), true);
+      assert.doesNotMatch(screen(box.dir, "demo", ""), /hub が動いていません/);
+    } finally {
+      release();
+    }
+    const lock = join(box.dir, "locks", "casm-hub");
+    writeFileSync(lock, JSON.stringify({ pid: process.pid, start: "stale" }), { mode: 0o600 });
+    assert.equal(isHubRunning(box.dir), false);
+    assert.equal(existsSync(lock), true);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("watch can send a message to the coordinator, reload and show help", () => {
+  const box = projectBox();
+  try {
+    for (const command of ["r", "reload"])
+      assert.equal(handleLine(box.dir, "demo", command, {}, human), "更新しました");
+    for (const command of ["?", "help"])
+      assert.match(handleLine(box.dir, "demo", command, {}, human)!, /say README を確認して/);
+    assert.equal(handleLine(box.dir, "demo", "say", {}, human), "分からない入力: say");
+    assert.match(
+      handleLine(box.dir, "demo", "say README  を確認して", {}, human)!,
+      /受け付けました/,
+    );
+    const message = readEvents(box.dir, "demo").at(-1)!;
+    assert.equal(message.kind, "message");
+    assert.equal(message.thread, "coord");
+    assert.equal(message.origin, "human");
+    assert.equal(message.text, "README  を確認して");
   } finally {
     box.cleanup();
   }

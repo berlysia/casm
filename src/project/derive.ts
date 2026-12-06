@@ -34,6 +34,7 @@ export type ThreadView = {
   title: string;
   agent: string;
   casmId: string | null;
+  branch: string | null;
   handle: string | null;
   createdAt: string | null;
   createdSeq: number | null;
@@ -268,6 +269,7 @@ export function deriveThread(
     title: (created?.title as string) ?? (thread === COORD ? "調整役" : thread),
     agent: (session?.agent as string) ?? (created?.agent as string) ?? "",
     casmId,
+    branch: record?.worktree?.branch ?? record?.cloud?.branch ?? null,
     handle: (session?.handle as string) ?? null,
     createdAt: (created?.at as string) ?? null,
     createdSeq: created?.seq ?? null,
