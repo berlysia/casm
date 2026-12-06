@@ -11,7 +11,16 @@ import { join } from "node:path";
 import { failure } from "../../state.ts";
 import type { Failure } from "../../state.ts";
 import { listShelf } from "../files.ts";
-import { checkClose, findCard, recordAnswer, recordClose, recordMessage } from "../human.ts";
+import { adoptionTarget } from "../adopt.ts";
+import type { Adoption } from "../adopt.ts";
+import {
+  adoptOpen,
+  checkClose,
+  findCard,
+  recordAnswer,
+  recordClose,
+  recordMessage,
+} from "../human.ts";
 import { indexText, topics } from "../memory.ts";
 import { inboxJson, threadEvents, threadListJson } from "../render.ts";
 import {
@@ -258,9 +267,18 @@ export function createWebHandler(
         const p = project(name!);
         const verdict = body.verdict === undefined || body.verdict === null ? null : body.verdict;
         if (verdict !== null && typeof verdict !== "string") throw failure(2, "Bad verdict");
-        checkClose(thread!, verdict ?? undefined);
-        threadView(dir, p, thread!);
-        const challenge = challenges.issue({ kind: "close", project: p, thread: thread!, verdict });
+        const merge = body.merge === true;
+        checkClose(thread!, verdict ?? undefined, merge);
+        const view = threadView(dir, p, thread!);
+        // Refuse before the person signs when the merge cannot happen.
+        if (merge) adoptionTarget(dir, view);
+        const challenge = challenges.issue({
+          kind: "close",
+          project: p,
+          thread: thread!,
+          verdict,
+          merge,
+        });
         return { challenge, rpId: config.host, allowCredentials: allowCredentials() };
       },
     },
@@ -273,17 +291,29 @@ export function createWebHandler(
         const { bound, challenge, proof } = approve(body, "close");
         if (bound.project !== p || bound.thread !== thread)
           throw new WebAuthnError("challenge was issued for another thread");
+        let merged: Adoption | undefined;
+        if (bound.merge) {
+          // The challenge is used up before the merge, so one signature merges at most once.
+          if (!challenges.consume(challenge)) throw failure(2, "The challenge was already used");
+          merged = adoptOpen(dir, p, thread!);
+        }
         const event = recordClose(
           dir,
           p,
           thread!,
           bound.verdict ?? undefined,
-          { assurance: "passkey", by: login, ...proof },
+          {
+            assurance: "passkey",
+            by: login,
+            ...proof,
+            ...(merged === undefined ? {} : { merged }),
+          },
           () => {
-            if (!challenges.consume(challenge)) throw failure(2, "The challenge was already used");
+            if (!bound.merge && !challenges.consume(challenge))
+              throw failure(2, "The challenge was already used");
           },
         );
-        return { seq: event.seq };
+        return { seq: event.seq, ...(merged === undefined ? {} : { merged }) };
       },
     },
     {

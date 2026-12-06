@@ -1098,6 +1098,31 @@ async function thread(project, id, seq) {
 
   if (view.state !== "done") {
     const closeButtons = [];
+    // A thread with a branch can be merged into the repository and closed in one passkey step.
+    const canMerge = Boolean(data.diff) && view.state !== "working" && view.state !== "waiting";
+    const mergeBlock = canMerge
+      ? (() => {
+          const adopted = VERDICTS.find((v) => v.id === "adopted");
+          const btn = el("button", {
+            type: "button",
+            class: "btn-primary merge-btn",
+            text: `取り込んで閉じる（${data.diff.branch} を merge）`,
+          });
+          btn.addEventListener("click", () =>
+            closeThread(project, id, adopted, closeButtons, true),
+          );
+          closeButtons.push(btn);
+          return el(
+            "div",
+            { class: "panel" },
+            el("p", {
+              class: "small",
+              text: "差分を確かめたら、ここでブランチをプロジェクトのリポジトリの今のブランチへ取り込み（--no-ff）、「採用」で閉じます。未コミットの変更があるときや衝突したときは何もせずに止まります。push はしません。",
+            }),
+            btn,
+          );
+        })()
+      : null;
     const grid = el("div", { class: "verdict-grid" });
     for (const verdict of VERDICTS) {
       const btn = el(
@@ -1110,6 +1135,7 @@ async function thread(project, id, seq) {
       closeButtons.push(btn);
       grid.append(btn);
     }
+    if (mergeBlock) nodes.push(el("h2", { text: "取り込む（passkey 承認）" }), mergeBlock);
     nodes.push(
       el("h2", { text: "スレッドを閉じる（passkey 承認）" }),
       el(
@@ -1117,7 +1143,7 @@ async function thread(project, id, seq) {
         { class: "panel" },
         el("p", {
           class: "small muted",
-          text: "先に上の変更差分やブランチを端末で確認・取り込みしてから、結果を選んで passkey で閉じてください。",
+          text: "取り込まずに閉じるときは、結果を選んで passkey で閉じてください。",
         }),
         grid,
       ),
@@ -1127,18 +1153,23 @@ async function thread(project, id, seq) {
   main.replaceChildren(...nodes);
 }
 
-async function closeThread(project, id, verdict, buttons) {
+async function closeThread(project, id, verdict, buttons, merge = false) {
   for (const btn of buttons) btn.disabled = true;
   try {
     say("passkey で確かめています…", "info");
     const base = `/api/p/${encodeURIComponent(project)}/threads/${encodeURIComponent(id)}`;
-    const options = await api(`${base}/close-challenge`, { verdict: verdict.id });
+    const options = await api(`${base}/close-challenge`, { verdict: verdict.id, merge });
     if (!Array.isArray(options.allowCredentials) || options.allowCredentials.length === 0) {
       say(PASSKEY_MISSING_MESSAGE, "error");
       return;
     }
-    await api(`${base}/close`, { credential: await sign(options) });
-    say(`${id} を「${verdict.label}（${verdict.id}）」で閉じました`, "ok");
+    const result = await api(`${base}/close`, { credential: await sign(options) });
+    say(
+      result.merged
+        ? `${result.merged.branch} を ${result.merged.into} に取り込み（${result.merged.commit.slice(0, 8)}）、${id} を閉じました`
+        : `${id} を「${verdict.label}（${verdict.id}）」で閉じました`,
+      "ok",
+    );
     if (currentRedraw) await currentRedraw();
   } catch (error) {
     say(`閉じられなかった: ${error.message}`, "error");
