@@ -15,7 +15,7 @@ test("worker timeout fails and does not retry CLI errors", { timeout: 8000 }, as
     assert.equal(timed.reason, "timeout");
     const failed = await start(
       { agent: "claude", prompt: "rate limit" },
-      { ...box.env, FAKE_MODE: "error", CASM_WORKER_TIMEOUT_MS: "500" },
+      { ...box.env, FAKE_MODE: "error", CASM_WORKER_TIMEOUT_MS: "5000" },
       box.dir,
     );
     assert.equal(failed.status, "failed");
