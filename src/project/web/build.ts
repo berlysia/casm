@@ -22,6 +22,7 @@ const defaultOutdir = join(root, ".web-dist");
 const inputs = [
   client,
   staticDir,
+  join(import.meta.dirname, "../thread-state.ts"),
   import.meta.filename,
   join(root, "tsconfig.json"),
   join(root, "package.json"),
@@ -45,17 +46,16 @@ export async function buildWeb({ outdir = defaultOutdir }: BuildOptions = {}): P
   const staging = mkdtempSync(join(outdir, ".build-"));
   const output = join(staging, "site");
   try {
-    const app = join(staticDir, "app.js");
-    const style = join(staticDir, "style.css");
+    const app = join(client, "main.tsx");
+    const diffStyle = fileURLToPath(import.meta.resolve("diff2html/bundles/css/diff2html.min.css"));
     const { metafile } = await build({
       absWorkingDir: root,
-      entryPoints: { app, style },
+      entryPoints: { app, "diff-style": diffStyle },
       tsconfig: join(client, "tsconfig.json"),
       format: "esm",
       bundle: true,
       splitting: true,
       minify: true,
-      external: ["/vendor/*"],
       metafile: true,
       entryNames: "assets/[name]-[hash]",
       chunkNames: "assets/[name]-[hash]",
@@ -64,26 +64,34 @@ export async function buildWeb({ outdir = defaultOutdir }: BuildOptions = {}): P
     });
     const assets: Record<string, string> = {};
     const entries = new Map<string, string>();
-    for (const [file, { entryPoint }] of Object.entries(metafile.outputs)) {
+    let stylePath: string | undefined;
+    for (const [file, { entryPoint, cssBundle }] of Object.entries(metafile.outputs)) {
       const path = "/" + relative(output, resolve(root, file)).split(sep).join("/");
       const type = contentTypes[extname(path)];
       if (!assetPath.test(path) || type === undefined)
         throw new Error(`Unexpected web asset: ${path}`);
       assets[path] = type;
-      if (entryPoint !== undefined) entries.set(resolve(root, entryPoint), path);
+      if (entryPoint !== undefined) {
+        const entry = resolve(root, entryPoint);
+        entries.set(entry, path);
+        if (entry === app && cssBundle)
+          stylePath = "/" + relative(output, resolve(root, cssBundle)).split(sep).join("/");
+      }
     }
     const scriptPath = entries.get(app);
-    const stylePath = entries.get(style);
-    if (scriptPath === undefined || stylePath === undefined)
+    const diffStylePath = entries.get(diffStyle);
+    if (scriptPath === undefined || stylePath === undefined || diffStylePath === undefined)
       throw new Error("Web build did not emit its script and stylesheet");
     const template = readFileSync(join(staticDir, "index.html"), "utf8");
     const scriptSrc = 'src="/app.js"';
     const styleHref = 'href="/style.css"';
-    if (!template.includes(scriptSrc) || !template.includes(styleHref))
+    const diffHref = 'data-diff-css="/diff.css"';
+    if (![scriptSrc, styleHref, diffHref].every((placeholder) => template.includes(placeholder)))
       throw new Error("Web index template is missing its script or stylesheet reference");
     const html = template
       .replace(scriptSrc, `src="${scriptPath}"`)
-      .replace(styleHref, `href="${stylePath}"`);
+      .replace(styleHref, `href="${stylePath}"`)
+      .replace(diffHref, `data-diff-css="${diffStylePath}"`);
     writeFileSync(join(output, "index.html"), html);
     writeFileSync(join(output, "manifest.json"), `${JSON.stringify(assets, null, 2)}\n`);
 

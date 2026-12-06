@@ -1,0 +1,230 @@
+import { Composer, DraftProvider } from "./Composer.tsx";
+import { flushSync } from "react-dom";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { Outlet } from "@tanstack/react-router";
+import { Chat, ChatScroll, DetailToggle, StateBadge } from "./Chat.tsx";
+import { inboxQuery, projectKey, threadQuery, useProjectEvents } from "./data.ts";
+import { threadHash } from "./model/routes.ts";
+import { ATTENTION_STATES, workerThreads } from "./model/status.ts";
+import { clip } from "./model/text.ts";
+import { coordinatorTimeline } from "./model/timeline.ts";
+import { Shell } from "./Shell.tsx";
+import { ThreadList } from "./ThreadList.tsx";
+import { WorkspaceContext, type Pane, type Section } from "./workspace-context.ts";
+
+export function Workspace({ project, thread }: { project: string; thread: string | undefined }) {
+  const cache = useQueryClient();
+  const { data: inbox } = useSuspenseQuery(inboxQuery(project));
+  const { data: coord } = useSuspenseQuery(threadQuery(project, "coord"));
+  const { connection, refreshError } = useProjectEvents(project);
+  const [mainDetail, setMainDetail] = useState(false);
+  const [detail, setDetail] = useState(false);
+  const [tab, setTab] = useState<Pane>(thread ? "thread" : "coord");
+  const [section, setSection] = useState<Section>("chat");
+  const [selected, setSelected] = useState(thread);
+  const pending = useRef<{ id: string; section: Section } | null>(null);
+  const passkey = useRef<AbortController | null>(null);
+  const [signing, setSigning] = useState(false);
+  const follow = useRef(true);
+  const mainPane = useRef<HTMLElement>(null);
+  if (thread !== selected) {
+    setSelected(thread);
+    setTab(thread ? "thread" : tab === "thread" ? "list" : tab);
+    setSection(pending.current && pending.current.id === thread ? pending.current.section : "chat");
+  }
+  useLayoutEffect(() => {
+    pending.current = null;
+  }, [thread]);
+  useLayoutEffect(() => {
+    document.body.classList.add("workspace-mode");
+    return () => {
+      document.body.classList.remove("workspace-mode");
+      passkey.current?.abort();
+    };
+  }, []);
+  const conversation = useMemo(
+    () => coordinatorTimeline(inbox, coord, mainDetail),
+    [inbox, coord, mainDetail],
+  );
+  const threads = useMemo(() => workerThreads(inbox.threads), [inbox]);
+  const attention = threads.filter((t) => ATTENTION_STATES.has(t.state));
+  const waiting = conversation.waitingCards;
+  const title = thread && (inbox.threads.find((t) => t.thread === thread)?.title || thread);
+  const openThread = (id: string, next?: Section) => {
+    setTab("thread");
+    if (id === thread) {
+      if (next) setSection(next);
+      document.querySelector(".pane-sub .chat-scroll")?.scrollIntoView({ block: "nearest" });
+    } else {
+      pending.current = { id, section: next ?? "chat" };
+      location.hash = threadHash(project, id);
+    }
+  };
+  const jump = () => {
+    const first = waiting[0];
+    if (!first) return;
+    flushSync(() => setTab("coord"));
+    const node = mainPane.current?.querySelector(`[data-card="${CSS.escape(first.card)}"]`);
+    if (node) {
+      node.scrollIntoView({ block: "center" });
+      node.classList.add("is-flash");
+      window.setTimeout(() => node.classList.remove("is-flash"), 1600);
+    }
+  };
+  const tabs = [
+    { id: "coord", label: "調整役", count: waiting.length },
+    { id: "list", label: "スレッド一覧", count: attention.length },
+    { id: "thread", label: title ? "スレッド　" + clip(title, 14) : "スレッド" },
+  ] as const;
+  const view = coord.view;
+  return (
+    <Shell
+      project={project}
+      thread={title}
+      connection={connection}
+      refreshError={refreshError}
+      refresh={() =>
+        cache.invalidateQueries({ queryKey: projectKey(project) }, { throwOnError: true })
+      }
+    >
+      <WorkspaceContext.Provider
+        value={{
+          project,
+          thread,
+          openThread,
+          setTab,
+          section,
+          setSection,
+          detail,
+          setDetail,
+          passkey,
+          signing,
+          setSigning,
+        }}
+      >
+        <DraftProvider>
+          <div className={`workspace tab-${tab}`}>
+            <nav className="ws-tabs" role="tablist" aria-label="表示する欄">
+              {tabs.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  className={`ws-tab ws-tab-${t.id}${tab === t.id ? " is-active" : ""}`}
+                  aria-selected={tab === t.id}
+                  onClick={() => setTab(t.id)}
+                >
+                  <span>{t.label}</span>
+                  {"count" in t && (
+                    <span className="tab-badge" hidden={!t.count}>
+                      {t.count}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </nav>
+            <div className="ws-grid">
+              <ThreadList threads={threads} />
+              <section ref={mainPane} className="pane pane-main" aria-label="調整役との会話">
+                <div className="pane-head">
+                  <div className="pane-head-row">
+                    <h2 className="pane-title">調整役</h2>
+                    <div className="marks">
+                      {view.casmId != null ? (
+                        <StateBadge state={view.state} />
+                      ) : (
+                        <span className="badge state-idle">未起動</span>
+                      )}
+                      {view.agent && <span className="badge badge-subtle">{view.agent}</span>}
+                      {view.tainted && <span className="badge badge-tainted">外を読んだ</span>}
+                    </div>
+                  </div>
+                  <DetailToggle checked={mainDetail} change={setMainDetail} />
+                </div>
+                <div className="pane-notice">
+                  {inbox.hub?.running === false && (
+                    <div className="notice notice-error small">
+                      <div>hub が止まっています</div>
+                      <div>
+                        起動する（hub 端末）　<code>casm hub run</code>
+                      </div>
+                    </div>
+                  )}
+                  {view.casmId && view.state === "paused" && (
+                    <div className="notice notice-paused small">
+                      <div>一時停止{view.reason && "　" + view.reason}</div>
+                    </div>
+                  )}
+                  {view.casmId && view.state === "failed" && (
+                    <div className="notice notice-error small">
+                      {view.reason && <div>{view.reason}</div>}
+                      <div>
+                        立て直す（hub 端末）　<code>casm coordinator renew {project}</code>
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <div className="attention-banner" hidden={!waiting.length}>
+                  {waiting.length > 0 && (
+                    <button type="button" className="btn-sm btn-primary" onClick={jump}>
+                      未回答の質問 {waiting.length} 件へ移動
+                    </button>
+                  )}
+                </div>
+                <ChatScroll follow={follow}>
+                  <Chat conversation={conversation} main />
+                </ChatScroll>
+                <Composer follow={follow} />
+              </section>
+              <section className="pane pane-sub" aria-label="スレッドの会話">
+                {thread ? (
+                  <Outlet />
+                ) : (
+                  <>
+                    <div className="pane-head sub-head">
+                      <div className="pane-head-row">
+                        <h2 className="pane-title">スレッド</h2>
+                      </div>
+                    </div>
+                    <div className="sub-guide">
+                      <div className="guide-box">
+                        <p className="guide-title">スレッドを選ぶ</p>
+                      </div>
+                    </div>
+                    <div className="sub-toolbar">
+                      <div className="segmented" role="tablist" aria-label="スレッドの表示" />
+                    </div>
+                    <div className="pane-scroll chat-scroll">
+                      {attention.length > 0 && (
+                        <>
+                          <h3 className="quick-title">あなたの確認待ち</h3>
+                          <div className="quick-list">
+                            {attention.map((t) => (
+                              <button
+                                type="button"
+                                className="quick-btn"
+                                key={t.thread}
+                                onClick={() =>
+                                  openThread(t.thread, t.state === "review_ready" ? "diff" : "chat")
+                                }
+                              >
+                                <StateBadge state={t.state} />
+                                <span className="quick-title-text">{t.title || t.thread}</span>
+                                <span className="muted small">{t.thread}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </>
+                )}
+              </section>
+            </div>
+          </div>
+        </DraftProvider>
+      </WorkspaceContext.Provider>
+    </Shell>
+  );
+}

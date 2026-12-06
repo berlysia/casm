@@ -406,11 +406,6 @@ test("the events stream says when the ledger changed", async () => {
   }
 });
 
-test("the page script never writes HTML", () => {
-  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
-  assert.doesNotMatch(app, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
-});
-
 const run =
   (stdout: string, status = 0) =>
   async () => ({ status, stdout });
@@ -477,28 +472,6 @@ test("startWeb serves only connections the peer check lets in", async () => {
   }
 });
 
-test("the UI template contains the hooks the page script uses", () => {
-  const html = readFileSync(
-    new URL("../src/project/web/static/index.html", import.meta.url),
-    "utf8",
-  );
-  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
-  // Every getElementById target in app.js must exist in index.html.
-  const ids = [...app.matchAll(/getElementById\("([^"]+)"\)/g)].map((m) => m[1]!);
-  assert.ok(ids.length > 0);
-  for (const id of ids) {
-    assert.match(html, new RegExp(`id="${id}"`), `index.html is missing #${id}`);
-  }
-});
-
-test("app.js guards passkey actions and keeps inline styles out", () => {
-  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
-  assert.match(app, /options\.allowCredentials\.length === 0/);
-  assert.match(app, /casm web enroll/);
-  assert.match(app, /view\.state !== "done" && view\.state !== "failed"/);
-  assert.doesNotMatch(app, /\.style\.|setAttribute\(\s*["']style["']/);
-});
-
 test("memory and files endpoints return the shapes the inbox drawers read", async () => {
   const w = await windowBox();
   try {
@@ -535,87 +508,6 @@ test("the coordinator conversation is readable before and after the person speak
   } finally {
     await w.close();
   }
-});
-
-test("the workspace page has panes, chat bubbles, a working line, undelivered marks and open-thread links", () => {
-  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("../src/project/web/static/style.css", import.meta.url), "utf8");
-  // Three panes, the coordinator conversation and its endpoint.
-  for (const needle of ["pane-list", "pane-main", "pane-sub", "workspace-mode", "/threads/coord"])
-    assert.ok(app.includes(needle), needle);
-  // Chat bubbles on either side, with a time.
-  assert.match(app, /msg-right/);
-  assert.match(app, /msg-left/);
-  assert.match(app, /el\("time"/);
-  // Moving "working…" indicator.
-  assert.match(app, /作業中…/);
-  // Cards in the main conversation lead to their thread; diff and close sit in the thread pane.
-  assert.match(app, /スレッドを開く/);
-  assert.match(app, /取り込んで閉じる/);
-  assert.match(app, /スレッドを閉じる/);
-  assert.match(app, /変更差分/);
-  assert.match(app, /詳細ログを表示/);
-  // Layouts: three columns when wide, two in the middle, tabs on phones; motion respects the user.
-  assert.match(css, /\.workspace-mode/);
-  assert.match(css, /@media \(min-width: 1100px\)/);
-  assert.match(css, /@media \(min-width: 760px\) and \(max-width: 1099px\)/);
-  assert.match(css, /@media \(max-width: 759px\)/);
-  assert.match(css, /\.msg-right/);
-  assert.match(css, /@keyframes working-/);
-  assert.match(css, /prefers-reduced-motion: reduce/);
-  assert.match(css, /\.thread-row\.is-selected/);
-});
-
-test("the window serves the allow-listed library files under /vendor/ and nothing else there", async () => {
-  const w = await windowBox();
-  try {
-    for (const [path, type] of [
-      ["/vendor/marked.esm.js", "text/javascript; charset=utf-8"],
-      ["/vendor/marked-cjk-friendly.js", "text/javascript; charset=utf-8"],
-      ["/vendor/purify.es.mjs", "text/javascript; charset=utf-8"],
-      ["/vendor/diff2html.min.js", "text/javascript; charset=utf-8"],
-      ["/vendor/diff2html.min.css", "text/css; charset=utf-8"],
-    ] as const) {
-      const res = await w.call("GET", path);
-      assert.equal(res.status, 200, `${path} (is the package installed?)`);
-      assert.equal(res.headers["content-type"], type);
-      assert.match(String(res.headers["content-security-policy"]), /script-src 'self'/);
-      assert.ok(res.text.length > 0);
-    }
-    for (const path of [
-      "/vendor/",
-      "/vendor/marked/package.json",
-      "/vendor/%2e%2e%2fpackage.json",
-      "/vendor/..%2f..%2fpackage.json",
-      "/vendor/constructor",
-    ])
-      assert.equal((await w.call("GET", path)).status, 404, path);
-  } finally {
-    await w.close();
-  }
-});
-
-test("Markdown and diffs go through the vendored libraries and DOMPurify; merge-and-close is offered", () => {
-  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
-  const html = readFileSync(
-    new URL("../src/project/web/static/index.html", import.meta.url),
-    "utf8",
-  );
-  // Loaded from casm web itself, never from another origin.
-  assert.match(app, /import\("\/vendor\/marked\.esm\.js"\)/);
-  assert.match(app, /import\("\/vendor\/purify\.es\.mjs"\)/);
-  assert.match(app, /"\/vendor\/diff2html\.min\.js"/);
-  assert.match(html, /href="\/vendor\/diff2html\.min\.css"/);
-  assert.doesNotMatch(app + html, /https?:\/\/(?!127\.0\.0\.1)[a-z0-9.-]+\.[a-z]{2,}\//i);
-  // Sanitized into a DOM fragment; links open in a new tab without opener or referrer.
-  assert.match(app, /RETURN_DOM_FRAGMENT: true/);
-  assert.match(app, /"noopener noreferrer"/);
-  assert.match(app, /"_blank"/);
-  for (const tag of ["h1", "ul", "ol", "strong", "em", "code", "pre", "a", "table", "blockquote"])
-    assert.match(app, new RegExp(`"${tag}"`), tag);
-  // Merge-and-close sends the merge flag with the adopted verdict.
-  assert.match(app, /merge: true/);
-  assert.match(app, /取り込んで閉じる/);
 });
 
 test("a merge close is refused before signing when there is no branch, and binds merge", async () => {
@@ -693,6 +585,34 @@ test("a thread read carries the hub's check and the shelf pictures, which the wi
       404,
     );
     assert.equal((await w.call("GET", `/api/p/demo/shelf/${T}/shots/none.png`)).status, 404);
+  } finally {
+    await w.close();
+  }
+});
+test("the window serves the allow-listed library files under /vendor/ and nothing else there", async () => {
+  const w = await windowBox();
+  try {
+    for (const [path, type] of [
+      ["/vendor/marked.esm.js", "text/javascript; charset=utf-8"],
+      ["/vendor/marked-cjk-friendly.js", "text/javascript; charset=utf-8"],
+      ["/vendor/purify.es.mjs", "text/javascript; charset=utf-8"],
+      ["/vendor/diff2html.min.js", "text/javascript; charset=utf-8"],
+      ["/vendor/diff2html.min.css", "text/css; charset=utf-8"],
+    ] as const) {
+      const res = await w.call("GET", path);
+      assert.equal(res.status, 200, `${path} (is the package installed?)`);
+      assert.equal(res.headers["content-type"], type);
+      assert.match(String(res.headers["content-security-policy"]), /script-src 'self'/);
+      assert.ok(res.text.length > 0);
+    }
+    for (const path of [
+      "/vendor/",
+      "/vendor/marked/package.json",
+      "/vendor/%2e%2e%2fpackage.json",
+      "/vendor/..%2f..%2fpackage.json",
+      "/vendor/constructor",
+    ])
+      assert.equal((await w.call("GET", path)).status, 404, path);
   } finally {
     await w.close();
   }

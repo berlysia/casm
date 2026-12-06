@@ -75,8 +75,13 @@ test("the handler serves the built pages and only manifest assets", async (t) =>
   );
   const html = readFileSync(join(dir, "index.html"));
   const script = Object.keys(assets).find((path) => /^\/assets\/app-[A-Z0-9]+\.js$/.test(path));
-  const style = Object.keys(assets).find((path) => /^\/assets\/style-[A-Z0-9]+\.css$/.test(path));
-  assert.ok(script && style);
+  const style = Object.keys(assets).find((path) => /^\/assets\/app-[A-Z0-9]+\.css$/.test(path));
+  const diffStyle = Object.keys(assets).find((path) =>
+    /^\/assets\/diff-style-[A-Z0-9]+\.css$/.test(path),
+  );
+  assert.ok(script && style && diffStyle);
+  assert.ok(html.includes(`data-diff-css="${diffStyle}"`));
+  assert.ok(!html.includes(`href="${diffStyle}"`));
   const scripts = [...html.toString().matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
   assert.equal(scripts.length, 1);
   assert.ok(scripts[0]![1]!.includes(`type="module" src="${script}"`));
