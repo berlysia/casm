@@ -9,13 +9,14 @@ import type { Failure } from "../state.ts";
 import { wakeBody } from "./body.ts";
 import { compactStep, compacting } from "./compact.ts";
 import { processRequests } from "./coordinator.ts";
-import { cardsOf, deriveAll, isHumanInput, isPersonMessage, visible } from "./derive.ts";
+import { cardsOf, deriveAll, isHumanInput, isOpen, isPersonMessage, visible } from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
 import { append, appendEvents, COORD, listProjects, readConfig, readEvents } from "./store.ts";
 import type { Event, ProjectConfig } from "./store.ts";
 import { memoryHead, processProposals } from "./memory.ts";
 import { record as recordOutcome } from "./route.ts";
 import { newThread, recordLookup, startWaiting } from "./thread.ts";
+import { startVerifies, verifyConfig } from "./verify.ts";
 
 export type HubOptions = { project?: string; once: boolean; maxConcurrent: number };
 const COORD_FAILURE_LIMIT = 3;
@@ -42,7 +43,7 @@ function failOrphans(dir: string, project: string, list: ThreadView[], graceMs: 
 function report(dir: string, project: string, list: ThreadView[]): void {
   for (const view of list) {
     if (view.thread === COORD || !REPORTED.has(view.state)) continue;
-    const card = view.cards.find((c) => c.answered === null);
+    const card = view.cards.find(isOpen);
     appendEvents(dir, project, (events) =>
       events.some(
         (e) =>
@@ -162,7 +163,17 @@ async function wake(
         continue;
       }
     }
-    const body = wakeBody(project, view.thread, pending, cards, byThread, events, head);
+    const check = verifyConfig(config);
+    const body = wakeBody(
+      project,
+      view.thread,
+      pending,
+      cards,
+      byThread,
+      events,
+      head,
+      check === null ? null : check.command.join(" "),
+    );
     const workerEnv = body.tainted ? { ...env, CASM_PROJECT_TAINTED: "1" } : env;
     const seqs = pending.map((event) => event.seq);
     try {
@@ -297,6 +308,7 @@ export async function sweep(
   await processRequests(dir, env, project, config);
   limitSends(dir, project, config, readEvents(dir, project));
   report(dir, project, views(dir, project).list);
+  startVerifies(dir, env, project, config, views(dir, project).list);
   recordClosed(dir, env, project, config);
   const compacted = await compactStep(dir, env, project, config, views(dir, project).list);
   return (compacted ? 1 : 0) + (await wake(dir, env, project, config, options));

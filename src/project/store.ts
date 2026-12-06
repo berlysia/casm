@@ -58,6 +58,8 @@ export type ProjectConfig = {
   recorder?: { command: string[] };
   defaultAgent?: string;
   compact?: { contextTokens?: number; turns?: number };
+  // The person's check command, run by the hub in a review_ready thread's worktree (verify.ts).
+  verify?: { command: string[]; timeoutSec?: number };
 };
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -200,6 +202,19 @@ export function initProject(
   fchmodSync(fd, 0o600);
   closeSync(fd);
   return { project: options.name, dir: path };
+}
+// The person's check command (verify.ts); undefined removes it.
+export function setVerify(
+  dir: string,
+  name: string,
+  verify: { command: string[]; timeoutSec?: number } | undefined,
+): ProjectConfig {
+  const config = readConfig(dir, name);
+  const next: ProjectConfig = { ...config };
+  if (verify === undefined) delete next.verify;
+  else next.verify = verify;
+  atomicWrite(join(projectPath(dir, name), "project.json"), `${JSON.stringify(next, null, 2)}\n`);
+  return next;
 }
 export function readConfig(dir: string, name: string): ProjectConfig {
   const path = projectPath(dir, name);

@@ -376,6 +376,19 @@ casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_read
 - **ターン中の取り込み**: 行ごとの出力を持つ CLI（claude・codex・opencode・agy）の @casm 行は、ターンの途中で帳簿に入ります。終わりの本文と重なる行は 1 件にまとめ、20 行・256 KiB の上限は合わせて数えます。
 - **compact**: 調整役の最後のターンの文脈（claude の assistant 行の usage。codex の `input_tokens` はセッションの呼び出しの合計で文脈の大きさではないため、codex はターン数だけで測ります）が `compact.contextTokens`（既定 150000）を超えるか、ターン数が `compact.turns`（既定 60）に達すると、hub は 1 ターンで引き継ぎ（`handoff`）を頼み、要約と引き継ぎから新しいセッションを始めます。その間の発言は新しいセッションへ届きます。スレッドは自動で替えず、inbox に `長い` と出します。
 
+### 確かめてから渡す（verify）
+
+```sh
+casm project verify demo -- pnpm run test   # 人だけ。--timeout <秒>（既定 900）、--off で外す
+casm project verify demo                    # いまの設定を見る
+```
+
+- スレッドが review_ready になると、hub はそのブランチの worktree でこのコマンドを（shell なしで）走らせ、`verify.started` と `verify.finished`（通過か失敗、出力の末尾 4000 字）を帳簿に残します。同じ commit では 1 度だけです。長いテストでも hub は止まりません（別のプロセスで走ります）。
+- 結果は調整役に届きます。調整役は、結果が届くまで人に渡さず、失敗ならスレッドへ直しを頼みます。人に頼むのは判断（カードと「取り込んで閉じる」）だけです。
+- コマンドは worker の sandbox の外、hub の権限で走ります。外の内容を読んだスレッドでは走らせず（`verify.skipped`）、窓に「確認 未実行」と出ます。
+- 画面に関わる変更では、スレッドが撮った画面を `file.put` で棚に置きます。窓は差分のタブに棚の画像（png・jpg・webp・gif）を並べます。
+- スレッドが質問（ask）の後で、答えを待たずに後のターンで review_ready か failed を出したとき、その質問は取り下げとして扱い、スレッドを blocked にしません。
+
 ### 段 5: Web の窓（Tailscale の中だけ）
 
 人が電話やほかの PC から、受信箱・スレッド・差分を見て、発言し、カードに答え、スレッドを閉じるための窓です。Linux と macOS で動きます。

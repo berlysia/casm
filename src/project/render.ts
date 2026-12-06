@@ -1,7 +1,7 @@
 // casm project: what a person reads (inbox, thread read). Agent strings are cleaned of control
 // and invisible characters here as well, and only this code adds the recommended/closed marks.
 import { sanitize } from "./protocol.ts";
-import { cardsOf, visible } from "./derive.ts";
+import { cardsOf, isOpen, visible } from "./derive.ts";
 import type { Card, ThreadState, ThreadView } from "./derive.ts";
 import { overThreshold } from "./compact.ts";
 import { filesOf } from "./files.ts";
@@ -36,7 +36,7 @@ function cardBlock(
 }
 function openCardLines(view: ThreadView, project: string, closed = false): string[] {
   return view.cards
-    .filter((card) => card.answered === null)
+    .filter(isOpen)
     .flatMap((card) => [
       ...cardBlock(card, closed),
       ...(closed ? [] : [`      回答: casm answer ${project} ${card.card} <番号>`]),
@@ -134,7 +134,7 @@ export function threadListText(list: ThreadView[], project = "<プロジェク�
     return `（スレッドはまだない。調整役への依頼は ${sayExample(line(project))}）\n`;
   return `${threads
     .map((view) => {
-      const openCards = view.cards.filter((card) => card.answered === null);
+      const openCards = view.cards.filter(isOpen);
       const marks = [
         view.tainted ? "外を読んだ" : null,
         view.branch ? `ブランチ: ${line(view.branch)}` : null,
@@ -160,7 +160,7 @@ export function threadListJson(list: ThreadView[]): object[] {
       title: view.title,
       createdAt: view.createdAt,
       tainted: view.tainted,
-      openCards: view.cards.filter((c) => c.answered === null).length,
+      openCards: view.cards.filter(isOpen).length,
       after: view.after,
     }));
 }

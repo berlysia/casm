@@ -27,8 +27,14 @@ export type Card = {
   origin: string;
   about: number | null;
   tainted: boolean;
-  answered: { option: number; label: string } | null;
+  answered: { option: number; label: string; seq: number; at: string } | null;
+  // seq of the thread's later state line that moved on without the answer (the card is stale).
+  withdrawn: number | null;
 };
+// A card still waiting for the person: not answered, and its thread has not moved past it.
+export function isOpen(card: Card): boolean {
+  return card.answered === null && card.withdrawn === null;
+}
 export type ThreadView = {
   thread: string;
   role: "thread" | "coordinator";
@@ -69,6 +75,9 @@ export const KNOWN = new Set([
   "message",
   "card.answered",
   "delivered",
+  "verify.started",
+  "verify.finished",
+  "verify.skipped",
   "report",
   "reply",
   "thread.requested",
@@ -107,6 +116,7 @@ export function cardSha256(
 }
 export function cardsOf(events: Event[]): Map<string, Card> {
   const cards = new Map<string, Card>();
+  const askedIn = new Map<string, { casmId: unknown; turn: number }>();
   for (const event of events) {
     if (event.kind === "ask") {
       const options = event.options as Option[];
@@ -124,11 +134,36 @@ export function cardsOf(events: Event[]): Map<string, Card> {
         about: typeof event.about === "number" ? event.about : null,
         tainted: event.tainted === true,
         answered: null,
+        withdrawn: null,
+      });
+      askedIn.set(`c-${event.seq}`, {
+        casmId: event.casmId,
+        turn: typeof event.turn === "number" ? event.turn : Number.POSITIVE_INFINITY,
       });
     } else if (event.kind === "card.answered") {
       const card = cards.get(event.card as string);
       if (card !== undefined && card.answered === null)
-        card.answered = { option: event.option as number, label: event.label as string };
+        card.answered = {
+          option: event.option as number,
+          label: event.label as string,
+          seq: event.seq,
+          at: event.at,
+        };
+    } else if (
+      event.kind === "state" &&
+      event.origin === "agent" &&
+      (event.state === "review_ready" || event.state === "failed")
+    ) {
+      // A thread that asked and then, in a later turn, went on (the answer reached it some other
+      // way) has withdrawn its question; leaving it open would keep the thread "blocked" for
+      // nothing. In the asking turn itself the question still stands.
+      for (const card of cards.values()) {
+        const asked = askedIn.get(card.card);
+        if (card.thread !== event.thread || card.origin !== "agent" || card.answered !== null)
+          continue;
+        if (asked === undefined || asked.casmId !== event.casmId) continue;
+        if (typeof event.turn === "number" && event.turn > asked.turn) card.withdrawn ??= event.seq;
+      }
     }
   }
   return cards;
@@ -164,6 +199,9 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
   if (event.kind === "message" || event.kind === "report") return event.thread === thread;
   // A refused request is news for the coordinator (daily limit, router wait, the person's no).
   if (event.kind === "thread.refused") return thread === COORD && event.thread === COORD;
+  // The hub's check of a thread's branch goes to the coordinator, which hands work on.
+  if (event.kind === "verify.finished" || event.kind === "verify.skipped")
+    return thread === COORD && event.thread === COORD;
   if (event.kind === "card.answered") return cards.get(event.card as string)?.thread === thread;
   return false;
 }
@@ -190,7 +228,7 @@ export function deriveThread(
     if (event.kind === "thread.refused" && typeof event.about === "number")
       refused.add(event.about);
   const myCards = [...cards.values()].filter((card) => card.thread === thread);
-  const openCards = myCards.filter((card) => card.answered === null);
+  const openCards = myCards.filter(isOpen);
   let lastHumanSeq = session?.seq ?? 0;
   for (const event of events)
     if (isHumanInput(event) && deliverable(event, thread, cards) && event.seq > lastHumanSeq)

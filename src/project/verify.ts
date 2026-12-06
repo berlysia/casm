@@ -1,0 +1,241 @@
+// casm project: the project's check command, run by the hub on a thread's branch once the thread
+// says review_ready, so the coordinator hands the person work that has already been checked.
+// The command comes from project.json (the person's file); it runs in the thread's worktree on
+// the host, outside the worker sandbox, so a thread that read outside content is not run.
+import { spawn, spawnSync } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
+import { cliPath } from "../proc.ts";
+import { errorMessage, processMatches, processStart, readRecord } from "../state.ts";
+import type { ThreadView } from "./derive.ts";
+import { appendEvents, COORD, readConfig, readEvents } from "./store.ts";
+import type { Event, ProjectConfig } from "./store.ts";
+
+export type VerifyConfig = { command: string[]; timeoutSec?: number };
+export type VerifyView = {
+  state: "running" | "passed" | "failed" | "skipped";
+  commit: string | null;
+  command: string;
+  exitCode: number | null;
+  reason: string | null;
+  tail: string | null;
+  at: string;
+  seq: number;
+};
+
+const TAIL = 4000;
+const DEFAULT_TIMEOUT_SEC = 900;
+
+export function verifyConfig(config: ProjectConfig): VerifyConfig | null {
+  const verify = config.verify;
+  if (verify === undefined || !Array.isArray(verify.command) || verify.command.length === 0)
+    return null;
+  if (!verify.command.every((part) => typeof part === "string" && part !== "")) return null;
+  return verify;
+}
+
+// The latest check of a thread, as the window and the coordinator see it.
+export function verifyOf(events: Event[], thread: string): VerifyView | null {
+  const started = events.findLast((e) => e.kind === "verify.started" && e.about === thread);
+  const skipped = events.findLast((e) => e.kind === "verify.skipped" && e.about === thread);
+  if (skipped !== undefined && (started === undefined || skipped.seq > started.seq))
+    return {
+      state: "skipped",
+      commit: (skipped.commit as string | undefined) ?? null,
+      command: String(skipped.command ?? ""),
+      exitCode: null,
+      reason: String(skipped.reason ?? ""),
+      tail: null,
+      at: skipped.at,
+      seq: skipped.seq,
+    };
+  if (started === undefined) return null;
+  const finished = events.find((e) => e.kind === "verify.finished" && e.started === started.seq);
+  if (finished === undefined)
+    return {
+      state: "running",
+      commit: started.commit as string,
+      command: String(started.command ?? ""),
+      exitCode: null,
+      reason: null,
+      tail: null,
+      at: started.at,
+      seq: started.seq,
+    };
+  return {
+    state: finished.ok === true ? "passed" : "failed",
+    commit: started.commit as string,
+    command: String(started.command ?? ""),
+    exitCode: typeof finished.exitCode === "number" ? finished.exitCode : null,
+    reason: (finished.reason as string | undefined) ?? null,
+    tail: (finished.tail as string | undefined) ?? null,
+    at: finished.at,
+    seq: finished.seq,
+  };
+}
+
+function headOf(path: string): string | null {
+  const result = spawnSync("git", ["-C", path, "rev-parse", "HEAD"], { encoding: "utf8" });
+  const head = result.status === 0 ? result.stdout.trim() : "";
+  return /^[0-9a-f]{40,64}$/.test(head) ? head : null;
+}
+
+// Hub step: start the check for each review_ready worktree thread whose branch head has not been
+// checked yet. The run itself is a detached child, so a long test suite never holds the hub.
+export function startVerifies(
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  project: string,
+  config: ProjectConfig,
+  list: ThreadView[],
+): void {
+  const verify = verifyConfig(config);
+  if (verify === null) return;
+  const command = verify.command.join(" ");
+  const events = readEvents(dir, project);
+  // A run whose child died without finishing (hub host restarted) is closed as interrupted.
+  for (const started of events.filter((e) => e.kind === "verify.started")) {
+    if (events.some((e) => e.kind === "verify.finished" && e.started === started.seq)) continue;
+    if (processMatches(started.pid as number, (started.pidStart as string | null) ?? null))
+      continue;
+    appendEvents(dir, project, (latest) =>
+      latest.some((e) => e.kind === "verify.finished" && e.started === started.seq)
+        ? []
+        : [finishedEvent(started, { ok: false, exitCode: null, reason: "interrupted" })],
+    );
+  }
+  for (const view of list) {
+    if (view.thread === COORD || view.state !== "review_ready" || view.casmId === null) continue;
+    let worktree;
+    try {
+      worktree = readRecord(dir, view.casmId).worktree;
+    } catch {
+      continue;
+    }
+    if (worktree === null || worktree.removed) continue;
+    const commit = headOf(worktree.path);
+    if (commit === null) continue;
+    const latest = readEvents(dir, project);
+    const done = latest.some(
+      (e) =>
+        (e.kind === "verify.started" || e.kind === "verify.skipped") &&
+        e.about === view.thread &&
+        e.commit === commit,
+    );
+    if (done) continue;
+    if (view.tainted) {
+      appendEvents(dir, project, () => [
+        {
+          kind: "verify.skipped",
+          origin: "hub",
+          thread: COORD,
+          about: view.thread,
+          commit,
+          command,
+          reason: "外の内容を読んだスレッドのため、ホストでは実行しない",
+        },
+      ]);
+      continue;
+    }
+    const child = spawn(process.execPath, [cliPath, "__verify", dir, project, view.thread], {
+      shell: false,
+      detached: true,
+      cwd: worktree.path,
+      env,
+      stdio: "ignore",
+    });
+    const pid = child.pid ?? null;
+    child.unref();
+    appendEvents(dir, project, () => [
+      {
+        kind: "verify.started",
+        origin: "hub",
+        thread: COORD,
+        about: view.thread,
+        commit,
+        command,
+        pid,
+        pidStart: pid === null ? null : processStart(pid),
+      },
+    ]);
+  }
+}
+
+function finishedEvent(
+  started: Event,
+  result: { ok: boolean; exitCode: number | null; reason: string | null; tail?: string },
+) {
+  return {
+    kind: "verify.finished",
+    origin: "hub" as const,
+    thread: COORD,
+    about: started.about as string,
+    started: started.seq,
+    ok: result.ok,
+    exitCode: result.exitCode,
+    ...(result.reason === null ? {} : { reason: result.reason }),
+    ...(result.tail === undefined ? {} : { tail: result.tail }),
+  };
+}
+
+// The detached child: waits for its verify.started line, runs the command in the worktree (its
+// cwd) and records the outcome with the last lines of output.
+export async function runVerify(dir: string, project: string, thread: string): Promise<void> {
+  let started: Event | undefined;
+  for (let attempt = 0; attempt < 100 && started === undefined; attempt++) {
+    started = readEvents(dir, project).findLast(
+      (e) => e.kind === "verify.started" && e.about === thread && e.pid === process.pid,
+    );
+    if (started === undefined) await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  if (started === undefined) return;
+  const verify = verifyConfig(readConfig(dir, project));
+  if (verify === null) {
+    appendEvents(dir, project, () => [
+      finishedEvent(started, { ok: false, exitCode: null, reason: "verify is not configured" }),
+    ]);
+    return;
+  }
+  const timeoutMs = Math.min(Math.max(verify.timeoutSec ?? DEFAULT_TIMEOUT_SEC, 1), 7200) * 1000;
+  const result = await new Promise<{ exitCode: number | null; reason: string | null; out: string }>(
+    (resolve) => {
+      let out = "";
+      const devNull = openSync("/dev/null", "r");
+      const child = spawn(verify.command[0]!, verify.command.slice(1), {
+        shell: false,
+        detached: true,
+        stdio: [devNull, "pipe", "pipe"],
+        env: { ...process.env, CI: process.env.CI ?? "1" },
+      });
+      closeSync(devNull);
+      const keep = (chunk: Buffer): void => {
+        out = (out + chunk.toString("utf8")).slice(-TAIL * 2);
+      };
+      child.stdout?.on("data", keep);
+      child.stderr?.on("data", keep);
+      const timer = setTimeout(() => {
+        try {
+          process.kill(-child.pid!, "SIGKILL");
+        } catch {
+          // already gone
+        }
+        resolve({ exitCode: null, reason: `timed out after ${timeoutMs / 1000}s`, out });
+      }, timeoutMs);
+      child.once("error", (error) => {
+        clearTimeout(timer);
+        resolve({ exitCode: null, reason: errorMessage(error), out });
+      });
+      child.once("close", (code) => {
+        clearTimeout(timer);
+        resolve({ exitCode: code, reason: null, out });
+      });
+    },
+  );
+  appendEvents(dir, project, () => [
+    finishedEvent(started, {
+      ok: result.exitCode === 0,
+      exitCode: result.exitCode,
+      reason: result.reason,
+      tail: result.out.slice(-TAIL),
+    }),
+  ]);
+}

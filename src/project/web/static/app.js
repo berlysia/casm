@@ -671,7 +671,11 @@ function openThreadButton(id, label = "スレッドを開く") {
 function cardBlock(project, card, owner, { inMain }) {
   const buttons = [];
   const answerable =
-    card.answered === null && owner && owner.state !== "done" && owner.state !== "failed";
+    card.answered === null &&
+    !card.withdrawn &&
+    owner &&
+    owner.state !== "done" &&
+    owner.state !== "failed";
   const metaLeft = el("div", { class: "marks" });
   if (inMain && owner) {
     if (owner.role === "coordinator" || owner.thread === "coord") {
@@ -742,6 +746,11 @@ function cardBlock(project, card, owner, { inMain }) {
       class: "card-note card-note-answered",
       text: `回答済み　${card.answered.option}. ${card.answered.label}`,
     });
+  } else if (card.withdrawn) {
+    note = el("p", {
+      class: "card-note",
+      text: "スレッドが先に進んだため取り下げ",
+    });
   } else {
     note = el("p", {
       class: "card-note",
@@ -751,7 +760,11 @@ function cardBlock(project, card, owner, { inMain }) {
 
   return el(
     "div",
-    { class: answerable ? "card" : "card card-closed" },
+    {
+      class: answerable
+        ? "card"
+        : `card card-closed${card.answered ? " is-answered" : ""}${card.withdrawn ? " is-withdrawn" : ""}`,
+    },
     el("div", { class: "card-meta" }, metaLeft, metaRight),
     richText(card.question, "card-question"),
     note,
@@ -1235,7 +1248,7 @@ function workerThreads() {
 
 function openCardsOf(t) {
   if (t.state === "done" || t.state === "failed") return [];
-  return t.cards.filter((c) => c.answered === null);
+  return t.cards.filter((c) => c.answered === null && !c.withdrawn);
 }
 
 /* ---------- Left pane ---------- */
@@ -1359,8 +1372,35 @@ function keepScroll(container, toEnd, draw) {
   else container.scrollTop = top;
 }
 
+// What the person typed is "あなた"; a request their own agent session sent for them is marked
+// as such, so the log never shows words as theirs that they did not type.
 function personLabel(event) {
-  return event.origin === "human" ? "あなた" : "あなた（手元のセッション）";
+  if (event.origin === "human") return "あなた";
+  const agent = String(event.from ?? "").split(":")[0];
+  return `代理送信（${agent || "手元"} のセッション）`;
+}
+
+// The person's answer to a card, as their own line in the conversation.
+function answerBubble(card) {
+  return el(
+    "div",
+    { class: "msg msg-right msg-answer" },
+    el(
+      "div",
+      { class: "msg-meta" },
+      el("span", { class: "msg-who", text: "あなた" }),
+      timeNode(card.answered.at),
+    ),
+    el(
+      "div",
+      { class: "msg-bubble" },
+      el("div", { class: "answer-q", text: clip(card.question, 80) }),
+      el("div", {
+        class: "answer-a",
+        text: `${card.answered.option}. ${card.answered.label}`,
+      }),
+    ),
+  );
 }
 
 function isPerson(event) {
@@ -1436,6 +1476,7 @@ function renderMain() {
             at: e.at,
             undelivered: undelivered.has(e.seq),
             tainted: e.tainted,
+            tone: e.origin === "human" ? null : "proxy",
           }),
         );
       } else {
@@ -1537,7 +1578,25 @@ function renderMain() {
         e.seq,
         bubble({ side: "left", who: "調整役", text: e.text, at: e.at, tainted: e.tainted }),
       );
-    } else if (INTERNAL_EVENTS.has(e.kind)) {
+    } else if (e.kind === "verify.finished" || e.kind === "verify.skipped") {
+      // The hub's check of a thread's branch: one line, with the way to that thread.
+      const name = owners.get(e.about)?.title || e.about;
+      const text =
+        e.kind === "verify.skipped"
+          ? `${name} の確認は未実行`
+          : e.ok === true
+            ? `${name} の確認 通過`
+            : `${name} の確認 失敗${e.exitCode !== null && e.exitCode !== undefined ? `（exit ${e.exitCode}）` : ""}`;
+      push(
+        e.seq,
+        divider({
+          text,
+          at: e.at,
+          tone: e.kind === "verify.finished" && e.ok === true ? "ok" : "failed",
+          actions: [openThreadButton(e.about)],
+        }),
+      );
+    } else if (INTERNAL_EVENTS.has(e.kind) || e.kind === "verify.started") {
       push(e.seq, logLine(e), true);
     } else {
       push(e.seq, divider({ text: `${e.kind}: ${eventSummary(e)}`, at: e.at }));
@@ -1565,7 +1624,8 @@ function renderMain() {
       );
       w.cardNodes.set(card.card, node);
       push(card.seq, node);
-      if (card.answered === null && t.state !== "done" && t.state !== "failed")
+      if (card.answered) push(card.answered.seq, answerBubble(card));
+      if (card.answered === null && !card.withdrawn && t.state !== "done" && t.state !== "failed")
         answerable.push(card);
     }
   }
@@ -1578,7 +1638,8 @@ function renderMain() {
       );
       w.cardNodes.set(card.card, node);
       push(card.seq, node);
-      if (card.answered === null) answerable.push(card);
+      if (card.answered) push(card.answered.seq, answerBubble(card));
+      if (card.answered === null && !card.withdrawn) answerable.push(card);
     }
   }
   const ordered = items.toSorted((a, b) => a.seq - b.seq);
@@ -1820,6 +1881,7 @@ function renderSubEmpty() {
 function threadGuide(view, data) {
   let title = "";
   let body = "";
+  let extra = null;
   const actions = [];
   const sectionButton = (section, label, primary = false) =>
     el("button", {
@@ -1846,6 +1908,7 @@ function threadGuide(view, data) {
     );
   } else if (view.state === "review_ready") {
     title = "変更差分を確かめて閉じる";
+    extra = verifyLine(data);
     actions.push(
       data.diff ? sectionButton("diff", "変更差分を見る", true) : null,
       sectionButton("close", "スレッドを閉じる", !data.diff),
@@ -1890,6 +1953,7 @@ function threadGuide(view, data) {
     { class: `guide-box guide-${view.state}` },
     el("p", { class: "guide-title", text: title }),
     body ? el("p", { class: "guide-body small", text: body }) : null,
+    extra,
     actions.length > 0 ? el("div", { class: "guide-actions" }, ...actions.filter(Boolean)) : null,
   );
 }
@@ -1929,6 +1993,7 @@ function threadChat(project, view, data) {
             at: e.at,
             undelivered: undelivered.has(e.seq),
             tainted: e.tainted,
+            tone: e.origin === "human" ? null : "proxy",
           }),
         );
       } else {
@@ -1969,6 +2034,8 @@ function threadChat(project, view, data) {
         );
       else add(logLine(e), true);
     } else if (e.kind === "card.answered") {
+      const answeredCard = cards.get(e.card);
+      if (answeredCard?.answered) add(answerBubble(answeredCard));
       if (undelivered.has(e.seq)) {
         add(
           divider({
@@ -2185,6 +2252,65 @@ function canMerge(view, data) {
 }
 
 // "Merge and close": the branch goes into the repository's current branch, then adopted.
+// The hub's run of the project's check command on this branch.
+function verifyLine(data) {
+  if (!data.verifyCommand) return null;
+  const v = data.verify;
+  const commit = v?.commit ? `（${v.commit.slice(0, 7)}）` : "";
+  const command = clip(v?.command ?? data.verifyCommand, 48);
+  if (!v)
+    return el("div", {
+      class: "verify verify-pending small",
+      text: `確認待ち　${command}`,
+    });
+  if (v.state === "running")
+    return el("div", {
+      class: "verify verify-pending small",
+      text: `確認中　${command}${commit}`,
+    });
+  if (v.state === "passed")
+    return el("div", { class: "verify verify-ok small", text: `確認 通過　${command}${commit}` });
+  if (v.state === "skipped")
+    return el("div", {
+      class: "verify verify-pending small",
+      text: `確認 未実行　${v.reason ?? ""}`,
+    });
+  return el(
+    "div",
+    { class: "verify verify-failed small" },
+    el("div", {
+      text: `確認 失敗　${command}${commit}${v.exitCode !== null ? `　exit ${v.exitCode}` : ""}${v.reason ? `　${v.reason}` : ""}`,
+    }),
+    v.tail
+      ? el("details", {}, el("summary", { text: "出力の末尾" }), el("pre", { text: v.tail }))
+      : null,
+  );
+}
+
+// Screenshots the thread put on the shelf.
+function shotsBlock(project, data) {
+  const images = Array.isArray(data.images) ? data.images : [];
+  if (images.length === 0) return null;
+  return el(
+    "div",
+    { class: "panel shots" },
+    el("div", { class: "muted small", text: `画面（${images.length} 枚）` }),
+    el(
+      "div",
+      { class: "shot-grid" },
+      ...images.map((path) => {
+        const src = `${projectBase(project)}/shelf/${path.split("/").map(encodeURIComponent).join("/")}`;
+        return el(
+          "a",
+          { href: src, target: "_blank", rel: "noopener noreferrer", class: "shot" },
+          el("img", { src, alt: path.split("/").pop(), loading: "lazy" }),
+          el("span", { class: "shot-name small", text: path.split("/").slice(1).join("/") }),
+        );
+      }),
+    ),
+  );
+}
+
 function mergeCloseBlock(project, id, view, data) {
   if (!canMerge(view, data)) return null;
   const buttons = [];
@@ -2204,6 +2330,7 @@ function mergeCloseBlock(project, id, view, data) {
       "div",
       { class: "merge-text" },
       el("strong", { text: `${data.diff.branch} を取り込み、「採用」で閉じる` }),
+      verifyLine(data),
     ),
     btn,
   );
@@ -2213,6 +2340,7 @@ function diffSection(view, data) {
   const diff = data.diff;
   if (!diff) {
     return [
+      shotsBlock(ws.project, data),
       el("div", { class: "empty-state" }, el("p", { class: "guide-title", text: "変更差分なし" })),
       view.state !== "done" ? closeCta() : null,
     ].filter(Boolean);
@@ -2232,6 +2360,7 @@ function diffSection(view, data) {
   });
 
   const out = [
+    shotsBlock(ws.project, data),
     el(
       "div",
       { class: "panel diff-summary" },
