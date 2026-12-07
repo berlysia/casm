@@ -108,6 +108,9 @@ test("project availability takes priority, followed by failure and busy sessions
   block(diagnose().coordinator, "compacting", "interrupt_coord", false);
   add("coordinator.failed", { reason: "session lost" });
   add("thread.failed", { thread: T, reason: "worker lost" });
+  block(diagnose().coordinator, "ready_soon", "wait", false);
+  add("coordinator.renewed", { casmId: record.casmId, reason: "failed" });
+  add("coordinator.failed", { reason: "session lost" });
   const failed = block(diagnose().coordinator, "failed", "renew_coord", true);
   assert.ok(failed.action === "renew_coord");
   assert.deepEqual([failed.command, failed.error], ["casm coordinator renew demo", "session lost"]);
@@ -162,6 +165,22 @@ test("autonomous wake limits respect pending human input and completion reports"
   }
   assert.equal(diagnose().coordinator.autonomyLimit, 1);
   assert.equal(diagnose().coordinator.autonomousWakes, 1);
+});
+
+test("approved delivery holds a wake until a conflict returns the thread to the worker", (t) => {
+  const { create, add, diagnose } = fixture(t);
+  create(T);
+  add("thread.paused", { thread: T });
+  add("message", { thread: T, origin: "agent" });
+  block(diagnose().threads[T]!, "paused", "send_to_resume", true);
+  add("delivery.approved", { thread: T });
+  block(diagnose().threads[T]!, "working", "wait", false);
+  add("delivery.progress", { thread: T, stage: "conflict" });
+  add("message", { thread: T, deliveryConflict: true });
+  block(diagnose().threads[T]!, "ready_soon", "wait", false);
+  add("delivery.progress", { thread: T, stage: "review" });
+  add("verify.started", { about: T, commit: "new-head" });
+  block(diagnose().threads[T]!, "verify_running", "wait", false);
 });
 
 test("undelivered counts, interrupted turn redelivery and retry reset follow the ledger", (t) => {
@@ -382,7 +401,10 @@ test("HTTP diagnostics count live workers across projects and preserve the inbox
   });
   block(response.coordinator, "concurrency_full", "wait", false);
   assert.deepEqual(await getJson(server, "/api/p/demo/inbox"), {
-    ...inboxJson(allThreads(box.dir, "demo"), readEvents(box.dir, "demo")),
+    ...JSON.parse(
+      JSON.stringify(inboxJson(allThreads(box.dir, "demo"), readEvents(box.dir, "demo"))),
+    ),
+    coordinator: { agent: "claude", model: null, effort: null },
     hub: { running: true },
   });
   const archived = archiveProject(box.dir, "demo", { assurance: "tty" });
@@ -393,7 +415,10 @@ test("HTTP diagnostics count live workers across projects and preserve the inbox
     true,
   );
   assert.deepEqual(await getJson(server, "/api/p/demo/inbox"), {
-    ...inboxJson(allThreads(box.dir, "demo"), readEvents(box.dir, "demo")),
+    ...JSON.parse(
+      JSON.stringify(inboxJson(allThreads(box.dir, "demo"), readEvents(box.dir, "demo"))),
+    ),
+    coordinator: { agent: "claude", model: null, effort: null },
     archived: { projectId: archived.projectId, revision: archived.revision },
     hub: { running: true },
   });

@@ -17,7 +17,15 @@ import { test } from "node:test";
 import { refreshRecord } from "../src/run.ts";
 import { cliPath } from "../src/proc.ts";
 import { runHub } from "../src/project/hub.ts";
-import { registerRuntime, restart, systemStatus, versions } from "../src/project/runtime.ts";
+import {
+  prepareRestart,
+  RELAUNCH_EXIT,
+  registerRuntime,
+  restart,
+  startHub,
+  systemStatus,
+  versions,
+} from "../src/project/runtime.ts";
 import { append, initProject, readEvents } from "../src/project/store.ts";
 import { newThread } from "../src/project/thread.ts";
 import { findRecord, listRecords, processMatches, readRecord } from "../src/state.ts";
@@ -220,6 +228,59 @@ test("SIGTERM drains an in-flight wake, leaving its worker running and the next 
   }
 });
 
+test("hub start selects the user unit on Linux and waits for runtime registration", async () => {
+  const b = projectBox();
+  const calls = join(b.root, "service-calls");
+  const runtime = join(b.dir, "runtime/hub.json");
+  let stop: (() => void) | undefined;
+  try {
+    writeFileSync(
+      join(b.bin, "systemctl"),
+      [
+        "#!/bin/sh",
+        'echo "$*" >> "$SERVICE_CALLS"',
+        'case "$2" in',
+        "  show) echo loaded ;;",
+        '  start) exit "$START_EXIT" ;;',
+        "esac",
+      ].join("\n"),
+      { mode: 0o700 },
+    );
+    const env = { ...b.env, SERVICE_CALLS: calls, START_EXIT: "0", INVOCATION_ID: "web" };
+    if (process.platform === "linux") {
+      await assert.rejects(
+        startHub(b.dir, { ...env, START_EXIT: "1" }),
+        /サービスを起動できませんでした/,
+      );
+      assert.equal(existsSync(runtime), false);
+      writeFileSync(calls, "");
+      const starting = startHub(b.dir, env);
+      await until(() => readFileSync(calls, "utf8").includes("--user start casm-hub"), 5000);
+      assert.equal(existsSync(runtime), false);
+      await assert.rejects(startHub(b.dir, env), { exitCode: 4 });
+      stop = registerRuntime(b.dir, "hub", env);
+      await starting;
+      assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n"), [
+        "--user show --property=LoadState --value casm-hub",
+        "--user start casm-hub",
+      ]);
+      assert.equal(systemStatus(b.dir).hub.managed, true);
+    } else {
+      await startHub(b.dir, env);
+      assert.equal(existsSync(calls), false);
+      assert.equal(systemStatus(b.dir).hub.managed, false);
+    }
+  } finally {
+    stop?.();
+    if (existsSync(runtime)) {
+      const owner = JSON.parse(readFileSync(runtime, "utf8"));
+      if (processMatches(owner.pid, owner.processStart)) process.kill(owner.pid, "SIGTERM");
+      await until(() => !existsSync(runtime), 5000);
+    }
+    b.cleanup();
+  }
+});
+
 test("manual hub handoff confirms a different live generation and preserves startup arguments", async () => {
   const b = projectBox();
   const path = join(b.dir, "runtime/hub.json");
@@ -332,6 +393,23 @@ test("competing processes reclaim a dead keyed lock without removing a successor
     });
     for (const [code] of await Promise.all(contenders)) assert.equal(code, 0);
   } finally {
+    b.cleanup();
+  }
+});
+
+test("a service-managed hub asked to restart exits so its manager starts it again", async () => {
+  const b = projectBox({ INVOCATION_ID: "test", CASM_NO_SYSTEMD_SCOPE: "1" });
+  const path = join(b.dir, "runtime/hub.json");
+  const hub = spawn(process.execPath, [cliPath, "hub", "run"], { env: b.env, stdio: "ignore" });
+  const exited = once(hub, "exit");
+  try {
+    await until(() => existsSync(path), 5000);
+    const record = JSON.parse(readFileSync(path, "utf8"));
+    assert.equal(record.managed, true);
+    prepareRestart(b.dir, "hub", record.generation, randomUUID()).dispatch();
+    assert.deepEqual(await exited, [RELAUNCH_EXIT, null]);
+  } finally {
+    if (hub.exitCode === null && hub.signalCode === null) hub.kill();
     b.cleanup();
   }
 });

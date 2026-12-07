@@ -3,19 +3,27 @@ import { randomUUID } from "node:crypto";
 import type { Agent } from "../handle.ts";
 import { start } from "../run.ts";
 import { errorMessage, failure } from "../state.ts";
+import type { SessionRecord } from "../state.ts";
 import { clip, quote } from "./body.ts";
-import { cardsOf, deriveAll, visible } from "./derive.ts";
+import { cardsOf, deriveAll, deriveThread, visible } from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
 import { alwaysTainted } from "../board.ts";
 import { requireHuman } from "./human.ts";
-import type { Tty } from "./human.ts";
+import type { Proof, Tty } from "./human.ts";
 import { append, appendEvents, COORD, requireActiveProject, readEvents } from "./store.ts";
 import type { Event } from "./store.ts";
 import type { ProjectConfig } from "./store.ts";
 import { memoryHead } from "./memory.ts";
 import { route } from "./route.ts";
-import { newThread, recordLookup } from "./thread.ts";
+import { outstandingLines } from "./delivery-state.ts";
+import { allThreads, newThread, recordLookup } from "./thread.ts";
 
+export function deliverySummary(dir: string, project: string): string {
+  return [
+    "[casm hub] 未納品の残作業（案件・次の一手・担当）",
+    ...outstandingLines(allThreads(dir, project)).map((line) => quote(clip(line, 700))),
+  ].join("\n");
+}
 const DIGEST_LIMIT = 24 * 1024;
 export function digest(
   dir: string,
@@ -49,6 +57,7 @@ export function digest(
   const extras = memory === null ? [] : [memory];
   const build = (kept: string[]): string =>
     [
+      deliverySummary(dir, project),
       head,
       `## スレッド（${threads.length} 件）`,
       threads.join("\n") || "（なし）",
@@ -70,6 +79,14 @@ export function digest(
   return text;
 }
 
+// Whether a coordinator session runs on the agent, model and effort project.json now names.
+export function runsAsConfigured(record: SessionRecord, config: ProjectConfig): boolean {
+  return (
+    record.agent === config.coordinator &&
+    record.model === (config.coordinatorModel ?? null) &&
+    record.effort === (config.coordinatorEffort ?? null)
+  );
+}
 // Starts a fresh coordinator session; the ledger names it before it runs, so ingest from the old
 // session is rejected as stale from then on.
 export async function renewCoordinator(
@@ -80,19 +97,31 @@ export async function renewCoordinator(
   body: string,
   origin: "human" | "hub",
   extraEvent: Record<string, unknown> = {},
+  failedSession?: string,
 ): Promise<string> {
   const config = requireActiveProject(dir, project);
   const casmId = randomUUID();
   const handle = `${config.coordinator}:casm-${casmId}`;
-  append(dir, project, {
-    kind: "coordinator.renewed",
-    origin,
-    thread: COORD,
-    casmId,
-    handle,
-    agent: config.coordinator,
-    reason,
-    ...extraEvent,
+  appendEvents(dir, project, (events) => {
+    if (failedSession !== undefined) {
+      const view = deriveThread(events, COORD, recordLookup(dir));
+      if (view.casmId !== failedSession || view.state !== "failed")
+        throw failure(4, "調整役の状態が変わりました");
+    }
+    return [
+      {
+        ...extraEvent,
+        kind: "coordinator.renewed",
+        origin,
+        thread: COORD,
+        casmId,
+        handle,
+        agent: config.coordinator,
+        model: config.coordinatorModel ?? null,
+        effort: config.coordinatorEffort ?? null,
+        reason,
+      },
+    ];
   });
   try {
     await start(
@@ -133,6 +162,22 @@ export async function renew(
   if (coord.casmId === null) throw failure(2, "The coordinator has not started yet; use casm say");
   if (coord.state === "working")
     throw failure(4, "The coordinator is working; try again after its turn");
+  return recordRenew(
+    dir,
+    env,
+    project,
+    { assurance: "tty" },
+    coord.state === "failed" ? coord.casmId : undefined,
+  );
+}
+
+export async function recordRenew(
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  project: string,
+  proof: Proof,
+  failedSession?: string,
+): Promise<{ casmId: string }> {
   const casmId = await renewCoordinator(
     dir,
     env,
@@ -140,6 +185,8 @@ export async function renew(
     "human",
     digest(dir, project, "human"),
     "human",
+    proof,
+    failedSession,
   );
   return { casmId };
 }

@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { eventBody } from "../src/project/body.ts";
 import { deriveThread } from "../src/project/derive.ts";
 import { close, recordTarget, say, send } from "../src/project/human.ts";
+import { prepareDelivery } from "../src/project/delivery.ts";
 import { sweep } from "../src/project/hub.ts";
 import { append, archiveProject, readEvents, setVerify } from "../src/project/store.ts";
 import { newThread, recordLookup, threadView } from "../src/project/thread.ts";
@@ -54,14 +55,16 @@ async function open(box: Box, mode: "read-only" | "worktree", file?: string) {
   return created;
 }
 
-test("successful read-only and unchanged worktree turns report before auto close", async () => {
+test("successful read-only turns auto close while unchanged worktrees await cleanup", async () => {
   const box = fixture();
   try {
     const a = await open(box, "read-only");
     box.setResult('@casm {"kind":"state","state":"review_ready"}');
     const b = await open(box, "worktree");
     await sweep(box.dir, box.env, "demo", hubOnce);
-    for (const { thread } of [a, b]) {
+    assert.equal(threadView(box.dir, "demo", b.thread).delivery?.stage, "review");
+    {
+      const { thread } = a;
       const events = readEvents(box.dir, "demo");
       const closed = events.find((e) => e.kind === "thread.closed" && e.thread === thread)!;
       const reports = events.filter((e) => e.kind === "report" && e.about === thread);
@@ -76,7 +79,7 @@ test("successful read-only and unchanged worktree turns report before auto close
   }
 });
 
-test("a review stays open during verification and closes after its exact commit passes", async () => {
+test("a successful verification leaves cleanup awaiting approval", async () => {
   const box = fixture();
   try {
     box.setResult('@casm {"kind":"state","state":"review_ready"}');
@@ -106,13 +109,13 @@ test("a review stays open during verification and closes after its exact commit 
       exitCode: 0,
     });
     await sweep(box.dir, box.env, "demo", hubOnce);
-    assert.equal(threadView(box.dir, "demo", thread).state, "done");
+    assert.equal(threadView(box.dir, "demo", thread).delivery?.stage, "review");
   } finally {
     box.cleanup();
   }
 });
 
-test("only ancestry into the configured ref closes and notifies coord and listeners once", async () => {
+test("intermediate ancestry keeps a thread open and a later close notifies coord and listeners once", async () => {
   const box = fixture();
   try {
     const initial = git(box.repo, "symbolic-ref", "HEAD");
@@ -141,22 +144,23 @@ test("only ancestry into the configured ref closes and notifies coord and listen
       exitCode: 2,
     });
     recordTarget(box.dir, "demo", a.thread, "integration", { assurance: "tty" });
+    const plan = prepareDelivery(box.dir, "demo", a.thread, box.env);
+    close(box.dir, "demo", a.thread, "adopted", box.env, human, { planId: plan.id });
+    await sweep(box.dir, box.env, "demo", hubOnce);
+    assert.equal(threadView(box.dir, "demo", a.thread).delivery?.stage, "integrated");
+    assert.notEqual(threadView(box.dir, "demo", a.thread).state, "done");
+    close(box.dir, "demo", a.thread, "patched", box.env, human);
+    await settle(box.dir);
     await sweep(box.dir, box.env, "demo", hubOnce);
     await settle(box.dir);
     await sweep(box.dir, box.env, "demo", hubOnce);
     const events = readEvents(box.dir, "demo");
-    const closed = events.find((e) => e.kind === "thread.closed" && e.thread === a.thread)!;
-    assert.deepEqual(closed.merged, {
-      branch: tree.branch,
-      into: "refs/heads/integration",
-      commit: tree.head,
-    });
     const reports = events.filter(
       (e) => e.about === a.thread && e.kind === "report" && e.state === "done",
     );
     assert.deepEqual(reports.map((e) => e.thread).toSorted(), ["coord", b.thread].toSorted());
-    assert.equal(reports[1]!.verdict, "adopted");
-    assert.match(readRecord(box.dir, b.casmId).prompt, /adopted[\s\S]*refs\/heads\/integration/);
+    assert.equal(reports[1]!.verdict, "patched");
+    assert.match(readRecord(box.dir, b.casmId).prompt, /patched/);
   } finally {
     box.cleanup();
   }
@@ -240,7 +244,7 @@ test("detached creation and squash integration stay open until manually closed",
     const branch = git(box.repo, "branch", "--show-current");
     git(box.repo, "switch", "--detach");
     const a = await open(box, "worktree", "feature");
-    assert.equal(threadView(box.dir, "demo", a.thread).targetRef, null);
+    assert.equal(threadView(box.dir, "demo", a.thread).targetRef, "refs/heads/" + branch);
     const tree = readRecord(box.dir, a.casmId).worktree!;
     git(box.repo, "switch", branch);
     recordTarget(box.dir, "demo", a.thread, branch, { assurance: "tty" });

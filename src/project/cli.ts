@@ -1,9 +1,13 @@
 // casm project: CLI commands (project init, thread, answer, say, inbox, hub, coordinator).
+import { createInterface } from "node:readline/promises";
+import { describePlan } from "./types.ts";
+import { prepareDelivery } from "./delivery.ts";
 import { resolve as resolvePath } from "node:path";
 import { localAgentName } from "../envelope.ts";
 import { proposeProject } from "./web/proposals.ts";
 import { readFileSync } from "node:fs";
 import { milliseconds } from "../proc.ts";
+import { progress } from "../progress.ts";
 import { failure, ensureState } from "../state.ts";
 import type { WorkerMode } from "../worktree.ts";
 import { renew } from "./coordinator.ts";
@@ -18,10 +22,11 @@ import {
   send,
 } from "./human.ts";
 import type { Tty } from "./human.ts";
-import { registerRuntime, restart, systemStatus } from "./runtime.ts";
+import { RELAUNCH_EXIT, registerRuntime, restart, systemStatus } from "./runtime.ts";
 import type { Target } from "./runtime.ts";
 import { follow } from "./follow.ts";
 import { runHub } from "./hub.ts";
+import { upgrade } from "./upgrade.ts";
 import { watch } from "./watch.ts";
 import { loadWebConfig, publicOrigin } from "./web/config.ts";
 import { createEnrollToken, listCredentials, revokeCredential } from "./web/credentials.ts";
@@ -49,6 +54,7 @@ import {
   initProject,
   listProjects,
   readConfig,
+  setCoordinator,
   setVerify,
   readEvents,
 } from "./store.ts";
@@ -144,7 +150,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   thread list <project> [--json]
   thread read <project> <thread> [--json]
   thread target <project> <thread> <ref>
-  thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--merge]   (person only; --merge merges the branch first)
+  thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--plan <id>]   (person only; review the delivery plan, then approve its ID)
   say <project> [--interrupt] [--reply-to <seq>] -- <message|->
   answer <project> <card> <number>   (person only)
   inbox <project> [--json]
@@ -153,8 +159,12 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   web   (the web window on 127.0.0.1 for Tailscale Serve; needs web.json)
   web open [<project>] [--print]   (the running window's URL; opens it in this desktop's browser)
   web enroll | web passkeys | web revoke <id>   (enroll and revoke: person only)
+  web status [--json] | web restart   (restart: person only)
   hub run [--project <p>] [--once] [--max-concurrent <n>]
+  hub status [--json] | hub restart   (restart: person only)
+  upgrade [--no-pull]   (person only; pull, install, build, then restart a running web and hub on the new code)
   coordinator renew <project>   (person only)
+  coordinator set <project> --agent claude|codex|agy [--model <m>] [--effort <e>]   (person only)
   memory read <project> [<topic>]
   memory write <project> <topic> [--append] [--description <d>] -- <text|->   (person only)
   files list <project>
@@ -189,8 +199,7 @@ ${START}
   エージェント（既定 claude,codex,opencode,agy）。
   エージェントセッションから作成するときは propose で提案し、Web で本人が承認する。
   --coordinator-model・--coordinator-effort は調整役の CLI に渡すモデルと effort（既定は各 CLI の既定）。
-  作った後で変えるときは project.json の coordinatorModel・coordinatorEffort を書き換え、
-  casm coordinator renew <project> で調整役を替える。
+  作った後で変えるときは Web の調整役の欄か casm coordinator set を使う。
 
   verify は、スレッドが review_ready になったとき hub がそのブランチで走らせる確認のコマンド。
   結果は調整役に届き、調整役は通過したものだけを人に渡す。
@@ -210,9 +219,11 @@ ${START}
   casm thread list|read|send|new|close ...   スレッドを見る・話す・作る・閉じる
   casm hub run [--project <p>]       調整役とスレッドを動かす常駐プロセス
   casm coordinator renew <project>   調整役のセッションを新しくする（本人のみ）
+  casm coordinator set <project> --agent <a> [--model <m>] [--effort <e>]   調整役のエージェント・モデルを替える（本人のみ）
   casm memory read|write ...         プロジェクトの記憶
   casm files list|add ...            プロジェクトの棚（共有ファイル）
   casm web ...                       Tailscale 越しの Web の窓（passkey で本人確認）
+  casm upgrade                       casm を更新し、web と hub を新しいコードで再起動する（本人のみ）
 
 「本人のみ」のコマンドは、自分の端末から直接実行する（エージェントのセッションからは拒まれる）。
 `,
@@ -225,8 +236,8 @@ ${START}
   casm thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place]
                   [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
   casm thread target <project> <thread> <ref>
-  casm thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--merge]   （本人のみ）
-      --merge はブランチをリポジトリの今のブランチへ --no-ff で取り込んでから閉じる（--verdict adopted のときだけ）
+  casm thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--plan <id>]   （本人のみ）
+      adopted は納品案を表示。--plan <id> で承認すると hub が既定の枝へ納品し、枝と worktree を削除する
 
   <thread> は t- と 16 進 8 桁（例: t-0123abcd）。casm thread list <project> で確かめる。
   ふだんスレッドは調整役が作る。人は list / read で様子を見て、send で伝え、close で閉じる。
@@ -304,6 +315,27 @@ ${START}
   casm watch my-app
   > c-12 1
 `,
+  upgrade: `casm upgrade — casm を更新し、動いている web と hub を新しいコードで再起動する（本人のみ）
+
+使い方:
+  casm upgrade [--no-pull]
+
+  casm を動かしている clone で次を順に実行する。途中で失敗したらそこで止まり、再起動はしない。
+    1. git pull --ff-only（--no-pull で省く。chezmoi apply が clone を更新した後など）
+    2. pnpm install --frozen-lockfile
+    3. pnpm run build:web
+    4. 動いている web と hub のうち、古いコードで動いているものを再起動する
+  systemd（casm-web.service・casm-hub.service）や launchd で動いているものはそのサービスごと
+  再起動し、端末で起動したものは自分の後継を起動して引き継ぐ。止まっているものは起動しない。
+  hub を再起動しても動いているターンは切れない（エージェントは hub と別に動き、hub は起こしかけの
+  ターンを渡し終えてから止まる）。
+  結果は標準出力に JSON で出す（web・hub それぞれ restarted / current / stopped / failed）。
+  再起動に失敗したものがあると終了コード 4。
+
+例:
+  casm upgrade
+  casm upgrade --no-pull
+`,
   hub: `casm hub — 調整役とスレッドを動かす常駐プロセス
 
 使い方:
@@ -314,6 +346,7 @@ ${START}
   新しい依頼や答えを見つけて、調整役とスレッドのエージェントを起こす。別の端末で起動したままにする。
   --project を省くと全プロジェクトを巡回する。--once は一巡して終わる。
   --max-concurrent は同時に動かすエージェントの数（1〜16、既定 3）。
+  casm を更新したときは casm upgrade で pull から再起動までまとめて行う。
 
 例:
   casm hub run --project my-app
@@ -344,11 +377,16 @@ ${START}
 
 使い方:
   casm coordinator renew <project>   （本人のみ）
+  casm coordinator set <project> --agent claude|codex|agy [--model <m>] [--effort <e>]   （本人のみ）
 
-  調整役のセッションを新しく始め直す。文脈が長くなりすぎたときや、やり直したいときに使う。
+  renew は調整役のセッションを新しく始め直す。文脈が長くなりすぎたときや、やり直したいときに使う。
+  set は調整役のエージェント・モデル・effort を替える（省いた --model・--effort は CLI の既定）。
+  動いているセッションはそのまま続き、hub が次に調整役を起こすときに、帳簿の要約を渡して
+  新しい組み合わせのセッションを始める。Web の調整役の欄からも替えられる。
 
 例:
   casm coordinator renew my-app
+  casm coordinator set my-app --agent agy --model gemini-4-neon-medium
 `,
   memory: `casm memory — プロジェクトの記憶（エージェントに渡る覚え書き）
 
@@ -387,7 +425,13 @@ async function serviceCommand(target: Target, sub: "status" | "restart", args: s
   positionals(parsed, 0, `casm ${target} ${sub}`);
   if (sub === "restart") {
     requireHuman(process.env, tty(), target + " restart");
-    json(await restart(ensureState(), target));
+    progress(
+      `${target} restart`,
+      `${target} の再起動を頼んだ。新しい ${target} が動き出すまで待つ`,
+    );
+    const done = await restart(ensureState(), target);
+    progress(`${target} restart`, "再起動した");
+    json(done);
   } else {
     const status = systemStatus(ensureState())[target];
     if (parsed.flags.has("--json")) json(status);
@@ -653,16 +697,35 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       return 0;
     }
     if (sub === "close") {
-      const parsed = parse(rest, ["--verdict"], ["--merge"]);
+      const parsed = parse(rest, ["--verdict", "--plan"], ["--merge"]);
       const [project, thread] = positionals(parsed, 2, "casm thread close <project> <thread>");
       checkName(project!);
-      const event = close(dir, project!, thread!, value(parsed, "--verdict"), process.env, tty(), {
+      const verdict = value(parsed, "--verdict");
+      let planId = value(parsed, "--plan");
+      if ((verdict === undefined || verdict === "adopted") && !planId) {
+        requireHuman(process.env, tty(), "thread close");
+        if (threadView(dir, project!, thread!).branch) {
+          const plan = prepareDelivery(dir, project!, thread!);
+          const terminal = createInterface({ input: process.stdin, output: process.stderr });
+          try {
+            const response = await terminal.question(
+              describePlan(plan) + "\nこの計画を承認しますか [y/N] ",
+            );
+            if (response.trim().toLowerCase() !== "y") return 0;
+            planId = plan.id;
+          } finally {
+            terminal.close();
+          }
+        }
+      }
+      const event = close(dir, project!, thread!, verdict, process.env, tty(), {
         merge: parsed.flags.has("--merge"),
+        planId,
       });
       json({
         seq: event.seq,
         thread,
-        ...(event.merged === undefined ? {} : { merged: event.merged }),
+        ...(event.plan ? { approved: event.plan } : {}),
       });
       return 0;
     }
@@ -742,6 +805,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         const stop = (): void => {
           if (closing) return;
           closing = true;
+          progress("web", "止める");
           stopNotify();
           void server.close().then(() => {
             process.off("SIGINT", stop);
@@ -752,8 +816,12 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         process.on("SIGINT", stop);
         process.on("SIGTERM", stop);
       });
-      stopped();
-      return 0;
+      const relaunch = stopped();
+      progress(
+        "web",
+        relaunch ? "止まった。新しいコードで起き直す（サービス管理が起こし直す）" : "止まった",
+      );
+      return relaunch ? RELAUNCH_EXIT : 0;
     }
     if (sub === "open") {
       const parsed = parse(rest, [], ["--print"]);
@@ -840,6 +908,15 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       Number.isFinite(ms) && ms > 0 ? ms : 1000,
     );
   },
+  upgrade: async (args) => {
+    if (wantsHelp(args)) return help("upgrade");
+    const parsed = parse(args, [], ["--no-pull"]);
+    positionals(parsed, 0, "casm upgrade [--no-pull]");
+    requireHuman(process.env, tty(), "upgrade");
+    const result = await upgrade(ensureState(), { pull: !parsed.flags.has("--no-pull") });
+    json(result);
+    return result.web.state === "failed" || result.hub.state === "failed" ? 4 : 0;
+  },
   hub: async (args) => {
     if (wantsHelp(args)) return help("hub");
     const [sub, ...rest] = args;
@@ -860,14 +937,42 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       maxConcurrent: Number(raw),
     });
     json(result);
-    return 0;
+    return result.relaunch ? RELAUNCH_EXIT : 0;
   },
   coordinator: async (args) => {
     if (wantsHelp(args)) return help("coordinator");
     const [sub, ...rest] = args;
     if (sub === undefined) return help("coordinator", 2);
+    if (sub === "set") {
+      const parsed = parse(rest, ["--agent", "--model", "--effort"], []);
+      const usage =
+        "casm coordinator set <project> --agent claude|codex|agy [--model <m>] [--effort <e>]";
+      const [project] = positionals(parsed, 1, usage);
+      const agent = value(parsed, "--agent");
+      if (agent === undefined) throw failure(2, `usage: ${usage}`);
+      const model = value(parsed, "--model");
+      const effort = value(parsed, "--effort");
+      requireHuman(process.env, tty(), "coordinator set");
+      const next = setCoordinator(
+        ensureState(),
+        checkName(project!),
+        {
+          agent,
+          ...(model === undefined ? {} : { model }),
+          ...(effort === undefined ? {} : { effort }),
+        },
+        "human",
+      );
+      json({
+        project,
+        coordinator: next.coordinator,
+        model: next.coordinatorModel ?? null,
+        effort: next.coordinatorEffort ?? null,
+      });
+      return 0;
+    }
     if (sub !== "renew")
-      throw failure(2, `usage: casm coordinator renew <project> (unknown subcommand: ${sub})`);
+      throw failure(2, `usage: casm coordinator renew|set <project> (unknown subcommand: ${sub})`);
     const parsed = parse(rest, [], []);
     const [project] = positionals(parsed, 1, "casm coordinator renew <project>");
     checkName(project!);

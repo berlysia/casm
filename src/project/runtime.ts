@@ -1,8 +1,11 @@
 // Runtime identity, source versions and generation-bound restarts shared by the CLI and Web.
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { promisify } from "node:util";
+import { cliPath } from "../proc.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import {
@@ -11,9 +14,11 @@ import {
   ensurePrivateSubdir,
   failure,
   isMissing,
+  keyedLockHeld,
   privateRead,
   processMatches,
   processStart,
+  stateDirectory,
 } from "../state.ts";
 
 export type Target = "web" | "hub";
@@ -100,6 +105,8 @@ type Runtime = {
   gitHead: string | null;
   startedAt: string;
   managed: boolean;
+  // The unit or launchd label that runs it, when managed (casm upgrade restarts it there).
+  service?: string;
   argv: string[];
   cwd: string;
 };
@@ -211,6 +218,10 @@ export function registerRuntime(
     argv: [...process.execArgv, ...process.argv.slice(1)],
     cwd: process.cwd(),
   };
+  if (record.managed) {
+    const service = process.platform === "darwin" ? env.XPC_SERVICE_NAME : unitOf(process.pid);
+    if (service) record.service = service;
+  }
   locked(dir, target, () => {
     if (live(dir, target)) throw failure(4, target + " is already running");
     write(dir, target, record);
@@ -219,12 +230,16 @@ export function registerRuntime(
   });
   // Called once listeners and service locks have been released. The replacement inherits
   // the service's environment, working directory and Node options, even for a Web-initiated restart.
-  return () =>
+  // Returns true when a service manager should start the next generation: the caller then exits
+  // with RELAUNCH_EXIT, because systemd (Restart=on-failure) and launchd (KeepAlive
+  // SuccessfulExit=false) leave a process that exited 0 stopped.
+  return (): boolean =>
     locked(dir, target, () => {
-      if (read<Runtime>(dir, target)?.generation !== record.generation) return;
+      if (read<Runtime>(dir, target)?.generation !== record.generation) return false;
       unlinkSync(pathFor(dir, target));
       const op = pending(dir, target);
-      if (!op?.requested || op.generation !== record.generation || record.managed) return;
+      if (!op?.requested || op.generation !== record.generation) return false;
+      if (record.managed) return true;
       const fail = (error: Error) =>
         write(dir, "op-" + op.opId, { ...op, state: "failed", error: error.message });
       try {
@@ -239,7 +254,30 @@ export function registerRuntime(
       } catch (error) {
         fail(error as Error);
       }
+      return false;
     });
+}
+
+// EX_TEMPFAIL: not a clean stop, so the service manager starts the process again.
+export const RELAUNCH_EXIT = 75;
+
+// The systemd unit a Linux process runs in, from its cgroup path
+// (".../user@1000.service/app.slice/casm-hub.service" -> "casm-hub.service").
+export function unitOf(
+  pid: number,
+  readCgroup = (p: number) => readFileSync(`/proc/${p}/cgroup`, "utf8"),
+) {
+  let text: string;
+  try {
+    text = readCgroup(pid);
+  } catch {
+    return null;
+  }
+  for (const line of text.split("\n")) {
+    const name = line.split(":").slice(2).join(":").split("/").at(-1) ?? "";
+    if (name.endsWith(".service") && !name.startsWith("user@")) return name;
+  }
+  return null;
 }
 
 // Reserve before replying. Only the finish callback arms the request and signals its exact owner.
@@ -290,6 +328,93 @@ export function prepareRestart(
   }
   return { mode: record.managed ? ("managed" as const) : ("handoff" as const), dispatch };
 }
+export type Restarted =
+  | { target: Target; state: "stopped" | "current"; generation: string | null }
+  | {
+      target: Target;
+      state: "restarted";
+      via: "systemd" | "launchd" | "handoff";
+      generation: string;
+    };
+type Exec = (command: string, args: string[]) => { status: number | null; stderr: string };
+const execIn =
+  (env: NodeJS.ProcessEnv): Exec =>
+  (command, args) => {
+    const result = spawnSync(command, args, { env, encoding: "utf8" });
+    return { status: result.status, stderr: result.error?.message ?? result.stderr ?? "" };
+  };
+
+// Restart a running web or hub on the code now in this clone. A service-managed process is
+// restarted through its manager (systemctl --user restart / launchctl kickstart -k), which works
+// whatever casm version it runs; one started by hand hands over to a replacement it spawns.
+// Running turns survive a hub restart: workers run detached (in their own scope under systemd)
+// and the hub drains an in-flight wake before it exits.
+export async function serviceRestart(
+  dir: string,
+  target: Target,
+  options: { onlyIfStale?: boolean; timeoutMs?: number; run?: Exec; env?: NodeJS.ProcessEnv } = {},
+): Promise<Restarted> {
+  const run = options.run ?? execIn(options.env ?? process.env);
+  const record = live(dir, target);
+  if (!record) {
+    // A web or hub from before runtime records (casm#43) leaves none; under the usual
+    // systemd unit name it is still restarted, so the first upgrade moves it onto new code.
+    const unit = `casm-${target}.service`;
+    if (
+      process.platform !== "linux" ||
+      run("systemctl", ["--user", "is-active", "--quiet", unit]).status !== 0
+    )
+      return { target, state: "stopped", generation: null };
+    return managerRestart(dir, target, null, unit, run, options.timeoutMs);
+  }
+  if (options.onlyIfStale && !systemStatus(dir)[target].updateAvailable)
+    return { target, state: "current", generation: record.generation };
+  if (!record.managed) {
+    await restart(dir, target);
+    return {
+      target,
+      state: "restarted",
+      via: "handoff",
+      generation: live(dir, target)!.generation,
+    };
+  }
+  const service = record.service ?? (process.platform === "linux" ? unitOf(record.pid) : null);
+  if (!service)
+    throw failure(
+      4,
+      `${target} runs under a service manager whose unit casm cannot name; restart it there`,
+    );
+  return managerRestart(dir, target, record.generation, service, run, options.timeoutMs);
+}
+
+async function managerRestart(
+  dir: string,
+  target: Target,
+  generation: string | null,
+  service: string,
+  run: Exec,
+  timeoutMs = 30_000,
+): Promise<Restarted> {
+  const via = process.platform === "darwin" ? "launchd" : "systemd";
+  const uid = process.getuid?.() ?? 0;
+  const [command, args]: [string, string[]] =
+    via === "launchd"
+      ? ["launchctl", ["kickstart", "-k", `gui/${uid}/${service}`]]
+      : ["systemctl", ["--user", "restart", service]];
+  const result = run(command, args);
+  if (result.status !== 0)
+    throw failure(4, `${command} ${args.join(" ")} failed: ${result.stderr.trim()}`);
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const next = live(dir, target);
+    if (next && next.generation !== generation)
+      return { target, state: "restarted", via, generation: next.generation };
+    if (Date.now() >= deadline)
+      throw failure(4, `${target} did not come back after ${command}; check ${service}`);
+    await delay(200);
+  }
+}
+
 export async function restart(dir: string, target: Target) {
   const id = randomUUID();
   prepareRestart(dir, target, live(dir, target)?.generation ?? null, id).dispatch();
@@ -298,5 +423,59 @@ export async function restart(dir: string, target: Target) {
     if (op.state === "failed") throw failure(4, op.error!);
     if (op.state === "done") return op;
     await delay(100);
+  }
+}
+
+const execute = promisify(execFile);
+
+export async function startHub(dir: string, env = process.env): Promise<void> {
+  const release = acquireKeyedLock(dir, "start-hub", { attempts: 1 });
+  try {
+    if (live(dir, "hub") || keyedLockHeld(dir, "casm-hub") || pending(dir, "hub"))
+      throw failure(4, "hub は起動中です");
+
+    // The web process can be managed independently. Ask about the hub unit itself.
+    const load =
+      process.platform === "linux"
+        ? await execute(
+            "systemctl",
+            ["--user", "show", "--property=LoadState", "--value", "casm-hub"],
+            { env, timeout: 3000 },
+          ).then(
+            ({ stdout }) => stdout.trim(),
+            () => "",
+          )
+        : "";
+    let child;
+    if (load && load !== "not-found") {
+      await execute("systemctl", ["--user", "start", "casm-hub"], { env, timeout: 20_000 }).catch(
+        () => {
+          throw failure(4, "hub のサービスを起動できませんでした");
+        },
+      );
+    } else {
+      const detachedEnv: NodeJS.ProcessEnv = { ...env, XDG_STATE_HOME: dirname(resolve(dir)) };
+      if (stateDirectory(detachedEnv) !== resolve(dir))
+        throw failure(4, "hub の起動先を確認できませんでした");
+      delete detachedEnv.INVOCATION_ID;
+      delete detachedEnv.NOTIFY_SOCKET;
+      delete detachedEnv.XPC_SERVICE_NAME;
+      child = spawn(process.execPath, [cliPath, "hub", "run"], {
+        env: detachedEnv,
+        detached: true,
+        stdio: "ignore",
+      });
+      await once(child, "spawn");
+      child.unref();
+    }
+    const deadline = Date.now() + 30_000;
+    while (!live(dir, "hub")) {
+      if (child && (child.exitCode !== null || child.signalCode !== null))
+        throw failure(4, "hub が起動中に停止しました");
+      if (Date.now() >= deadline) throw failure(4, "hub の起動を確認できませんでした");
+      await delay(100);
+    }
+  } finally {
+    release();
   }
 }

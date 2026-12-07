@@ -1,5 +1,7 @@
 // casm project: creating a thread (a casm worker bound to the project) and reading thread state.
-import { spawnSync } from "node:child_process";
+import { cloneOutstanding } from "./delivery-state.ts";
+import { defaultBranch, latestBase, repoGit } from "./git.ts";
+export { repoGit } from "./git.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { getAdapter } from "../adapters/index.ts";
 import type { Agent } from "../handle.ts";
@@ -17,13 +19,10 @@ import {
   COORD,
   overlapsState,
   requireActiveProject,
+  readConfig,
   readEvents,
 } from "./store.ts";
 import type { Event, NewEvent, Origin } from "./store.ts";
-
-export function repoGit(repo: string, args: string[], env = process.env) {
-  return spawnSync("git", ["-C", repo, ...args], { encoding: "utf8", env });
-}
 
 export function branchRef(repo: string, value: unknown): string {
   if (typeof value !== "string" || !value || value.includes("\0"))
@@ -59,7 +58,21 @@ export function threadView(dir: string, project: string, thread: string): Thread
   return deriveThread(events, thread, recordLookup(dir));
 }
 export function allThreads(dir: string, project: string): ThreadView[] {
-  return deriveAll(readEvents(dir, project), recordLookup(dir));
+  const events = readEvents(dir, project);
+  const list = deriveAll(events, recordLookup(dir));
+  const config = readConfig(dir, project);
+  const coord = list.find((v) => v.thread === COORD)!;
+  const last = events.findLast(
+    (e) =>
+      e.kind === "thread.created" &&
+      typeof e.defaultBranch === "string" &&
+      (e.cwd === undefined || e.cwd === config.repo),
+  );
+  coord.cloneOutstanding = cloneOutstanding(
+    config.repo,
+    String(last?.defaultBranch ?? config.defaultBranch ?? "main"),
+  );
+  return list;
 }
 
 export type NewThreadOptions = {
@@ -105,6 +118,10 @@ export async function newThread(
       : options.agent === "claude-cloud"
         ? "cloud"
         : (options.mode ?? "worktree");
+  const baseBranch =
+    mode === "worktree" || mode === "cloud"
+      ? defaultBranch(cwd, config.defaultBranch, env)
+      : undefined;
   const after = role === "thread" ? [...new Set(options.after ?? [])] : [];
   let thread = COORD;
   appendEvents(dir, options.project, (events) => {
@@ -127,9 +144,8 @@ export async function newThread(
       casmId,
       mode,
       role,
-      ...(mode === "worktree"
-        ? { targetRef: repoGit(cwd, ["symbolic-ref", "-q", "HEAD"], env).stdout?.trim() || null }
-        : {}),
+      cwd,
+      ...(baseBranch ? { defaultBranch: baseBranch, targetRef: "refs/heads/" + baseBranch } : {}),
       briefSha256: createHash("sha256").update(options.brief, "utf8").digest("hex"),
       briefHead: firstLineOfPrompt(options.brief.replace(/\n/g, " "), 2048),
       ...(options.from === undefined ? {} : { from: options.from }),
@@ -163,6 +179,7 @@ export async function newThread(
     role,
     mode,
     cwd,
+    baseBranch,
     brief: options.brief,
     agent: options.agent,
     model: options.model,
@@ -171,6 +188,7 @@ export async function newThread(
   return { thread, handle, casmId, state: "working" };
 }
 type Launch = {
+  baseBranch: string | undefined;
   thread: string;
   casmId: string;
   role: "thread" | "coordinator";
@@ -196,6 +214,9 @@ export async function launch(
         prompt: spec.brief,
         mode: spec.mode,
         cwd: spec.cwd,
+        ...(spec.mode === "worktree" && spec.baseBranch
+          ? { startCommit: latestBase(spec.cwd, spec.baseBranch, env) }
+          : {}),
         background: true,
         casmId: spec.casmId,
         project: { name: project, thread, role },
@@ -279,6 +300,12 @@ export async function startWaiting(
         role: "thread",
         mode: (created.mode as WorkerMode | undefined) ?? "worktree",
         cwd: typeof created.cwd === "string" ? created.cwd : config.repo,
+        baseBranch:
+          typeof created.defaultBranch === "string"
+            ? created.defaultBranch
+            : created.mode === "worktree"
+              ? defaultBranch(String(created.cwd ?? config.repo), config.defaultBranch, env)
+              : undefined,
         brief,
         agent: String(created.agent),
         model: typeof created.model === "string" ? created.model : undefined,

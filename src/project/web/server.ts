@@ -1,10 +1,10 @@
 // casm web: the person's window onto the projects on this machine, served on 127.0.0.1 behind
 // Tailscale Serve. Reads go through the same functions as inbox and thread read; the person's
 // word goes through recordMessage/recordAnswer/recordClose, with a passkey for answers and closes.
-import { mergeSnapshot, checkMerge, mergeBranch } from "../adopt.ts";
+import { approveDelivery, deliveryPlan, prepareDelivery } from "../delivery.ts";
 import { readFileSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { prepareRestart, restartStatus, systemStatus, versions } from "../runtime.ts";
+import { prepareRestart, restartStatus, startHub, systemStatus, versions } from "../runtime.ts";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
@@ -25,21 +25,28 @@ import {
 import { indexText, topicBody, topics } from "../memory.ts";
 import { verifyConfig, verifyOf } from "../verify.ts";
 import { projectDiagnostics } from "../diagnostics.ts";
+import { recordRenew } from "../coordinator.ts";
 import { isOpen } from "../derive.ts";
 import { inboxJson, threadEvents, threadListJson } from "../render.ts";
+import { cliDefault, listModels } from "../../models.ts";
+import { getAdapter } from "../../adapters/index.ts";
+import type { CliDefault, ModelChoice } from "../../models.ts";
 import {
   archiveProject,
   unarchiveProject,
   deleteProject,
   initProject,
   checkCard,
+  checkCoordinatorChoice,
   checkName,
   checkThread,
   COORD,
   listProjects,
   projectPath,
   readConfig,
+  requireActiveProject,
   readEvents,
+  setCoordinator,
 } from "../store.ts";
 import { allThreads, threadView } from "../thread.ts";
 import { checkRequest, Forbidden } from "./auth.ts";
@@ -74,6 +81,7 @@ import type {
   CredentialDescriptor,
   EnrollOptionsResponse,
   InboxResponse,
+  ModelsResponse,
   RegistrationCredential,
   ThreadResponse,
 } from "./types.ts";
@@ -88,6 +96,7 @@ export type {
 } from "./types.ts";
 
 const BODY_LIMIT = 64 * 1024;
+const MODELS_TTL_MS = 10 * 60 * 1000;
 
 class NotFound extends Error {}
 type Json = Record<string, unknown>;
@@ -107,7 +116,10 @@ export type WebOptions = {
   allowPeer?: PeerCheck;
   now?: () => number;
   sourceRoot?: string;
+  env?: NodeJS.ProcessEnv;
   outdir?: string;
+  // Replaces the CLIs' model lists (tests); their defaults are read from env.
+  listModels?: typeof listModels;
 };
 
 function messageOptions(body: Json, coord = false) {
@@ -207,8 +219,17 @@ export async function createWebHandler(
   function summary(name: string) {
     const views = allThreads(dir, name);
     const threads = views.filter((v) => v.role === "thread");
+    const outstanding = [
+      ...new Set(
+        views.flatMap((v) =>
+          v.delivery ? [v.delivery.label] : v.cloneOutstanding ? [v.cloneOutstanding] : [],
+        ),
+      ),
+    ];
     return {
       name,
+      // Only when there is something: the project rows keep their earlier shape otherwise.
+      ...(outstanding.length > 0 && { outstanding }),
       threads: threads.length,
       open: threads.filter((v) => v.state !== "done").length,
       cards: views.reduce((n, v) => n + v.cards.filter(isOpen).length, 0),
@@ -216,9 +237,89 @@ export async function createWebHandler(
     };
   }
 
+  // Each CLI's model list, fetched on first use and kept for MODELS_TTL_MS; a CLI that is missing
+  // or fails gives an empty list (the window still takes a typed id).
+  const modelEnv = options.env ?? process.env;
+  const lister = options.listModels ?? listModels;
+  const modelLists = new Map<string, { at: number; list: Promise<ModelChoice[]> }>();
+  const clock = options.now ?? Date.now;
+  const modelsOf = (agent: string): Promise<ModelChoice[]> => {
+    const cached = modelLists.get(agent);
+    if (cached && clock() - cached.at < MODELS_TTL_MS) return cached.list;
+    const list = lister(agent, modelEnv).catch(() => []);
+    modelLists.set(agent, { at: clock(), list });
+    return list;
+  };
+  const models = async (): Promise<ModelsResponse> => {
+    const agents = ["claude", "codex", "agy"] as const;
+    const lists = await Promise.all(agents.map(modelsOf));
+    return {
+      agents: agents.map((agent, i) => {
+        const list = lists[i]!;
+        const fallback: CliDefault = cliDefault(agent, modelEnv);
+        // agy settings name the model by its display name; show the id when the list has it.
+        const id = list.find((m) => m.label === fallback.model || m.id === fallback.model)?.id;
+        return {
+          agent,
+          models: list,
+          efforts: [...getAdapter(agent).capabilities.efforts],
+          default: { ...fallback, model: id ?? fallback.model },
+        };
+      }),
+    };
+  };
   const system = () => systemStatus(dir, options.sourceRoot);
   const routes: Route[] = [
     { method: "GET", pattern: /^\/api\/system$/, run: system },
+    {
+      method: "POST",
+      pattern: /^\/api\/system\/hub\/start-challenge$/,
+      run: () => {
+        if (keyedLockHeld(dir, "casm-hub") || system().hub.running)
+          throw failure(4, "hub は起動中です");
+        return issue({ kind: "hub.start" });
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/system\/hub\/start$/,
+      run: async (_, { body }) => {
+        const { challenge } = approve(body, "hub.start");
+        consume(challenge);
+        await startHub(dir, options.env);
+        return { ok: true };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/coordinator\/renew-challenge$/,
+      run: ([name], { body }) => {
+        const p = name!;
+        requireActiveProject(dir, p);
+        const view = threadView(dir, p, COORD);
+        if (!view.casmId || view.state !== "failed" || body.casmId !== view.casmId)
+          throw failure(4, "調整役の状態が変わりました");
+        return issue({ kind: "coordinator.renew", project: p, casmId: view.casmId });
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/coordinator\/renew$/,
+      run: ([name], { body, login }) => {
+        const { bound, challenge, proof } = approve(body, "coordinator.renew", (candidate) => {
+          if (candidate.project !== name)
+            throw new WebAuthnError("challenge was issued for another project");
+        });
+        consume(challenge);
+        return recordRenew(
+          dir,
+          options.env ?? process.env,
+          bound.project,
+          { ...proof, assurance: "passkey", by: login },
+          bound.casmId,
+        );
+      },
+    },
     {
       method: "GET",
       pattern: /^\/api\/system\/restart\/([^/]+)$/,
@@ -263,13 +364,59 @@ export async function createWebHandler(
         return { ok: true, opId, target, mode: request.mode };
       },
     },
+    { method: "GET", pattern: /^\/api\/models$/, run: models },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/coordinator-challenge$/,
+      run: ([name], { body }) => {
+        const p = project(name!);
+        const choice = {
+          agent: body.agent as string,
+          ...(body.model == null || body.model === "" ? {} : { model: body.model as string }),
+          ...(body.effort == null || body.effort === "" ? {} : { effort: body.effort as string }),
+        };
+        const agent = checkCoordinatorChoice(choice);
+        return issue({
+          kind: "coordinator.switch",
+          project: p,
+          agent,
+          model: choice.model ?? null,
+          effort: choice.effort ?? null,
+        });
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/coordinator$/,
+      run: ([name], { body }) => {
+        const { bound, challenge } = approve(body, "coordinator.switch");
+        if (bound.project !== name)
+          throw new WebAuthnError("challenge was issued for another project");
+        consume(challenge);
+        const next = setCoordinator(
+          dir,
+          bound.project,
+          {
+            agent: bound.agent,
+            ...(bound.model === null ? {} : { model: bound.model }),
+            ...(bound.effort === null ? {} : { effort: bound.effort }),
+          },
+          "human",
+        );
+        return {
+          agent: next.coordinator,
+          model: next.coordinatorModel ?? null,
+          effort: next.coordinatorEffort ?? null,
+        };
+      },
+    },
     {
       method: "GET",
       pattern: /^\/api\/projects$/,
       run: () =>
         listProjects(dir).map((name) => {
-          const { threads, open, cards } = summary(name);
-          return { name, threads, open, cards };
+          const { threads, open, cards, outstanding } = summary(name);
+          return { name, threads, open, cards, ...(outstanding && { outstanding }) };
         }),
     },
     {
@@ -284,6 +431,11 @@ export async function createWebHandler(
           }),
           ...inboxJson(allThreads(dir, p), readEvents(dir, p)),
           hub: { running: keyedLockHeld(dir, "casm-hub") },
+          coordinator: {
+            agent: metadata.coordinator,
+            model: metadata.coordinatorModel ?? null,
+            effort: metadata.coordinatorEffort ?? null,
+          },
         };
       },
     },
@@ -467,23 +619,21 @@ export async function createWebHandler(
         checkClose(thread!, verdict ?? undefined);
         if (body.merge !== undefined && typeof body.merge !== "boolean")
           throw failure(2, "Expected boolean merge");
-        if (body.merge === true) {
+        const view = threadView(dir, p, thread!);
+        if (body.merge === true || ((verdict === null || verdict === "adopted") && view.branch)) {
           if (verdict !== null && verdict !== "adopted")
-            throw failure(2, "A merge requires the adopted verdict");
-          const snapshot = mergeSnapshot(dir, p, thread!, body.targetRef);
-          checkMerge(snapshot.repo, snapshot);
-          const { branch, head, targetRef } = snapshot;
-          return issue({
-            kind: "close",
-            project: p,
-            thread: thread!,
-            verdict: "adopted",
-            merge: true,
-            ...(body.targetRef === undefined ? {} : { explicitTarget: true }),
-            branch,
-            head,
-            targetRef,
-          });
+            throw failure(2, "A delivery requires the adopted verdict");
+          if (body.targetRef !== undefined)
+            throw failure(2, "Use thread target for intermediate integration");
+          const plan = body.planId
+            ? deliveryPlan(dir, p, thread!)
+            : prepareDelivery(dir, p, thread!);
+          if (body.planId !== undefined && body.planId !== plan.id)
+            throw failure(4, "納品案が変わりました");
+          return {
+            ...issue({ kind: "close", project: p, thread: thread!, verdict: "adopted", plan }),
+            plan,
+          };
         }
         if (threadView(dir, p, thread!).state === "done") throw failure(2, "Thread already closed");
         return issue({ kind: "close", project: p, thread: thread!, verdict });
@@ -495,49 +645,18 @@ export async function createWebHandler(
       run: ([name, thread], { login, body }) => {
         const p = project(name!);
         checkThread(thread!);
-        const event = recordClose(dir, p, thread!, undefined, () => {
-          let repo = "";
-          const { bound, challenge, proof } = approve(body, "close", (candidate) => {
-            if (candidate.project !== p || candidate.thread !== thread)
-              throw new WebAuthnError("challenge was issued for another thread");
-            if (candidate.merge) {
-              const snapshot = mergeSnapshot(
-                dir,
-                p,
-                thread!,
-                candidate.explicitTarget ? candidate.targetRef : undefined,
-                true,
-              );
-              if (
-                candidate.branch !== snapshot.branch ||
-                candidate.head !== snapshot.head ||
-                candidate.targetRef !== snapshot.targetRef
-              )
-                throw failure(4, "The snapshot changed after confirmation");
-              repo = snapshot.repo;
-              checkMerge(repo, candidate);
-            }
-          });
-          consume(challenge);
-          const merged = bound.merge
-            ? mergeBranch(
-                repo,
-                bound.branch,
-                bound.targetRef,
-                bound.head,
-                "Merge " + bound.branch,
-                4,
-              )
-            : undefined;
-          return {
-            assurance: "passkey",
-            by: login,
-            ...proof,
-            ...(bound.verdict === null ? {} : { verdict: bound.verdict }),
-            ...(merged ? { merged } : {}),
-          };
+        const { bound, challenge, proof } = approve(body, "close", (candidate) => {
+          if (candidate.project !== p || candidate.thread !== thread)
+            throw new WebAuthnError("challenge was issued for another thread");
+          if (candidate.plan && deliveryPlan(dir, p, thread!).id !== candidate.plan.id)
+            throw failure(4, "納品案が署名後に変わりました");
         });
-        return { seq: event.seq, merged: event.merged };
+        consume(challenge);
+        const evidence = { assurance: "passkey" as const, by: login, ...proof };
+        const event = bound.plan
+          ? approveDelivery(dir, p, thread!, bound.plan.id, evidence)
+          : recordClose(dir, p, thread!, bound.verdict ?? undefined, evidence);
+        return { seq: event.seq, ...(bound.plan && { planId: bound.plan.id }) };
       },
     },
     {
@@ -786,7 +905,11 @@ export async function createWebHandler(
       if (match === null) continue;
       const body = method === "POST" ? await readBody(req) : {};
       const parts = match.slice(1);
-      const result = route.run(route.rawPath ? parts : parts.map(decode), { login, body, res });
+      const result = await route.run(route.rawPath ? parts : parts.map(decode), {
+        login,
+        body,
+        res,
+      });
       return reply(res, 200, result);
     }
     if (contentPath && /^\/api\/p\/[^/]+\/memory\/[^/]*\//.test(path))

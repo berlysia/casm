@@ -51,6 +51,9 @@ function Projects() {
             >
               <span className="project-name">{p.name}</span>
               <span className="marks">
+                {p.outstanding?.map((label) => (
+                  <span key={label}>{label}</span>
+                ))}
                 {p.cards > 0 && <span className="badge badge-alert">回答待ち {p.cards} 件</span>}
                 <span className="badge badge-subtle">
                   進行中 {p.open} / 全 {p.threads} スレッド
@@ -60,23 +63,9 @@ function Projects() {
           ))}
         </div>
       ) : (
-        <div className="empty-state">
-          <p className="guide-title">端末でプロジェクトを作る</p>
-          <ol className="steps">
-            <li>
-              <div>作る</div>
-              <pre>{"casm project init <プロジェクト名> --cwd <リポジトリのパス>"}</pre>
-            </li>
-            <li>
-              <div>hub を起動する</div>
-              <pre>casm hub run</pre>
-            </li>
-            <li>
-              <div>調整役に頼む</div>
-              <pre>{'casm say <プロジェクト名> -- "やりたいこと"'}</pre>
-            </li>
-          </ol>
-        </div>
+        <p className="empty-state">
+          「プロジェクト管理」を開き、「新しいプロジェクト」から作成してください。
+        </p>
       )}
     </Shell>
   );

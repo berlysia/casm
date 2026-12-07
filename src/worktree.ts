@@ -17,6 +17,7 @@ export type Worktree = {
   head: string;
   commits: number;
   removed: boolean;
+  cloudConflict?: string;
   error: string | null;
 };
 export function isMode(value: string): value is WorkerMode {
@@ -41,11 +42,12 @@ export function createWorktree(
   cwd: string,
   casmId: string,
   env: NodeJS.ProcessEnv,
+  startCommit = "HEAD",
 ): Worktree {
   const top = git(cwd, ["rev-parse", "--show-toplevel"], env);
   if (top.status !== 0)
     throw failure(5, `A writing worker needs a git repository (or --read-only): ${cwd}`);
-  const head = git(top.stdout, ["rev-parse", "--verify", "HEAD"], env);
+  const head = git(top.stdout, ["rev-parse", "--verify", startCommit], env);
   if (head.status !== 0) throw failure(5, `The repository has no commit to branch from: ${cwd}`);
   const parent = join(dir, "worktrees");
   mkdirSync(parent, { recursive: true, mode: 0o700 });
@@ -77,11 +79,14 @@ export function snapshot(record: SessionRecord, env: NodeJS.ProcessEnv): void {
   const fail = (step: string, result: { stderr: string }): void => {
     tree.error = `${step}: ${result.stderr.slice(-300)}`;
   };
+  const merging = git(tree.path, ["rev-parse", "--verify", "MERGE_HEAD"], env).status === 0;
+  if (merging && git(tree.path, ["diff", "--check"], env).stdout.includes("conflict marker"))
+    return fail("merge", { stderr: "unresolved conflict markers" });
   const add = git(tree.path, ["add", "--all"], env);
   if (add.status !== 0) return fail("git add", add);
   const diff = git(tree.path, ["diff", "--cached", "--quiet"], env);
-  if (diff.status === 0) return;
-  if (diff.status !== 1) return fail("git diff", diff);
+  if (diff.status === 0 && !merging) return;
+  if (diff.status !== 1 && diff.status !== 0) return fail("git diff", diff);
   const turn = record.turns.length;
   const handle =
     record.nativeId === null ? record.aliases[0]! : `${record.agent}:${record.nativeId}`;
@@ -115,7 +120,7 @@ export function prune(
   const pruned = [];
   for (const record of records) {
     const tree = record.worktree;
-    if (tree === null || tree.removed || record.status === "running") continue;
+    if (record.project || tree === null || tree.removed || record.status === "running") continue;
     const idle = now - statSync(recordPath(dir, record.casmId)).mtimeMs;
     if (idle < days * 86400 * 1000) continue;
     const removed = git(tree.repo, ["worktree", "remove", "--force", tree.path], env);

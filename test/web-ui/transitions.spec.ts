@@ -49,8 +49,8 @@ test("following a thread hash disables the old thread's close actions until it l
   const release = await holdThread(page, questions);
   await page.goto(`/#/p/demo/t/${review}`);
   const pane = page.getByRole("region", { name: "スレッドの会話" });
-  const merge = pane.getByRole("button", { name: "取り込んで閉じる" });
-  const close = pane.getByRole("button", { name: /^採用（adopted）/ });
+  const merge = pane.getByRole("button", { name: "納品案を確認" });
+  const close = pane.getByRole("button", { name: /^修正して採用（patched）/ });
   try {
     await pane.getByRole("tab", { name: "閉じる", exact: true }).click();
     await pane.getByText("その他の結果で閉じる").click();

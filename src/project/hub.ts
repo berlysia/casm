@@ -1,8 +1,13 @@
+import { approvedDelivery } from "./delivery-state.ts";
 // casm project: the hub. A deterministic loop, not an agent: it opens requested threads, reports
 // finished turns to the coordinator, and wakes threads that have undelivered events with one
 // resume each. Delivery is at least once: a crash between the resume and its "delivered" record
 // delivers the same seqs again, which the body's [seq N] markers let the reader see.
 import { setTimeout as delay } from "node:timers/promises";
+import { stamped } from "../progress.ts";
+import { sanitize } from "./protocol.ts";
+import { STATE_LABELS } from "./thread-state.ts";
+import type { ThreadState } from "./types.ts";
 import { registerRuntime } from "./runtime.ts";
 import { milliseconds } from "../proc.ts";
 import { cancel, resume } from "../run.ts";
@@ -10,8 +15,13 @@ import { acquireKeyedLock, errorMessage } from "../state.ts";
 import type { Failure, SessionRecord } from "../state.ts";
 import { wakeBody } from "./body.ts";
 import { compactStep, compacting } from "./compact.ts";
-import { processRequests, renewCoordinator } from "./coordinator.ts";
-import { cardsOf, deriveAll, deriveThread, isOpen, visible } from "./derive.ts";
+import {
+  deliverySummary,
+  digest,
+  processRequests,
+  renewCoordinator,
+  runsAsConfigured,
+} from "./coordinator.ts";
 import {
   activeWorkerSlots,
   slotsFull,
@@ -21,6 +31,7 @@ import {
   wakeDecision,
   wakeHistory,
 } from "./diagnostics.ts";
+import { cardsOf, deriveAll, deriveThread, isOpen, visible } from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
 import {
   append,
@@ -33,10 +44,18 @@ import {
 import type { Event, NewEvent, ProjectConfig } from "./store.ts";
 import { memoryHead, processProposals } from "./memory.ts";
 import { record as recordOutcome } from "./route.ts";
-import { newThread, recordLookup, repoGit, startWaiting } from "./thread.ts";
+import { newThread, recordLookup, startWaiting } from "./thread.ts";
+import { observeCheckout } from "./git.ts";
+import { observedDelivery, resumeDeliveries } from "./delivery.ts";
 import { startVerifies, verifyConfig, verifyOf } from "./verify.ts";
 
-export type HubOptions = { project?: string; once: boolean; maxConcurrent: number };
+export type HubOptions = {
+  project?: string;
+  once: boolean;
+  maxConcurrent: number;
+  // Lines for the person running the hub; stderr by default.
+  report?: (text: string) => void;
+};
 const COORD_FAILURE_LIMIT = 3;
 const REPORTED: ReadonlySet<string> = new Set([
   "blocked",
@@ -104,7 +123,11 @@ function reports(
     }));
 }
 
-function automaticClose(view: ThreadView, record: SessionRecord | null): NewEvent | null {
+function automaticClose(
+  view: ThreadView,
+  record: SessionRecord | null,
+  observed: NewEvent | null,
+): NewEvent | null {
   if (
     record?.status !== "done" ||
     record.turns.at(-1)?.status !== "done" ||
@@ -114,37 +137,22 @@ function automaticClose(view: ThreadView, record: SessionRecord | null): NewEven
   )
     return null;
 
-  const tree = record.worktree;
-  const closed: NewEvent = {
-    kind: "thread.closed",
-    origin: "hub",
-    thread: view.thread,
-    auto: true,
-  };
-  if (record.mode === "worktree" && (!tree || tree.error)) return null;
-  if (record.mode === "read-only" || (tree && (tree.commits === 0 || tree.head === tree.base))) {
-    return view.state === "review_ready" ||
-      (view.state === "idle" && view.turns > 0 && record.reason !== "interrupted")
-      ? closed
-      : null;
-  }
+  if (record.mode !== "read-only")
+    return record.worktree?.head === observed?.head ? observed : null;
   if (
-    record.mode !== "worktree" ||
-    !tree ||
-    !view.targetRef?.startsWith("refs/heads/") ||
-    view.targetRef === "refs/heads/" + tree.branch ||
-    !tree.head ||
-    repoGit(tree.repo, ["merge-base", "--is-ancestor", tree.head, view.targetRef]).status !== 0
+    view.state !== "review_ready" &&
+    !(view.state === "idle" && view.turns > 0 && record.reason !== "interrupted")
   )
     return null;
-  return {
-    ...closed,
-    verdict: "adopted",
-    merged: { branch: tree.branch, into: view.targetRef, commit: tree.head },
-  };
+  return { kind: "thread.closed", origin: "hub", thread: view.thread, auto: true };
 }
 
-function reportAndClose(dir: string, project: string, config: ProjectConfig): void {
+function reportAndClose(
+  dir: string,
+  project: string,
+  config: ProjectConfig,
+  env: NodeJS.ProcessEnv,
+): void {
   const { events: initialEvents, list } = views(dir, project);
   // All recipients of a completion are written in one append. A restart can skip that whole fan-out.
   const reportedDone = new Set(
@@ -161,6 +169,12 @@ function reportAndClose(dir: string, project: string, config: ProjectConfig): vo
       ["working", "waiting"].includes(candidate.state)
     )
       continue;
+    const observed =
+      candidate.state !== "done" &&
+      candidate.casmId &&
+      !approvedDelivery(initialEvents, candidate.thread)
+        ? observedDelivery(recordLookup(dir)(candidate.casmId), config.defaultBranch, env)
+        : null;
     appendEvents(dir, project, (events) => {
       const lookup = recordLookup(dir);
       const view = deriveThread(events, candidate.thread, lookup);
@@ -174,7 +188,7 @@ function reportAndClose(dir: string, project: string, config: ProjectConfig): vo
           const result = verifyOf(events, view.thread);
           if (result?.state !== "passed" || result.commit !== record.worktree.head) return out;
         }
-        const auto = automaticClose(view, record);
+        const auto = automaticClose(view, record, observed);
         if (!auto) return out;
         if (!REPORTED.has(view.state)) out.push(...reports(events, view));
         out.push(auto);
@@ -267,7 +281,7 @@ async function wake(
   const candidates = list
     .map((view) => ({
       view,
-      decision: wakeDecision(view, compact, config.autonomy.coordinatorTurns),
+      decision: wakeDecision(view, compact, config.autonomy.coordinatorTurns, events),
     }))
     .filter(({ decision }) => decision === "ready" || decision === "pause")
     .toSorted(
@@ -299,10 +313,15 @@ async function wake(
       );
       continue;
     }
+    const recovering = view.state === "failed";
     const previous = view.thread === COORD && view.casmId ? recordLookup(dir)(view.casmId) : null;
-    const interrupted = previous?.reason === "interrupted";
+    const interrupted = previous?.reason === "interrupted" && !recovering;
     // A replacement session also needs the complete previous prompt, including handoff or a direct brief.
     const renewing = interrupted && previous.nativeId === null;
+    // The person switched the coordinator's agent, model or effort (setCoordinator): this wake
+    // starts a session on the new choice with the ledger digest instead of resuming the old one.
+    const switching =
+      previous !== null && !renewing && !recovering && !runsAsConfigured(previous, config);
     const replayed = renewing
       ? new Set(
           events
@@ -321,7 +340,11 @@ async function wake(
       cards,
       byThread,
       events,
-      head,
+      recovering
+        ? digest(dir, project, "failed")
+        : view.thread === COORD
+          ? [deliverySummary(dir, project), head].filter(Boolean).join("\n\n")
+          : head,
       check?.command.join(" ") ?? null,
       interrupted,
     );
@@ -329,15 +352,21 @@ async function wake(
       body.tainted || (interrupted && view.tainted) ? { ...env, CASM_PROJECT_TAINTED: "1" } : env;
     const seqs = pending.map((event) => event.seq);
     try {
-      if (renewing) {
-        const prompt = previous.prompt + "\\n\\n" + body.text;
+      if (recovering || renewing || switching) {
+        const prompt = renewing
+          ? previous.prompt + "\n\n" + body.text
+          : switching
+            ? digest(dir, project, "調整役の切り替え") + "\n\n" + body.text
+            : body.text;
         const casmId = await renewCoordinator(
           dir,
           workerEnv,
           project,
-          "interrupted",
+          renewing ? "interrupted" : recovering ? "failed" : "switch",
           prompt,
           "hub",
+          {},
+          recovering ? view.casmId! : undefined,
         );
         append(dir, project, {
           kind: "delivered",
@@ -380,7 +409,7 @@ async function wake(
       woke += 1;
     } catch (error) {
       const failed = error as Failure;
-      if (failed.exitCode === 4) continue;
+      if (failed.exitCode === 4 || view.state === "failed") continue;
       const reason = errorMessage(failed).slice(0, 500);
       if (view.thread === COORD) {
         // Failed wakes are kept in the ledger so --once runs and restarts count them too.
@@ -487,8 +516,21 @@ export async function sweep(
       await processRequests(dir, env, project, config, canStart);
     if (stopping()) return 0;
     limitSends(dir, project, config, readEvents(dir, project));
-    reportAndClose(dir, project, config);
-    startVerifies(dir, env, project, config, views(dir, project).list.filter(verifyCandidate));
+    try {
+      observeCheckout(config.repo, config.defaultBranch, env);
+    } catch (error) {
+      options.report?.(project + " の既定の枝を確認できません: " + errorMessage(error as Error));
+    }
+    resumeDeliveries(dir, project, views(dir, project).list, env);
+    reportAndClose(dir, project, config, env);
+    const review = views(dir, project);
+    startVerifies(
+      dir,
+      env,
+      project,
+      config,
+      review.list.filter((view) => verifyCandidate(view, review.events)),
+    );
     await interruptCoordinator(dir, project, env);
     recordClosed(dir, env, project, config);
     const latest = views(dir, project);
@@ -503,50 +545,127 @@ export async function sweep(
   }
 }
 
+// What the person running the hub reads: each project's states when first seen, then each change.
+type Seen = Map<string, Map<string, ThreadState>>;
+function nameOf(view: ThreadView): string {
+  return view.thread === COORD
+    ? "調整役"
+    : `${view.thread}「${sanitize(view.title).slice(0, 60)}」(${sanitize(view.agent)})`;
+}
+function label(state: ThreadState): string {
+  return STATE_LABELS[state];
+}
+export function stateLines(dir: string, project: string, seen: Seen): string[] {
+  const { list } = views(dir, project);
+  const before = seen.get(project);
+  seen.set(project, new Map(list.map((view) => [view.thread, view.state])));
+  if (before === undefined) {
+    const coord = list.find((view) => view.thread === COORD);
+    const threads = list.filter((view) => view.thread !== COORD);
+    const counts = (Object.keys(STATE_LABELS) as ThreadState[])
+      .map((state) => [state, threads.filter((view) => view.state === state).length] as const)
+      .filter(([, count]) => count > 0)
+      .map(([state, count]) => `${label(state)} ${count}`);
+    const waiting = coord?.undelivered.length ?? 0;
+    return [
+      `${project}: 調整役 ${coord === undefined || (coord.casmId === null && coord.state === "idle") ? "未起動" : label(coord.state)}${waiting > 0 ? `（未配送 ${waiting} 件）` : ""}、スレッド ${threads.length} 件${counts.length > 0 ? `（${counts.join("、")}）` : ""}`,
+    ];
+  }
+  const lines: string[] = [];
+  for (const view of list) {
+    const old = before.get(view.thread);
+    if (old === view.state) continue;
+    const reason =
+      view.reason !== null && ["failed", "paused", "blocked"].includes(view.state)
+        ? `（${sanitize(view.reason).slice(0, 200)}）`
+        : "";
+    lines.push(
+      old === undefined
+        ? `${project} ${nameOf(view)}: 新しく増えた、${label(view.state)}${reason}`
+        : `${project} ${nameOf(view)}: ${label(old)} → ${label(view.state)}${reason}`,
+    );
+  }
+  return lines;
+}
+
 export async function runHub(
   dir: string,
   env: NodeJS.ProcessEnv,
   options: HubOptions,
-): Promise<{ woke: number }> {
+): Promise<{ woke: number; relaunch?: true }> {
   if (options.project !== undefined) requireActiveProject(dir, options.project);
   const pollMs = milliseconds(env, "CASM_HUB_POLL_MS", 2000);
   const release = acquireKeyedLock(dir, "casm-hub", { attempts: 1 });
+  const report = options.report ?? ((text: string) => stamped("hub", text));
+  const seen: Seen = new Map();
+  const tell = (project: string): void => {
+    try {
+      for (const line of stateLines(dir, project, seen)) report(line);
+    } catch (error) {
+      report(`${project}: 状態を読めない（${errorMessage(error as Error)}）`);
+    }
+  };
   const controller = new AbortController();
   let stop = false;
   const onSignal = (): void => {
+    if (!stop) report("止める（動いている巡回が終わるまで待つ。エージェントは止めない）");
     stop = true;
     controller.abort();
   };
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
-  let woke = 0;
-  let stopped: (() => void) | undefined;
+  // Returned from the loop and completed in finally, once the runtime record is released.
+  const result: { woke: number; relaunch?: true } = { woke: 0 };
+  let stopped: (() => boolean) | undefined;
   try {
     if (!options.once)
       stopped = registerRuntime(dir, "hub", env, { maxConcurrent: options.maxConcurrent });
+    const first = options.project === undefined ? listProjects(dir) : [options.project];
+    const scope =
+      options.project === undefined ? `全プロジェクト ${first.length} 件` : options.project;
+    report(
+      options.once
+        ? `一巡する（対象: ${scope}）`
+        : `動き始めた（対象: ${scope}、${pollMs / 1000} 秒ごとに巡回、同時に動かすエージェントは ${options.maxConcurrent} まで）。状態が変わるたびにここへ書く。Ctrl-C で止まる`,
+    );
+    if (first.length === 0)
+      report(
+        "プロジェクトがまだない。casm project init <name> --cwd <repo> で作れば次の巡回で拾う",
+      );
+    for (const project of first) tell(project);
     for (;;) {
       const projects = options.project === undefined ? listProjects(dir) : [options.project];
       for (const project of projects) {
         if (stop) break;
         try {
-          woke += await sweep(dir, env, project, options, () => stop);
+          result.woke += await sweep(dir, env, project, options, () => stop);
         } catch (error) {
           if (options.project !== undefined) throw error;
-          process.stderr.write(`casm hub: ${project}: ${errorMessage(error as Error)}\n`);
+          report(`${project}: ${errorMessage(error as Error)}`);
         }
+        tell(project);
       }
-      if (options.once || stop) return { woke };
+      if (options.once || stop) {
+        report(`${stop ? "止まった" : "一巡した"}（起こしたエージェント ${result.woke} 回）`);
+        return result;
+      }
       try {
         await delay(pollMs, undefined, { signal: controller.signal });
       } catch (error) {
         if (!stop) throw error;
       }
-      if (stop) return { woke };
+      if (stop) {
+        report(`止まった（起こしたエージェント ${result.woke} 回）`);
+        return result;
+      }
     }
   } finally {
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
     release();
-    stopped?.();
+    if (stopped?.()) {
+      result.relaunch = true;
+      report("新しいコードで起き直すために終わる（サービス管理が起こし直す）");
+    }
   }
 }

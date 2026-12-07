@@ -236,6 +236,7 @@ test("reads match the CLI views and the page ships a CSP", async () => {
         JSON.stringify(inboxJson(allThreads(w.box.dir, "demo"), readEvents(w.box.dir, "demo"))),
       ),
       hub: { running: false },
+      coordinator: { agent: "claude", model: null, effort: null },
     });
     // A live `casm hub run` holds the casm-hub lock; the window reports it.
     const release = acquireKeyedLock(w.box.dir, "casm-hub", { attempts: 1 });
@@ -553,7 +554,7 @@ test("the React client defines unified Japanese state labels, verdicts, and pass
     "utf8",
   );
   assert.match(client, /!options.allowCredentials\?\.length/);
-  assert.match(client, /casm web enroll/);
+  assert.match(client, /登録用の URL/);
 });
 
 test("memory and files endpoints return the shapes the inbox drawers read", async () => {

@@ -86,7 +86,12 @@ export type ServeResponse = {
   recovery?: string;
 };
 
-export type ServeDeps = { send?: typeof send; openSession?: typeof openSession };
+export type ServeDeps = {
+  send?: typeof send;
+  openSession?: typeof openSession;
+  // A line for the person watching casm serve: each request and its outcome.
+  report?: (text: string) => void;
+};
 
 export type ServeRuntimeState = {
   activeSpawns: number;
@@ -758,11 +763,15 @@ export async function handleServeMessage(
       error: errorMessage(error as Error),
       exitCode: 2,
     };
+    deps.report?.(`${message.from.deviceId} から読めない依頼を受けて断った（${bad.error}）`);
     await replyMessage(serveSessionId, message.message, JSON.stringify(bad), randomUUID(), env);
     await ackMessage(serveSessionId, message.message, env);
     return;
   }
 
+  deps.report?.(
+    `${message.from.deviceId} の ${req.from} から ${req.op} を受けた（${req.requestId}）`,
+  );
   let response: ServeResponse;
   let reservedPath: string | null = null;
   const fingerprint = createHash("sha256")
@@ -860,6 +869,9 @@ export async function handleServeMessage(
       };
     }
   }
+  deps.report?.(
+    `${req.op} ${req.requestId}: ${response.ok ? "返した" : `断った・失敗した（exit ${response.exitCode ?? 1}: ${response.error ?? ""}）`}`,
+  );
   await replyMessage(serveSessionId, message.message, JSON.stringify(response), randomUUID(), env);
   await ackMessage(serveSessionId, message.message, env);
 }
@@ -884,7 +896,9 @@ export async function runServe(
   options: { pollMs?: number } = {},
   env: NodeJS.ProcessEnv = process.env,
   dir = ensureState(),
+  report?: (text: string) => void,
 ): Promise<void> {
+  report?.("torifune の様子を確かめる");
   const health = await checkHealth(env);
   if (!health.ok) throw failure(7, health.reason);
 
@@ -906,6 +920,10 @@ export async function runServe(
   const stop = () => controller.abort();
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
+  report?.(
+    `待ち受けを始めた（session ${session.id}、${pollMs} ms ごとに受信箱を見る）。Ctrl-C で止まる`,
+  );
+  const deps: ServeDeps = report === undefined ? {} : { report };
 
   const heartbeat = setInterval(() => {
     void updateSession(session.id, { state: "running" }, env).catch(() => {});
@@ -914,7 +932,7 @@ export async function runServe(
 
   try {
     while (!controller.signal.aborted) {
-      await pollServeOnce(session.id, dir, env, state);
+      await pollServeOnce(session.id, dir, env, state, deps);
       if (controller.signal.aborted) break;
       await sleep(pollMs);
     }
@@ -923,5 +941,6 @@ export async function runServe(
     process.removeListener("SIGINT", stop);
     process.removeListener("SIGTERM", stop);
     await updateSession(session.id, { state: "stopped" }, env).catch(() => {});
+    report?.("止まった");
   }
 }

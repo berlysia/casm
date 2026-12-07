@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { cpSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { IncomingMessage, ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { join } from "node:path";
@@ -9,7 +9,9 @@ import { test } from "node:test";
 import { registerRuntime } from "../src/project/runtime.ts";
 import { createEnrollToken } from "../src/project/web/credentials.ts";
 import { createWebHandler } from "../src/project/web/server.ts";
-import { projectBox } from "./project-helpers.ts";
+import { append, readEvents } from "../src/project/store.ts";
+import { until } from "./helpers.ts";
+import { projectBox, settle } from "./project-helpers.ts";
 import { SoftAuthenticator } from "./soft-authenticator.ts";
 
 const config = { host: "hub.test", owner: "me", port: 0, httpsPort: 443, notify: { ntfy: null } };
@@ -18,7 +20,7 @@ async function windowBox() {
   const box = projectBox();
   const sourceRoot = join(box.root, "src");
   cpSync(new URL("../src/", import.meta.url), sourceRoot, { recursive: true });
-  const handler = await createWebHandler(box.dir, config, { sourceRoot });
+  const handler = await createWebHandler(box.dir, config, { sourceRoot, env: box.env });
   // Exercise Node's response serialization and finish event over an in-memory transport.
   function call(path: string, body?: unknown, onFinish?: (res: ServerResponse) => void) {
     let output = "";
@@ -56,6 +58,25 @@ async function windowBox() {
     };
   }
   return { ...box, call, sourceRoot };
+}
+
+async function enroll(w: Awaited<ReturnType<typeof windowBox>>) {
+  const passkey = new SoftAuthenticator(config.host, origin);
+  const token = createEnrollToken(w.dir);
+  const options = await w.call("/api/enroll/options", { token }).json();
+  assert.equal(
+    (
+      await w
+        .call("/api/enroll", {
+          token,
+          name: "test",
+          credential: passkey.register(options.value.challenge),
+        })
+        .json()
+    ).status,
+    200,
+  );
+  return passkey;
 }
 
 test(
@@ -105,21 +126,7 @@ test("restart requires a passkey bound to the operation, target and live generat
   let stopWeb = registerRuntime(w.dir, "web", manager);
   const stopHub = registerRuntime(w.dir, "hub", manager);
   try {
-    const passkey = new SoftAuthenticator(config.host, origin);
-    const token = createEnrollToken(w.dir);
-    const options = await w.call("/api/enroll/options", { token }).json();
-    assert.equal(
-      (
-        await w
-          .call("/api/enroll", {
-            token,
-            name: "test",
-            credential: passkey.register(options.value.challenge),
-          })
-          .json()
-      ).status,
-      200,
-    );
+    const passkey = await enroll(w);
     const challenge = async (target: string) => {
       const result = await w.call("/api/system/restart-challenge", { target }).json();
       assert.equal(result.status, 200);
@@ -166,6 +173,85 @@ test("restart requires a passkey bound to the operation, target and live generat
   } finally {
     stopWeb();
     stopHub();
+    w.cleanup();
+  }
+});
+
+test("a signed hub start waits for the detached runtime and cannot start it twice", async () => {
+  const w = await windowBox();
+  const path = "/api/system/hub/start";
+  const runtime = join(w.dir, "runtime/hub.json");
+  try {
+    Object.assign(w.env, {
+      INVOCATION_ID: "web-unit",
+      XDG_STATE_HOME: join(w.root, "other-state"),
+    });
+    const key = await enroll(w);
+    const options = await w.call(path + "-challenge", {}).json();
+    assert.equal(options.status, 200);
+    assert.equal((await w.call(path, {}).json()).status, 400);
+    const second = await w.call(path + "-challenge", {}).json();
+    const credential = key.assert(options.value.challenge);
+    assert.equal((await w.call("/api/system/restart", { credential }).json()).status, 400);
+    assert.equal((await w.call(path, { credential }).json()).status, 200);
+    const { hub } = (await w.call("/api/system").json()).value;
+    assert.equal(hub.running, true);
+    assert.equal(hub.managed, false);
+    assert.equal(
+      (await w.call(path, { credential: key.assert(second.value.challenge) }).json()).status,
+      409,
+    );
+    assert.equal((await w.call("/api/system").json()).value.hub.generation, hub.generation);
+    assert.equal((await w.call("/api/p/demo/inbox").json()).value.hub.running, true);
+    assert.equal((await w.call(path, { credential }).json()).status, 400);
+    assert.equal((await w.call(path + "-challenge", {}).json()).status, 409);
+  } finally {
+    if (existsSync(runtime)) {
+      process.kill(JSON.parse(readFileSync(runtime, "utf8")).pid, "SIGTERM");
+      await until(() => !existsSync(runtime), 5000);
+    }
+    w.cleanup();
+  }
+});
+
+test("a person renews only the signed failed project session and the ledger keeps their proof", async () => {
+  const w = await windowBox();
+  const path = "/api/p/demo/coordinator/renew";
+  const old = "00000000-0000-4000-8000-000000000001";
+  try {
+    const key = await enroll(w);
+    append(w.dir, "demo", { kind: "thread.created", origin: "hub", thread: "coord", casmId: old });
+    const options = () => w.call(path + "-challenge", { casmId: old }).json();
+    assert.equal((await options()).status, 409);
+    append(w.dir, "demo", { kind: "coordinator.failed", origin: "hub", reason: "failure" });
+    assert.equal((await w.call(path + "-challenge", { casmId: "other" }).json()).status, 409);
+    const first = await options();
+    const second = await options();
+    assert.equal(first.status, 200);
+    assert.equal((await w.call(path, {}).json()).status, 400);
+    const credential = key.assert(first.value.challenge);
+    assert.equal((await w.call(path.replace("demo", "other"), { credential }).json()).status, 400);
+    assert.equal((await w.call("/api/system/hub/start", { credential }).json()).status, 400);
+    w.setResult("ok");
+    const result = await w.call(path, { credential }).json();
+    assert.equal(result.status, 200);
+    await settle(w.dir);
+    assert.equal((await w.call(path, { credential }).json()).status, 400);
+    assert.equal(
+      (await w.call(path, { credential: key.assert(second.value.challenge) }).json()).status,
+      409,
+    );
+    const renewals = readEvents(w.dir, "demo").filter((e) => e.kind === "coordinator.renewed");
+    assert.equal(renewals.length, 1);
+    const event = renewals[0]!;
+    assert.equal(event.casmId, result.value.casmId);
+    assert.notEqual(event.casmId, old);
+    assert.equal(event.origin, "human");
+    assert.equal(event.reason, "human");
+    assert.equal(event.by, config.owner);
+    assert.equal(event.assurance, "passkey");
+    assert.equal(event.signature, credential.response.signature);
+  } finally {
     w.cleanup();
   }
 });

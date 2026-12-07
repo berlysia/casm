@@ -1,7 +1,16 @@
 // Read models for the Hub's scheduling decisions and the project diagnostics endpoint.
 import { isMissing, keyedLockHeld, listRecords, processMatches } from "../state.ts";
 import { compacting } from "./compact.ts";
-import { cardsOf, deriveAll, isHumanInput, isOpen, isPersonMessage, visible } from "./derive.ts";
+import { approvedDelivery } from "./delivery-state.ts";
+import {
+  cardsOf,
+  currentSession,
+  deriveAll,
+  isHumanInput,
+  isOpen,
+  isPersonMessage,
+  visible,
+} from "./derive.ts";
 import { hubRuntime } from "./runtime.ts";
 import { COORD, listProjects, readConfig, readEvents } from "./store.ts";
 import type { ProjectConfig } from "./store.ts";
@@ -40,20 +49,54 @@ export function slotsFull(activeCount: number, maxConcurrent: number | null): bo
   return maxConcurrent !== null && activeCount >= maxConcurrent;
 }
 
+function mayRecover(events: Event[]): boolean {
+  const known = visible(events);
+  const session = currentSession(known, COORD);
+  if (!session) return false;
+  if (
+    session.kind !== "coordinator.renewed" ||
+    session.origin !== "hub" ||
+    session.reason !== "failed"
+  )
+    return true;
+  // A new sweep (including after a hub restart) must not retry a failed first turn.
+  return known.some(
+    (e) =>
+      e.kind === "turn.finished" &&
+      e.thread === COORD &&
+      e.casmId === session.casmId &&
+      e.turn === 1 &&
+      (e.status === "done" || e.status === "interrupted"),
+  );
+}
+
 // Only "ready" resumes a session. "pause" asks the Hub to record a newly reached limit.
-export function wakeDecision(view: ThreadView, compact: boolean, autonomyLimit: number) {
+export function wakeDecision(
+  view: ThreadView,
+  compact: boolean,
+  autonomyLimit: number,
+  events: Event[],
+) {
   const pending = view.undelivered;
   if (
     view.state === "done" ||
     view.state === "working" ||
-    view.state === "failed" ||
+    (view.state === "failed" &&
+      (view.thread !== COORD || pending.length === 0 || !mayRecover(events))) ||
     view.state === "waiting"
   )
     return view.state;
+  if (pending.length && approvedDelivery(events, view.thread)) return "delivering";
   const automatic =
-    !pending.some(isHumanInput) && !pending.some((e) => e.kind === "report" && e.state === "done");
+    !pending.some(isHumanInput) &&
+    !pending.some(
+      (e) =>
+        (e.kind === "report" && e.state === "done") ||
+        (e.origin === "hub" && e.deliveryConflict === true),
+    );
   if (view.thread === COORD) {
-    if (compact && !pending.some((e) => e.interrupt === true)) return "compacting";
+    if (view.state !== "failed" && compact && !pending.some((e) => e.interrupt === true))
+      return "compacting";
     if (view.casmId === null && !pending.some(isPersonMessage)) return "coord_unstarted";
   }
   if (view.state === "paused" && automatic) return "paused";
@@ -163,14 +206,26 @@ export function waitingDependencies(view: ThreadView, byThread: Map<string, Thre
   });
 }
 
-export function verifyCandidate(view: ThreadView) {
-  return view.thread !== COORD && view.state === "review_ready" && view.casmId !== null;
+export function verifyCandidate(view: ThreadView, events: Event[]) {
+  if (
+    view.thread === COORD ||
+    view.casmId === null ||
+    view.delivery?.stage === "conflict" ||
+    ["working", "waiting", "done", "failed"].includes(view.state)
+  )
+    return false;
+  return (
+    view.state === "review_ready" ||
+    events.findLast((e) => e.thread === view.thread && e.kind === "delivery.progress")?.stage ===
+      "review"
+  );
 }
 
 type ThreadContext = {
   config: ProjectConfig;
   hub: Hub;
   compact: boolean;
+  events: Event[];
   byThread: Map<string, ThreadView>;
   requests: PendingRequestItem[];
 };
@@ -182,7 +237,7 @@ function blockFor(
 ): DiagnosticBlock | null {
   const { config, hub, compact, byThread, requests } = context;
   const coord = view.thread === COORD;
-  const wake = wakeDecision(view, compact, config.autonomy.coordinatorTurns);
+  const wake = wakeDecision(view, compact, config.autonomy.coordinatorTurns, context.events);
   if (wake === "done") return null;
   if (!hub.running)
     return {
@@ -218,6 +273,14 @@ function blockFor(
           resolution: "失敗理由を確認し、スレッドを閉じるか依頼をやり直してください。",
         };
   }
+  if (wake === "delivering")
+    return {
+      kind: "working",
+      needsHuman: false,
+      action: "wait",
+      summary: "Hub が承認済みの納品を進めています",
+      resolution: "納品結果が届くまでお待ちください。",
+    };
   if (wake === "working")
     return {
       kind: "working",
@@ -251,7 +314,7 @@ function blockFor(
     if (deps.length) {
       const failed = deps.find((dep) => dep.state === "failed");
       const attention = deps.filter((dep) => {
-        const decision = wakeDecision(dep, false, config.autonomy.coordinatorTurns);
+        const decision = wakeDecision(dep, false, config.autonomy.coordinatorTurns, context.events);
         return dep.cards.some(isOpen) || decision === "paused" || decision === "pause";
       });
       return {
@@ -304,7 +367,7 @@ function blockFor(
       summary: "Hub が配達を再試行します",
       resolution: "次の巡回をお待ちください。",
     };
-  if (verifyCandidate(view) && detail.verifyState === "running")
+  if (detail.verifyState === "running" && verifyCandidate(view, context.events))
     return {
       kind: "verify_running",
       needsHuman: false,
@@ -319,6 +382,14 @@ function blockFor(
       action: "wait",
       summary: "未処理の起票依頼があります",
       resolution: "次の巡回で Hub が依頼を処理します。",
+    };
+  if (wake === "ready" && view.state === "failed")
+    return {
+      kind: "ready_soon",
+      needsHuman: false,
+      action: "wait",
+      summary: "調整役の自動復旧を待っています",
+      resolution: "次の巡回で Hub が調整役を更新し、未配達の入力を渡します。",
     };
   if (wake === "ready" || wake === "waiting")
     return {
@@ -345,7 +416,7 @@ export function diagnoseProject(
   const coord = byThread.get(COORD)!;
   const compact = compacting(events) !== null;
   const requests = pendingRequests(ledger, hub);
-  const context = { config, hub, compact, byThread, requests };
+  const context = { config, hub, compact, byThread, requests, events };
   const diagnose = (view: ThreadView): ThreadDiagnostic => {
     const mine = ledger.filter((e) => e.thread === view.thread);
     const detail = {

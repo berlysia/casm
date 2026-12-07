@@ -93,6 +93,19 @@ export function eventBody(
       tainted: false,
     };
   }
+  if (event.kind === "delivery.progress") {
+    const d = views.get(event.thread!)?.delivery;
+    return {
+      text:
+        head +
+        " [casm hub] " +
+        event.thread +
+        " " +
+        (d?.label ?? "納品状況を更新") +
+        (d?.reason ? "\n" + quote(d.reason) : ""),
+      tainted: views.get(event.thread!)?.tainted === true,
+    };
+  }
   if (event.kind === "report") {
     const about = views.get(event.about as string);
     const lines = [
