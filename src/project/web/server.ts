@@ -1,7 +1,7 @@
 // casm web: the person's window onto the projects on this machine, served on 127.0.0.1 behind
 // Tailscale Serve. Reads go through the same functions as inbox and thread read; the person's
 // word goes through recordMessage/recordAnswer/recordClose, with a passkey for answers and closes.
-import { mergeSnapshot, checkMerge, mergeBranch } from "../adopt.ts";
+import { approveDelivery, deliveryPlan, prepareDelivery } from "../delivery.ts";
 import { readFileSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { prepareRestart, restartStatus, startHub, systemStatus, versions } from "../runtime.ts";
@@ -211,6 +211,13 @@ export async function createWebHandler(
     const threads = views.filter((v) => v.role === "thread");
     return {
       name,
+      outstanding: [
+        ...new Set(
+          views.flatMap((v) =>
+            v.delivery ? [v.delivery.label] : v.cloneOutstanding ? [v.cloneOutstanding] : [],
+          ),
+        ),
+      ],
       threads: threads.length,
       open: threads.filter((v) => v.state !== "done").length,
       cards: views.reduce((n, v) => n + v.cards.filter(isOpen).length, 0),
@@ -319,8 +326,8 @@ export async function createWebHandler(
       pattern: /^\/api\/projects$/,
       run: () =>
         listProjects(dir).map((name) => {
-          const { threads, open, cards } = summary(name);
-          return { name, threads, open, cards };
+          const { threads, open, cards, outstanding } = summary(name);
+          return { name, threads, open, cards, ...(outstanding.length && { outstanding }) };
         }),
     },
     {
@@ -513,23 +520,21 @@ export async function createWebHandler(
         checkClose(thread!, verdict ?? undefined);
         if (body.merge !== undefined && typeof body.merge !== "boolean")
           throw failure(2, "Expected boolean merge");
-        if (body.merge === true) {
+        const view = threadView(dir, p, thread!);
+        if (body.merge === true || ((verdict === null || verdict === "adopted") && view.branch)) {
           if (verdict !== null && verdict !== "adopted")
-            throw failure(2, "A merge requires the adopted verdict");
-          const snapshot = mergeSnapshot(dir, p, thread!, body.targetRef);
-          checkMerge(snapshot.repo, snapshot);
-          const { branch, head, targetRef } = snapshot;
-          return issue({
-            kind: "close",
-            project: p,
-            thread: thread!,
-            verdict: "adopted",
-            merge: true,
-            ...(body.targetRef === undefined ? {} : { explicitTarget: true }),
-            branch,
-            head,
-            targetRef,
-          });
+            throw failure(2, "A delivery requires the adopted verdict");
+          if (body.targetRef !== undefined)
+            throw failure(2, "Use thread target for intermediate integration");
+          const plan = body.planId
+            ? deliveryPlan(dir, p, thread!)
+            : prepareDelivery(dir, p, thread!);
+          if (body.planId !== undefined && body.planId !== plan.id)
+            throw failure(4, "納品案が変わりました");
+          return {
+            ...issue({ kind: "close", project: p, thread: thread!, verdict: "adopted", plan }),
+            plan,
+          };
         }
         if (threadView(dir, p, thread!).state === "done") throw failure(2, "Thread already closed");
         return issue({ kind: "close", project: p, thread: thread!, verdict });
@@ -541,49 +546,18 @@ export async function createWebHandler(
       run: ([name, thread], { login, body }) => {
         const p = project(name!);
         checkThread(thread!);
-        const event = recordClose(dir, p, thread!, undefined, () => {
-          let repo = "";
-          const { bound, challenge, proof } = approve(body, "close", (candidate) => {
-            if (candidate.project !== p || candidate.thread !== thread)
-              throw new WebAuthnError("challenge was issued for another thread");
-            if (candidate.merge) {
-              const snapshot = mergeSnapshot(
-                dir,
-                p,
-                thread!,
-                candidate.explicitTarget ? candidate.targetRef : undefined,
-                true,
-              );
-              if (
-                candidate.branch !== snapshot.branch ||
-                candidate.head !== snapshot.head ||
-                candidate.targetRef !== snapshot.targetRef
-              )
-                throw failure(4, "The snapshot changed after confirmation");
-              repo = snapshot.repo;
-              checkMerge(repo, candidate);
-            }
-          });
-          consume(challenge);
-          const merged = bound.merge
-            ? mergeBranch(
-                repo,
-                bound.branch,
-                bound.targetRef,
-                bound.head,
-                "Merge " + bound.branch,
-                4,
-              )
-            : undefined;
-          return {
-            assurance: "passkey",
-            by: login,
-            ...proof,
-            ...(bound.verdict === null ? {} : { verdict: bound.verdict }),
-            ...(merged ? { merged } : {}),
-          };
+        const { bound, challenge, proof } = approve(body, "close", (candidate) => {
+          if (candidate.project !== p || candidate.thread !== thread)
+            throw new WebAuthnError("challenge was issued for another thread");
+          if (candidate.plan && deliveryPlan(dir, p, thread!).id !== candidate.plan.id)
+            throw failure(4, "納品案が署名後に変わりました");
         });
-        return { seq: event.seq, merged: event.merged };
+        consume(challenge);
+        const evidence = { assurance: "passkey" as const, by: login, ...proof };
+        const event = bound.plan
+          ? approveDelivery(dir, p, thread!, bound.plan.id, evidence)
+          : recordClose(dir, p, thread!, bound.verdict ?? undefined, evidence);
+        return { seq: event.seq, ...(bound.plan && { planId: bound.plan.id }) };
       },
     },
     {

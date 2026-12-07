@@ -1,0 +1,722 @@
+// The approval authorizes exactly one source snapshot and destination. Only the hub executes it.
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { createWorktree } from "../worktree.ts";
+import { mergePullRequest, pullMergeCommit } from "./pull-request.ts";
+import { acquireLock, failure, readRecord, saveRecord } from "../state.ts";
+import type { SessionRecord } from "../state.ts";
+import { defaultBranch, git, hasOrigin, latestBase, repoGit } from "./git.ts";
+import { append, appendEvents, readConfig, readEvents } from "./store.ts";
+import type { Event, NewEvent } from "./store.ts";
+import { threadView } from "./thread.ts";
+import { verifyConfig, verifyOf } from "./verify.ts";
+import type { DeliveryPlan, ThreadView } from "./types.ts";
+import type { Proof } from "./human.ts";
+import { approvedDelivery } from "./delivery-state.ts";
+import { integrate } from "./adopt.ts";
+
+const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+const sourceRef = (plan: DeliveryPlan) => "refs/heads/" + plan.branch;
+
+function endpoint(repo: string, env: NodeJS.ProcessEnv) {
+  if (!hasOrigin(repo, env)) return { remote: null, remoteId: null };
+  const url = git(repo, ["remote", "get-url", "origin"], env);
+  if (git(repo, ["remote", "get-url", "--push", "--all", "origin"], env) !== url)
+    throw failure(4, "origin の fetch 先と push 先が異なります");
+  return { remote: url.replace(/(https?:\/\/)[^/@]+@/i, "$1"), remoteId: sha(url) };
+}
+
+export function deliveryPlan(
+  dir: string,
+  project: string,
+  thread: string,
+  env = process.env,
+): DeliveryPlan {
+  const view = threadView(dir, project, thread);
+  const record = view.casmId ? readRecord(dir, view.casmId) : null;
+  const tree = record?.worktree;
+  const cloud = record?.cloud;
+  if (
+    !record ||
+    record.status !== "done" ||
+    view.state === "done" ||
+    tree?.error ||
+    (!tree && !cloud?.branch)
+  )
+    throw failure(
+      2,
+      "Thread has no worktree branch or finished cloud snapshot — 納品できる作業結果がありません",
+    );
+  const repo = tree?.repo ?? record.cwd;
+  const branch = tree?.branch ?? cloud!.branch!;
+  const cloudHead = cloud?.branch
+    ? (cloud.head ??
+      repoGit(
+        repo,
+        [
+          "--git-dir=" + join(dir, "cloud-git", record.casmId),
+          "rev-parse",
+          "--verify",
+          "refs/casm/" + cloud.branch,
+        ],
+        env,
+      ).stdout?.trim())
+    : undefined;
+  const head = tree?.head ?? cloudHead;
+  if (
+    !head ||
+    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) ||
+    (tree ? branch !== "casm/" + record.casmId.slice(0, 8) : !branch.startsWith("claude/"))
+  )
+    throw failure(2, "作業枝の確定した head がありません");
+  const ref = "refs/heads/" + branch;
+  git(repo, ["check-ref-format", ref], env);
+  const actual = tree ? git(repo, ["rev-parse", "--verify", ref], env) : remoteHead(repo, ref, env);
+  if (actual !== head) throw failure(4, "作業枝の head が変わりました");
+  const events = readEvents(dir, project);
+  const created = events.find((e) => e.seq === view.createdSeq);
+  const base =
+    typeof created?.defaultBranch === "string"
+      ? created.defaultBranch
+      : defaultBranch(repo, readConfig(dir, project).defaultBranch, env);
+  const intermediate = events.findLast((e) => e.thread === thread && e.kind === "thread.target");
+  const applied = events.findLast(
+    (e) => e.thread === thread && e.kind === "delivery.progress" && e.stage === "integrated",
+  );
+  const target =
+    intermediate && intermediate.seq > (applied?.seq ?? 0)
+      ? String(intermediate.targetRef).slice("refs/heads/".length)
+      : base;
+  if (branch === base || branch === target) throw failure(2, "作業枝を納品先に指定できません");
+  const plan = {
+    repo,
+    ...endpoint(repo, env),
+    branch,
+    head,
+    defaultBranch: base,
+    target,
+    method: "merge commit" as const,
+    worktree: tree?.path ?? null,
+    localBranch: tree ? branch : null,
+    remoteBranch: branch,
+    previousRemoteHead:
+      tree && hasOrigin(repo, env) && target === base
+        ? remoteHead(repo, ref, env)
+        : tree
+          ? null
+          : head,
+    cloudSource:
+      tree && cloud?.branch && cloudHead ? { branch: cloud.branch, head: cloudHead } : null,
+    intermediate: base !== target,
+  };
+  if (cloud && plan.remoteId !== sha(cloud.remote))
+    throw failure(4, "cloud のリポジトリと origin が異なります");
+  if (
+    plan.cloudSource &&
+    (!plan.cloudSource.branch.startsWith("claude/") ||
+      plan.cloudSource.branch === base ||
+      plan.cloudSource.branch === target ||
+      !/^[a-f0-9]{40,64}$/.test(plan.cloudSource.head) ||
+      remoteHead(repo, "refs/heads/" + plan.cloudSource.branch, env) !== plan.cloudSource.head)
+  )
+    throw failure(4, "cloud 枝の head が変わりました");
+  return { ...plan, id: sha(JSON.stringify([project, thread, record.casmId, plan])) };
+}
+
+export function approveDelivery(
+  dir: string,
+  project: string,
+  thread: string,
+  id: string,
+  proof: Proof,
+  env = process.env,
+): Event {
+  return appendEvents(dir, project, (events) => {
+    const plan = deliveryPlan(dir, project, thread, env);
+    checkTree(plan, env);
+    if (
+      plan.worktree &&
+      existsSync(plan.worktree) &&
+      repoGit(plan.worktree, ["rev-parse", "--verify", "MERGE_HEAD"], env).status === 0
+    )
+      throw failure(4, "衝突解消中です");
+    if (plan.id !== id) throw failure(4, "納品案が変わりました。改めて確認してください");
+    if (approvedDelivery(events, thread)) throw failure(4, "承認済みの納品が進行中です");
+    if (verifyConfig(readConfig(dir, project)) && plan.worktree) {
+      const check = verifyOf(events, thread);
+      if (check?.commit !== plan.head || check.state !== "passed")
+        throw failure(4, "この head の verify 通過を待っています");
+    }
+    return [
+      { ...proof, kind: "delivery.approved", origin: "human", thread, plan, verdict: "adopted" },
+    ];
+  })[0]!;
+}
+function remoteHead(repo: string, ref: string, env: NodeJS.ProcessEnv): string | null {
+  const result = git(repo, ["ls-remote", "--refs", "origin", ref], env);
+  return result ? result.split("\t")[0]! : null;
+}
+function pushRef(
+  repo: string,
+  ref: string,
+  expected: string | null,
+  next: string,
+  env: NodeJS.ProcessEnv,
+) {
+  const lease = "--force-with-lease=" + ref + ":" + (expected ?? "");
+  git(
+    repo,
+    ["push", "--no-follow-tags", "--recurse-submodules=no", lease, "origin", next + ":" + ref],
+    env,
+  );
+}
+function ancestor(repo: string, head: string, into: string, env: NodeJS.ProcessEnv): boolean {
+  const result = repoGit(repo, ["merge-base", "--is-ancestor", head, into], env);
+  if (result.status !== 0 && result.status !== 1) throw failure(4, result.stderr);
+  return result.status === 0;
+}
+
+function checkTree(plan: DeliveryPlan, env: NodeJS.ProcessEnv) {
+  if (!plan.worktree || !existsSync(plan.worktree)) return;
+  if (
+    git(plan.worktree, ["symbolic-ref", "HEAD"], env) !== sourceRef(plan) ||
+    git(plan.worktree, ["rev-parse", "HEAD"], env) !== plan.head ||
+    git(plan.worktree, ["status", "--porcelain", "--untracked-files=all"], env)
+  )
+    throw failure(4, "worktree に承認後の変更があります");
+}
+
+type Progress = (stage: string, detail?: Record<string, unknown>, extra?: NewEvent[]) => void;
+function recordProgress(
+  dir: string,
+  project: string,
+  thread: string,
+  plan: DeliveryPlan,
+  history: Event[],
+): Progress {
+  return (stage: string, detail: Record<string, unknown> = {}, extra: NewEvent[] = []) => {
+    const last = history.findLast((e) => e.kind === "delivery.progress");
+    if (last?.stage === stage && last.planId === plan.id && last.reason === detail.reason) return;
+    const added = appendEvents(dir, project, () => [
+      { kind: "delivery.progress", origin: "hub", thread, planId: plan.id, stage, ...detail },
+      ...extra,
+    ]);
+    history.push(...added);
+  };
+}
+
+function conflictFingerprint(path: string, env: NodeJS.ProcessEnv): string {
+  return sha(
+    git(path, ["diff", "--binary", "HEAD"], env) +
+      git(path, ["status", "--porcelain", "--untracked-files=all"], env),
+  );
+}
+function fetchCloud(plan: DeliveryPlan, branch: string, expected: string, env: NodeJS.ProcessEnv) {
+  // Read the advertised branch into a dedicated ref so a concurrent fetch cannot replace FETCH_HEAD.
+  const ref = "refs/remotes/origin/" + branch;
+  git(plan.repo, ["fetch", "--no-tags", "origin", "+refs/heads/" + branch + ":" + ref], env);
+  if (git(plan.repo, ["rev-parse", ref], env) !== expected)
+    throw failure(4, "cloud 枝の head が変わりました");
+}
+function updateWorktree(
+  dir: string,
+  thread: string,
+  plan: DeliveryPlan,
+  record: SessionRecord,
+  env: NodeJS.ProcessEnv,
+  base: string,
+  history: Event[],
+  progress: Progress,
+) {
+  if (record.cloud && !record.worktree) {
+    record.worktree = createWorktree(dir, plan.repo, record.casmId, env, plan.head);
+    saveRecord(dir, record);
+  }
+  if (!record.worktree || !existsSync(record.worktree.path))
+    throw failure(4, "既定の枝を取り込む worktree がありません");
+  const path = record.worktree.path;
+  const merging = repoGit(path, ["rev-parse", "--verify", "MERGE_HEAD"], env).stdout?.trim();
+  if (!merging) {
+    checkTree(plan, env);
+    progress("updating", { base, plan });
+    const merge = repoGit(path, ["merge", "--no-ff", "--no-commit", "--no-autostash", base], env);
+    if (merge.status !== 0 && !git(path, ["ls-files", "-u"], env)) throw failure(4, merge.stderr);
+  } else if (!history.some((e) => e.stage === "updating" && e.base === merging))
+    throw failure(4, "別のマージが進行中です");
+  if (git(path, ["ls-files", "-u"], env)) {
+    if (record.cloud) {
+      record.worktree.cloudConflict = conflictFingerprint(path, env);
+      saveRecord(dir, record);
+    }
+    const message = record.cloud
+      ? "cloud の作業枝に origin/" +
+        plan.defaultBranch +
+        " を取り込み、衝突を解消してテストし、通常のターンの成果として返してください。"
+      : "既定の枝との衝突を worktree に展開しました。衝突を解消し、テストして review_ready を報告してください。";
+    progress("conflict", { head: plan.head }, [
+      {
+        kind: "message",
+        thread,
+        origin: "hub",
+        from: "coord",
+        deliveryConflict: true,
+        text: message,
+      },
+      {
+        kind: "report",
+        thread: "coord",
+        origin: "hub",
+        about: thread,
+        state: "blocked",
+        reason: message,
+      },
+    ]);
+  } else {
+    git(path, ["commit", "--no-edit"], env);
+    record.worktree.head = git(path, ["rev-parse", "HEAD"], env);
+    saveRecord(dir, record);
+    progress("review");
+  }
+}
+
+// Refresh the candidate before showing it. A concurrent advance after signing takes this same
+// path in the hub and leaves the new snapshot waiting for its own approval.
+export function prepareDelivery(
+  dir: string,
+  project: string,
+  thread: string,
+  env = process.env,
+): DeliveryPlan {
+  const view = threadView(dir, project, thread);
+  if (!view.handle || !view.casmId) throw failure(2, "Thread has no worker");
+  const release = acquireLock(dir, view.handle, true);
+  try {
+    const history = readEvents(dir, project).filter((e) => e.thread === thread);
+    if (verifyOf(readEvents(dir, project), thread)?.state === "running")
+      throw failure(4, "verify を実行中です");
+    if (approvedDelivery(history, thread)) throw failure(4, "承認済みの納品が進行中です");
+    let plan = deliveryPlan(dir, project, thread, env);
+    const record = readRecord(dir, view.casmId);
+    if (plan.intermediate) return plan;
+    if (record.cloud && !record.worktree) fetchCloud(plan, plan.branch, plan.head, env);
+    if (record.worktree && plan.cloudSource && record.worktree.base !== plan.cloudSource.head) {
+      const tree = record.worktree;
+      fetchCloud(plan, plan.cloudSource.branch, plan.cloudSource.head, env);
+      if (tree.cloudConflict) {
+        if (conflictFingerprint(tree.path, env) !== tree.cloudConflict)
+          throw failure(4, "衝突を展開した worktree に変更があります");
+        git(tree.path, ["merge", "--abort"], env);
+        delete tree.cloudConflict;
+        saveRecord(dir, record);
+      }
+      checkTree(plan, env);
+      git(tree.path, ["merge", "--ff-only", plan.cloudSource.head], env);
+      tree.head = tree.base = plan.cloudSource.head;
+      saveRecord(dir, record);
+      plan = deliveryPlan(dir, project, thread, env);
+    }
+    checkTree(plan, env);
+    const base = latestBase(plan.repo, plan.defaultBranch, env);
+    if (ancestor(plan.repo, plan.head, base, env) || ancestor(plan.repo, base, plan.head, env))
+      return plan;
+    updateWorktree(
+      dir,
+      thread,
+      plan,
+      record,
+      env,
+      base,
+      history,
+      recordProgress(dir, project, thread, plan, history),
+    );
+    if (record.worktree?.head === plan.head) throw failure(4, "衝突解消中です");
+    return deliveryPlan(dir, project, thread, env);
+  } finally {
+    release();
+  }
+}
+function cleanDelivery(
+  dir: string,
+  plan: DeliveryPlan,
+  record: SessionRecord,
+  progress: Progress,
+  env: NodeJS.ProcessEnv,
+) {
+  const { repo, head } = plan;
+  const ref = sourceRef(plan);
+  if (endpoint(repo, env).remoteId !== plan.remoteId)
+    throw failure(4, "origin が承認後に変わりました");
+  const remote = remoteHead(repo, ref, env);
+  if (remote && remote !== head) throw failure(4, "リモート枝に別の変更があり削除を保留しました");
+  const cloudRef = plan.cloudSource ? "refs/heads/" + plan.cloudSource.branch : null;
+  const cloudHead = cloudRef ? remoteHead(repo, cloudRef, env) : null;
+  if (cloudHead && cloudHead !== plan.cloudSource?.head)
+    throw failure(4, "cloud 枝に別の変更があり削除を保留しました");
+  if (plan.localBranch) {
+    const list = git(repo, ["for-each-ref", "--format=%(refname) %(objectname)", ref], env);
+    if (list && list !== ref + " " + head)
+      throw failure(4, "ローカル枝に別の変更があり削除を保留しました");
+    checkTree(plan, env);
+    const registration = git(repo, ["worktree", "list", "--porcelain", "-z"], env)
+      .split("\0\0")
+      .map((entry) => entry.split("\0"))
+      .find((fields) => fields[0] === "worktree " + plan.worktree);
+    if (
+      registration &&
+      (!registration.includes("branch " + ref) || !registration.includes("HEAD " + head))
+    )
+      throw failure(4, "worktree の登録が変わりました");
+    if (plan.worktree && registration) {
+      git(repo, ["worktree", "remove", plan.worktree], env);
+      progress("worktreeRemoved", { path: plan.worktree });
+    }
+    if (list) {
+      if (
+        git(repo, ["worktree", "list", "--porcelain"], env)
+          .split("\n")
+          .includes("branch " + ref)
+      )
+        throw failure(4, "別の worktree が作業枝を使用しています");
+      git(repo, ["update-ref", "-d", ref, head], env);
+      progress("localRemoved", { ref, head });
+    }
+    if (record.worktree) {
+      record.worktree.removed = true;
+      saveRecord(dir, record);
+    }
+  }
+  if (remote) pushRef(repo, ref, head, "", env);
+  if (cloudHead && cloudRef) pushRef(repo, cloudRef, cloudHead, "", env);
+  if (
+    remoteHead(repo, ref, env) ||
+    (cloudRef && remoteHead(repo, cloudRef, env)) ||
+    (plan.localBranch &&
+      repoGit(repo, ["show-ref", "--verify", "--quiet", ref], env).status !== 1) ||
+    (plan.worktree && existsSync(plan.worktree))
+  )
+    throw failure(4, "枝または worktree が残っています");
+  progress("remoteRemoved", { ref, head, cloud: plan.cloudSource });
+}
+// One sweep holds the worker's resume lock. Replay uses remote refs and the PR as receipts
+// for operations that completed immediately before a hub crash.
+function advance(
+  dir: string,
+  project: string,
+  thread: string,
+  approval: Event,
+  record: SessionRecord,
+  env: NodeJS.ProcessEnv,
+) {
+  const plan = approval.plan as DeliveryPlan;
+  const { repo, head, branch } = plan;
+  const ref = sourceRef(plan);
+  const history = readEvents(dir, project).filter(
+    (e) => e.thread === thread && e.seq > approval.seq,
+  );
+  const progress = recordProgress(dir, project, thread, plan, history);
+  let mergeCommit = history.find((e) => e.stage === "merged")?.commit as string | undefined;
+  let cleaning = !!mergeCommit;
+  try {
+    if (endpoint(repo, env).remoteId !== plan.remoteId)
+      throw failure(4, "origin が承認後に変わりました");
+    if (
+      !cleaning &&
+      plan.cloudSource &&
+      remoteHead(repo, "refs/heads/" + plan.cloudSource.branch, env) !== plan.cloudSource.head
+    )
+      throw failure(4, "cloud 枝の head が承認後に変わりました");
+    if (!cleaning && plan.localBranch && git(repo, ["rev-parse", ref], env) !== head) {
+      // Recover a host merge committed just before its result was recorded.
+      const sync = history.findLast((e) => e.stage === "updating");
+      const current = git(repo, ["rev-parse", ref], env);
+      if (
+        sync &&
+        git(repo, ["show", "-s", "--format=%P", current], env) === head + " " + sync.base &&
+        record.worktree
+      ) {
+        record.worktree.head = current;
+        saveRecord(dir, record);
+        progress("review");
+        return;
+      }
+      throw failure(4, "作業枝の head が承認後に変わりました");
+    }
+    if (plan.intermediate) {
+      if (!plan.localBranch) throw failure(4, "中間統合にはローカル枝が必要です");
+      checkTree(plan, env);
+      const targetRef = "refs/heads/" + plan.target;
+      const commit = integrate(repo, targetRef, head, env);
+      progress("integrated", { targetRef, commit });
+      return;
+    }
+    let base = latestBase(repo, plan.defaultBranch, env);
+    if (
+      !plan.localBranch &&
+      !cleaning &&
+      repoGit(repo, ["cat-file", "-e", head + "^{commit}"], env).status !== 0
+    ) {
+      fetchCloud(plan, branch, head, env);
+    }
+    let reached = ancestor(repo, head, base, env);
+    if (!cleaning && !reached && !ancestor(repo, base, head, env)) {
+      updateWorktree(dir, thread, plan, record, env, base, history, progress);
+      return;
+    }
+    if (!plan.remote) throw failure(4, "origin が未設定のため PR を作成できません");
+    if (!cleaning) {
+      checkTree(plan, env);
+      const pushed = history.some((e) => e.stage === "pushed");
+      if (!pushed) {
+        const remote = remoteHead(repo, ref, env);
+        if (remote !== head) {
+          if (
+            remote !== plan.previousRemoteHead ||
+            (remote && (!plan.localBranch || !ancestor(repo, remote, head, env)))
+          )
+            throw failure(4, "リモート枝に別の変更があります");
+          pushRef(repo, ref, remote, head, env);
+        }
+        progress("pushed");
+      }
+      if (!reached) {
+        if (remoteHead(repo, ref, env) !== head)
+          throw failure(4, "PR の作業枝が承認後に変わりました");
+        const previous = history.findLast((e) => typeof e.pr === "number")?.pr as
+          | number
+          | undefined;
+        if (
+          !mergePullRequest(
+            plan,
+            thread,
+            previous,
+            history.some((e) => e.stage === "merging"),
+            progress,
+            env,
+          )
+        )
+          return;
+        base = latestBase(repo, plan.target, env);
+        reached = ancestor(repo, head, base, env);
+      }
+      const pr = history.findLast((e) => typeof e.pr === "number")?.pr as number | undefined;
+      const receipt = pr ? pullMergeCommit(plan, pr, env) : null;
+      if (!reached) {
+        // A merge queue or delayed fetch can leave an accepted merge in flight. A merged
+        // receipt already on base without the signed head is an incompatible merge strategy.
+        if (receipt && ancestor(repo, receipt, base, env))
+          throw failure(4, "PR 統合後の既定の枝に承認済み head がありません");
+        progress("merging", { pr });
+        return;
+      }
+      mergeCommit =
+        receipt && ancestor(repo, head, receipt, env) && ancestor(repo, receipt, base, env)
+          ? receipt
+          : base;
+      progress("merged", { commit: mergeCommit, head });
+      cleaning = true;
+    }
+    if (!reached) throw failure(4, "既定の枝に採用した head がありません");
+    cleanDelivery(dir, plan, record, progress, env);
+    append(dir, project, {
+      kind: "thread.closed",
+      origin: "hub",
+      thread,
+      planId: plan.id,
+      verdict: "adopted",
+      pushed: true,
+      cleaned: true,
+      merged: { branch, into: "refs/heads/" + plan.target, commit: mergeCommit },
+      approval: approval.seq,
+    });
+  } catch (error) {
+    progress(cleaning ? "cleanup" : "stopped", { reason: (error as Error).message });
+  }
+}
+
+// A person can finish delivery outside casm. Only record that observation when both
+// namespaces and the registered worktree confirm cleanup and the published tip contains head.
+export function observedDelivery(
+  record: SessionRecord | null,
+  fallback: string | undefined,
+  env: NodeJS.ProcessEnv,
+): NewEvent | null {
+  const tree = record?.worktree;
+  if (!record?.project || record.status !== "done" || !tree || tree.error || existsSync(tree.path))
+    return null;
+  try {
+    const ref = "refs/heads/" + tree.branch;
+    if (
+      repoGit(tree.repo, ["show-ref", "--verify", "--quiet", ref], env).status !== 1 ||
+      !hasOrigin(tree.repo, env)
+    )
+      return null;
+    if (
+      git(tree.repo, ["worktree", "list", "--porcelain"], env)
+        .split("\n")
+        .includes("branch " + ref)
+    )
+      return null;
+    const branch = defaultBranch(tree.repo, fallback, env);
+    const tip = latestBase(tree.repo, branch, env);
+    if (!ancestor(tree.repo, tree.head, tip, env) || remoteHead(tree.repo, ref, env)) return null;
+    if (record.cloud?.branch && remoteHead(tree.repo, "refs/heads/" + record.cloud.branch, env))
+      return null;
+    return {
+      kind: "thread.closed",
+      origin: "hub",
+      thread: record.project.thread,
+      auto: true,
+      verdict: "adopted",
+      cleaned: true,
+      pushed: true,
+      merged: { branch: tree.branch, into: "refs/heads/" + branch, commit: tip },
+      head: tree.head,
+    };
+  } catch {
+    return null;
+  }
+}
+
+// Old adopted closes did not record push or cleanup receipts. Observe their refs on the
+// host, without modifying any worktree. The window can then render the observation offline.
+const auditedAt = new Map<string, number>();
+function auditAdoption(
+  dir: string,
+  project: string,
+  view: ThreadView,
+  env: NodeJS.ProcessEnv,
+  events: Event[],
+) {
+  if (!view.casmId) return;
+  const key = dir + "/" + project + "/" + view.thread;
+  if ((auditedAt.get(key) ?? 0) + 300_000 > Date.now()) return;
+  auditedAt.set(key, Date.now());
+  let reason = "";
+  try {
+    const record = readRecord(dir, view.casmId);
+    const tree = record.worktree;
+    const branch = tree?.branch ?? record.cloud?.branch;
+    const head = tree?.head ?? record.cloud?.head;
+    const repo = tree?.repo ?? record.cwd;
+    if (!branch || !head) throw failure(4, "採用時の作業枝または head が不明です");
+    const base = defaultBranch(repo, readConfig(dir, project).defaultBranch, env);
+    const tip = latestBase(repo, base, env);
+    if (!ancestor(repo, head, tip, env)) reason = base + " に採用した head がありません";
+    else if (!hasOrigin(repo, env)) reason = "origin への push を確認できません";
+    else if (
+      tree &&
+      (existsSync(tree.path) ||
+        repoGit(repo, ["show-ref", "--verify", "--quiet", "refs/heads/" + branch], env).status !==
+          1)
+    )
+      reason = "ローカル枝または worktree が残っています";
+    else if (remoteHead(repo, "refs/heads/" + branch, env)) reason = "リモート枝が残っています";
+  } catch (error) {
+    reason = (error as Error).message;
+  }
+  const last = events.findLast((e) => e.thread === view.thread && e.kind === "delivery.audit");
+  if (!last || last.reason !== reason)
+    append(dir, project, {
+      kind: "delivery.audit",
+      origin: "hub",
+      thread: view.thread,
+      reason,
+      complete: !reason,
+    });
+}
+
+export function resumeDeliveries(
+  dir: string,
+  project: string,
+  views: ThreadView[],
+  env: NodeJS.ProcessEnv,
+) {
+  const events = readEvents(dir, project);
+  for (const view of views) {
+    if (view.delivery?.stage === "legacy") {
+      auditAdoption(dir, project, view, env, events);
+      continue;
+    }
+    if (!view.casmId || !view.handle || view.state === "done") continue;
+    const approval = approvedDelivery(events, view.thread);
+    const last = events.findLast((e) => e.thread === view.thread && e.kind === "delivery.progress");
+    const unfinishedUpdate = last?.stage === "updating" ? last : undefined;
+    if (!approval && !unfinishedUpdate) {
+      if (
+        view.state === "review_ready" &&
+        view.delivery?.stage === "review" &&
+        verifyOf(events, view.thread)?.state !== "running"
+      ) {
+        const key = dir + "/" + project + "/" + view.thread + "/prepare";
+        if ((auditedAt.get(key) ?? 0) + 60_000 < Date.now()) {
+          auditedAt.set(key, Date.now());
+          try {
+            prepareDelivery(dir, project, view.thread, env);
+          } catch (error) {
+            // A competing worker/approval owns its own next action. Keep real preparation
+            // failures visible without overwriting a conflict expanded during this call.
+            const latest = readEvents(dir, project);
+            if (
+              !approvedDelivery(latest, view.thread) &&
+              latest.at(-1)?.seq === events.at(-1)?.seq &&
+              !/lock|running|実行中/i.test((error as Error).message)
+            )
+              append(dir, project, {
+                kind: "delivery.progress",
+                origin: "hub",
+                thread: view.thread,
+                stage: "stopped",
+                reason: (error as Error).message,
+              });
+          }
+        }
+      }
+      continue;
+    }
+    let release;
+    try {
+      release = acquireLock(dir, view.handle, true);
+    } catch {
+      continue;
+    }
+    try {
+      const record = readRecord(dir, view.casmId);
+      if (record.status !== "done") continue;
+      if (approval) advance(dir, project, view.thread, approval, record, env);
+      else if (unfinishedUpdate) {
+        const history = events.filter((e) => e.thread === view.thread);
+        const plan = unfinishedUpdate.plan as DeliveryPlan;
+        const progress = recordProgress(dir, project, view.thread, plan, history);
+        try {
+          const tree = record.worktree;
+          if (!tree) throw failure(4, "worktree がありません");
+          const current = git(tree.path, ["rev-parse", "HEAD"], env);
+          if (current === plan.head)
+            updateWorktree(
+              dir,
+              view.thread,
+              plan,
+              record,
+              env,
+              String(unfinishedUpdate.base),
+              history,
+              progress,
+            );
+          else if (
+            git(tree.path, ["show", "-s", "--format=%P", current], env) ===
+            plan.head + " " + unfinishedUpdate.base
+          ) {
+            tree.head = current;
+            saveRecord(dir, record);
+            progress("review");
+          } else throw failure(4, "既定の枝の取り込み中に head が変わりました");
+        } catch (error) {
+          progress("stopped", { reason: (error as Error).message });
+        }
+      }
+    } finally {
+      release();
+    }
+  }
+}

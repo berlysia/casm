@@ -1,4 +1,4 @@
-import type { Event, InboxJson, ThreadView, VerifyView } from "../types.ts";
+import type { DeliveryPlan, Event, InboxJson, ThreadView, VerifyView } from "../types.ts";
 
 // JSON data exchanged by the server and browser.
 export type ThreadDiff = {
@@ -31,6 +31,7 @@ export type ThreadResponse = {
 
 export type CredentialDescriptor = { type: "public-key"; id: string };
 export type ChallengeResponse = {
+  plan?: DeliveryPlan;
   challenge: string;
   rpId: string;
   allowCredentials: CredentialDescriptor[];

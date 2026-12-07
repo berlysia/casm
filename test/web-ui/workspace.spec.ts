@@ -1,6 +1,5 @@
 import type { Page } from "@playwright/test";
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { acquireKeyedLock } from "../../src/state.ts";
 import { append, readEvents } from "../../src/project/store.ts";
@@ -113,7 +112,7 @@ test("a registered passkey answers the recommended choice after the POST returns
   });
 });
 
-test("a registered passkey merges and closes the reviewed branch after the POST returns", async ({
+test("a registered passkey binds delivery to the displayed plan and leaves execution to the hub", async ({
   enrolledPage: page,
   windowServer,
 }) => {
@@ -122,10 +121,12 @@ test("a registered passkey merges and closes the reviewed branch after the POST 
   await page.goto(threadPath(review));
   const pane = page.getByRole("region", { name: "スレッドの会話" });
   const pending = pane.getByText("確認待ち", { exact: true });
-  const merge = pane.getByRole("button", { name: "取り込んで閉じる" });
+  const merge = pane.getByRole("button", { name: "main に納品して枝を消す" });
   try {
     await expect(pending).toBeVisible();
     await pane.getByRole("tab", { name: "閉じる", exact: true }).click();
+    await pane.getByRole("button", { name: "納品案を確認" }).click();
+    await expect(pane.locator("pre").filter({ hasText: "計画 ID" })).toContainText("merge commit");
     await Promise.all([page.waitForRequest(close), merge.click()]);
     await expect(merge).toBeDisabled();
     await expect(pending).toBeVisible();
@@ -134,20 +135,17 @@ test("a registered passkey merges and closes the reviewed branch after the POST 
   } finally {
     release();
   }
-  await expect(pane.getByText(/「採用（adopted）」で閉じました/)).toBeVisible();
-  await expect(pane.getByText("完了", { exact: true })).toBeVisible();
-  const head = execFileSync("git", ["-C", windowServer.repo, "rev-parse", "HEAD"], {
-    encoding: "utf8",
-  }).trim();
-  expect(
-    readEvents(windowServer.dir, "demo").findLast((e) => e.kind === "thread.closed"),
-  ).toMatchObject({
+  await expect(page.getByText("納品案を承認しました。hub が処理します")).toBeVisible();
+  const approval = readEvents(windowServer.dir, "demo").findLast(
+    (e) => e.kind === "delivery.approved",
+  );
+  expect(approval).toMatchObject({
     thread: review,
     verdict: "adopted",
     assurance: "passkey",
-    merged: { commit: head },
+    plan: { target: "main", method: "merge commit" },
   });
-  expect(readFileSync(join(windowServer.repo, "palette.txt"), "utf8")).toBe("ocean blue\n");
+  expect(existsSync(join(windowServer.repo, "palette.txt"))).toBe(false);
 });
 
 test("Markdown keeps safe links and text, and the diff shows the verified change and screenshot", async ({
@@ -168,7 +166,7 @@ test("Markdown keeps safe links and text, and the diff shows the verified change
   await expect(pane.locator(".d2h-code-line-ctn").filter({ hasText: "ocean blue" })).toBeVisible();
   // The diff tab has one way to finish: the merge box, not the chat tab's guide as well.
   await expect(pane.getByRole("button", { name: "変更差分を見る" })).toHaveCount(0);
-  await expect(pane.getByRole("button", { name: "取り込んで閉じる" })).toHaveCount(1);
+  await expect(pane.getByRole("button", { name: "納品案を確認" })).toHaveCount(1);
   const shot = pane.getByRole("img", { name: "palette.png" });
   await shot.scrollIntoViewIfNeeded();
   await expect(shot).toBeVisible();

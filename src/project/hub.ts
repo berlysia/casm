@@ -1,3 +1,4 @@
+import { approvedDelivery } from "./delivery-state.ts";
 // casm project: the hub. A deterministic loop, not an agent: it opens requested threads, reports
 // finished turns to the coordinator, and wakes threads that have undelivered events with one
 // resume each. Delivery is at least once: a crash between the resume and its "delivered" record
@@ -14,7 +15,7 @@ import { acquireKeyedLock, errorMessage, listRecords, processMatches } from "../
 import type { Failure, SessionRecord } from "../state.ts";
 import { wakeBody } from "./body.ts";
 import { compactStep, compacting } from "./compact.ts";
-import { digest, processRequests, renewCoordinator } from "./coordinator.ts";
+import { deliverySummary, digest, processRequests, renewCoordinator } from "./coordinator.ts";
 import {
   cardsOf,
   currentSession,
@@ -37,7 +38,9 @@ import {
 import type { Event, NewEvent, ProjectConfig } from "./store.ts";
 import { memoryHead, processProposals } from "./memory.ts";
 import { record as recordOutcome } from "./route.ts";
-import { newThread, recordLookup, repoGit, startWaiting } from "./thread.ts";
+import { newThread, recordLookup, startWaiting } from "./thread.ts";
+import { observeCheckout } from "./git.ts";
+import { observedDelivery, resumeDeliveries } from "./delivery.ts";
 import { startVerifies, verifyConfig, verifyOf } from "./verify.ts";
 
 export type HubOptions = {
@@ -114,7 +117,11 @@ function reports(
     }));
 }
 
-function automaticClose(view: ThreadView, record: SessionRecord | null): NewEvent | null {
+function automaticClose(
+  view: ThreadView,
+  record: SessionRecord | null,
+  observed: NewEvent | null,
+): NewEvent | null {
   if (
     record?.status !== "done" ||
     record.turns.at(-1)?.status !== "done" ||
@@ -124,37 +131,22 @@ function automaticClose(view: ThreadView, record: SessionRecord | null): NewEven
   )
     return null;
 
-  const tree = record.worktree;
-  const closed: NewEvent = {
-    kind: "thread.closed",
-    origin: "hub",
-    thread: view.thread,
-    auto: true,
-  };
-  if (record.mode === "worktree" && (!tree || tree.error)) return null;
-  if (record.mode === "read-only" || (tree && (tree.commits === 0 || tree.head === tree.base))) {
-    return view.state === "review_ready" ||
-      (view.state === "idle" && view.turns > 0 && record.reason !== "interrupted")
-      ? closed
-      : null;
-  }
+  if (record.mode !== "read-only")
+    return record.worktree?.head === observed?.head ? observed : null;
   if (
-    record.mode !== "worktree" ||
-    !tree ||
-    !view.targetRef?.startsWith("refs/heads/") ||
-    view.targetRef === "refs/heads/" + tree.branch ||
-    !tree.head ||
-    repoGit(tree.repo, ["merge-base", "--is-ancestor", tree.head, view.targetRef]).status !== 0
+    view.state !== "review_ready" &&
+    !(view.state === "idle" && view.turns > 0 && record.reason !== "interrupted")
   )
     return null;
-  return {
-    ...closed,
-    verdict: "adopted",
-    merged: { branch: tree.branch, into: view.targetRef, commit: tree.head },
-  };
+  return { kind: "thread.closed", origin: "hub", thread: view.thread, auto: true };
 }
 
-function reportAndClose(dir: string, project: string, config: ProjectConfig): void {
+function reportAndClose(
+  dir: string,
+  project: string,
+  config: ProjectConfig,
+  env: NodeJS.ProcessEnv,
+): void {
   const { events: initialEvents, list } = views(dir, project);
   // All recipients of a completion are written in one append. A restart can skip that whole fan-out.
   const reportedDone = new Set(
@@ -171,6 +163,12 @@ function reportAndClose(dir: string, project: string, config: ProjectConfig): vo
       ["working", "waiting"].includes(candidate.state)
     )
       continue;
+    const observed =
+      candidate.state !== "done" &&
+      candidate.casmId &&
+      !approvedDelivery(initialEvents, candidate.thread)
+        ? observedDelivery(recordLookup(dir)(candidate.casmId), config.defaultBranch, env)
+        : null;
     appendEvents(dir, project, (events) => {
       const lookup = recordLookup(dir);
       const view = deriveThread(events, candidate.thread, lookup);
@@ -184,7 +182,7 @@ function reportAndClose(dir: string, project: string, config: ProjectConfig): vo
           const result = verifyOf(events, view.thread);
           if (result?.state !== "passed" || result.commit !== record.worktree.head) return out;
         }
-        const auto = automaticClose(view, record);
+        const auto = automaticClose(view, record, observed);
         if (!auto) return out;
         if (!REPORTED.has(view.state)) out.push(...reports(events, view));
         out.push(auto);
@@ -259,7 +257,11 @@ function permanent(error: Failure): boolean {
 }
 
 function hasCompletion(view: ThreadView): boolean {
-  return view.undelivered.some((e) => e.kind === "report" && e.state === "done");
+  return view.undelivered.some(
+    (e) =>
+      (e.kind === "report" && e.state === "done") ||
+      (e.origin === "hub" && e.deliveryConflict === true),
+  );
 }
 
 function interruptPriority(view: ThreadView): number {
@@ -299,7 +301,7 @@ async function wake(
   const byThread = new Map(list.map((view) => [view.thread, view]));
   let woke = 0;
   const candidates = list
-    .filter((view) => view.undelivered.length > 0)
+    .filter((view) => view.undelivered.length > 0 && !approvedDelivery(events, view.thread))
     .filter((view) =>
       view.state === "failed"
         ? view.thread === COORD && mayRecover(events)
@@ -388,7 +390,11 @@ async function wake(
       cards,
       byThread,
       events,
-      recovering ? digest(dir, project, "failed") : head,
+      recovering
+        ? digest(dir, project, "failed")
+        : view.thread === COORD
+          ? [deliverySummary(dir, project), head].filter(Boolean).join("\n\n")
+          : head,
       check?.command.join(" ") ?? null,
       interrupted,
     );
@@ -559,7 +565,13 @@ export async function sweep(
     await processRequests(dir, env, project, config, canStart);
     if (stopping()) return 0;
     limitSends(dir, project, config, readEvents(dir, project));
-    reportAndClose(dir, project, config);
+    try {
+      observeCheckout(config.repo, config.defaultBranch, env);
+    } catch (error) {
+      options.report?.(project + " の既定の枝を確認できません: " + errorMessage(error as Error));
+    }
+    resumeDeliveries(dir, project, views(dir, project).list, env);
+    reportAndClose(dir, project, config, env);
     startVerifies(dir, env, project, config, views(dir, project).list);
     await interruptCoordinator(dir, project, env);
     recordClosed(dir, env, project, config);

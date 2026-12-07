@@ -56,6 +56,7 @@ export function inboxText(
   const coord = list.find((view) => view.thread === COORD);
   const unstarted = coord === undefined || (coord.casmId === null && coord.state === "idle");
   out.push("", `調整役 ${unstarted ? "（未起動）" : stateLabel(coord.state)}`);
+  if (coord?.cloneOutstanding) out.push(line(coord.cloneOutstanding));
   if (unstarted) out.push(`  依頼: ${sayExample(project)}`);
   if (coord !== undefined && coord.undelivered.length > 0)
     out.push(
@@ -86,6 +87,9 @@ export function inboxText(
     out.push("", stateLabel(state));
     for (const view of group) {
       const marks = [
+        view.delivery
+          ? line(view.delivery.label + (view.delivery.reason ? " " + view.delivery.reason : ""))
+          : null,
         view.tainted ? "外を読んだ" : null,
         view.rejected > 0 ? `拒否 ${view.rejected}` : null,
         overThreshold(events, view, config) ? "長い" : null,
@@ -104,9 +108,7 @@ export function inboxText(
       const thread = line(view.thread);
       if (state === "review_ready") {
         if (view.branch) out.push(`    ブランチ: ${line(view.branch)}`);
-        out.push(
-          `    確認して取り込んだら: casm thread close ${project} ${thread} --verdict adopted`,
-        );
+        out.push(`    納品案を確認: casm thread close ${project} ${thread} --verdict adopted`);
       }
       if (state === "paused")
         out.push(`    再開: casm thread send ${project} ${thread} -- "<発言>"`);
@@ -130,6 +132,9 @@ export function threadListText(list: ThreadView[], project = "<プロジェク�
     .map((view) => {
       const openCards = view.cards.filter(isOpen);
       const marks = [
+        view.delivery
+          ? line(view.delivery.label + (view.delivery.reason ? " " + view.delivery.reason : ""))
+          : null,
         view.tainted ? "外を読んだ" : null,
         view.branch ? `ブランチ: ${line(view.branch)}` : null,
         openCards.length > 0
@@ -152,6 +157,7 @@ export function threadListJson(list: ThreadView[]): object[] {
       state: view.state,
       agent: view.agent,
       title: view.title,
+      ...(view.delivery && { delivery: view.delivery }),
       createdAt: view.createdAt,
       tainted: view.tainted,
       openCards: view.cards.filter(isOpen).length,

@@ -431,6 +431,7 @@ export async function worker(dir: string, id: string): Promise<void> {
     } else if (value.type === "sent" && record.cloud !== null) record.cloud.turn += 1;
     else if (value.type === "turn" && record.cloud !== null) {
       record.cloud.branch ??= value.branch;
+      record.cloud.head = value.head;
       record.cloud.received = Math.max(record.cloud.received, value.turn);
     } else return;
     saveRecord(dir, record);
@@ -510,7 +511,7 @@ export async function worker(dir: string, id: string): Promise<void> {
       forcedReason ?? (record.status === "failed" ? stderr.slice(-2000) || parsed.reason : null);
     if (!interrupted && profileNote !== null)
       record.reason = [record.reason, profileNote].filter(Boolean).join("; ");
-    snapshot(record, process.env);
+    if (!cloud) snapshot(record, process.env);
     if (record.project !== null) {
       // Written before the record is saved as finished: a hub that sees the turn end finds its events.
       const ingested = ingestTurn(

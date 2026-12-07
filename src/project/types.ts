@@ -38,7 +38,16 @@ export type Card = {
   withdrawn: number | null;
 };
 
+export type DeliveryStatus = {
+  stage: string;
+  label: string;
+  next: string;
+  owner: string;
+  reason: string | null;
+};
 export type ThreadView = {
+  delivery?: DeliveryStatus | undefined;
+  cloneOutstanding?: string | undefined;
   thread: string;
   role: "thread" | "coordinator";
   title: string;
@@ -79,3 +88,49 @@ export type InboxJson = {
   replies: Pick<Event, "seq" | "at" | "text" | "tainted">[];
   threads: ThreadView[];
 };
+
+export type DeliveryPlan = {
+  id: string;
+  repo: string;
+  remote: string | null;
+  remoteId: string | null;
+  branch: string;
+  head: string;
+  defaultBranch: string;
+  target: string;
+  method: "merge commit";
+  worktree: string | null;
+  localBranch: string | null;
+  remoteBranch: string;
+  previousRemoteHead: string | null;
+  cloudSource: { branch: string; head: string } | null;
+  intermediate: boolean;
+};
+
+export function describePlan(plan: DeliveryPlan): string {
+  return [
+    "計画 ID  " + plan.id,
+    "リポジトリ  " + plan.repo,
+    "origin  " + (plan.remote ?? "未設定"),
+    "採用する head  " + plan.branch + " @ " + plan.head,
+    "納品先  " + plan.defaultBranch,
+    ...(plan.intermediate
+      ? ["中間統合先  " + plan.target + "（未納品のまま）"]
+      : [
+          "push  origin/" + plan.branch,
+          "PR  " +
+            plan.branch +
+            " → " +
+            plan.target +
+            "（" +
+            plan.method +
+            "、既に到達済みなら省略）",
+          "削除するリモート枝  " + plan.remoteBranch,
+          ...(plan.cloudSource
+            ? ["削除する cloud 枝  " + plan.cloudSource.branch + " @ " + plan.cloudSource.head]
+            : []),
+          ...(plan.localBranch ? ["削除するローカル枝  " + plan.localBranch] : []),
+          ...(plan.worktree ? ["削除する worktree  " + plan.worktree] : []),
+        ]),
+  ].join("\n");
+}

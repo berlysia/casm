@@ -1,104 +1,354 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  symlinkSync,
+  copyFileSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { close } from "../src/project/human.ts";
-import { readEvents } from "../src/project/store.ts";
-import { newThread, threadView } from "../src/project/thread.ts";
+import { sweep } from "../src/project/hub.ts";
+import { close, recordTarget } from "../src/project/human.ts";
+import { readEvents, setVerify, append } from "../src/project/store.ts";
+import { newThread, allThreads, threadView } from "../src/project/thread.ts";
+import { deliveryPlan, prepareDelivery, resumeDeliveries } from "../src/project/delivery.ts";
+import { digest } from "../src/project/coordinator.ts";
+import { inboxText } from "../src/project/render.ts";
+import { readRecord, saveRecord } from "../src/state.ts";
+import { snapshot } from "../src/worktree.ts";
+import { startVerifies, verifyOf } from "../src/project/verify.ts";
+import { git, IDENTITY, until } from "./helpers.ts";
 import { human, projectBox, settle } from "./project-helpers.ts";
 
-// The worker's turn commit and the merge both need an identity; the test machine may have none.
-const IDENTITY = {
-  GIT_AUTHOR_NAME: "t",
-  GIT_AUTHOR_EMAIL: "t@example.com",
-  GIT_COMMITTER_NAME: "t",
-  GIT_COMMITTER_EMAIL: "t@example.com",
-};
-Object.assign(process.env, IDENTITY);
-const git = (repo: string, args: string[]) =>
-  execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
-
-async function writingThread(box: ReturnType<typeof projectBox>): Promise<string> {
-  box.setResult("done");
-  const created = await newThread(
-    box.dir,
-    { ...box.env, ...IDENTITY, FAKE_WRITE: "out.txt" },
-    {
-      project: "demo",
-      agent: "codex",
-      brief: "書いて",
-      origin: "human",
-      mode: "worktree",
-    },
-  );
+async function fixture(t: { after(fn: () => void): void }) {
+  const box = projectBox(IDENTITY);
+  t.after(box.cleanup);
+  const bare = join(box.root, "upstream.git");
+  git(box.root, "init", "--bare", "--initial-branch=trunk", bare);
+  git(box.repo, "remote", "add", "origin", bare);
+  git(box.repo, "push", "origin", "HEAD:refs/heads/trunk");
+  const local = git(box.repo, "rev-parse", "HEAD");
+  const other = join(box.root, "maintainer");
+  git(box.root, "clone", bare, other);
+  const advance = (file: string) => {
+    writeFileSync(join(other, file), "upstream\n");
+    git(other, "add", file);
+    git(other, "commit", "-m", "advance default");
+    git(other, "push", "origin", "trunk");
+    return git(other, "rev-parse", "HEAD");
+  };
+  const initial = advance("upstream");
+  git(box.repo, "switch", "-c", "old");
+  git(box.repo, "commit", "--allow-empty", "-m", "only on old");
+  writeFileSync(join(box.repo, ".gitkeep"), "dirty\n");
+  const fake = join(box.bin, "gh.ts");
+  symlinkSync(fake, join(box.bin, "gh"));
+  copyFileSync(new URL("./fake-delivery-gh.ts", import.meta.url), fake);
+  chmodSync(fake, 0o700);
+  const env = { ...box.env, FAKE_ORIGIN: bare, FAKE_WRITE: "out.txt" };
+  box.setResult('@casm {"kind":"state","state":"review_ready"}');
+  const { thread, casmId } = await newThread(box.dir, env, {
+    project: "demo",
+    origin: "human",
+    agent: "codex",
+    brief: "write",
+    mode: "worktree",
+  });
   await settle(box.dir);
-  return created.thread;
+  const tree = readRecord(box.dir, casmId).worktree!;
+  const view = () => threadView(box.dir, "demo", thread);
+  const events = () => readEvents(box.dir, "demo");
+  const plan = () => prepareDelivery(box.dir, "demo", thread, env);
+  const approve = (id: string) =>
+    close(box.dir, "demo", thread, "adopted", env, human, { planId: id });
+  const run = (over: NodeJS.ProcessEnv = {}) =>
+    resumeDeliveries(box.dir, "demo", [view()], { ...env, ...over });
+  const remote = () => git(box.repo, "ls-remote", "origin", "refs/heads/" + tree.branch);
+  return {
+    ...box,
+    bare,
+    other,
+    local,
+    initial,
+    env,
+    thread,
+    casmId,
+    tree,
+    advance,
+    view,
+    events,
+    plan,
+    approve,
+    run,
+    remote,
+  };
 }
 
-test("close --merge merges the thread's branch with --no-ff, then closes as adopted", async () => {
-  const box = projectBox();
-  try {
-    const thread = await writingThread(box);
-    const before = git(box.repo, ["rev-parse", "HEAD"]);
-    const event = close(box.dir, "demo", thread, "adopted", {}, human, { merge: true });
-    const merged = event.merged as { branch: string; into: string; commit: string };
-    assert.match(merged.branch, /^casm\/[0-9a-f]{8}$/);
-    assert.equal(git(box.repo, ["rev-parse", "HEAD"]), merged.commit);
-    assert.equal(git(box.repo, ["rev-parse", "HEAD^1"]), before);
-    assert.ok(existsSync(join(box.repo, "out.txt")));
-    assert.equal(threadView(box.dir, "demo", thread).state, "done");
-    assert.equal(readEvents(box.dir, "demo").at(-1)!.verdict, "adopted");
-  } finally {
-    box.cleanup();
-  }
+test("delivery starts at the fetched origin HEAD and one tty approval covers PR, merge and cleanup", async (t) => {
+  const w = await fixture(t);
+  assert.notEqual(w.initial, w.local);
+  assert.equal(w.tree.base, w.initial);
+  assert.equal(w.view().targetRef, "refs/heads/trunk");
+  assert.equal(readFileSync(join(w.tree.path, "upstream"), "utf8"), "upstream\n");
+  assert.throws(
+    () => close(w.dir, "demo", w.thread, "adopted", w.env, human),
+    /--plan [0-9a-f]{64}/,
+  );
+  w.run();
+  assert.equal(w.remote(), "");
+  assert.equal(existsSync(join(w.bare, "calls")), false);
+  const p = w.plan();
+  assert.match(digest(w.dir, "demo", "test"), /作業 clone の old/);
+  w.approve(p.id);
+  await sweep(w.dir, w.env, "demo", { once: true, maxConcurrent: 0 });
+  const closed = w.events().findLast((e) => e.kind === "thread.closed" && e.thread === w.thread)!;
+  assert.deepEqual(
+    [closed.kind, closed.verdict, closed.pushed, closed.cleaned],
+    ["thread.closed", "adopted", true, true],
+    JSON.stringify(closed),
+  );
+  assert.equal(
+    git(w.other, "ls-remote", "origin", "refs/heads/trunk").split("\t")[0],
+    git(w.repo, "rev-parse", "origin/trunk"),
+  );
+  assert.equal(git(w.repo, "rev-parse", "origin/trunk^2"), p.head);
+  assert.equal(w.view().delivery, undefined);
+  assert.equal(w.remote(), "");
+  assert.equal(git(w.repo, "branch", "--list", p.branch), "");
+  assert.equal(existsSync(w.tree.path), false);
+  assert.equal(git(w.repo, "branch", "--show-current"), "old");
+  assert.equal(readFileSync(join(w.repo, ".gitkeep"), "utf8"), "dirty\n");
 });
 
-test("close --merge refuses a dirty repository and other verdicts, and leaves the thread open", async () => {
-  const box = projectBox();
-  try {
-    const thread = await writingThread(box);
-    assert.throws(() => close(box.dir, "demo", thread, "patched", {}, human, { merge: true }), {
-      exitCode: 2,
-    });
-    const tracked = git(box.repo, ["ls-files"]).split("\n")[0]!;
-    writeFileSync(join(box.repo, tracked), "changed\n");
-    const before = git(box.repo, ["rev-parse", "HEAD"]);
-    assert.throws(() => close(box.dir, "demo", thread, "adopted", {}, human, { merge: true }), {
-      exitCode: 2,
-      message: /uncommitted changes/,
-    });
-    assert.equal(git(box.repo, ["rev-parse", "HEAD"]), before);
-    assert.notEqual(threadView(box.dir, "demo", thread).state, "done");
-  } finally {
-    box.cleanup();
-  }
+test("a changed snapshot or target cannot use the reviewed plan", async (t) => {
+  const w = await fixture(t);
+  const p = w.plan();
+  assert.throws(() => close(w.dir, "demo", w.thread, "patched", w.env, human, { merge: true }), {
+    exitCode: 2,
+  });
+  recordTarget(w.dir, "demo", w.thread, "main", { assurance: "tty" });
+  assert.throws(() => w.approve(p.id), { exitCode: 4 });
+  git(w.tree.path, "commit", "--allow-empty", "-m", "replacement");
+  assert.throws(() => w.approve(p.id), { exitCode: 4 });
+  w.run();
+  assert.equal(w.remote(), "");
 });
 
-test("a conflicting merge is undone and the thread stays open", async () => {
-  const box = projectBox();
-  try {
-    const thread = await writingThread(box);
-    writeFileSync(join(box.repo, "out.txt"), "other\n");
-    git(box.repo, ["add", "out.txt"]);
-    git(box.repo, [
-      "-c",
-      "user.name=t",
-      "-c",
-      "user.email=t@example.com",
-      "commit",
-      "-qm",
-      "other",
-    ]);
-    const before = git(box.repo, ["rev-parse", "HEAD"]);
-    assert.throws(() => close(box.dir, "demo", thread, "adopted", {}, human, { merge: true }), {
-      exitCode: 1,
-      message: /failed and was undone/,
-    });
-    assert.equal(git(box.repo, ["rev-parse", "HEAD"]), before);
-    assert.equal(git(box.repo, ["status", "--porcelain", "--untracked-files=no"]), "");
-    assert.notEqual(threadView(box.dir, "demo", thread).state, "done");
-  } finally {
-    box.cleanup();
-  }
+test("clean upstream advances get a new snapshot and verification before approval", async (t) => {
+  const w = await fixture(t);
+  const p = w.plan();
+  w.advance("new-file");
+  setVerify(w.dir, "demo", { command: ["node", "-e", "process.exit(0)"] });
+  const next = w.plan();
+  assert.notEqual(next.id, p.id);
+  assert.equal(git(w.tree.path, "rev-parse", "HEAD^1"), p.head);
+  assert.throws(() => w.approve(p.id), { exitCode: 4 });
+  assert.throws(() => w.approve(next.id), /verify/);
+  startVerifies(
+    w.dir,
+    w.env,
+    "demo",
+    setVerify(w.dir, "demo", { command: ["node", "-e", "process.exit(0)"] }),
+    [w.view()],
+  );
+  await until(() => verifyOf(w.events(), w.thread)?.state === "passed", 5000);
+  assert.equal(verifyOf(w.events(), w.thread)?.commit, next.head);
+  w.approve(next.id);
+  w.run();
+  assert.equal(w.view().state, "done");
+});
+
+test("conflicts after signing expand in the worker and resolution requires a new plan", async (t) => {
+  const w = await fixture(t);
+  const p = w.plan();
+  w.approve(p.id);
+  w.advance("out.txt");
+  w.run();
+  assert.equal(w.view().delivery?.stage, "conflict");
+  assert.match(git(w.tree.path, "ls-files", "-u"), /out.txt/);
+  assert.ok(w.events().some((e) => e.kind === "message" && e.thread === w.thread));
+  assert.ok(w.events().some((e) => e.kind === "report" && e.about === w.thread));
+  assert.equal(w.remote(), "");
+  writeFileSync(join(w.tree.path, "out.txt"), "resolved\n");
+  const record = readRecord(w.dir, w.casmId);
+  snapshot(record, w.env);
+  saveRecord(w.dir, record);
+  assert.throws(() => w.approve(p.id), { exitCode: 4 });
+  w.approve(w.plan().id);
+  w.run();
+  assert.equal(w.view().state, "done");
+});
+
+test("a restarted hub reuses the PR and guards cleanup against replacement of either ref", async (t) => {
+  const w = await fixture(t);
+  const plan = w.plan();
+  w.approve(plan.id);
+  w.run({ WAIT_CHECKS: "1" });
+  assert.equal(w.view().delivery?.stage, "checks");
+  assert.match(inboxText("demo", [w.view()], w.events()), /未納品（チェック待ち）/);
+  w.run({ WAIT_CHECKS: "1" });
+  w.run({ REPLACE_BRANCH: "1" });
+  assert.equal(w.view().delivery?.stage, "cleanup");
+  assert.equal(existsSync(w.tree.path), true);
+  assert.notEqual(w.remote().split("\t")[0], plan.head);
+  git(w.repo, "push", "--force", "origin", plan.head + ":refs/heads/" + plan.branch);
+  git(w.tree.path, "commit", "--allow-empty", "-m", "local replacement");
+  w.run();
+  assert.match(w.view().delivery!.reason!, /ローカル枝/);
+  git(w.tree.path, "reset", "--hard", plan.head);
+  w.run();
+  w.run();
+  assert.equal(w.view().state, "done");
+  const calls = readFileSync(join(w.bare, "calls"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line)[1]);
+  assert.equal(calls.filter((c) => c === "create").length, 1);
+  assert.equal(calls.filter((c) => c === "merge").length, 1);
+  assert.equal(w.events().filter((e) => e.kind === "thread.closed").length, 1);
+});
+
+test("a declined merge and legacy adopted thread stay in the coordinator's outstanding work", async (t) => {
+  const w = await fixture(t);
+  w.approve(deliveryPlan(w.dir, "demo", w.thread, w.env).id);
+  w.run({ REFUSE_MERGE: "1" });
+  assert.match(w.view().delivery!.reason!, /only squash allowed/);
+  append(w.dir, "demo", {
+    kind: "thread.closed",
+    thread: w.thread,
+    origin: "human",
+    verdict: "adopted",
+  });
+  assert.equal(w.view().delivery?.stage, "legacy");
+  assert.match(digest(w.dir, "demo", "restart").split("## スレッド")[0]!, /未納品（要確認）/);
+  assert.match(inboxText("demo", allThreads(w.dir, "demo"), w.events()), /未納品（要確認）/);
+});
+
+test("only an explicit intermediate target is integrated locally and the default still awaits delivery", async (t) => {
+  const w = await fixture(t);
+  git(w.repo, "branch", "integration", w.initial);
+  recordTarget(w.dir, "demo", w.thread, "integration", { assurance: "tty" });
+  const p = w.plan();
+  assert.equal(p.intermediate, true);
+  w.approve(p.id);
+  w.run();
+  assert.equal(git(w.repo, "rev-parse", "integration^2"), p.head);
+  assert.equal(w.remote(), "");
+  assert.equal(w.view().delivery?.stage, "integrated");
+  assert.equal(w.plan().target, "trunk");
+  assert.equal(git(w.repo, "branch", "--show-current"), "old");
+});
+
+test("an already created PR survives interruption before its ledger receipt", async (t) => {
+  const w = await fixture(t);
+  const p = w.plan();
+  w.approve(p.id);
+  git(w.repo, "push", "origin", p.head + ":refs/heads/" + p.branch);
+  writeFileSync(
+    join(w.bare, "pull.json"),
+    JSON.stringify({
+      state: "OPEN",
+      number: 7,
+      headRefName: p.branch,
+      headRefOid: p.head,
+      baseRefName: p.target,
+      isCrossRepository: false,
+    }),
+  );
+  w.run();
+  assert.equal(w.view().state, "done");
+  assert.doesNotMatch(readFileSync(join(w.bare, "calls"), "utf8"), /"create"/);
+});
+
+for (const advanced of [false, true])
+  test(
+    "cloud cleanup binds the received claude/* tip, upstream advanced=" + advanced,
+    async (t) => {
+      const w = await fixture(t);
+      const record = readRecord(w.dir, w.casmId);
+      const branch = "claude/cloud-worker";
+      git(w.repo, "push", "origin", w.tree.head + ":refs/heads/" + branch);
+      git(w.repo, "worktree", "remove", w.tree.path);
+      git(w.repo, "branch", "-D", w.tree.branch);
+      record.worktree = null;
+      record.mode = "cloud";
+      record.cwd = w.repo;
+      record.cloud = {
+        remote: w.bare,
+        branch,
+        head: w.tree.head,
+        sessionUrl: null,
+        startedFrom: null,
+        turn: 1,
+        received: 1,
+        seenHeads: {},
+        collect: false,
+      };
+      saveRecord(w.dir, record);
+      if (advanced) w.advance("advanced");
+      const p = w.plan();
+      assert.equal(p.cloudSource?.branch ?? p.remoteBranch, branch);
+      w.approve(p.id);
+      w.run();
+      assert.equal(w.view().state, "done", JSON.stringify(w.events().at(-1)));
+      assert.equal(git(w.repo, "ls-remote", "origin", "refs/heads/" + branch), "");
+      assert.equal(git(w.repo, "branch", "--list", w.tree.branch), "");
+    },
+  );
+
+test("a repository that rejects PR creation stays undelivered and the hub stops retrying", async (t) => {
+  const w = await fixture(t);
+  w.approve(w.plan().id);
+  w.run({ REFUSE_CREATE: "1" });
+  assert.equal(w.view().delivery?.stage, "stopped");
+  assert.match(w.view().delivery!.reason!, /PR creation disabled/);
+  w.run();
+  assert.equal(w.view().delivery?.stage, "stopped");
+  assert.equal(existsSync(w.tree.path), true);
+});
+
+test("an externally completed delivery only auto closes after remote ancestry and cleanup", async (t) => {
+  const w = await fixture(t);
+  const ref = "refs/heads/" + w.tree.branch;
+  git(w.repo, "push", "origin", w.tree.head + ":" + ref);
+  git(w.repo, "push", "origin", w.tree.head + ":refs/heads/trunk");
+  git(w.repo, "worktree", "remove", w.tree.path);
+  git(w.repo, "branch", "-D", w.tree.branch);
+  await sweep(w.dir, w.env, "demo", { once: true, maxConcurrent: 0 });
+  assert.notEqual(w.view().state, "done");
+  git(w.repo, "push", "--force-with-lease=" + ref + ":" + w.tree.head, "origin", ":" + ref);
+  await sweep(w.dir, w.env, "demo", { once: true, maxConcurrent: 0 });
+  assert.equal(w.view().state, "done");
+  assert.equal(w.events().findLast((e) => e.kind === "thread.closed")?.cleaned, true);
+});
+
+test("a clean advance after signing never publishes the replacement head without approval", async (t) => {
+  const w = await fixture(t);
+  const old = w.plan();
+  w.approve(old.id);
+  w.advance("another");
+  w.run();
+  assert.equal(w.view().delivery?.stage, "review");
+  assert.equal(w.remote(), "");
+  const next = w.plan();
+  assert.notEqual(next.id, old.id);
+  assert.throws(() => w.approve(old.id), { exitCode: 4 });
+  w.approve(next.id);
+  w.run();
+  assert.equal(w.view().state, "done");
+});
+
+test("legacy adopted work is reconciled with origin and remaining refs", async (t) => {
+  const w = await fixture(t);
+  append(w.dir, "demo", {
+    kind: "thread.closed",
+    thread: w.thread,
+    origin: "human",
+    verdict: "adopted",
+  });
+  w.run();
+  assert.match(w.view().delivery!.reason!, /trunk に採用した head がありません/);
+  assert.equal(w.view().delivery!.owner, "調整役");
 });
