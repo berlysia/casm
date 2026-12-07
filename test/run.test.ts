@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { cancel, start, resume, sessions, status, wait } from "../src/run.ts";
@@ -90,6 +90,17 @@ test(
         pid: process.pid,
         processStart: "different-start",
       });
+      // A reused PID shows in the session lock too: its owner is the same dead supervisor. A lock
+      // held by a live owner means the supervisor still runs, and the record is left alone.
+      for (const name of readdirSync(box.dir).filter((entry) => entry.startsWith("lock-"))) {
+        const path = join(box.dir, name);
+        const owner = JSON.parse(readFileSync(path, "utf8")) as { pid: number };
+        if (owner.pid === second.pid)
+          writeFileSync(
+            path,
+            JSON.stringify({ ...owner, pid: process.pid, start: "different-start" }),
+          );
+      }
       assert.equal(
         sessions(box.dir).find((item) => item.casmId === second.casmId)!.reason,
         "orphaned",

@@ -18,7 +18,7 @@ const INTERNAL_EVENTS = new Set([
   "recorder.failed",
   "protocol.rejected",
 ]);
-const REPORT_DIVIDER_STATES = new Set(["review_ready", "failed", "paused"]);
+const REPORT_DIVIDER_STATES = new Set(["review_ready", "failed", "paused", "done"]);
 export const UNDELIVERED_LABEL = "未配達";
 
 type CardOwner = Pick<ThreadView, "thread" | "role" | "title" | "state">;
@@ -28,6 +28,7 @@ type Item =
       kind: "message";
       side: "left" | "right";
       who: string;
+      replyTo?: number;
       text: string;
       tainted: boolean;
       undelivered: boolean;
@@ -110,6 +111,7 @@ function message(
     seq: event.seq,
     at: event.at,
     who,
+    ...(typeof event.replyTo === "number" && { replyTo: event.replyTo }),
     side,
     text: String(event.text ?? ""),
     tone,

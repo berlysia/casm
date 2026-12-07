@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { SystemMenu } from "./System.tsx";
 import { errorText } from "./data.ts";
 import { HOME_HASH, projectHash } from "./model/routes.ts";
 
@@ -12,7 +13,7 @@ type ShellProps = {
   thread?: string | undefined;
   enroll?: boolean;
   home?: string;
-  connection?: "connecting" | "connected" | "reconnecting";
+  connection?: undefined | "connecting" | "connected" | "reconnecting";
   refresh?: () => Promise<unknown>;
   refreshError?: Error | null;
 };
@@ -78,6 +79,7 @@ export function Shell({
           </span>
         </nav>
         <div className="header-actions">
+          {!enroll && <SystemMenu />}
           <span
             id="connection"
             className={connection ? `conn conn-${connection}` : "conn"}

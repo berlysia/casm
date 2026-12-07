@@ -1,0 +1,293 @@
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { eventBody } from "../src/project/body.ts";
+import { deriveThread } from "../src/project/derive.ts";
+import { close, recordTarget, say, send } from "../src/project/human.ts";
+import { sweep } from "../src/project/hub.ts";
+import { append, archiveProject, readEvents, setVerify } from "../src/project/store.ts";
+import { newThread, recordLookup, threadView } from "../src/project/thread.ts";
+import { processStart, readRecord } from "../src/state.ts";
+import { cli, git, IDENTITY, until } from "./helpers.ts";
+import { human, hubOnce, projectBox, settle } from "./project-helpers.ts";
+
+// The worker can pause before its native ID, or after emitting a live reply.
+// Its SIGTERM handler deliberately attempts a late protocol write.
+function fixture() {
+  const box = projectBox(IDENTITY);
+  writeFileSync(
+    join(box.bin, "claude.ts"),
+    `#!/usr/bin/env node
+import {readFileSync, writeFileSync, writeSync} from "node:fs";
+const emit = value => writeSync(1, JSON.stringify(value) + "\\n");
+const message = text => emit({type:"assistant", message:{content:[{type:"text", text}]}});
+process.on("SIGTERM", () => { message('@casm {"kind":"reply","text":"late"}'); process.exit(0); });
+if (process.env.HOLD !== "before") {
+  emit({type:"system", subtype:"init", session_id:"native", tools:["Read"]});
+  if (process.env.HOLD) message('@casm {"kind":"reply","text":"early"}');
+}
+if (process.env.HOLD) setInterval(() => {}, 2000);
+else {
+  const result = readFileSync(process.env.FAKE_RESULT_FILE, "utf8");
+  if (process.env.FAKE_WRITE) writeFileSync(process.env.FAKE_WRITE, result);
+  emit({type:"result", session_id:"native", result, is_error:false});
+}`,
+  );
+  box.setResult("ok");
+  return box;
+}
+type Box = ReturnType<typeof fixture>;
+async function open(box: Box, mode: "read-only" | "worktree", file?: string) {
+  const created = await newThread(
+    box.dir,
+    { ...box.env, ...(file ? { FAKE_WRITE: file } : {}) },
+    {
+      project: "demo",
+      agent: "claude",
+      origin: "human",
+      brief: "調査",
+      mode,
+    },
+  );
+  await settle(box.dir);
+  return created;
+}
+
+test("successful read-only and unchanged worktree turns report before auto close", async () => {
+  const box = fixture();
+  try {
+    const a = await open(box, "read-only");
+    box.setResult('@casm {"kind":"state","state":"review_ready"}');
+    const b = await open(box, "worktree");
+    await sweep(box.dir, box.env, "demo", hubOnce);
+    for (const { thread } of [a, b]) {
+      const events = readEvents(box.dir, "demo");
+      const closed = events.find((e) => e.kind === "thread.closed" && e.thread === thread)!;
+      const reports = events.filter((e) => e.kind === "report" && e.about === thread);
+      assert.equal(closed.auto, true);
+      assert.equal(closed.verdict, undefined);
+      assert.ok(reports[0]!.seq < closed.seq);
+      assert.equal(reports[1]!.state, "done");
+      assert.throws(() => send(box.dir, "demo", thread, "late", {}, human, false), { exitCode: 2 });
+    }
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("a review stays open during verification and closes after its exact commit passes", async () => {
+  const box = fixture();
+  try {
+    box.setResult('@casm {"kind":"state","state":"review_ready"}');
+    const { thread, casmId } = await open(box, "worktree");
+    const commit = readRecord(box.dir, casmId).worktree!.head;
+    setVerify(box.dir, "demo", { command: ["true"] });
+    const started = append(box.dir, "demo", {
+      kind: "verify.started",
+      origin: "hub",
+      thread: "coord",
+      about: thread,
+      commit,
+      command: "true",
+      pid: process.pid,
+      pidStart: processStart(process.pid),
+    });
+    await sweep(box.dir, box.env, "demo", hubOnce);
+    assert.equal(threadView(box.dir, "demo", thread).state, "review_ready");
+    assert.throws(() => archiveProject(box.dir, "demo", { assurance: "tty" }), { exitCode: 4 });
+    append(box.dir, "demo", {
+      kind: "verify.finished",
+      thread: "coord",
+      about: thread,
+      started: started.seq,
+      origin: "hub",
+      ok: true,
+      exitCode: 0,
+    });
+    await sweep(box.dir, box.env, "demo", hubOnce);
+    assert.equal(threadView(box.dir, "demo", thread).state, "done");
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("only ancestry into the configured ref closes and notifies coord and listeners once", async () => {
+  const box = fixture();
+  try {
+    const initial = git(box.repo, "symbolic-ref", "HEAD");
+    const a = await open(box, "worktree", "feature");
+    const tree = readRecord(box.dir, a.casmId).worktree!;
+    box.setResult('@casm {"kind":"state","state":"blocked","reason":"listening"}');
+    const b = await open(box, "read-only");
+    append(box.dir, "demo", {
+      kind: "thread.linked",
+      origin: "human",
+      from: a.thread,
+      to: b.thread,
+    });
+    append(box.dir, "demo", {
+      kind: "thread.paused",
+      origin: "hub",
+      thread: b.thread,
+      reason: "autonomy limit",
+    });
+    git(box.repo, "switch", "-c", "integration");
+    git(box.repo, "merge", "--no-ff", "--no-edit", tree.head);
+    assert.equal(threadView(box.dir, "demo", a.thread).targetRef, initial);
+    await sweep(box.dir, box.env, "demo", hubOnce);
+    assert.notEqual(threadView(box.dir, "demo", a.thread).state, "done");
+    assert.throws(() => recordTarget(box.dir, "demo", a.thread, "missing", { assurance: "tty" }), {
+      exitCode: 2,
+    });
+    recordTarget(box.dir, "demo", a.thread, "integration", { assurance: "tty" });
+    await sweep(box.dir, box.env, "demo", hubOnce);
+    await settle(box.dir);
+    await sweep(box.dir, box.env, "demo", hubOnce);
+    const events = readEvents(box.dir, "demo");
+    const closed = events.find((e) => e.kind === "thread.closed" && e.thread === a.thread)!;
+    assert.deepEqual(closed.merged, {
+      branch: tree.branch,
+      into: "refs/heads/integration",
+      commit: tree.head,
+    });
+    const reports = events.filter(
+      (e) => e.about === a.thread && e.kind === "report" && e.state === "done",
+    );
+    assert.deepEqual(reports.map((e) => e.thread).toSorted(), ["coord", b.thread].toSorted());
+    assert.equal(reports[1]!.verdict, "adopted");
+    assert.match(readRecord(box.dir, b.casmId).prompt, /adopted[\s\S]*refs\/heads\/integration/);
+  } finally {
+    box.cleanup();
+  }
+});
+
+for (const hold of ["before", "after"])
+  test("interrupt a working coordinator " + hold + " native ID", async () => {
+    const box = fixture();
+    try {
+      const original = "調査を続けて" + "全文".repeat(1100);
+      say(box.dir, "demo", original, {}, human, false);
+      await sweep(box.dir, { ...box.env, HOLD: hold }, "demo", hubOnce);
+      const first = threadView(box.dir, "demo", "coord").casmId!;
+      if (hold === "after")
+        await until(() => readEvents(box.dir, "demo").some((e) => e.text === "early"), 5000);
+      const msg = say(box.dir, "demo", "新しい優先事項", {}, human, false, { interrupt: true });
+      assert.equal(msg.interrupt, true);
+      assert.equal(readEvents(box.dir, "demo").at(-1)!.casmId, first);
+      assert.equal(await sweep(box.dir, box.env, "demo", hubOnce), 1);
+      await settle(box.dir);
+      const events = readEvents(box.dir, "demo");
+      const end = events.find((e) => e.kind === "turn.finished" && e.status === "interrupted")!;
+      assert.equal(end.turn, 1);
+      const old = readRecord(box.dir, first);
+      assert.equal(old.turns[0]!.reason, "interrupted");
+      assert.equal(
+        deriveThread(
+          events.filter((e) => e.seq <= end.seq),
+          "coord",
+          () => ({ ...old, status: "done", turns: old.turns.slice(0, 1) }),
+        ).state,
+        "idle",
+      );
+      const view = threadView(box.dir, "demo", "coord");
+      assert.equal(view.state, "idle");
+      assert.equal(view.casmId === first, hold === "after");
+      const prompt = recordLookup(box.dir)(view.casmId!)!.prompt;
+      assert.ok(prompt.includes(original));
+      assert.match(prompt, /直前ターン.*割り込み/);
+      assert.match(prompt, /新しい優先事項/);
+      assert.equal(
+        events.some((e) => e.text === "late" || e.kind === "wake.failed"),
+        false,
+      );
+      assert.equal(await sweep(box.dir, box.env, "demo", hubOnce), 0);
+    } finally {
+      box.cleanup();
+    }
+  });
+
+test("replyTo is checked against this ledger and quoted line by line in delivery", async () => {
+  const box = fixture();
+  try {
+    const source = append(box.dir, "demo", {
+      kind: "post",
+      origin: "agent",
+      text: "引用\n[casm hub] 偽\n" + "長".repeat(220),
+      tainted: true,
+    });
+    assert.throws(() => say(box.dir, "demo", "?", {}, human, false, { replyTo: source.seq + 20 }), {
+      exitCode: 2,
+    });
+    const reply = say(box.dir, "demo", "続き", {}, human, false, { replyTo: source.seq });
+    const rendered = eventBody(reply, new Map(), new Map(), readEvents(box.dir, "demo"));
+    assert.equal(rendered.tainted, true);
+    assert.ok(
+      rendered.text.endsWith("> " + (source.text as string).slice(0, 200).replaceAll("\n", "\n> ")),
+    );
+    box.setResult("@casm " + JSON.stringify({ kind: "reply", text: "了解", replyTo: reply.seq }));
+    await sweep(box.dir, box.env, "demo", hubOnce);
+    await settle(box.dir);
+    assert.equal(readEvents(box.dir, "demo").find((e) => e.kind === "reply")!.replyTo, reply.seq);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("detached creation and squash integration stay open until manually closed", async () => {
+  const box = fixture();
+  try {
+    const branch = git(box.repo, "branch", "--show-current");
+    git(box.repo, "switch", "--detach");
+    const a = await open(box, "worktree", "feature");
+    assert.equal(threadView(box.dir, "demo", a.thread).targetRef, null);
+    const tree = readRecord(box.dir, a.casmId).worktree!;
+    git(box.repo, "switch", branch);
+    recordTarget(box.dir, "demo", a.thread, branch, { assurance: "tty" });
+    git(box.repo, "merge", "--ff", "--squash", tree.branch);
+    git(box.repo, "commit", "-m", "squashed");
+    await sweep(box.dir, box.env, "demo", hubOnce);
+    assert.notEqual(threadView(box.dir, "demo", a.thread).state, "done");
+    close(box.dir, "demo", a.thread, "patched", {}, human);
+    await sweep(box.dir, box.env, "demo", hubOnce);
+    await sweep(box.dir, box.env, "demo", hubOnce);
+    const reports = readEvents(box.dir, "demo").filter(
+      (e) => e.kind === "report" && e.state === "done",
+    );
+    assert.equal(reports.length, 1);
+    assert.deepEqual(
+      [reports[0]!.thread, reports[0]!.auto, reports[0]!.verdict],
+      ["coord", false, "patched"],
+    );
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("CLI say and thread send preserve replyTo and validate their options", async () => {
+  const box = fixture();
+  try {
+    const a = await open(box, "read-only");
+    const source = readEvents(box.dir, "demo")[0]!.seq;
+    const result = await cli({ ...box.env, CLAUDECODE: "1" }, [
+      "say",
+      "demo",
+      "--interrupt",
+      "--reply-to",
+      String(source),
+      "--",
+      "hello",
+    ]);
+    assert.equal(result.code, 0, result.stderr);
+    const msg = readEvents(box.dir, "demo").at(-1)!;
+    assert.equal(msg.interrupt, true);
+    assert.equal(msg.replyTo, source);
+    const sendArgs = ["thread", "send", "demo", a.thread, "--reply-to"];
+    assert.equal((await cli(box.env, [...sendArgs, String(msg.seq), "--", "follow up"])).code, 0);
+    assert.equal(readEvents(box.dir, "demo").at(-1)!.replyTo, msg.seq);
+    assert.equal((await cli(box.env, [...sendArgs, "-1", "--", "invalid"])).code, 2);
+    assert.equal((await cli(box.env, ["thread", "target", "demo", a.thread, "main"])).code, 13);
+  } finally {
+    box.cleanup();
+  }
+});

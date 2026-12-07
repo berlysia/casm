@@ -1,3 +1,6 @@
+import { cardOptions, isCardAnswerable } from "../src/project/web/client/model/cards.ts";
+import { STATE_LABELS } from "../src/project/thread-state.ts";
+import { VERDICTS } from "../src/project/web/client/model/status.ts";
 import { acquireKeyedLock } from "../src/state.ts";
 import assert from "node:assert/strict";
 import { createServer, request } from "node:http";
@@ -480,6 +483,79 @@ test("startWeb serves only connections the peer check lets in", async () => {
   }
 });
 
+test("the page marks the recommended option by its 0-based index, as the ledger stores it", () => {
+  const options = cardOptions({
+    recommended: 0,
+    answered: null,
+    options: ["a", "b"].map((label) => ({ label, consequence: "" })),
+  });
+  assert.deepEqual(
+    options.map((o) => [o.number, o.recommended]),
+    [
+      [1, true],
+      [2, false],
+    ],
+  );
+});
+
+test("static UI assets satisfy CSP and hook invariants", async () => {
+  const html = readFileSync(join(outdir, "current", "index.html"), "utf8");
+  const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+  assert.equal(scripts.length, 1);
+  assert.match(scripts[0]![1]!, /type="module" src="\/assets\/[^"]+\.js"/);
+  assert.equal(scripts[0]![2]!.trim(), "");
+  assert.doesNotMatch(html, /<style[\s>]|\sstyle\s*=|\son[a-z]+\s*=/i);
+  assert.match(html, /id="root"/);
+  const manifest = JSON.parse(
+    readFileSync(join(outdir, "current", "manifest.json"), "utf8"),
+  ) as Record<string, string>;
+  const w = await windowBox();
+  try {
+    for (const [path, type] of Object.entries({ "/": "text/html; charset=utf-8", ...manifest })) {
+      const res = await w.call("GET", path);
+      assert.equal(res.status, 200, path);
+      assert.equal(res.headers["content-type"], type);
+      const policy = String(res.headers["content-security-policy"]);
+      assert.match(policy, /style-src 'self'/);
+      assert.match(policy, /connect-src 'self'/);
+      assert.doesNotMatch(policy, /'unsafe-(?:inline|eval)'/);
+    }
+  } finally {
+    await w.close();
+  }
+});
+
+test("the React client defines unified Japanese state labels, verdicts, and passkey enroll guard", () => {
+  for (const [state, label] of [
+    ["blocked", "回答待ち"],
+    ["review_ready", "確認待ち"],
+    ["failed", "失敗"],
+    ["paused", "一時停止"],
+    ["working", "作業中"],
+    ["waiting", "依存待ち"],
+    ["idle", "待機中"],
+    ["done", "完了"],
+  ] as const) {
+    assert.equal(STATE_LABELS[state], label);
+  }
+  for (const [verdict, label] of [
+    ["adopted", "採用"],
+    ["patched", "修正して採用"],
+    ["redone", "やり直し"],
+    ["discarded", "破棄"],
+  ] as const) {
+    assert.equal(VERDICTS.find((v) => v.id === verdict)?.label, label);
+  }
+  for (const state of ["done", "failed"] as const)
+    assert.equal(isCardAnswerable({ answered: null, withdrawn: null }, { state }), false);
+  const client = readFileSync(
+    new URL("../src/project/web/client/data.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(client, /!options.allowCredentials\?\.length/);
+  assert.match(client, /casm web enroll/);
+});
+
 test("memory and files endpoints return the shapes the inbox drawers read", async () => {
   const w = await windowBox();
   try {
@@ -596,4 +672,19 @@ test("a thread read carries the hub's check and the shelf pictures, which the wi
   } finally {
     await w.close();
   }
+});
+
+test("diff line numbers share the row with their code and the thread title keeps × beside it", () => {
+  const css = readFileSync(new URL("../src/project/web/static/style.css", import.meta.url), "utf8");
+  const rule = (selector: string): string => {
+    const start = css.lastIndexOf(`${selector} {`);
+    assert.ok(start >= 0, selector);
+    return css.slice(start, css.indexOf("}", start));
+  };
+  const numbers = rule(".d2h-host .d2h-code-linenumber");
+  assert.match(numbers, /display: table-cell/);
+  assert.doesNotMatch(numbers, /position: absolute/);
+  assert.match(numbers, /width: var\(--ln-col\)/);
+  assert.match(rule(".d2h-host .d2h-code-line"), /display: block/);
+  assert.match(rule(".sub-head .pane-head-row"), /flex-wrap: nowrap/);
 });

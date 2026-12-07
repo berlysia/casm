@@ -22,6 +22,7 @@ type Outgoing = { attempt: number; text: string };
 type Receipt = Outgoing & { seq: number };
 type Draft = {
   text: string;
+  reply?: { seq: number; label: string } | undefined;
   settledAttempt: number;
   awaiting: Receipt[];
   sending?: Outgoing;
@@ -38,7 +39,39 @@ const DraftContext = createContext<{
 
 // Keep unsent text and pending sends with their recipient when a pane unmounts.
 export function DraftProvider({ children }: { children: ReactNode }) {
-  const [drafts, setValues] = useState<Drafts>({});
+  const { project } = useWorkspace();
+  const storageKey = "casm.reloadDraft." + project;
+  const [drafts, setValues] = useState<Drafts>(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? "{}") as Drafts;
+      return Object.fromEntries(
+        Object.entries(saved).map(([key, draft]) => [
+          key,
+          { ...emptyDraft, text: draft.text, reply: draft.reply },
+        ]),
+      );
+    } catch {
+      return {};
+    }
+  });
+  useEffect(() => {
+    try {
+      sessionStorage.removeItem(storageKey);
+    } catch {
+      // Composing and sending still work when the browser disables tab storage.
+    }
+    const save = (event: Event) => {
+      try {
+        const entries = Object.entries(drafts).filter(([, draft]) => draft.text || draft.reply);
+        if (entries.length)
+          sessionStorage.setItem(storageKey, JSON.stringify(Object.fromEntries(entries)));
+      } catch {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener("casm-save-drafts", save);
+    return () => window.removeEventListener("casm-save-drafts", save);
+  }, [drafts, storageKey]);
   const sends = useRef({ next: 0, active: new Set<string>() }).current;
   const [values, showSending] = useOptimistic(drafts, (current, { key, message }) => {
     const draft = current[key] ?? emptyDraft;
@@ -48,7 +81,13 @@ export function DraftProvider({ children }: { children: ReactNode }) {
   });
   return (
     <DraftContext.Provider value={{ values, setValues, showSending, sends }}>
-      {children}
+      <div
+        className="draft-contents"
+        data-drafts={Object.values(drafts).some((d) => !!d.text || !!d.reply)}
+        data-pending={sends.active.size > 0}
+      >
+        {children}
+      </div>
     </DraftContext.Provider>
   );
 }
@@ -80,8 +119,25 @@ export function useOutgoingMessages(thread: string | undefined, items: Conversat
   return sending ? [...outstanding, sending] : outstanding;
 }
 
-export function Composer({ thread, follow }: { thread?: string; follow: { current: boolean } }) {
-  const { project, threadSwitching } = useWorkspace();
+export function useReply(thread?: string) {
+  const { setValues } = useContext(DraftContext)!;
+  const key = draftKey(thread);
+  return (seq: number, label: string) =>
+    setValues((previous) => ({
+      ...previous,
+      [key]: { ...(previous[key] ?? emptyDraft), reply: { seq, label: label.slice(0, 200) } },
+    }));
+}
+export function Composer({
+  thread,
+  follow,
+  working = false,
+}: {
+  thread?: string;
+  working?: boolean;
+  follow: { current: boolean };
+}) {
+  const { project, threadSwitching, archived } = useWorkspace();
   const state = useContext(DraftContext)!;
   const recipient = thread ? "スレッド" : "調整役";
   const key = draftKey(thread);
@@ -93,7 +149,7 @@ export function Composer({ thread, follow }: { thread?: string; follow: { curren
   const cache = useQueryClient();
   const say = useStatus();
   const [, submit, pending] = useActionState(async (_: null, form: FormData) => {
-    if (switching || state.sends.active.has(key)) return null;
+    if (archived || switching || state.sends.active.has(key)) return null;
     const original = String(form.get("text") ?? "");
     const text = original.trim();
     if (!text) {
@@ -109,7 +165,11 @@ export function Composer({ thread, follow }: { thread?: string; follow: { curren
     try {
       const result = await api<{ seq: number }>(
         thread ? `${threadBase(project, thread)}/send` : `${projectBase(project)}/say`,
-        { text },
+        {
+          text,
+          ...(draft.reply && { replyTo: draft.reply.seq }),
+          ...(working && !thread && form.get("interrupt") && { interrupt: true }),
+        },
       );
       seq = result.seq;
     } catch (error) {
@@ -122,6 +182,7 @@ export function Composer({ thread, follow }: { thread?: string; follow: { curren
     update((value) => ({
       ...value,
       text: "",
+      reply: undefined,
       settledAttempt: message.attempt,
       awaiting: [...value.awaiting, { ...message, seq }],
     }));
@@ -130,7 +191,7 @@ export function Composer({ thread, follow }: { thread?: string; follow: { curren
     return null;
   }, null);
   const busy = draft.sending !== undefined || (pending && state.sends.active.has(key));
-  const disabled = busy || switching;
+  const disabled = busy || switching || archived;
   return (
     <div className="pane-foot">
       <form
@@ -141,7 +202,20 @@ export function Composer({ thread, follow }: { thread?: string; follow: { curren
           if (disabled || state.sends.active.has(key)) event.preventDefault();
         }}
       >
+        {draft.reply && (
+          <div className="reply-preview">
+            返信元 #{draft.reply.seq}　{draft.reply.label}
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => update((value) => ({ ...value, reply: undefined }))}
+            >
+              返信を解除
+            </button>
+          </div>
+        )}
         <textarea
+          data-archived={archived || undefined}
           ref={box}
           name="text"
           rows={2}
@@ -161,10 +235,19 @@ export function Composer({ thread, follow }: { thread?: string; follow: { curren
           }}
         />
         <div className="composer-actions">
-          <span className="muted small composer-hint">Ctrl+Enter / Cmd+Enter で送信</span>
-          <button type="submit" disabled={disabled} className="btn-primary">
+          <button
+            type="submit"
+            title="Ctrl+Enter / Cmd+Enter"
+            disabled={disabled}
+            className="btn-primary"
+          >
             {busy ? "送信中…" : recipient + "に送る"}
           </button>
+          {working && !thread && (
+            <button name="interrupt" value="yes" disabled={disabled} type="submit">
+              割り込んで送る
+            </button>
+          )}
         </div>
       </form>
     </div>

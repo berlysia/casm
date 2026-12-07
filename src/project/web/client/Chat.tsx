@@ -1,6 +1,9 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import type { ThreadResponse } from "../types.ts";
+import { useMemo, useLayoutEffect, useRef, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useOutgoingMessages } from "./Composer.tsx";
+import { LiveOutput } from "./LiveOutput.tsx";
+import { useOutgoingMessages, useReply } from "./Composer.tsx";
 import type { Conversation, ConversationItem } from "./model/timeline.ts";
 import { UNDELIVERED_LABEL } from "./model/timeline.ts";
 import { cardOptions, isCardAnswerable } from "./model/cards.ts";
@@ -52,12 +55,12 @@ function Question({
   item: Extract<ConversationItem, { kind: "card" }>;
   main: boolean;
 }) {
-  const { project, signing, setSigning, passkey, threadSwitching } = useWorkspace();
+  const { archived, project, signing, setSigning, passkey, threadSwitching } = useWorkspace();
   const say = useStatus();
   const cache = useQueryClient();
   const active = useRef<AbortController | null>(null);
   const answerable = isCardAnswerable(card, owner);
-  const disabled = signing || (!main && threadSwitching);
+  const disabled = archived || signing || (!main && threadSwitching);
   // A ledger update can withdraw this question during the challenge or the native prompt.
   useLayoutEffect(() => () => active.current?.abort(), [answerable]);
   const answer = async (option: number) => {
@@ -146,12 +149,12 @@ function Question({
                     title={option.consequence}
                     onClick={() => answer(option.number)}
                   >
-                    {label}
+                    {"　" + label.slice(0, 100)}
                   </button>
                 ) : (
                   <div className="option-static-label">
                     {option.chosen && "✓ "}
-                    {label}
+                    {"　" + label.slice(0, 100)}
                   </div>
                 )}
                 <div className="option-consequence">{option.consequence}</div>
@@ -252,20 +255,84 @@ function Row({ item, main }: { item: ConversationItem; main: boolean }) {
   }
 }
 
+const excerpt = (item: ConversationItem) => (item.kind === "card" ? item.card.question : item.text);
+
 export function Chat({
   conversation,
   thread,
   main = false,
+  writable = true,
+  turn,
 }: {
   conversation: Conversation;
   thread?: string;
   main?: boolean;
+  writable?: boolean;
+  turn: number;
 }) {
+  const { archived, project, setTab, setSection, thread: selected } = useWorkspace();
+  const cache = useQueryClient();
+  const bySeq = useMemo(
+    () => new Map(conversation.items.map((item) => [item.seq, item])),
+    [conversation.items],
+  );
+  const quote = (seq: number) => {
+    const target = bySeq.get(seq);
+    const other = main ? selected : "coord";
+    const source =
+      other &&
+      cache
+        .getQueryData<ThreadResponse>([...projectKey(project), "thread", other])
+        ?.events.find((event) => event.seq === seq);
+    const label = target
+      ? excerpt(target)
+      : source
+        ? String(source.text ?? source.question ?? "")
+        : "";
+    return target || source ? (
+      <button
+        type="button"
+        className="quote-link"
+        onClick={() => {
+          const pane = target ? (main ? "coord" : "thread") : main ? "thread" : "coord";
+          flushSync(() => {
+            setTab(pane);
+            if (pane === "thread") setSection("chat");
+          });
+          const row = document.querySelector<HTMLElement>(
+            `.${pane === "coord" ? "pane-main" : "pane-sub"} [data-seq="${seq}"]`,
+          );
+          row?.focus({ preventScroll: true });
+          row?.scrollIntoView({ block: "center" });
+          row?.classList.add("quote-highlight");
+          setTimeout(() => row?.classList.remove("quote-highlight"), 1600);
+        }}
+      >
+        返信元 #{seq}
+        {"　" + label.slice(0, 100)}
+      </button>
+    ) : (
+      <span>返信元 #{seq}</span>
+    );
+  };
+  const reply = useReply(thread);
   const outgoing = useOutgoingMessages(thread, conversation.items);
   return (
     <div className="chat" aria-live={main ? "off" : undefined}>
       {conversation.items.map((item) => (
-        <Row key={`${item.seq}-${item.kind}`} item={item} main={main} />
+        <div key={`${item.seq}-${item.kind}`} data-seq={item.seq} tabIndex={-1}>
+          {item.kind === "message" && item.replyTo && quote(item.replyTo)}
+          <Row item={item} main={main} />
+          {writable && !archived && (
+            <button
+              type="button"
+              className="reply-action"
+              onClick={() => reply(item.seq, excerpt(item))}
+            >
+              返信
+            </button>
+          )}
+        </div>
       ))}
       {outgoing.map((item) => (
         <MessageBubble key={`sending-${item.attempt}`} item={item} sending />
@@ -289,6 +356,7 @@ export function Chat({
             </span>
             <span className="working-text">{main && "調整役が"}作業中…</span>
           </div>
+          <LiveOutput key={`${thread ?? "coord"}-${turn}`} thread={thread ?? "coord"} />
           {!!conversation.progress?.length && (
             <ul className="progress-list">
               {conversation.progress.map((step, i) => (

@@ -69,23 +69,60 @@ test("say records origin", () => {
   }
 });
 
-test("thread.requested spawns once within the daily limit", async () => {
+test("coordinator requests are delivered once and disallowed agents are rejected", async () => {
   const box = projectBox();
   try {
-    setConfig(box, (config) => (config.dailyThreads = 1));
     box.setResult([newLine("one"), newLine("two"), newLine("grok", "grok")].join("\n"));
     say(box.dir, "demo", "二つ頼む", {}, human, false);
     await cycle(box);
     box.setResult("ok");
     await cycle(box);
-    const created = kinds(box, "thread.created").filter((e) => e.thread !== "coord");
-    assert.equal(created.length, 1);
-    assert.equal(created[0]!.title, "one");
-    assert.equal(created[0]!.requestSeq, kinds(box, "thread.requested")[0]!.seq);
-    assert.match(kinds(box, "thread.refused")[0]!.reason as string, /daily limit/);
-    assert.equal(kinds(box, "protocol.rejected")[0]!.reason, "agent not allowed");
     await cycle(box);
-    assert.equal(kinds(box, "thread.created").filter((e) => e.thread !== "coord").length, 1);
+    const created = kinds(box, "thread.created").filter((e) => e.thread !== "coord");
+    assert.deepEqual(
+      created.map((e) => e.title),
+      ["one", "two"],
+    );
+    assert.deepEqual(
+      created.map((e) => e.requestSeq),
+      kinds(box, "thread.requested").map((e) => e.seq),
+    );
+    assert.equal(kinds(box, "protocol.rejected")[0]!.reason, "agent not allowed");
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("legacy dailyThreads permits eleven requests and preserves historical refusals", async () => {
+  const box = projectBox();
+  try {
+    setConfig(box, (config) => (config.dailyThreads = 10));
+    box.setResult("ok");
+    for (let i = 0; i < 12; i++) {
+      const request = append(box.dir, "demo", {
+        kind: "thread.requested",
+        origin: "agent",
+        thread: "coord",
+        agent: "codex",
+        title: String(i),
+        brief: "x",
+        mode: "read-only",
+      });
+      if (i === 0)
+        append(box.dir, "demo", {
+          kind: "thread.refused",
+          origin: "hub",
+          thread: "coord",
+          about: request.seq,
+          reason: "daily limit 10",
+        });
+    }
+    for (let i = 0; i < 5; i++) await cycle(box);
+    const created = kinds(box, "thread.created").filter((e) => e.thread !== "coord");
+    assert.equal(created.length, 11);
+    assert.equal(new Set(created.map((e) => e.requestSeq)).size, 11);
+    assert.ok(created.every((e) => e.title !== "0"));
+    assert.equal(kinds(box, "thread.refused").length, 1);
   } finally {
     box.cleanup();
   }

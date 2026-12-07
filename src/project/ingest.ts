@@ -28,15 +28,17 @@ function base(context: Context): Record<string, unknown> {
     casmId: context.record.casmId,
   };
 }
-function closedOrFailed(events: Event[], thread: string): boolean {
-  return events.some(
-    (e) => e.thread === thread && (e.kind === "thread.closed" || e.kind === "thread.failed"),
-  );
-}
-function threadProblem(events: Event[], thread: string): string | null {
+function threadProblem(events: Event[], thread: string, dependency = false): string | null {
   if (!events.some((e) => e.kind === "thread.created" && e.thread === thread))
     return "unknown thread";
-  if (closedOrFailed(events, thread)) return "thread is done or failed";
+  if (
+    events.some(
+      (e) =>
+        e.thread === thread &&
+        (e.kind === "thread.failed" || (!dependency && e.kind === "thread.closed")),
+    )
+  )
+    return "thread is done or failed";
   return null;
 }
 function linked(events: Event[], a: string, b: string): boolean {
@@ -54,8 +56,11 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
     case "progress":
     case "ask":
     case "state":
-    case "reply":
     case "handoff":
+      return { kind, ...common, ...fields };
+    case "reply":
+      if (fields.replyTo !== undefined && !events.some((e) => e.seq === fields.replyTo))
+        return "unknown replyTo";
       return { kind, ...common, ...fields };
     case "thread.new": {
       const agent = fields.agent as string;
@@ -65,7 +70,7 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
       } else if (!context.agents.includes(agent)) return "agent not allowed";
       const after = (fields.after as string[] | undefined) ?? [];
       for (const id of after) {
-        const problem = threadProblem(events, id);
+        const problem = threadProblem(events, id, true);
         if (problem !== null) return `after: ${problem}`;
       }
       return {
@@ -206,13 +211,14 @@ export function ingestTurn(
   dir: string,
   record: SessionRecord,
   text: string | null,
-  status: "done" | "failed",
+  status: "done" | "failed" | "interrupted",
   reason: string | null,
   tainted: boolean,
   options: { budget?: Budget; live?: LiveLines; usage?: { contextTokens: number } | null } = {},
 ): IngestResult {
   const binding = record.project!;
-  const remaining = withoutLive(text ?? "", options.live ?? new Map());
+  const remaining =
+    status === "interrupted" ? "" : withoutLive(text ?? "", options.live ?? new Map());
   const parsed = read(remaining, binding.role, options.budget ?? { lines: 0, bytes: 0 });
   try {
     const context = contextOf(dir, record, tainted);
@@ -231,7 +237,11 @@ export function ingestTurn(
         },
       ];
     });
-    return { result: text === null ? null : parsed.rest, note: null, ok: true };
+    return {
+      result: text === null || status === "interrupted" ? null : parsed.rest,
+      note: null,
+      ok: true,
+    };
   } catch (error) {
     return {
       result: text,

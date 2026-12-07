@@ -3,14 +3,27 @@
 // nor a symlink in the worktree can pull something from outside it.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  readSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { atomicWrite, failure, isMissing } from "../state.ts";
 import type { SessionRecord } from "../state.ts";
 import { projectPath } from "./store.ts";
 import type { Event, NewEvent } from "./store.ts";
 
 export const FILE_BYTES = 8 * 1024 * 1024;
+const SHELF_READ_LIMIT = 256 * 1024;
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
 export function shelfPath(value: string): string | null {
   if (value.startsWith("/") || value.includes("\\")) return null;
@@ -36,6 +49,69 @@ function ensureDirs(root: string, relative: string): string {
 }
 export function shelfRoot(dir: string, project: string): string {
   return join(projectPath(dir, project), "files");
+}
+export function readShelfFile(
+  dir: string,
+  project: string,
+  relativePath: string,
+): {
+  path: string;
+  text: string | null;
+  bytes: number;
+  truncated: boolean;
+  binary: boolean;
+} | null {
+  const [owner = "", ...parts] = relativePath.split("/");
+  if ((owner !== "human" && !/^t-[0-9a-f]{8}$/.test(owner)) || shelfPath(parts.join("/")) === null)
+    throw failure(2, "Invalid shelf path");
+
+  const file = parts.pop()!;
+  let parent = shelfRoot(dir, project);
+  let fd: number;
+  try {
+    // Include the shelf root itself in the directory checks.
+    for (const segment of ["", owner, ...parts]) {
+      parent = join(parent, segment);
+      if (!lstatSync(parent).isDirectory()) throw failure(3, `Unsafe shelf directory: ${parent}`);
+    }
+    // A FIFO must not block the server before fstat can reject it.
+    fd = openSync(
+      join(parent, file),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT") return null;
+    if (code === "ELOOP" || code === "ENXIO")
+      throw failure(3, `Unsafe shelf file: ${relativePath}`);
+    throw error;
+  }
+
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || (stat.mode & 0o077) !== 0)
+      throw failure(3, `Unsafe shelf file: ${relativePath}`);
+
+    const bytes = stat.size;
+    const truncated = bytes > SHELF_READ_LIMIT;
+    const buffer = Buffer.allocUnsafe(Math.min(bytes, SHELF_READ_LIMIT));
+    let offset = 0;
+    while (offset < buffer.length) {
+      const count = readSync(fd, buffer, offset, buffer.length - offset, null);
+      if (count === 0) break;
+      offset += count;
+    }
+    const data = buffer.subarray(0, offset);
+    const binary = data.includes(0);
+    const text = binary
+      ? null
+      : truncated
+        ? new StringDecoder("utf8").write(data)
+        : data.toString("utf8");
+    return { path: relativePath, text, bytes, truncated, binary };
+  } finally {
+    closeSync(fd);
+  }
 }
 function store(
   dir: string,

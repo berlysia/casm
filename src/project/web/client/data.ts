@@ -69,13 +69,14 @@ export function shelfQuery(p: string) {
   });
 }
 
-export function useProjectEvents(project: string) {
+export function useProjectEvents(project: string, archived: boolean) {
   const cache = useQueryClient();
   const [connection, setConnection] = useState<"connecting" | "connected" | "reconnecting">(
     "connecting",
   );
   const [refreshError, setRefreshError] = useState<Error | null>(null);
   useEffect(() => {
+    if (archived) return;
     const url = `${projectBase(project)}/events`;
     const initialRetryDelay = 1000;
     const maxRetryDelay = 30_000;
@@ -108,6 +109,16 @@ export function useProjectEvents(project: string) {
           retryDelay = Math.min(retryDelay * 2, maxRetryDelay);
         }
       });
+      stream.addEventListener("archived", () => {
+        stream.close();
+        // Reconnect if the archive and restore both happened between two stream ticks.
+        retryTimer = window.setTimeout(connect, initialRetryDelay);
+        refresh();
+      });
+      stream.addEventListener("deleted", () => {
+        stream.close();
+        location.hash = "/";
+      });
       stream.addEventListener("changed", () => {
         clearTimeout(refreshTimer);
         refreshTimer = window.setTimeout(refresh, 200);
@@ -121,8 +132,8 @@ export function useProjectEvents(project: string) {
       document.removeEventListener("visibilitychange", refreshWhenVisible);
       source?.close();
     };
-  }, [cache, project]);
-  return { connection, refreshError };
+  }, [cache, project, archived]);
+  return { connection: archived ? undefined : connection, refreshError };
 }
 
 class MissingPasskey extends Error {}
@@ -133,6 +144,9 @@ export function actionError(prefix: string, error: unknown) {
 export const unsupportedPasskey = "このブラウザでは passkey（WebAuthn）を利用できません";
 export async function sign(challengePath: string, body: unknown, signal?: AbortSignal) {
   const options = await api<ChallengeResponse>(challengePath, body, signal);
+  return signOptions(options, signal);
+}
+export async function signOptions(options: ChallengeResponse, signal?: AbortSignal) {
   if (!options.allowCredentials?.length)
     throw new MissingPasskey(
       "passkey が未登録です。hub 端末の `casm web enroll` が出す URL をこの端末で開いてください",

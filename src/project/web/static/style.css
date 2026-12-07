@@ -1934,22 +1934,92 @@ details.group-done > summary {
   color: var(--muted);
 }
 
-/* diff2html gives the two line-number columns 7.5em and pads the code by 8em; a pane is narrow,
-   so the columns take 3em each (four digits, at 0.85em) and the code starts right after them. */
+.d2h-host {
+  --ln: 4ch;
+  --ln-gap: 0.4ch;
+  --ln-col: calc((var(--ln) + var(--ln-gap)) * 2 + 2px);
+}
+
+.d2h-host.digits-1,
+.d2h-host.digits-2 {
+  --ln: 2ch;
+}
+
+.d2h-host.digits-3 {
+  --ln: 3ch;
+}
+
+.d2h-host.digits-5 {
+  --ln: 5ch;
+}
+
+.d2h-host.digits-6 {
+  --ln: 6ch;
+}
+
+/* Line numbers sit in their own table cell on the same row as the code (diff2html places them
+   with position: absolute, which drifts from the rows inside folds and scroll boxes). */
+.d2h-host .d2h-diff-table {
+  width: 100%;
+  table-layout: auto;
+}
+
 .d2h-host .d2h-code-linenumber {
-  width: 6em;
-  font-size: 0.85em;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  display: table-cell;
+  box-sizing: border-box;
+  width: var(--ln-col);
+  min-width: var(--ln-col);
+  max-width: var(--ln-col);
+  padding: 0;
+  vertical-align: top;
+  direction: ltr;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
 }
 
 .d2h-host .line-num1,
 .d2h-host .line-num2 {
-  width: 3em;
-  padding: 0 0.35em;
+  box-sizing: border-box;
+  width: calc(var(--ln) + var(--ln-gap));
+  min-height: 1px;
+  padding: 0 calc(var(--ln-gap) / 2);
+  text-align: right;
 }
 
 .d2h-host .d2h-code-line {
-  width: calc(100% - 5.6em);
-  padding: 0 0.5em 0 5.6em;
+  display: block;
+  box-sizing: border-box;
+  width: auto;
+  padding: 0 0.5ch;
+  white-space: nowrap;
+}
+
+.d2h-host .d2h-code-line-ctn {
+  display: inline;
+  width: auto;
+}
+
+.d2h-host .d2h-file-diff {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* Title and × on one line in the thread pane. */
+.sub-head .pane-head-row {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+.sub-head .pane-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sub-head .pane-head-row > button {
+  flex-shrink: 0;
 }
 
 /* Plain fallback: file headers and hunk headers in their own colours. */
@@ -2086,4 +2156,36 @@ pre.diff .diff-hunk {
 .shot-name {
   overflow-wrap: anywhere;
   color: var(--muted);
+}
+
+.draft-contents {
+  display: contents;
+}
+.chat > [data-seq] {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.reply-action,
+.quote-link {
+  align-self: flex-start;
+  font-size: 0.8rem;
+}
+.quote-highlight {
+  outline: 2px solid currentColor;
+}
+.system-menu {
+  position: relative;
+}
+.system-actions {
+  position: absolute;
+  right: 0;
+  z-index: 5;
+  display: grid;
+  min-width: max-content;
+}
+.drawer-markdown,
+.working-panel pre {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }

@@ -1,11 +1,25 @@
 // casm project: CLI commands (project init, thread, answer, say, inbox, hub, coordinator).
+import { resolve as resolvePath } from "node:path";
+import { localAgentName } from "../envelope.ts";
+import { proposeProject } from "./web/proposals.ts";
 import { readFileSync } from "node:fs";
 import { milliseconds } from "../proc.ts";
 import { failure, ensureState } from "../state.ts";
 import type { WorkerMode } from "../worktree.ts";
 import { renew } from "./coordinator.ts";
-import { answer, close, originOf, requireHuman, say, send } from "./human.ts";
+import {
+  agentMarked,
+  answer,
+  close,
+  originOf,
+  recordTarget,
+  requireHuman,
+  say,
+  send,
+} from "./human.ts";
 import type { Tty } from "./human.ts";
+import { registerRuntime, restart, systemStatus } from "./runtime.ts";
+import type { Target } from "./runtime.ts";
 import { follow } from "./follow.ts";
 import { runHub } from "./hub.ts";
 import { watch } from "./watch.ts";
@@ -25,7 +39,11 @@ import {
 import { putByPerson, listShelf } from "./files.ts";
 import { indexText, topicBody, writeByPerson } from "./memory.ts";
 import {
-  append,
+  appendEvents,
+  archiveProject,
+  unarchiveProject,
+  deleteProject,
+  requireActiveProject,
   checkName,
   checkThread,
   initProject,
@@ -86,6 +104,12 @@ export function parse(
   if (needsText && result.text === null) throw failure(2, `Expected -- <text|-> — ${rule}`);
   return result;
 }
+function replyOptions(parsed: Parsed): { replyTo?: number } {
+  const seq = value(parsed, "--reply-to");
+  if (seq === undefined) return {};
+  if (!/^[1-9][0-9]*$/.test(seq)) throw failure(2, "Expected a positive seq");
+  return { replyTo: Number(seq) };
+}
 // casm <command> help, or -h / --help before any --.
 function wantsHelp(args: string[]): boolean {
   const end = args.indexOf("--");
@@ -110,14 +134,18 @@ function positionals(parsed: Parsed, count: number, usage: string): string[] {
 }
 
 export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--coordinator-model <m>] [--coordinator-effort <e>] [--agents <a,b,...>]
-  project list [--json]
+  project list [--all|--archived] [--json]
+  project archive|unarchive <name>
+  project delete <name> --yes
+  project propose <name> --cwd <repo> [--coordinator <agent>] [--agents <a,b,...>] [--why <text>]
   project verify <name> [--off | [--timeout <sec>] -- <command> [args...]]   (person only; the hub runs it on each review_ready branch)
   thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
-  thread send <project> <thread> -- <message|->
+  thread send <project> <thread> [--reply-to <seq>] -- <message|->
   thread list <project> [--json]
   thread read <project> <thread> [--json]
+  thread target <project> <thread> <ref>
   thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--merge]   (person only; --merge merges the branch first)
-  say <project> -- <message|->
+  say <project> [--interrupt] [--reply-to <seq>] -- <message|->
   answer <project> <card> <number>   (person only)
   inbox <project> [--json]
   watch <project>   (keeps the inbox on screen; the person answers cards there)
@@ -150,12 +178,16 @@ const HELP: Record<string, string> = {
 ${START}
 使い方:
   casm project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--coordinator-model <m>] [--coordinator-effort <e>] [--agents <a,b,...>]
-  casm project list [--json]
+  casm project list [--all|--archived] [--json]
+  casm project archive|unarchive <name>   （本人のみ）
+  casm project delete <name> --yes       （本人のみ）
+  casm project propose <name> --cwd <repo> [--coordinator <agent>] [--agents <a,b,...>] [--why <text>]
   casm project verify <name> [--off | [--timeout <sec>] -- <command> [args...]]   （本人のみ）
 
   <name> は小文字英数字とハイフンで 1〜40 文字（先頭は英数字）。
   --coordinator は調整役のエージェント（既定 claude）、--agents はスレッドに使ってよい
   エージェント（既定 claude,codex,opencode,agy）。
+  エージェントセッションから作成するときは propose で提案し、Web で本人が承認する。
   --coordinator-model・--coordinator-effort は調整役の CLI に渡すモデルと effort（既定は各 CLI の既定）。
   作った後で変えるときは project.json の coordinatorModel・coordinatorEffort を書き換え、
   casm coordinator renew <project> で調整役を替える。
@@ -189,9 +221,10 @@ ${START}
 使い方:
   casm thread list <project> [--json]
   casm thread read <project> <thread> [--json]
-  casm thread send <project> <thread> -- <message|->
+  casm thread send <project> <thread> [--reply-to <seq>] -- <message|->
   casm thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place]
                   [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
+  casm thread target <project> <thread> <ref>
   casm thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--merge]   （本人のみ）
       --merge はブランチをリポジトリの今のブランチへ --no-ff で取り込んでから閉じる（--verdict adopted のときだけ）
 
@@ -207,7 +240,7 @@ ${START}
   say: `casm say — 調整役に話しかける（依頼・追加の指示・質問）
 
 使い方:
-  casm say <project> -- <message|->
+  casm say <project> [--interrupt] [--reply-to <seq>] -- <message|->
 
   本文は -- の後ろに 1 つの引数で渡す（空白を含むなら引用符で囲む）。
   -- - なら標準入力から読む。調整役は casm hub run が動いていれば次の巡回で読む。
@@ -275,6 +308,8 @@ ${START}
 
 使い方:
   casm hub run [--project <p>] [--once] [--max-concurrent <n>]
+  casm hub status [--json]
+  casm hub restart               （本人のみ）
 
   新しい依頼や答えを見つけて、調整役とスレッドのエージェントを起こす。別の端末で起動したままにする。
   --project を省くと全プロジェクトを巡回する。--once は一巡して終わる。
@@ -288,6 +323,8 @@ ${START}
 
 使い方:
   casm web                       127.0.0.1 で待ち受ける（Tailscale Serve で公開する）
+  casm web status [--json]
+  casm web restart               （本人のみ）
   casm web open [<project>]      動いている窓の URL を出し、手元のデスクトップならブラウザで開く（--print で出すだけ）
   casm web enroll                passkey を登録する URL を出す（本人のみ）
   casm web passkeys              登録済みの passkey を一覧
@@ -345,21 +382,46 @@ function nextSteps(name: string): string {
 `;
 }
 
+async function serviceCommand(target: Target, sub: "status" | "restart", args: string[]) {
+  const parsed = parse(args, [], sub === "status" ? ["--json"] : []);
+  positionals(parsed, 0, `casm ${target} ${sub}`);
+  if (sub === "restart") {
+    requireHuman(process.env, tty(), target + " restart");
+    json(await restart(ensureState(), target));
+  } else {
+    const status = systemStatus(ensureState())[target];
+    if (parsed.flags.has("--json")) json(status);
+    else
+      process.stdout.write(
+        `${target}: ${status.running ? "running " + status.generation : "stopped"}${status.updateAvailable ? " (update available)" : ""}\n`,
+      );
+  }
+  return 0;
+}
+
 export const projectCommands: Record<string, (args: string[]) => Promise<number>> = {
   project: async (args) => {
     if (wantsHelp(args)) return help("project");
     const [sub, ...rest] = args;
     if (sub === undefined) return help("project", 2);
     if (sub === "list") {
-      const parsed = parse(rest, [], ["--json"]);
-      positionals(parsed, 0, "casm project list [--json]");
+      const parsed = parse(rest, [], ["--json", "--all", "--archived"]);
+      positionals(parsed, 0, "casm project list [--all|--archived] [--json]");
+      if (parsed.flags.has("--all") && parsed.flags.has("--archived"))
+        throw failure(2, "Choose --all or --archived");
+      const filter = parsed.flags.has("--all")
+        ? "all"
+        : parsed.flags.has("--archived")
+          ? "archived"
+          : "active";
       const dir = ensureState();
-      const rows = listProjects(dir).map((name) => {
+      const rows = listProjects(dir, filter).map((name) => {
         const config = readConfig(dir, name);
         const threads = allThreads(dir, name).filter((view) => view.role === "thread");
         return {
           name,
           repo: config.repo,
+          ...(filter === "active" ? {} : { archivedAt: config.archivedAt ?? null }),
           coordinator: config.coordinator,
           threads: threads.length,
           open: threads.filter((view) => view.state !== "done").length,
@@ -369,8 +431,10 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       else
         process.stdout.write(
           rows.length === 0
-            ? "（プロジェクトはまだない。次のように作る）\n  casm project init <name> --cwd <repo>\n  例: casm project init my-app --cwd ~/src/my-app\n"
-            : `${rows.map((r) => `${r.name}  スレッド ${r.threads}（閉じていない ${r.open}）  ${r.repo}`).join("\n")}\n`,
+            ? filter === "archived"
+              ? "（アーカイブ済みのプロジェクトはありません）\n"
+              : "（プロジェクトはまだない。次のように作る）\n  casm project init <name> --cwd <repo>\n  例: casm project init my-app --cwd ~/src/my-app\n"
+            : `${rows.map((r) => `${r.name}${r.archivedAt ? "（アーカイブ済み）" : ""}  スレッド ${r.threads}（閉じていない ${r.open}）  ${r.repo}`).join("\n")}\n`,
         );
       return 0;
     }
@@ -407,14 +471,39 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       json({ project: name, verify: next.verify });
       return 0;
     }
-    if (sub !== "init")
-      throw failure(2, `usage: casm project init|list|verify ... (unknown subcommand: ${sub})`);
+    if (sub === "archive" || sub === "unarchive" || sub === "delete") {
+      const parsed = parse(rest, [], sub === "delete" ? ["--yes"] : []);
+      const [name] = positionals(parsed, 1, `casm project ${sub} <name>`);
+      if (sub === "delete" && !parsed.flags.has("--yes"))
+        throw failure(2, `削除を確認するには casm project delete ${name} --yes を実行してください`);
+      requireHuman(process.env, tty(), `project ${sub}`);
+      const dir = ensureState();
+      if (sub === "delete") {
+        deleteProject(dir, name!);
+        json({ project: name });
+      } else {
+        const update = sub === "archive" ? archiveProject : unarchiveProject;
+        json(update(dir, name!, { assurance: "tty" }));
+      }
+      return 0;
+    }
+    if (sub !== "init" && sub !== "propose")
+      throw failure(
+        2,
+        `usage: casm project init|list|archive|unarchive|delete|propose|verify ... (unknown subcommand: ${sub})`,
+      );
     const parsed = parse(
       rest,
-      ["--cwd", "--coordinator", "--coordinator-model", "--coordinator-effort", "--agents"],
+      [
+        "--cwd",
+        "--coordinator",
+        "--agents",
+        ...(sub === "init" ? ["--coordinator-model", "--coordinator-effort"] : []),
+        ...(sub === "propose" ? ["--why"] : []),
+      ],
       [],
     );
-    const [name] = positionals(parsed, 1, "casm project init <name> --cwd <repo>");
+    const [name] = positionals(parsed, 1, `casm project ${sub} <name> --cwd <repo>`);
     checkName(name!);
     // casm <command> help shows the help, so a project named help could not be reached.
     if (name === "help") throw failure(2, 'Project name "help" is reserved — 別の名前にする');
@@ -422,10 +511,10 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     if (cwd === undefined)
       throw failure(
         2,
-        `--cwd is required — エージェントが作業するリポジトリを渡す。例: casm project init ${name} --cwd ~/src/${name}`,
+        `--cwd is required — エージェントが作業するリポジトリを渡す。例: casm project ${sub} ${name} --cwd ~/src/${name}`,
       );
     const agents = value(parsed, "--agents");
-    const created = initProject(ensureState(), {
+    const options = {
       name: name!,
       repo: cwd,
       ...(value(parsed, "--coordinator") === undefined
@@ -438,7 +527,25 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         ? {}
         : { coordinatorEffort: value(parsed, "--coordinator-effort")! }),
       ...(agents === undefined ? {} : { agents: agents.split(",").filter(Boolean) }),
-    });
+    };
+    const dir = ensureState();
+    if (sub === "propose") {
+      json(
+        proposeProject(dir, loadWebConfig(dir), {
+          ...options,
+          repo: resolvePath(cwd),
+          why: value(parsed, "--why") ?? "CLI からのプロジェクト作成提案",
+          from: process.env.CASM_SELF || localAgentName(process.env),
+        }),
+      );
+      return 0;
+    }
+    if (agentMarked(process.env))
+      throw failure(
+        13,
+        `エージェントからの作成は casm project propose ${name} --cwd <repo> で提案し、Web で承認してください`,
+      );
+    const created = initProject(dir, options);
     json(created);
     process.stderr.write(nextSteps(created.project));
     return 0;
@@ -486,10 +593,21 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       json({ thread: created.thread, handle: created.handle, state: created.state });
       return 0;
     }
+    if (sub === "target") {
+      const [project, thread, ref] = positionals(
+        parse(rest, [], []),
+        3,
+        "casm thread target <project> <thread> <ref>",
+      );
+      requireHuman(process.env, tty(), "thread target");
+      const event = recordTarget(dir, project!, thread!, ref!, { assurance: "tty" });
+      json({ seq: event.seq, targetRef: event.targetRef });
+      return 0;
+    }
     if (sub === "send") {
       const parsed = parse(
         rest,
-        [],
+        ["--reply-to"],
         [],
         true,
         'casm thread send my-app t-0123abcd -- "テストも足して"',
@@ -497,7 +615,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       const [project, thread] = positionals(
         parsed,
         2,
-        "casm thread send <project> <thread> -- <message|->",
+        "casm thread send <project> <thread> [--reply-to <seq>] -- <message|->",
       );
       checkName(project!);
       const event = send(
@@ -508,6 +626,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         process.env,
         tty(),
         parsed.stdinBody,
+        replyOptions(parsed).replyTo,
       );
       json({ seq: event.seq, origin: event.origin, vouched: event.vouched === true });
       return 0;
@@ -549,15 +668,28 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     }
     throw failure(
       2,
-      `usage: casm thread new|send|list|read|close ... (unknown subcommand: ${sub})`,
+      `usage: casm thread new|send|list|read|target|close ... (unknown subcommand: ${sub})`,
     );
   },
   say: async (args) => {
     if (wantsHelp(args)) return help("say");
-    const parsed = parse(args, [], [], true, 'casm say my-app -- "ログイン画面のバグを直して"');
-    const [project] = positionals(parsed, 1, "casm say <project> -- <message|->");
+    const parsed = parse(
+      args,
+      ["--reply-to"],
+      ["--interrupt"],
+      true,
+      'casm say my-app -- "ログイン画面のバグを直して"',
+    );
+    const [project] = positionals(
+      parsed,
+      1,
+      "casm say <project> [--interrupt] [--reply-to <seq>] -- <message|->",
+    );
     checkName(project!);
-    const event = say(ensureState(), project!, parsed.text!, process.env, tty(), parsed.stdinBody);
+    const event = say(ensureState(), project!, parsed.text!, process.env, tty(), parsed.stdinBody, {
+      ...replyOptions(parsed),
+      interrupt: parsed.flags.has("--interrupt"),
+    });
     json({ seq: event.seq, origin: event.origin, vouched: event.vouched === true });
     return 0;
   },
@@ -584,6 +716,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
   web: async (args) => {
     if (wantsHelp(args)) return help("web");
     const [sub, ...rest] = args;
+    if (sub === "restart" || sub === "status") return serviceCommand("web", sub, rest);
     const dir = ensureState();
     if (sub === undefined) {
       const config = loadWebConfig(dir);
@@ -593,18 +726,33 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
           `casm web is already running on 127.0.0.1:${config.port}; open ${windowUrl(config, null)} (or run casm web open)`,
         );
       const server = await startWeb(dir, config);
+      let stopped;
+      try {
+        stopped = registerRuntime(dir, "web");
+      } catch (error) {
+        await server.close();
+        throw error;
+      }
       const stopNotify = config.notify.ntfy === null ? () => {} : startNotify(dir, config);
       process.stderr.write(
         `casm web: listening on 127.0.0.1:${config.port}; publish it with\n  tailscale serve --bg --https=${config.httpsPort} http://127.0.0.1:${config.port}\nthen open ${publicOrigin(config)}/\n`,
       );
       await new Promise<void>((resolve) => {
+        let closing = false;
         const stop = (): void => {
+          if (closing) return;
+          closing = true;
           stopNotify();
-          void server.close().then(resolve);
+          void server.close().then(() => {
+            process.off("SIGINT", stop);
+            process.off("SIGTERM", stop);
+            resolve();
+          });
         };
-        process.once("SIGINT", stop);
-        process.once("SIGTERM", stop);
+        process.on("SIGINT", stop);
+        process.on("SIGTERM", stop);
       });
+      stopped();
       return 0;
     }
     if (sub === "open") {
@@ -695,6 +843,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
   hub: async (args) => {
     if (wantsHelp(args)) return help("hub");
     const [sub, ...rest] = args;
+    if (sub === "restart" || sub === "status") return serviceCommand("hub", sub, rest);
     if (sub === undefined) return help("hub", 2);
     if (sub !== "run")
       throw failure(2, `usage: casm hub run [--project <p>] [--once] (unknown subcommand: ${sub})`);
@@ -762,6 +911,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         "casm memory write <project> <topic> -- <text|->",
       );
       checkName(project!);
+      requireActiveProject(dir, project!);
       requireHuman(process.env, tty(), "memory write");
       const description = value(parsed, "--description");
       json(
@@ -795,9 +945,9 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         "casm files add <project> <name> <source-file>",
       );
       checkName(project!);
+      requireActiveProject(dir, project!);
       requireHuman(process.env, tty(), "files add");
-      readConfig(dir, project!);
-      json(append(dir, project!, putByPerson(dir, project!, name!, source!)));
+      json(appendEvents(dir, project!, () => [putByPerson(dir, project!, name!, source!)])[0]);
       return 0;
     }
     throw failure(2, `usage: casm files list|add <project> ... (unknown subcommand: ${sub})`);

@@ -45,6 +45,7 @@ export type ThreadView = {
   agent: string;
   casmId: string | null;
   branch: string | null;
+  targetRef: string | null;
   handle: string | null;
   createdAt: string | null;
   createdSeq: number | null;

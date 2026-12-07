@@ -16,7 +16,10 @@ export type Assertion = {
 };
 export type Registration = { id: string; clientDataJSON: string; attestationObject: string };
 
-export type InboxResponse = InboxJson & { hub: { running: boolean } };
+export type InboxResponse = InboxJson & {
+  archived?: { projectId: string; revision: number };
+  hub: { running: boolean };
+};
 export type ThreadResponse = {
   view: ThreadView;
   events: Event[];
@@ -43,3 +46,18 @@ export type EnrollOptionsResponse = {
 };
 export type AssertionCredential = { id: string; response: Omit<Assertion, "id"> };
 export type RegistrationCredential = { id: string; response: Omit<Registration, "id"> };
+
+export type LiveStep = {
+  id: string;
+  kind: "tool" | "thinking" | "status";
+  label: string;
+  detail: string | null;
+  state: "running" | "done";
+};
+export type LiveOutput = { steps: LiveStep[]; text: string; truncated: boolean };
+export type LiveSnapshot = LiveOutput & {
+  running: boolean;
+  agent: string | null;
+  startedAt: string | null;
+  lastOutputAt: string | null;
+};

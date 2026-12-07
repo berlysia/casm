@@ -2,10 +2,34 @@
 // it approves; the answer uses the bound value, never what the request body says.
 import { createHash, randomBytes } from "node:crypto";
 
+import type { MergeSnapshot } from "../adopt.ts";
+
 export type Bound =
+  | { kind: "system.restart"; target: "web" | "hub"; generation: string | null; opId: string }
   | { kind: "card"; project: string; card: string; option: number; cardSha256: string }
-  | { kind: "close"; project: string; thread: string; verdict: string | null; merge: boolean }
-  | { kind: "enroll"; token: string };
+  | ({ kind: "close"; project: string; thread: string; verdict: string | null } & (
+      | { merge?: false }
+      | (MergeSnapshot & { explicitTarget?: boolean })
+    ))
+  | { kind: "enroll"; token: string }
+  | {
+      kind: "project.create";
+      name: string;
+      repo: string;
+      coordinator: "claude" | "codex" | "agy";
+      agents: string[];
+      proposalId: string | null;
+    }
+  | { kind: "project.archive"; project: string; projectId: string; revision: number }
+  | { kind: "project.unarchive"; project: string; projectId: string; revision: number }
+  | {
+      kind: "project.delete";
+      project: string;
+      projectId: string;
+      revision: number;
+      confirmName: string;
+    }
+  | { kind: "proposal.reject"; proposalId: string };
 
 export const CHALLENGE_TTL_MS = 60 * 1000;
 

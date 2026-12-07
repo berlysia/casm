@@ -4,9 +4,9 @@
 // opens the window on that thread. The read position is kept in web/notify.json so a restart does
 // not send the same event twice, and a failed send does not hold the ledger up.
 import { join } from "node:path";
-import { atomicWrite, isMissing, privateRead } from "../../state.ts";
+import { acquireKeyedLock, atomicWrite, isMissing, privateRead } from "../../state.ts";
 import { visible } from "../derive.ts";
-import { COORD, listProjects, readEvents } from "../store.ts";
+import { COORD, listProjects, requireActiveProject, readEvents } from "../store.ts";
 import type { Event } from "../store.ts";
 import { publicOrigin, webDir } from "./config.ts";
 import type { WebConfig } from "./config.ts";
@@ -127,35 +127,67 @@ export async function notifyOnce(
   const now = options.now ?? Date.now;
   const wait = options.wait ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const log = options.log ?? ((line) => process.stderr.write(`${line}\n`));
-  const state = readState(dir);
   for (const project of listProjects(dir)) {
-    let events: Event[];
+    let notices: Notice[];
     try {
-      events = readEvents(dir, project);
+      notices = takeNotices(dir, project, now());
     } catch (error) {
       log(`casm web notify: ${project}: ${(error as Error).message}`);
       continue;
     }
-    const tail = events.at(-1)?.seq ?? 0;
-    const position = state.projects[project];
-    if (position === undefined) {
-      state.projects[project] = { seq: tail, last: {} };
-      writeState(dir, state);
-      continue;
-    }
-    if (tail <= position.seq) continue;
-    for (const notice of pick(project, events, position.seq)) {
-      const key = `${notice.thread}\n${notice.kind}`;
-      const at = now();
-      if (at - (position.last[key] ?? -Infinity) < RATE_MS) continue;
-      position.last[key] = at;
+    for (const notice of notices)
       if (!(await deliver(send, noticeBody(notice), noticeClick(config, notice), wait)))
         log(`casm web notify: could not send ${notice.kind} for ${project}/${notice.thread}`);
+  }
+}
+
+function withNotifyState<T>(dir: string, change: (state: NotifyState) => T): T {
+  const release = acquireKeyedLock(dir, "web-notify");
+  try {
+    return change(readState(dir));
+  } finally {
+    release();
+  }
+}
+
+export function removeNotifyProject(dir: string, name: string): void {
+  withNotifyState(dir, (state) => {
+    if (Object.hasOwn(state.projects, name)) {
+      delete state.projects[name];
+      writeState(dir, state);
     }
-    for (const [key, at] of Object.entries(position.last))
-      if (now() - at >= RATE_MS) delete position.last[key];
-    position.seq = tail;
-    writeState(dir, state);
+  });
+}
+
+// Claim this batch before network I/O. A delete cannot leave behind a stale cursor.
+function takeNotices(dir: string, project: string, now: number): Notice[] {
+  const release = acquireKeyedLock(dir, `project:${project}`);
+  try {
+    requireActiveProject(dir, project);
+    const events = readEvents(dir, project);
+    const tail = events.at(-1)?.seq ?? 0;
+    return withNotifyState(dir, (state) => {
+      const position = Object.hasOwn(state.projects, project) ? state.projects[project] : undefined;
+      if (!position) {
+        state.projects[project] = { seq: tail, last: {} };
+        writeState(dir, state);
+        return [];
+      }
+      if (tail <= position.seq) return [];
+      const notices = pick(project, events, position.seq).filter((notice) => {
+        const key = `${notice.thread}\n${notice.kind}`;
+        if (now - (position.last[key] ?? -Infinity) < RATE_MS) return false;
+        position.last[key] = now;
+        return true;
+      });
+      for (const [key, at] of Object.entries(position.last))
+        if (now - at >= RATE_MS) delete position.last[key];
+      position.seq = tail;
+      writeState(dir, state);
+      return notices;
+    });
+  } finally {
+    release();
   }
 }
 

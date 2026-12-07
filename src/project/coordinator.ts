@@ -9,7 +9,7 @@ import type { ThreadView } from "./derive.ts";
 import { alwaysTainted } from "../board.ts";
 import { requireHuman } from "./human.ts";
 import type { Tty } from "./human.ts";
-import { append, appendEvents, COORD, readConfig, readEvents } from "./store.ts";
+import { append, appendEvents, COORD, requireActiveProject, readEvents } from "./store.ts";
 import type { Event } from "./store.ts";
 import type { ProjectConfig } from "./store.ts";
 import { memoryHead } from "./memory.ts";
@@ -81,7 +81,7 @@ export async function renewCoordinator(
   origin: "human" | "hub",
   extraEvent: Record<string, unknown> = {},
 ): Promise<string> {
-  const config = readConfig(dir, project);
+  const config = requireActiveProject(dir, project);
   const casmId = randomUUID();
   const handle = `${config.coordinator}:casm-${casmId}`;
   append(dir, project, {
@@ -126,6 +126,7 @@ export async function renew(
   project: string,
   tty: Tty,
 ): Promise<{ casmId: string }> {
+  requireActiveProject(dir, project);
   requireHuman(env, tty, "coordinator renew");
   const views = deriveAll(readEvents(dir, project), recordLookup(dir));
   const coord = views.find((view) => view.thread === COORD)!;
@@ -143,9 +144,6 @@ export async function renew(
   return { casmId };
 }
 
-function utcDay(at: string): string {
-  return at.slice(0, 10);
-}
 // The hub gates a tainted request without judging it, so the card says why it asks and shows the
 // head of the brief for the person to judge; it carries no recommendation.
 function gateQuestion(coordinator: string, request: Event): string {
@@ -165,6 +163,7 @@ export async function processRequests(
   env: NodeJS.ProcessEnv,
   project: string,
   config: ProjectConfig,
+  canStart = () => true,
 ): Promise<number> {
   let opened = 0;
   const events = visible(readEvents(dir, project));
@@ -178,6 +177,7 @@ export async function processRequests(
   const cards = cardsOf(events);
   for (const request of events.filter((e) => e.kind === "thread.requested")) {
     if (handled.has(request.seq)) continue;
+    if (!canStart()) break;
     if (request.tainted === true) {
       const card = [...cards.values()].find((c) => c.about === request.seq && c.origin === "hub");
       if (card === undefined) {
@@ -207,15 +207,6 @@ export async function processRequests(
         refuse(dir, project, request.seq, "declined");
         continue;
       }
-    }
-    const today = utcDay(new Date().toISOString());
-    const count = visible(readEvents(dir, project)).filter(
-      (e) =>
-        e.kind === "thread.created" && typeof e.requestSeq === "number" && utcDay(e.at) === today,
-    ).length;
-    if (count >= config.dailyThreads) {
-      refuse(dir, project, request.seq, `daily limit ${config.dailyThreads}`);
-      continue;
     }
     let agent = String(request.agent);
     // The coordinator may name the model and effort of a thread it asks for; a routed request

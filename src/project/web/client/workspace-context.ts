@@ -8,6 +8,7 @@ export type WorkspaceState = {
   requestedThread: string | undefined;
   threadSwitching: boolean;
   hubDown: boolean;
+  archived: boolean;
   openThread: (id: string, section?: Section) => void;
   setTab: (tab: Pane) => void;
   section: Section;

@@ -11,6 +11,8 @@ import {
   useMatchRoute,
 } from "@tanstack/react-router";
 import { errorText, inboxQuery, projectsQuery, threadQuery } from "./data.ts";
+import { SystemProvider } from "./System.tsx";
+import { ProjectManagement } from "./ProjectManagement.tsx";
 import { Enroll } from "./Enroll.tsx";
 import { projectHash } from "./model/routes.ts";
 import { Shell } from "./Shell.tsx";
@@ -38,6 +40,7 @@ function Projects() {
       }
     >
       <h1>プロジェクト</h1>
+      <ProjectManagement />
       {data.length ? (
         <div className="project-list">
           {data.map((p) => (
@@ -189,7 +192,9 @@ function renderWindow() {
   const router = makeRouter();
   root.render(
     <QueryClientProvider client={cache}>
-      <RouterProvider router={router} />
+      <SystemProvider>
+        <RouterProvider router={router} />
+      </SystemProvider>
     </QueryClientProvider>,
   );
 }

@@ -96,13 +96,14 @@ export function seed(dir: string, repo: string) {
   });
 
   const shelf = join(shelfRoot(dir, "demo"), review);
-  mkdirSync(join(shelf, "shots"), { recursive: true });
-  writeFileSync(join(shelf, "notes.txt"), "確認メモ\n");
+  // casm stores shelf files owner-only and refuses to serve any other mode.
+  mkdirSync(join(shelf, "shots"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(shelf, "notes.txt"), "確認メモ\n", { mode: 0o600 });
   const png = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgSDkBAAGUAS3P+bxAAAAAAElFTkSuQmCC",
     "base64",
   );
-  writeFileSync(join(shelf, "shots", "palette.png"), png);
+  writeFileSync(join(shelf, "shots", "palette.png"), png, { mode: 0o600 });
   for (const path of ["notes.txt", "shots/palette.png"]) {
     append(dir, "demo", { kind: "file.put", origin: "agent", thread: review, path });
   }

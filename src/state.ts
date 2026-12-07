@@ -7,6 +7,7 @@ import {
   fchmodSync,
   fstatSync,
   lstatSync,
+  linkSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -157,8 +158,12 @@ export function ensurePrivateSubdir(dir: string, name: string): string {
     return verify();
   } catch (error) {
     if (!isMissing(error as NodeJS.ErrnoException)) rethrow(error as Error);
-    mkdirSync(subdir, { mode: 0o700 });
-    chmodSync(subdir, 0o700);
+    try {
+      mkdirSync(subdir, { mode: 0o700 });
+      chmodSync(subdir, 0o700);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    }
     return verify();
   }
 }
@@ -362,42 +367,69 @@ export function acquireKeyedLock(
   const attempts = options.attempts ?? 300;
   const path = join(ensurePrivateSubdir(dir, "locks"), key.replace(":", "_"));
   const owner: Owner = { pid: process.pid, start: processStart(process.pid), token: randomUUID() };
-  for (let attempt = 0; attempt < attempts; attempt++) {
+  // Publish a fully initialized owner. A process killed before link() only leaves
+  // its private staging file, never an empty lock that nobody can reclaim.
+  const staged = path + "." + owner.token;
+  writeFileSync(staged, JSON.stringify(owner), { mode: 0o600, flag: "wx" });
+  function claim(name: string): boolean {
     try {
-      const fd = openSync(
-        path,
-        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-        0o600,
-      );
+      linkSync(staged, name);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    try {
+      const fd = openSync(name, constants.O_RDONLY | constants.O_NOFOLLOW);
       try {
-        fchmodSync(fd, 0o600);
-        writeFileSync(fd, JSON.stringify(owner));
+        const before = fstatSync(fd);
+        if ((before.mode & 0o077) !== 0) throw failure(3, "Unsafe lock permissions");
+        const prior = JSON.parse(readFileSync(fd, "utf8")) as Owner;
+        if (processMatches(prior.pid, prior.start)) return false;
+        // Serialize reapers of this particular owner. stat/unlink alone allows a
+        // second reaper to unlink whoever won the race to replace the dead owner.
+        const guard =
+          path +
+          ".reap-" +
+          createHash("sha256")
+            .update(name + ":" + prior.token)
+            .digest("hex");
+        if (!claim(guard)) return false;
+        try {
+          const now = lstatSync(name);
+          if (now.dev !== before.dev || now.ino !== before.ino) return false;
+          unlinkSync(name);
+          try {
+            linkSync(staged, name);
+            return true;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+          }
+        } finally {
+          unlinkSync(guard);
+        }
       } finally {
         closeSync(fd);
       }
-      return () => {
-        try {
-          if ((JSON.parse(privateRead(path)) as Owner).token === owner.token) unlinkSync(path);
-        } catch (error) {
-          if (!isMissing(error as NodeJS.ErrnoException)) rethrow(error as Error);
-        }
-      };
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") rethrow(error as Error);
-      try {
-        const stat = lstatSync(path);
-        const prior = JSON.parse(privateRead(path)) as Owner;
-        if (!processMatches(prior.pid, prior.start)) {
-          const current = lstatSync(path);
-          if (current.ino === stat.ino && current.dev === stat.dev) unlinkSync(path);
-          continue;
-        }
-      } catch (readError) {
-        if (!(readError instanceof SyntaxError) && !isMissing(readError as NodeJS.ErrnoException))
-          throw readError;
-      }
-      pauseSync(retryMs);
+      if (!(error instanceof SyntaxError) && !isMissing(error as NodeJS.ErrnoException))
+        throw error;
     }
+    return false;
+  }
+  try {
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      if (claim(path)) {
+        let held = true;
+        return () => {
+          if (!held) return;
+          held = false;
+          if ((JSON.parse(privateRead(path)) as Owner).token === owner.token) unlinkSync(path);
+        };
+      }
+      if (attempt + 1 < attempts) pauseSync(retryMs);
+    }
+  } finally {
+    unlinkSync(staged);
   }
   throw failure(4, `Lock contention: ${key}`, "contention");
 }

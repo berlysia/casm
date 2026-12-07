@@ -1,4 +1,5 @@
 // casm project: creating a thread (a casm worker bound to the project) and reading thread state.
+import { spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { getAdapter } from "../adapters/index.ts";
 import type { Agent } from "../handle.ts";
@@ -10,8 +11,31 @@ import { clip, quote, TAINT_HEADER } from "./body.ts";
 import { deriveAll, deriveThread } from "./derive.ts";
 import { filesOf } from "./files.ts";
 import type { RecordLookup, ThreadView } from "./derive.ts";
-import { append, appendEvents, COORD, overlapsState, readConfig, readEvents } from "./store.ts";
+import {
+  append,
+  appendEvents,
+  COORD,
+  overlapsState,
+  requireActiveProject,
+  readEvents,
+} from "./store.ts";
 import type { Event, NewEvent, Origin } from "./store.ts";
+
+export function repoGit(repo: string, args: string[], env = process.env) {
+  return spawnSync("git", ["-C", repo, ...args], { encoding: "utf8", env });
+}
+
+export function branchRef(repo: string, value: unknown): string {
+  if (typeof value !== "string" || !value || value.includes("\0"))
+    throw failure(2, "Expected an existing local branch");
+  const ref = value.startsWith("refs/heads/") ? value : "refs/heads/" + value;
+  if (
+    repoGit(repo, ["check-ref-format", ref]).status !== 0 ||
+    repoGit(repo, ["show-ref", "--verify", "--quiet", ref]).status !== 0
+  )
+    throw failure(2, "Local branch does not exist: " + ref);
+  return ref;
+}
 
 export function recordLookup(dir: string): RecordLookup {
   const cache = new Map<string, SessionRecord | null>();
@@ -66,7 +90,7 @@ export async function newThread(
   env: NodeJS.ProcessEnv,
   options: NewThreadOptions,
 ): Promise<{ thread: string; handle: string; casmId: string; state: "working" | "waiting" }> {
-  const config = readConfig(dir, options.project);
+  const config = requireActiveProject(dir, options.project);
   const adapter = getAdapter(options.agent);
   validateEffort(adapter, options.effort);
   const cwd = options.cwd ?? config.repo;
@@ -103,6 +127,9 @@ export async function newThread(
       casmId,
       mode,
       role,
+      ...(mode === "worktree"
+        ? { targetRef: repoGit(cwd, ["symbolic-ref", "-q", "HEAD"], env).stdout?.trim() || null }
+        : {}),
       briefSha256: createHash("sha256").update(options.brief, "utf8").digest("hex"),
       briefHead: firstLineOfPrompt(options.brief.replace(/\n/g, " "), 2048),
       ...(options.from === undefined ? {} : { from: options.from }),
@@ -193,11 +220,12 @@ export async function startWaiting(
   dir: string,
   env: NodeJS.ProcessEnv,
   project: string,
+  canStart = () => true,
 ): Promise<void> {
   const events = readEvents(dir, project);
   const lookup = recordLookup(dir);
   const views = new Map(deriveAll(events, lookup).map((view) => [view.thread, view]));
-  const config = readConfig(dir, project);
+  const config = requireActiveProject(dir, project);
   for (const view of views.values()) {
     if (view.state !== "waiting") continue;
     const created = events.find((e) => e.kind === "thread.created" && e.thread === view.thread);
@@ -222,6 +250,7 @@ export async function startWaiting(
       continue;
     }
     if (!deps.every((dep) => dep.state === "review_ready" || dep.state === "done")) continue;
+    if (!canStart()) break;
     let tainted = created.tainted === true;
     const parts: string[] = [];
     for (const dep of deps) {

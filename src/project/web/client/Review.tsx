@@ -44,6 +44,18 @@ function PathText({ path }: { path: string }) {
   );
 }
 
+function lineDigits(lines: string[]) {
+  let max = 1;
+  for (const line of lines) {
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (!hunk) continue;
+    const before = Number(hunk[1]) + Number(hunk[2] ?? 1);
+    const after = Number(hunk[3]) + Number(hunk[4] ?? 1);
+    max = Math.max(max, before, after);
+  }
+  return Math.min(6, Math.max(1, String(max).length));
+}
+
 function Patch({
   diff,
   data,
@@ -119,7 +131,10 @@ function Patch({
               <span className="diff-count diff-count-add">+{add}</span>
               <span className="diff-count diff-count-del">−{del}</span>
             </summary>
-            <SanitizedDiff className="d2h-host" text={file.lines.join("\n")} />
+            <SanitizedDiff
+              className={`d2h-host digits-${lineDigits(file.lines)}`}
+              text={file.lines.join("\n")}
+            />
           </details>
         );
       })}
@@ -155,11 +170,12 @@ function Shots({ data }: { data: ThreadResponse }) {
 type Verdict = (typeof VERDICTS)[number];
 type CloseResult = { merged?: { branch: string; into: string; commit: string } };
 function useClose(data: ThreadResponse) {
-  const { project, signing, setSigning, passkey, setSection, threadSwitching } = useWorkspace();
+  const { archived, project, signing, setSigning, passkey, setSection, threadSwitching } =
+    useWorkspace();
   const say = useStatus();
   const cache = useQueryClient();
   const id = data.view.thread;
-  const disabled = signing || threadSwitching;
+  const disabled = archived || signing || threadSwitching;
   async function close(verdict: Verdict, merge = false) {
     if (disabled || passkey.current) return;
     const controller = new AbortController();
@@ -203,6 +219,37 @@ function useClose(data: ThreadResponse) {
   return { disabled, close };
 }
 
+function TargetRef({ data, disabled }: { data: ThreadResponse; disabled: boolean }) {
+  const { project } = useWorkspace();
+  const cache = useQueryClient();
+  const say = useStatus();
+  return (
+    <form
+      key={data.view.targetRef}
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const targetRef = new FormData(event.currentTarget).get("targetRef");
+        try {
+          await api(threadBase(project, data.view.thread) + "/target", { targetRef });
+          await cache.invalidateQueries({ queryKey: projectKey(project) });
+        } catch (error) {
+          say(actionError("取り込み先を変更できませんでした　", error), "error");
+        }
+      }}
+    >
+      <label>
+        取り込み先
+        <input
+          name="targetRef"
+          required
+          defaultValue={data.view.targetRef ?? ""}
+          disabled={disabled}
+        />
+      </label>
+      <button disabled={disabled}>取り込み先を変更</button>
+    </form>
+  );
+}
 function MergeBox({ data }: { data: ThreadResponse }) {
   const { disabled, close } = useClose(data);
   if (!data.diff || !canMerge(data.view, data.diff)) return null;
@@ -211,11 +258,12 @@ function MergeBox({ data }: { data: ThreadResponse }) {
       <div className="merge-text">
         <strong>{data.diff.branch} を取り込み、「採用」で閉じる</strong>
         <Verify data={data} />
+        <TargetRef data={data} disabled={disabled} />
       </div>
       <button
         type="button"
         className="btn-primary btn-merge"
-        disabled={disabled}
+        disabled={disabled || !Object.hasOwn(data.view, "targetRef")}
         onClick={() => close(VERDICTS[0], true)}
       >
         取り込んで閉じる
@@ -268,22 +316,31 @@ export function CloseSection({ data }: { data: ThreadResponse }) {
             ← 変更差分をもう一度見る
           </button>
         )}
-        <div className="verdict-grid">
-          {VERDICTS.map((v) => (
-            <button
-              type="button"
-              key={v.id}
-              className={v.id === "adopted" ? "verdict-btn is-primary" : "verdict-btn"}
-              disabled={disabled}
-              onClick={() => close(v)}
-            >
-              <span className="verdict-label">
-                {v.label}（{v.id}）
-              </span>
-              <span className="verdict-desc">{v.desc}</span>
-            </button>
-          ))}
-        </div>
+        <button
+          disabled={disabled}
+          onClick={() => close(VERDICTS.find((v) => v.id === "discarded")!)}
+        >
+          破棄（discarded）
+        </button>
+        <details>
+          <summary>その他の結果で閉じる</summary>
+          <div className="verdict-grid">
+            {VERDICTS.filter((v) => v.id !== "discarded").map((v) => (
+              <button
+                type="button"
+                key={v.id}
+                className={v.id === "adopted" ? "verdict-btn is-primary" : "verdict-btn"}
+                disabled={disabled}
+                onClick={() => close(v)}
+              >
+                <span className="verdict-label">
+                  {v.label}（{v.id}）
+                </span>
+                <span className="verdict-desc">{v.desc}</span>
+              </button>
+            ))}
+          </div>
+        </details>
       </div>
     </>
   );

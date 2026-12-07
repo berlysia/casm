@@ -1,3 +1,4 @@
+import { RestoreProject } from "./ProjectManagement.tsx";
 import { Composer, DraftProvider } from "./Composer.tsx";
 import { flushSync } from "react-dom";
 import { useDeferredValue, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
@@ -29,7 +30,7 @@ export function Workspace({
     ...threadQuery(project, "coord"),
     ...hubPolling(hubDown),
   });
-  const { connection, refreshError } = useProjectEvents(project);
+  const { connection, refreshError } = useProjectEvents(project, !!inbox.archived);
   const [mainDetail, setMainDetail] = useState(false);
   const mainDetailShown = useDeferredValue(mainDetail);
   const [detail, setDetail] = useState(false);
@@ -115,6 +116,7 @@ export function Workspace({
           requestedThread,
           threadSwitching,
           hubDown,
+          archived: !!inbox.archived,
           openThread,
           setTab,
           section,
@@ -129,7 +131,7 @@ export function Workspace({
         }}
       >
         <DraftProvider>
-          <div className={`workspace tab-${tab}`}>
+          <div className={`workspace tab-${tab}`} data-signing={signing}>
             <nav
               className={panePending ? "ws-tabs is-pending" : "ws-tabs"}
               role="tablist"
@@ -175,6 +177,7 @@ export function Workspace({
                       {view.tainted && <span className="badge badge-tainted">外を読んだ</span>}
                     </div>
                   </div>
+                  {inbox.archived && <RestoreProject project={project} version={inbox.archived} />}
                   <DetailToggle checked={mainDetail} change={setMainDetail} />
                 </div>
                 <div className="pane-notice">
@@ -208,9 +211,9 @@ export function Workspace({
                   )}
                 </div>
                 <ChatScroll follow={follow}>
-                  <Chat conversation={conversation} main />
+                  <Chat conversation={conversation} turn={view.turns} main />
                 </ChatScroll>
-                <Composer follow={follow} />
+                <Composer working={view.state === "working"} follow={follow} />
               </section>
               <section
                 className={threadPending ? "pane pane-sub is-pending" : "pane pane-sub"}

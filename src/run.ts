@@ -1,3 +1,5 @@
+import { rmSync, writeFileSync } from "node:fs";
+import { ingestTurn } from "./project/ingest.ts";
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import { getAdapter } from "./adapters/index.ts";
@@ -7,6 +9,7 @@ import type { BoardAccess, BoardState } from "./board.ts";
 import { parseHandle } from "./handle.ts";
 import type { Agent } from "./handle.ts";
 import {
+  interruptMarker,
   launchWorker,
   milliseconds,
   signalGroup,
@@ -23,7 +26,6 @@ import {
   hashPrompt,
   listRecords,
   processMatches,
-  processStart,
   readRecord,
   rethrow,
   saveRecord,
@@ -162,13 +164,26 @@ export function requireRecord(dir: string, handle: string): SessionRecord {
 }
 export function refreshRecord(dir: string, record: SessionRecord): SessionRecord {
   if (record.status !== "running" || processMatches(record.pid, record.processStart)) return record;
-  const latest = readRecord(dir, record.casmId);
-  if (latest.status === "running" && !processMatches(latest.pid, latest.processStart)) {
-    latest.status = "failed";
-    latest.reason = "orphaned";
-    saveRecord(dir, latest);
+  // Re-read under the session lock. A reader of an older turn must never overwrite
+  // the supervisor's ready/final record or a concurrently starting resume.
+  let release;
+  try {
+    release = acquireLock(dir, record.aliases[0]!, true);
+  } catch (error) {
+    if ((error as Failure).exitCode !== 4) throw error;
+    return readRecord(dir, record.casmId);
   }
-  return latest;
+  try {
+    const latest = readRecord(dir, record.casmId);
+    if (latest.status === "running" && !processMatches(latest.pid, latest.processStart)) {
+      latest.status = "failed";
+      latest.reason = "orphaned";
+      saveRecord(dir, latest);
+    }
+    return latest;
+  } finally {
+    release();
+  }
 }
 export function status(handle: string, dir = ensureState()): SessionRecord {
   return refreshRecord(dir, requireRecord(dir, handle));
@@ -213,9 +228,12 @@ export async function cancel(
   handle: string,
   env: NodeJS.ProcessEnv = process.env,
   dir = ensureState(),
+  options: { interrupted?: boolean; turn?: number } = {},
 ): Promise<SessionRecord> {
   const current = status(handle, dir);
   if (current.status !== "running") return current;
+  if (options.turn !== undefined && current.turns.length + 1 !== options.turn) return current;
+  if (options.interrupted) writeFileSync(interruptMarker(dir, current), "", { mode: 0o600 });
   const pid = current.pid;
   const startToken = current.processStart;
   const grace = milliseconds(env, "CASM_KILL_GRACE_MS", 5000);
@@ -234,14 +252,21 @@ export async function cancel(
   const release = acquireLock(dir, current.aliases[0]!);
   try {
     const latest = readRecord(dir, current.casmId);
-    if (latest.status !== "running") return latest;
+    if (latest.status !== "running" || latest.turns.length !== current.turns.length) return latest;
     snapshot(latest, env);
     const finishedAt = new Date().toISOString();
-    latest.status = "failed";
-    latest.reason = cancelReason(latest);
+    latest.status = options.interrupted ? "done" : "failed";
+    latest.reason = options.interrupted ? "interrupted" : cancelReason(latest);
+    if (options.interrupted && latest.project) {
+      const ingested = ingestTurn(dir, latest, null, "interrupted", latest.reason, false);
+      if (!ingested.ok) {
+        latest.status = "failed";
+        latest.reason = ingested.note;
+      }
+    }
     latest.finishedAt = finishedAt;
     latest.turns.push({
-      status: "failed",
+      status: latest.status,
       result: null,
       reason: latest.reason,
       startedAt: latest.turnStartedAt ?? latest.startedAt,
@@ -250,6 +275,7 @@ export async function cancel(
       promptFirstLine: firstLineOfPrompt(latest.prompt),
     });
     saveRecord(dir, latest);
+    if (options.interrupted) rmSync(interruptMarker(dir, current), { force: true });
     return latest;
   } finally {
     release();
@@ -320,8 +346,8 @@ export async function start(
     cwd,
     parent: env.CASM_SELF ?? null,
     depth: childDepth,
-    pid: process.pid,
-    processStart: processStart(process.pid),
+    pid: null,
+    processStart: null,
     status: "running",
     result: null,
     reason: null,
@@ -353,7 +379,6 @@ export async function start(
     cloud: null,
   };
   try {
-    saveRecord(dir, record);
     const launched = await launchWorker(dir, record, env, release);
     return options.background ? launched : (await wait(handle, Infinity, dir)).record;
   } finally {
@@ -457,14 +482,13 @@ export async function resume(
       result: null,
       reason: null,
       status: "running",
-      pid: process.pid,
-      processStart: processStart(process.pid),
+      pid: null,
+      processStart: null,
       parent: env.CASM_SELF ?? null,
       depth: childDepth,
       board,
       cloud,
     };
-    saveRecord(dir, next);
     const launched = await launchWorker(dir, next, env, release);
     return background ? launched : (await wait(handle, Infinity, dir)).record;
   } finally {

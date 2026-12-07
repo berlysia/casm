@@ -10,7 +10,7 @@ const tags =
     " ",
   );
 
-function markdownFragment(value: string) {
+function markdownFragment(value: string, openTopic?: (slug: string) => void) {
   const fragment = DOMPurify.sanitize(marked.parse(value, { async: false }), {
     ALLOWED_TAGS: tags,
     ALLOWED_ATTR: ["href", "title", "align", "start"],
@@ -18,7 +18,14 @@ function markdownFragment(value: string) {
     RETURN_DOM_FRAGMENT: true,
   });
   for (const link of fragment.querySelectorAll("a")) {
-    if (isMarkdownLinkAllowed(link.getAttribute("href"))) {
+    const topic = /^topics\/([a-z0-9][a-z0-9-]{0,39})\.md$/.exec(link.getAttribute("href") ?? "");
+    if (topic && openTopic) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = link.textContent;
+      button.addEventListener("click", () => openTopic(topic[1]!));
+      link.replaceWith(button);
+    } else if (isMarkdownLinkAllowed(link.getAttribute("href"))) {
       link.target = "_blank";
       link.rel = "noopener noreferrer";
     } else {
@@ -75,7 +82,13 @@ export function SanitizedContent({
   text,
   className,
   renderDiff,
-}: ContentProps & { renderDiff?: (patch: string) => Node }) {
+  limit = 8000,
+  openTopic,
+}: ContentProps & {
+  limit?: number;
+  openTopic?: (slug: string) => void;
+  renderDiff?: (patch: string) => Node;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const host = ref.current!;
@@ -87,15 +100,15 @@ export function SanitizedContent({
       }
       return;
     }
-    const value = text.slice(0, 8000);
+    const value = text.slice(0, limit);
     try {
-      host.replaceChildren(markdownFragment(value));
+      host.replaceChildren(markdownFragment(value, openTopic));
       host.className = className + " md";
     } catch {
       host.textContent = value;
       host.className = className + " plain";
     }
-  }, [text, renderDiff, className]);
+  }, [text, renderDiff, className, limit, openTopic]);
   return <div ref={ref} className={className} />;
 }
 

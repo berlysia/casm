@@ -22,6 +22,7 @@ function view(fields: Partial<ThreadView> = {}): ThreadView {
     agent: "codex",
     casmId: null,
     branch: null,
+    targetRef: null,
     handle: null,
     createdAt: at,
     createdSeq: 1,

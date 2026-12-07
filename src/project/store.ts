@@ -1,14 +1,16 @@
 // casm project: the per-project event ledger (append-only events.jsonl) and project.json.
 // Every writer appends under the project's keyed lock; readers ignore a half-written last line.
+import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
-  fchmodSync,
   fstatSync,
   fsyncSync,
   ftruncateSync,
   lstatSync,
-  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
   openSync,
   readFileSync,
   readdirSync,
@@ -16,6 +18,10 @@ import {
   writeSync,
 } from "node:fs";
 import { join, resolve, sep } from "node:path";
+import { sessions } from "../run.ts";
+import { allThreads } from "./thread.ts";
+import { removeNotifyProject } from "./web/notify.ts";
+import type { Proof } from "./human.ts";
 import { agents } from "../handle.ts";
 import type { Agent } from "../handle.ts";
 import {
@@ -25,6 +31,7 @@ import {
   failure,
   isMissing,
   privateRead,
+  processMatches,
   rethrow,
 } from "../state.ts";
 import type { Event, Origin } from "./types.ts";
@@ -38,13 +45,16 @@ export type ProjectConfig = {
   schemaVersion: number;
   name: string;
   createdAt: string;
+  projectId?: string;
+  revision?: number;
+  archivedAt?: string;
   repo: string;
   coordinator: "claude" | "codex" | "agy";
   // Optional: passed to the coordinator's CLI when a coordinator session starts (renew included).
   coordinatorModel?: string;
   coordinatorEffort?: string;
   agents: Agent[];
-  dailyThreads: number;
+  dailyThreads?: number;
   autonomy: { coordinatorTurns: number; threadSendsPerDay: number };
   // Stage 2, all optional: route for `auto` requests, outcome recording, compact thresholds.
   router?: { command: string[]; timeoutSec?: number };
@@ -59,7 +69,7 @@ const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const THREAD = /^t-[0-9a-f]{8}$/;
 const CARD = /^c-[1-9][0-9]*$/;
 export function checkName(name: string): string {
-  if (!NAME.test(name))
+  if (typeof name !== "string" || !NAME.test(name))
     throw failure(
       2,
       `Invalid project name: ${JSON.stringify(name)} — 小文字英数字とハイフンで 1〜40 文字（先頭は英数字）。例: my-app`,
@@ -101,10 +111,23 @@ export function projectPath(dir: string, name: string): string {
   }
   return path;
 }
-export function listProjects(dir: string): string[] {
+export function listProjects(
+  dir: string,
+  filter: "active" | "archived" | "all" = "active",
+): string[] {
   const root = ensurePrivateSubdir(dir, "projects");
   return readdirSync(root)
-    .filter((name) => NAME.test(name))
+    .filter((name) => {
+      if (!NAME.test(name)) return false;
+      if (filter === "all") return true;
+      try {
+        return (readConfig(dir, name).archivedAt !== undefined) === (filter === "archived");
+      } catch (error) {
+        // A concurrent delete may have renamed the directory since readdir.
+        if (!lstatSync(join(root, name), { throwIfNoEntry: false })) return false;
+        throw error;
+      }
+    })
     .toSorted();
 }
 
@@ -118,9 +141,23 @@ function real(path: string): string {
   }
 }
 export function overlapsState(dir: string, path: string): boolean {
-  const a = real(dir) + sep;
-  const b = real(path) + sep;
+  const a = join(real(dir), sep);
+  const b = join(real(path), sep);
   return a.startsWith(b) || b.startsWith(a);
+}
+
+export function projectSettings(
+  coordinator: unknown = "claude",
+  list: unknown = ["claude", "codex", "opencode", "agy"],
+): Pick<ProjectConfig, "coordinator" | "agents"> {
+  if (coordinator !== "claude" && coordinator !== "codex" && coordinator !== "agy")
+    throw failure(2, `--coordinator must be claude, codex or agy`);
+  if (!Array.isArray(list) || list.length === 0)
+    throw failure(2, `--agents is empty — カンマ区切りで渡す。例: --agents claude,codex`);
+  for (const agent of list)
+    if (!(agents as readonly string[]).includes(agent))
+      throw failure(2, `Unknown agent in --agents (choose from: ${agents.join(", ")})`);
+  return { coordinator, agents: [...new Set<Agent>(list)] };
 }
 
 export function initProject(
@@ -132,27 +169,24 @@ export function initProject(
     coordinatorModel?: string;
     coordinatorEffort?: string;
     agents?: string[];
+    canonicalRepo?: boolean;
   },
 ): { project: string; dir: string } {
   checkName(options.name);
-  const coordinator = options.coordinator ?? "claude";
-  if (coordinator !== "claude" && coordinator !== "codex" && coordinator !== "agy")
-    throw failure(2, `--coordinator must be claude, codex or agy (got ${coordinator})`);
-  const list = options.agents ?? ["claude", "codex", "opencode", "agy"];
-  if (list.length === 0)
-    throw failure(2, `--agents is empty — カンマ区切りで渡す。例: --agents claude,codex`);
-  for (const agent of list)
-    if (!(agents as readonly string[]).includes(agent))
-      throw failure(2, `Unknown agent in --agents: ${agent} (choose from: ${agents.join(", ")})`);
+  if (options.name === "help") throw failure(2, 'Project name "help" is reserved');
+  const settings = projectSettings(options.coordinator, options.agents);
   let repo: string;
   try {
     repo = realpathSync(options.repo);
   } catch {
+    if (options.canonicalRepo) throw failure(2, "許可されたリポジトリではありません");
     throw failure(
       2,
       `--cwd does not exist: ${options.repo} — エージェントが作業する既存のリポジトリ（ディレクトリ）を渡す`,
     );
   }
+  if (options.canonicalRepo && repo !== options.repo)
+    throw failure(2, "許可されたリポジトリではありません");
   if (overlapsState(dir, repo))
     throw failure(
       2,
@@ -160,41 +194,38 @@ export function initProject(
     );
   const root = ensurePrivateSubdir(dir, "projects");
   const path = join(root, options.name);
+  const release = acquireKeyedLock(dir, `project:${options.name}`);
   try {
-    mkdirSync(path, { mode: 0o700 });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST")
+    if (lstatSync(path, { throwIfNoEntry: false }))
       throw failure(
         2,
         `Project already exists: ${options.name} — 別の名前にするか、既存のものを使う（casm project list / casm inbox ${options.name}）`,
       );
-    rethrow(error as Error);
+    const config: ProjectConfig = {
+      schemaVersion: LEDGER_VERSION,
+      name: options.name,
+      createdAt: new Date().toISOString(),
+      repo,
+      projectId: randomUUID(),
+      revision: 0,
+      ...settings,
+      ...(options.coordinatorModel && { coordinatorModel: options.coordinatorModel }),
+      ...(options.coordinatorEffort && { coordinatorEffort: options.coordinatorEffort }),
+      autonomy: { coordinatorTurns: 10, threadSendsPerDay: 20 },
+    };
+    const staging = mkdtempSync(join(root, ".create-"));
+    try {
+      atomicWrite(join(staging, "project.json"), `${JSON.stringify(config, null, 2)}\n`);
+      atomicWrite(join(staging, "events.jsonl"), "");
+      renameSync(staging, path);
+    } catch (error) {
+      rmSync(staging, { recursive: true, force: true });
+      throw error;
+    }
+    return { project: options.name, dir: path };
+  } finally {
+    release();
   }
-  const config: ProjectConfig = {
-    schemaVersion: LEDGER_VERSION,
-    name: options.name,
-    createdAt: new Date().toISOString(),
-    repo,
-    coordinator,
-    ...(options.coordinatorModel === undefined
-      ? {}
-      : { coordinatorModel: options.coordinatorModel }),
-    ...(options.coordinatorEffort === undefined
-      ? {}
-      : { coordinatorEffort: options.coordinatorEffort }),
-    agents: [...new Set(list)] as Agent[],
-    dailyThreads: 10,
-    autonomy: { coordinatorTurns: 10, threadSendsPerDay: 20 },
-  };
-  atomicWrite(join(path, "project.json"), `${JSON.stringify(config, null, 2)}\n`);
-  const fd = openSync(
-    join(path, "events.jsonl"),
-    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-    0o600,
-  );
-  fchmodSync(fd, 0o600);
-  closeSync(fd);
-  return { project: options.name, dir: path };
 }
 // The person's check command (verify.ts); undefined removes it.
 export function setVerify(
@@ -202,17 +233,35 @@ export function setVerify(
   name: string,
   verify: { command: string[]; timeoutSec?: number } | undefined,
 ): ProjectConfig {
-  const config = readConfig(dir, name);
-  const next: ProjectConfig = { ...config };
-  if (verify === undefined) delete next.verify;
-  else next.verify = verify;
-  atomicWrite(join(projectPath(dir, name), "project.json"), `${JSON.stringify(next, null, 2)}\n`);
-  return next;
+  const release = acquireKeyedLock(dir, `project:${checkName(name)}`);
+  try {
+    const config = requireActiveProject(dir, name);
+    const next: ProjectConfig = { ...config };
+    if (verify === undefined) delete next.verify;
+    else next.verify = verify;
+    atomicWrite(join(projectPath(dir, name), "project.json"), `${JSON.stringify(next, null, 2)}\n`);
+    return next;
+  } finally {
+    release();
+  }
 }
-export function readConfig(dir: string, name: string): ProjectConfig {
+type CurrentConfig = ProjectConfig & { projectId: string; revision: number };
+export function readConfig(dir: string, name: string): CurrentConfig {
   const path = projectPath(dir, name);
   const config = JSON.parse(privateRead(join(path, "project.json"))) as ProjectConfig;
   if (config.name !== name) throw failure(3, `project.json name mismatch: ${name}`);
+  // Reading a legacy project is side-effect free; its first transition persists this identity.
+  const projectId =
+    config.projectId ??
+    createHash("sha256")
+      .update(JSON.stringify([name, config.createdAt]))
+      .digest("hex");
+  return { ...config, projectId, revision: config.revision ?? 0 };
+}
+
+export function requireActiveProject(dir: string, name: string): CurrentConfig {
+  const config = readConfig(dir, name);
+  if (config.archivedAt !== undefined) throw failure(2, `Project is archived: ${name}`);
   return config;
 }
 
@@ -257,37 +306,171 @@ export function appendEvents(
   name: string,
   build: (events: Event[]) => NewEvent[],
 ): Event[] {
-  const path = join(projectPath(dir, name), "events.jsonl");
-  const release = acquireKeyedLock(dir, `project:${name}`);
+  const release = acquireKeyedLock(dir, `project:${checkName(name)}`);
   try {
-    const fd = openSync(path, constants.O_RDWR | constants.O_NOFOLLOW);
-    try {
-      if ((fstatSync(fd).mode & 0o077) !== 0)
-        throw failure(3, `Unsafe ledger permissions: ${path}`);
-      const text = readFileSync(fd, "utf8");
-      const parsed = parse(text);
-      const additions = build(parsed.events);
-      if (additions.length === 0) return [];
-      if (parsed.goodBytes < Buffer.byteLength(text, "utf8")) ftruncateSync(fd, parsed.goodBytes);
-      let seq = parsed.events.at(-1)?.seq ?? 0;
-      const at = new Date().toISOString();
-      const written: Event[] = additions.map((addition) => {
-        const { kind, origin, ...rest } = addition;
-        return { v: LEDGER_VERSION, seq: ++seq, at, kind, origin, ...rest } as Event;
-      });
-      const data = written.map((event) => `${JSON.stringify(event)}\n`).join("");
-      writeSync(fd, data, parsed.goodBytes, "utf8");
-      fsyncSync(fd);
-      return written;
-    } finally {
-      closeSync(fd);
-    }
+    requireActiveProject(dir, name);
+    return appendLocked(projectPath(dir, name), build);
   } finally {
     release();
   }
 }
+
+function appendLocked(
+  root: string,
+  build: (events: Event[]) => NewEvent[],
+  commit?: () => void,
+): Event[] {
+  const path = join(root, "events.jsonl");
+  const fd = openSync(path, constants.O_RDWR | constants.O_NOFOLLOW);
+  try {
+    if ((fstatSync(fd).mode & 0o077) !== 0) throw failure(3, `Unsafe ledger permissions: ${path}`);
+    const text = readFileSync(fd, "utf8");
+    const parsed = parse(text);
+    const additions = build(parsed.events);
+    if (additions.length === 0) return [];
+    if (parsed.goodBytes < Buffer.byteLength(text, "utf8")) ftruncateSync(fd, parsed.goodBytes);
+    let seq = parsed.events.at(-1)?.seq ?? 0;
+    const at = new Date().toISOString();
+    const written: Event[] = additions.map((addition) => {
+      const { kind, origin, ...rest } = addition;
+      return { v: LEDGER_VERSION, seq: ++seq, at, kind, origin, ...rest } as Event;
+    });
+    const data = written.map((event) => `${JSON.stringify(event)}\n`).join("");
+    writeSync(fd, data, parsed.goodBytes, "utf8");
+    try {
+      fsyncSync(fd);
+      commit?.();
+    } catch (error) {
+      ftruncateSync(fd, parsed.goodBytes);
+      throw error;
+    }
+    return written;
+  } finally {
+    closeSync(fd);
+  }
+}
 export function append(dir: string, name: string, event: NewEvent): Event {
   return appendEvents(dir, name, () => [event])[0]!;
+}
+
+type VersionCheck = { revision?: number; projectId?: string };
+
+function changeProject<T>(
+  dir: string,
+  name: string,
+  expected: VersionCheck,
+  change: (config: CurrentConfig, path: string) => T,
+): T {
+  // A sweep can be between selecting a waiting worker and starting its session.
+  const endSweep = acquireKeyedLock(dir, `sweep:${checkName(name)}`, { attempts: 1 });
+  try {
+    const release = acquireKeyedLock(dir, `project:${name}`);
+    try {
+      const config = readConfig(dir, name);
+      if (
+        (expected.projectId !== undefined && expected.projectId !== config.projectId) ||
+        (expected.revision !== undefined && expected.revision !== config.revision)
+      )
+        throw failure(2, `Project changed after confirmation: ${name}`);
+      return change(config, projectPath(dir, name));
+    } finally {
+      release();
+    }
+  } finally {
+    endSweep();
+  }
+}
+
+function requireIdle(dir: string, name: string): void {
+  const events = readEvents(dir, name);
+  const finished = new Set(
+    events.filter((e) => e.kind === "verify.finished").map((e) => e.started),
+  );
+  const verifying = events.some(
+    (e) =>
+      e.kind === "verify.started" &&
+      !finished.has(e.seq) &&
+      typeof e.pid === "number" &&
+      processMatches(e.pid, typeof e.pidStart === "string" ? e.pidStart : null),
+  );
+  if (
+    verifying ||
+    sessions(dir).some((record) => record.project?.name === name && record.status === "running") ||
+    allThreads(dir, name).some((thread) => thread.state === "working")
+  )
+    throw failure(4, `Project is working: ${name}`);
+}
+
+function setArchived(
+  dir: string,
+  name: string,
+  archived: boolean,
+  proof: Proof & VersionCheck,
+): CurrentConfig {
+  return changeProject(dir, name, proof, (config, path) => {
+    if ((config.archivedAt !== undefined) === archived)
+      throw failure(2, `Project is already ${archived ? "archived" : "active"}: ${name}`);
+    requireIdle(dir, name);
+    if (archived) config.archivedAt = new Date().toISOString();
+    else delete config.archivedAt;
+    config.revision++;
+    appendLocked(
+      path,
+      () => [
+        {
+          ...proof,
+          kind: archived ? "project.archived" : "project.unarchived",
+          origin: "human",
+          projectId: config.projectId,
+          revision: config.revision,
+        },
+      ],
+      () => atomicWrite(join(path, "project.json"), `${JSON.stringify(config, null, 2)}\n`),
+    );
+    return config;
+  });
+}
+
+export function archiveProject(
+  dir: string,
+  name: string,
+  proof: Proof & VersionCheck,
+): CurrentConfig {
+  return setArchived(dir, name, true, proof);
+}
+export function unarchiveProject(
+  dir: string,
+  name: string,
+  proof: Proof & VersionCheck,
+): CurrentConfig {
+  return setArchived(dir, name, false, proof);
+}
+
+export function deleteProject(dir: string, name: string, options: VersionCheck = {}): void {
+  changeProject(dir, name, options, (config, path) => {
+    requireIdle(dir, name);
+    if (overlapsState(dir, config.repo)) throw failure(3, "Unsafe project repository");
+    const trash = ensurePrivateSubdir(dir, "trash");
+    const homes = ["thread", "coordinator"]
+      .map((role) => join(dir, `codex-home-${name}-${role}`))
+      .filter((home) => lstatSync(home, { throwIfNoEntry: false }) !== undefined);
+    for (const home of homes) verifyPrivateDir(home);
+    // Detach all name-scoped data before reclamation. Cleanup failure must never
+    // let a new project inherit an old worker home.
+    const moved: { source: string; target: string }[] = [];
+    try {
+      for (const source of [...homes, path]) {
+        const target = join(trash, `${name}-${randomUUID()}`);
+        renameSync(source, target);
+        moved.push({ source, target });
+      }
+      removeNotifyProject(dir, name);
+    } catch (error) {
+      for (const { source, target } of moved.toReversed()) renameSync(target, source);
+      throw error;
+    }
+    for (const { target } of moved) rmSync(target, { recursive: true, force: true });
+  });
 }
 
 // The project memory and file shelf, shown read-only to opencode/agy workers of that project

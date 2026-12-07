@@ -3,9 +3,10 @@ import { useQuery } from "@tanstack/react-query";
 import { STATE_LABELS } from "../../thread-state.ts";
 import type { ThreadView } from "../../types.ts";
 import { StateBadge } from "./Chat.tsx";
-import { errorText, hubPolling, memoryQuery, shelfQuery } from "./data.ts";
+import { SanitizedContent } from "./SanitizedContent.tsx";
+import { api, projectKey, errorText, hubPolling, memoryQuery, shelfQuery } from "./data.ts";
 import { openCardsOf } from "./model/cards.ts";
-import { threadHash } from "./model/routes.ts";
+import { projectBase, threadHash } from "./model/routes.ts";
 import { ATTENTION_STATES } from "./model/status.ts";
 import { clip } from "./model/text.ts";
 import { useWorkspace } from "./workspace-context.ts";
@@ -18,6 +19,28 @@ function Drawers() {
   const { project, hubDown } = useWorkspace();
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [shelfOpen, setShelfOpen] = useState(false);
+  const [slug, setSlug] = useState("");
+  const [path, setPath] = useState("");
+  const topic = useQuery({
+    queryKey: [...projectKey(project), "memory", slug],
+    queryFn: ({ signal }) =>
+      api<{ body: string }>(
+        `${projectBase(project)}/memory/${encodeURIComponent(slug)}`,
+        undefined,
+        signal,
+      ),
+    enabled: memoryOpen && !!slug,
+  });
+  const file = useQuery({
+    queryKey: [...projectKey(project), "files", path],
+    queryFn: ({ signal }) =>
+      api<{ text: string | null; bytes: number; truncated: boolean; binary: boolean }>(
+        `${projectBase(project)}/files/${path.split("/").map(encodeURIComponent).join("/")}`,
+        undefined,
+        signal,
+      ),
+    enabled: shelfOpen && !!path,
+  });
   const polling = hubPolling(hubDown);
   const memory = useQuery({ ...memoryQuery(project), enabled: memoryOpen, ...polling });
   const shelf = useQuery({ ...shelfQuery(project), enabled: shelfOpen, ...polling });
@@ -31,14 +54,37 @@ function Drawers() {
           {memoryOpen &&
             (memory.data ? (
               <>
-                {memory.data.index?.trim() && <pre>{memory.data.index}</pre>}
+                {memory.data.index?.trim() && (
+                  <SanitizedContent
+                    className="drawer-markdown"
+                    text={memory.data.index}
+                    openTopic={setSlug}
+                    limit={Infinity}
+                  />
+                )}
+                {slug &&
+                  (topic.data ? (
+                    <section>
+                      <h4>{slug}</h4>
+                      <SanitizedContent
+                        className="drawer-markdown"
+                        text={topic.data.body}
+                        openTopic={setSlug}
+                        limit={Infinity}
+                      />
+                    </section>
+                  ) : (
+                    loading(topic.error)
+                  ))}
                 {memory.data.topics.length > 0 && (
                   <>
                     <div className="muted small">トピック（{memory.data.topics.length} 件）</div>
                     <ul className="chip-list">
                       {memory.data.topics.map((t) => (
                         <li key={t}>
-                          <code>{t}</code>
+                          <button type="button" onClick={() => setSlug(t)}>
+                            {t}
+                          </button>
                         </li>
                       ))}
                     </ul>
@@ -57,14 +103,37 @@ function Drawers() {
             (shelf.data
               ? shelf.data.files.length > 0 && (
                   <ul className="file-list">
-                    {shelf.data.files.map((path) => (
-                      <li key={path}>
-                        <code>{path}</code>
+                    {shelf.data.files.map((filePath) => (
+                      <li key={filePath}>
+                        <button type="button" onClick={() => setPath(filePath)}>
+                          {filePath}
+                        </button>
                       </li>
                     ))}
                   </ul>
                 )
               : loading(shelf.error))}
+          {shelfOpen &&
+            path &&
+            (file.data ? (
+              <section>
+                <h4>{path}</h4>
+                {file.data.binary ? (
+                  <p>バイナリファイル（{file.data.bytes} bytes）</p>
+                ) : /\.md$/i.test(path) ? (
+                  <SanitizedContent
+                    text={file.data.text ?? ""}
+                    className="drawer-markdown"
+                    limit={Infinity}
+                  />
+                ) : (
+                  <pre>{file.data.text}</pre>
+                )}
+                {file.data.truncated && <p>先頭部分のみ表示</p>}
+              </section>
+            ) : (
+              loading(file.error)
+            ))}
         </div>
       </details>
     </div>

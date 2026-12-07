@@ -1,31 +1,36 @@
 // casm web: the person's window onto the projects on this machine, served on 127.0.0.1 behind
 // Tailscale Serve. Reads go through the same functions as inbox and thread read; the person's
 // word goes through recordMessage/recordAnswer/recordClose, with a passkey for answers and closes.
+import { mergeSnapshot, checkMerge, mergeBranch } from "../adopt.ts";
 import { readFileSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { prepareRestart, restartStatus, systemStatus, versions } from "../runtime.ts";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { failure, keyedLockHeld } from "../../state.ts";
 import type { Failure } from "../../state.ts";
-import { filesOf, listShelf, shelfPath, shelfRoot } from "../files.ts";
-import { verifyConfig, verifyOf } from "../verify.ts";
-import { isOpen } from "../derive.ts";
-import { adoptionTarget } from "../adopt.ts";
-import type { Adoption } from "../adopt.ts";
+import { filesOf, shelfPath, shelfRoot, listShelf, readShelfFile } from "../files.ts";
 import {
-  adoptOpen,
   checkClose,
   findCard,
   recordAnswer,
   recordClose,
   recordMessage,
+  recordTarget,
 } from "../human.ts";
-import { indexText, topics } from "../memory.ts";
+import { indexText, topicBody, topics } from "../memory.ts";
+import { verifyConfig, verifyOf } from "../verify.ts";
+import { isOpen } from "../derive.ts";
 import { inboxJson, threadEvents, threadListJson } from "../render.ts";
 import {
+  archiveProject,
+  unarchiveProject,
+  deleteProject,
+  initProject,
   checkCard,
   checkName,
   checkThread,
@@ -37,10 +42,17 @@ import {
 } from "../store.ts";
 import { allThreads, threadView } from "../thread.ts";
 import { checkRequest, Forbidden } from "./auth.ts";
-import { ensureWebBuild } from "./build.ts";
+import { buildWeb, ensureWebBuild } from "./build.ts";
 import { Challenges, signedChallenge } from "./challenges.ts";
 import type { Bound } from "./challenges.ts";
-import { publicOrigin } from "./config.ts";
+import {
+  creationOptions,
+  listProposals,
+  markProposal,
+  pendingProposal,
+  proposeProject,
+} from "./proposals.ts";
+import { allowedRepos, publicOrigin } from "./config.ts";
 import type { WebConfig } from "./config.ts";
 import {
   addCredential,
@@ -50,6 +62,7 @@ import {
   updateSignCount,
 } from "./credentials.ts";
 import { threadDiff } from "./diff.ts";
+import { streamLive } from "./live.ts";
 import { macPeerOwner, peerUid } from "./peer.ts";
 import type { Runner } from "./peer.ts";
 import { verifyAssertion, verifyRegistration, WebAuthnError } from "./webauthn.ts";
@@ -77,10 +90,11 @@ const BODY_LIMIT = 64 * 1024;
 
 class NotFound extends Error {}
 type Json = Record<string, unknown>;
-type Context = { login: string; body: Json };
+type Context = { login: string; body: Json; res: ServerResponse };
 type Route = {
   method: "GET" | "POST";
   pattern: RegExp;
+  rawPath?: boolean;
   run: (match: string[], context: Context) => unknown;
 };
 
@@ -91,23 +105,42 @@ export type WebOptions = {
   // Replaces the platform check (tests).
   allowPeer?: PeerCheck;
   now?: () => number;
+  sourceRoot?: string;
   outdir?: string;
 };
+
+function messageOptions(body: Json, coord = false) {
+  if (body.replyTo !== undefined && typeof body.replyTo !== "number")
+    throw failure(2, "Expected a numeric replyTo");
+  if (coord && body.interrupt !== undefined && typeof body.interrupt !== "boolean")
+    throw failure(2, "Expected a boolean interrupt");
+  return {
+    ...(body.replyTo === undefined ? {} : { replyTo: body.replyTo }),
+    interrupt: coord && body.interrupt === true,
+  };
+}
 
 export async function createWebHandler(
   dir: string,
   config: WebConfig,
   options: WebOptions = {},
 ): Promise<(req: IncomingMessage, res: ServerResponse) => void> {
-  const { dir: buildDir, assets: manifest } = await ensureWebBuild(options);
-  // Later builds can remove this generation while the handler is still serving it.
-  const indexHtml = readFileSync(join(buildDir, "index.html"));
-  const assets = new Map(
-    Object.entries(manifest).map(([path, type]) => [
-      path,
-      { type, body: readFileSync(join(buildDir, path.slice(1))) },
-    ]),
-  );
+  async function loadAssets(build: typeof buildWeb) {
+    const { dir: buildDir, assets: manifest } = await build(options);
+    return {
+      indexHtml: readFileSync(join(buildDir, "index.html")),
+      assets: new Map(
+        Object.entries(manifest).map(([path, type]) => [
+          path,
+          { type, body: readFileSync(join(buildDir, path.slice(1))) },
+        ]),
+      ),
+    };
+  }
+  let staticHash = versions(options.sourceRoot).staticHash;
+  let current = await loadAssets(ensureWebBuild);
+  let rebuilding: Promise<void> | undefined;
+  let previous: typeof current | undefined;
   const challenges = new Challenges(options.now);
   const expected = (challenge: string): Expected => ({
     challenge,
@@ -126,6 +159,7 @@ export async function createWebHandler(
   const approve = <K extends Bound["kind"]>(
     body: Json,
     kind: K,
+    beforeVerify?: (bound: Extract<Bound, { kind: K }>) => void,
   ): { bound: Extract<Bound, { kind: K }>; challenge: string; proof: Json } => {
     const credential = body.credential as
       | { id?: unknown; response?: Partial<Record<keyof AssertionCredential["response"], unknown>> }
@@ -143,6 +177,7 @@ export async function createWebHandler(
     const challenge = signedChallenge(assertion.clientDataJSON);
     const bound = challenge === null ? null : challenges.peek(challenge);
     if (bound === null || bound.kind !== kind) throw new WebAuthnError("challenge is not live");
+    beforeVerify?.(bound as Extract<Bound, { kind: K }>);
     const stored = listCredentials(dir).find((c) => c.id === assertion.id);
     if (stored === undefined) throw new WebAuthnError("7.2.7: credential is not registered");
     const signCount = verifyAssertion(assertion, expected(challenge!), stored);
@@ -159,19 +194,81 @@ export async function createWebHandler(
     };
   };
 
+  const issue = (bound: Bound) => ({
+    challenge: challenges.issue(bound),
+    rpId: config.host,
+    allowCredentials: allowCredentials(),
+  });
+  const consume = (challenge: string): void => {
+    if (!challenges.consume(challenge)) throw new WebAuthnError("challenge is not live");
+  };
+
+  function summary(name: string) {
+    const views = allThreads(dir, name);
+    const threads = views.filter((v) => v.role === "thread");
+    return {
+      name,
+      threads: threads.length,
+      open: threads.filter((v) => v.state !== "done").length,
+      cards: views.reduce((n, v) => n + v.cards.filter(isOpen).length, 0),
+      working: views.filter((v) => v.state === "working").length,
+    };
+  }
+
+  const system = () => systemStatus(dir, options.sourceRoot);
   const routes: Route[] = [
+    { method: "GET", pattern: /^\/api\/system$/, run: system },
+    {
+      method: "GET",
+      pattern: /^\/api\/system\/restart\/([^/]+)$/,
+      run: ([id]) => {
+        const op = restartStatus(dir, id!);
+        if (!op) throw new NotFound("operation");
+        return op;
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/system\/restart-challenge$/,
+      run: (_, { body }) => {
+        const target = body.target;
+        if (target !== "hub" && target !== "web") throw failure(2, "Expected hub or web");
+        const { generation } = system()[target];
+        if (body.generation !== undefined && generation !== body.generation)
+          throw failure(4, "Runtime generation changed");
+        if (!generation) throw failure(4, target + " is stopped");
+        const opId = randomUUID();
+        return { ...issue({ kind: "system.restart", target, generation, opId }), opId };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/system\/restart$/,
+      run: (_, { body, res }) => {
+        const { bound, challenge } = approve(body, "system.restart", (candidate) => {
+          if (
+            body.opId !== candidate.opId ||
+            (body.target !== undefined && body.target !== candidate.target)
+          )
+            throw new WebAuthnError("challenge was issued for another restart");
+        });
+        consume(challenge);
+        const { opId, target, generation } = bound;
+        const request = prepareRestart(dir, target, generation, opId);
+        res.once("finish", () => request.dispatch());
+        res.once("close", () => {
+          if (!res.writableFinished) request.dispatch(true);
+        });
+        return { ok: true, opId, target, mode: request.mode };
+      },
+    },
     {
       method: "GET",
       pattern: /^\/api\/projects$/,
       run: () =>
         listProjects(dir).map((name) => {
-          const threads = allThreads(dir, name).filter((v) => v.role === "thread");
-          return {
-            name,
-            threads: threads.length,
-            open: threads.filter((v) => v.state !== "done").length,
-            cards: allThreads(dir, name).reduce((n, v) => n + v.cards.filter(isOpen).length, 0),
-          };
+          const { threads, open, cards } = summary(name);
+          return { name, threads, open, cards };
         }),
     },
     {
@@ -179,7 +276,11 @@ export async function createWebHandler(
       pattern: /^\/api\/p\/([^/]+)\/inbox$/,
       run: ([name]): InboxResponse => {
         const p = project(name!);
+        const metadata = readConfig(dir, p);
         return {
+          ...(metadata.archivedAt && {
+            archived: { projectId: metadata.projectId, revision: metadata.revision },
+          }),
           ...inboxJson(allThreads(dir, p), readEvents(dir, p)),
           hub: { running: keyedLockHeld(dir, "casm-hub") },
         };
@@ -221,17 +322,56 @@ export async function createWebHandler(
     },
     {
       method: "GET",
+      pattern: /^\/api\/p\/([^/]+)\/memory\/([^/]+)$/,
+      rawPath: true,
+      run: ([name, slug]) => {
+        const p = project(decode(name!));
+        const topic = decode(slug!);
+        const body = topicBody(dir, p, topic);
+        if (body === null) throw new NotFound(topic);
+        return { topic, body };
+      },
+    },
+    {
+      method: "GET",
       pattern: /^\/api\/p\/([^/]+)\/files$/,
       run: ([name]) => ({ files: listShelf(dir, project(name!)) }),
+    },
+    {
+      method: "GET",
+      pattern: /^\/api\/p\/([^/]+)\/files\/(.+)$/,
+      rawPath: true,
+      run: ([name, path]) => {
+        const p = project(decode(name!));
+        const relativePath = path!
+          .split("/")
+          .map((part) => {
+            const segment = decode(part);
+            if (segment.includes("/") || segment.includes("\\") || segment.includes(".."))
+              throw failure(2, "Invalid shelf path");
+            return segment;
+          })
+          .join("/");
+        const file = readShelfFile(dir, p, relativePath);
+        if (file === null) throw new NotFound(relativePath);
+        return file;
+      },
     },
     {
       method: "POST",
       pattern: /^\/api\/p\/([^/]+)\/say$/,
       run: ([name], { login, body }) => {
-        const event = recordMessage(dir, project(name!), COORD, text(body), {
-          assurance: "tailnet",
-          by: login,
-        });
+        const event = recordMessage(
+          dir,
+          project(name!),
+          COORD,
+          text(body),
+          {
+            assurance: "tailnet",
+            by: login,
+          },
+          messageOptions(body, true),
+        );
         return { seq: event.seq };
       },
     },
@@ -242,11 +382,29 @@ export async function createWebHandler(
         const p = project(name!);
         checkThread(thread!);
         if (thread === COORD) throw failure(2, "Use say to talk to the coordinator");
-        const event = recordMessage(dir, p, thread!, text(body), {
+        const event = recordMessage(
+          dir,
+          p,
+          thread!,
+          text(body),
+          {
+            assurance: "tailnet",
+            by: login,
+          },
+          messageOptions(body),
+        );
+        return { seq: event.seq };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/threads\/([^/]+)\/target$/,
+      run: ([name, thread], { login, body }) => {
+        const event = recordTarget(dir, project(name!), thread!, body.targetRef, {
           assurance: "tailnet",
           by: login,
         });
-        return { seq: event.seq };
+        return { seq: event.seq, targetRef: event.targetRef };
       },
     },
     {
@@ -300,19 +458,29 @@ export async function createWebHandler(
         const p = project(name!);
         const verdict = body.verdict === undefined || body.verdict === null ? null : body.verdict;
         if (verdict !== null && typeof verdict !== "string") throw failure(2, "Bad verdict");
-        const merge = body.merge === true;
-        checkClose(thread!, verdict ?? undefined, merge);
-        const view = threadView(dir, p, thread!);
-        // Refuse before the person signs when the merge cannot happen.
-        if (merge) adoptionTarget(dir, view);
-        const challenge = challenges.issue({
-          kind: "close",
-          project: p,
-          thread: thread!,
-          verdict,
-          merge,
-        });
-        return { challenge, rpId: config.host, allowCredentials: allowCredentials() };
+        checkClose(thread!, verdict ?? undefined);
+        if (body.merge !== undefined && typeof body.merge !== "boolean")
+          throw failure(2, "Expected boolean merge");
+        if (body.merge === true) {
+          if (verdict !== null && verdict !== "adopted")
+            throw failure(2, "A merge requires the adopted verdict");
+          const snapshot = mergeSnapshot(dir, p, thread!, body.targetRef);
+          checkMerge(snapshot.repo, snapshot);
+          const { branch, head, targetRef } = snapshot;
+          return issue({
+            kind: "close",
+            project: p,
+            thread: thread!,
+            verdict: "adopted",
+            merge: true,
+            ...(body.targetRef === undefined ? {} : { explicitTarget: true }),
+            branch,
+            head,
+            targetRef,
+          });
+        }
+        if (threadView(dir, p, thread!).state === "done") throw failure(2, "Thread already closed");
+        return issue({ kind: "close", project: p, thread: thread!, verdict });
       },
     },
     {
@@ -321,32 +489,181 @@ export async function createWebHandler(
       run: ([name, thread], { login, body }) => {
         const p = project(name!);
         checkThread(thread!);
-        const { bound, challenge, proof } = approve(body, "close");
-        if (bound.project !== p || bound.thread !== thread)
-          throw new WebAuthnError("challenge was issued for another thread");
-        let merged: Adoption | undefined;
-        if (bound.merge) {
-          // The challenge is used up before the merge, so one signature merges at most once.
-          if (!challenges.consume(challenge)) throw failure(2, "The challenge was already used");
-          merged = adoptOpen(dir, p, thread!);
-        }
-        const event = recordClose(
-          dir,
-          p,
-          thread!,
-          bound.verdict ?? undefined,
-          {
+        const event = recordClose(dir, p, thread!, undefined, () => {
+          let repo = "";
+          const { bound, challenge, proof } = approve(body, "close", (candidate) => {
+            if (candidate.project !== p || candidate.thread !== thread)
+              throw new WebAuthnError("challenge was issued for another thread");
+            if (candidate.merge) {
+              const snapshot = mergeSnapshot(
+                dir,
+                p,
+                thread!,
+                candidate.explicitTarget ? candidate.targetRef : undefined,
+                true,
+              );
+              if (
+                candidate.branch !== snapshot.branch ||
+                candidate.head !== snapshot.head ||
+                candidate.targetRef !== snapshot.targetRef
+              )
+                throw failure(4, "The snapshot changed after confirmation");
+              repo = snapshot.repo;
+              checkMerge(repo, candidate);
+            }
+          });
+          consume(challenge);
+          const merged = bound.merge
+            ? mergeBranch(
+                repo,
+                bound.branch,
+                bound.targetRef,
+                bound.head,
+                "Merge " + bound.branch,
+                4,
+              )
+            : undefined;
+          return {
             assurance: "passkey",
             by: login,
             ...proof,
-            ...(merged === undefined ? {} : { merged }),
-          },
-          () => {
-            if (!bound.merge && !challenges.consume(challenge))
-              throw failure(2, "The challenge was already used");
-          },
-        );
-        return { seq: event.seq, ...(merged === undefined ? {} : { merged }) };
+            ...(bound.verdict === null ? {} : { verdict: bound.verdict }),
+            ...(merged ? { merged } : {}),
+          };
+        });
+        return { seq: event.seq, merged: event.merged };
+      },
+    },
+    {
+      method: "GET",
+      pattern: /^\/api\/projects\/manage$/,
+      run: () => {
+        const rows = listProjects(dir, "all").map((name) => {
+          const { projectId, revision, repo, coordinator, agents, archivedAt } = readConfig(
+            dir,
+            name,
+          );
+          return {
+            ...summary(name),
+            projectId,
+            revision,
+            repo,
+            coordinator,
+            agents,
+            archivedAt: archivedAt ?? null,
+          };
+        });
+        return {
+          active: rows.filter((p) => p.archivedAt === null),
+          archived: rows.filter((p) => p.archivedAt !== null),
+          repos: allowedRepos(dir, config),
+          proposals: listProposals(dir).filter((p) => p.status === "pending"),
+        };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/project-proposals$/,
+      run: (_match, { login, body }) => proposeProject(dir, config, { ...body, from: login }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/projects\/create-challenge$/,
+      run: (_match, { body }) => {
+        const proposal =
+          body.proposalId == null ? null : pendingProposal(listProposals(dir), body.proposalId);
+        const creation = creationOptions(dir, config, proposal ?? body);
+        if (listProjects(dir, "all").includes(creation.name))
+          throw failure(2, "Project already exists");
+        return issue({ kind: "project.create", ...creation, proposalId: proposal?.id ?? null });
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/projects\/create$/,
+      run: (_match, { body }) => {
+        const { bound, challenge } = approve(body, "project.create");
+        for (const key of ["name", "repo", "coordinator", "agents", "proposalId"] as const)
+          if (body[key] !== undefined && JSON.stringify(body[key]) !== JSON.stringify(bound[key]))
+            throw new WebAuthnError("challenge was issued for another project request");
+        const creation = creationOptions(dir, config, bound);
+        consume(challenge);
+        if (bound.proposalId === null)
+          return initProject(dir, { ...creation, canonicalRepo: true });
+        markProposal(dir, bound.proposalId, "approved", () => {
+          initProject(dir, { ...creation, canonicalRepo: true });
+        });
+        return { project: bound.name, dir: projectPath(dir, bound.name) };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/(archive|unarchive|delete)-challenge$/,
+      run: ([name, action], { body }) => {
+        const { projectId, revision, archivedAt } = readConfig(dir, name!);
+        if (
+          (body.revision !== undefined && body.revision !== revision) ||
+          (body.projectId !== undefined && body.projectId !== projectId)
+        )
+          throw failure(2, "Project changed after selection");
+        const target = { project: name!, projectId, revision };
+        if (action === "delete") {
+          if (body.confirmName !== name)
+            throw failure(2, "confirmName must match the project name");
+          return issue({ kind: "project.delete", ...target, confirmName: name! });
+        }
+        if ((action === "archive") === (archivedAt !== undefined))
+          throw failure(2, "Project is already in the selected state");
+        return issue({
+          kind: action === "archive" ? "project.archive" : "project.unarchive",
+          ...target,
+        });
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/(archive|unarchive|delete)$/,
+      run: ([name, action], { login, body }) => {
+        const kind =
+          action === "delete"
+            ? "project.delete"
+            : action === "archive"
+              ? "project.archive"
+              : "project.unarchive";
+        const { bound, challenge, proof } = approve(body, kind);
+        if (bound.project !== name)
+          throw new WebAuthnError("challenge was issued for another project");
+        if (
+          bound.kind === "project.delete" &&
+          (bound.confirmName !== name ||
+            (body.confirmName !== undefined && body.confirmName !== name))
+        )
+          throw failure(2, "confirmName must match the project name");
+        consume(challenge);
+        const version = { projectId: bound.projectId, revision: bound.revision };
+        if (bound.kind === "project.delete") {
+          deleteProject(dir, name, version);
+          return { project: name };
+        }
+        const update = bound.kind === "project.archive" ? archiveProject : unarchiveProject;
+        return update(dir, name, { ...proof, assurance: "passkey", by: login, ...version });
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/project-proposals\/([^/]+)\/reject-challenge$/,
+      run: ([id]) =>
+        issue({ kind: "proposal.reject", proposalId: pendingProposal(listProposals(dir), id).id }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/project-proposals\/([^/]+)\/reject$/,
+      run: ([id], { body }) => {
+        const { bound, challenge } = approve(body, "proposal.reject");
+        if (bound.proposalId !== id)
+          throw new WebAuthnError("challenge was issued for another proposal");
+        consume(challenge);
+        return markProposal(dir, id, "rejected");
       },
     },
     {
@@ -421,12 +738,31 @@ export async function createWebHandler(
     const method = req.method ?? "GET";
     const login = checkRequest(method, req.headers, config);
     const target = req.url ?? "/";
-    const path = new URL(target, "http://casm.invalid").pathname;
+    const rawPath = target.split(/[?#]/, 1)[0]!;
+    // URL parsing collapses dot segments and treats backslashes as separators.
+    const contentPath = method === "GET" && /^\/api\/p\/[^/]+\/(?:memory|files)\//.test(rawPath);
+    const path = contentPath ? rawPath : new URL(target, "http://casm.invalid").pathname;
+    if (method === "GET" && path === "/api/events") return streamSystem(res);
     if (target.startsWith("/assets/") && target.split("?", 1)[0] !== path) throw new NotFound(path);
     if (method === "GET" && !path.startsWith("/api/")) {
-      if (path === "/" || path === "/enroll")
-        return sendStatic(res, "text/html; charset=utf-8", indexHtml);
-      const asset = assets.get(path);
+      if (path === "/" || path === "/enroll") {
+        const hash = versions(options.sourceRoot).staticHash;
+        if (hash !== staticHash) {
+          // A source deletion can change the hash without advancing the newest input mtime.
+          rebuilding ??= loadAssets(buildWeb)
+            .then((next) => {
+              previous = current;
+              current = next;
+              staticHash = hash;
+            })
+            .finally(() => {
+              rebuilding = undefined;
+            });
+          await rebuilding;
+        }
+        return sendStatic(res, "text/html; charset=utf-8", current.indexHtml);
+      }
+      const asset = current.assets.get(path) ?? previous?.assets.get(path);
       if (asset === undefined) throw new NotFound(path);
       return sendStatic(res, asset.type, asset.body, "private, max-age=31536000, immutable");
     }
@@ -435,19 +771,52 @@ export async function createWebHandler(
       return serveShelfImage(dir, project(decode(shelf[1]!)), decode(shelf[2]!), res);
     const events = /^\/api\/p\/([^/]+)\/events$/.exec(path);
     if (method === "GET" && events !== null) return stream(project(decode(events[1]!)), res);
+    const live = /^\/api\/p\/([^/]+)\/threads\/([^/]+)\/live$/.exec(path);
+    if (method === "GET" && live !== null)
+      return streamLive(dir, project(decode(live[1]!)), checkThread(decode(live[2]!)), res);
     for (const route of routes) {
-      if (route.method !== method) continue;
+      if (route.method !== method || (route.rawPath && !contentPath)) continue;
       const match = route.pattern.exec(path);
       if (match === null) continue;
       const body = method === "POST" ? await readBody(req) : {};
-      const result = route.run(match.slice(1).map(decode), { login, body });
+      const parts = match.slice(1);
+      const result = route.run(route.rawPath ? parts : parts.map(decode), { login, body, res });
       return reply(res, 200, result);
     }
+    if (contentPath && /^\/api\/p\/[^/]+\/memory\/[^/]*\//.test(path))
+      throw failure(2, "Invalid topic");
     throw new NotFound(path);
+  }
+
+  function streamSystem(res: ServerResponse): void {
+    let last = JSON.stringify(system());
+    res.writeHead(200, {
+      "content-type": "text/event-stream",
+      "cache-control": "no-store",
+      connection: "keep-alive",
+    });
+    res.write(`event: system\ndata: ${last}\n\n`);
+    const changes = setInterval(() => {
+      try {
+        const next = JSON.stringify(system());
+        if (next !== last) {
+          last = next;
+          res.write(`event: system\ndata: ${last}\n\n`);
+        }
+      } catch {
+        res.end();
+      }
+    }, 2000);
+    const heartbeat = setInterval(() => res.write(": keepalive\n\n"), 15000);
+    res.once("close", () => {
+      clearInterval(changes);
+      clearInterval(heartbeat);
+    });
   }
 
   function stream(name: string, res: ServerResponse): void {
     const ledger = join(projectPath(dir, name), "events.jsonl");
+    const initial = readConfig(dir, name);
     const size = (): number => statSync(ledger).size;
     let last = size();
     res.writeHead(200, {
@@ -459,12 +828,24 @@ export async function createWebHandler(
     let beats = 0;
     const timer = setInterval(() => {
       beats += 1;
-      const now = size();
-      if (now !== last) {
-        last = now;
-        res.write(`event: changed\ndata: ${now}\n\n`);
-      } else if (beats % 15 === 0) res.write(": keepalive\n\n");
+      try {
+        const metadata = readConfig(dir, name);
+        if (metadata.projectId !== initial.projectId) return end("deleted");
+        if (metadata.archivedAt !== undefined || metadata.revision !== initial.revision)
+          return end("archived");
+        const now = size();
+        if (now !== last) {
+          last = now;
+          res.write(`event: changed\ndata: ${now}\n\n`);
+        } else if (beats % 15 === 0) res.write(": keepalive\n\n");
+      } catch {
+        end("deleted");
+      }
     }, 1000);
+    function end(event: "deleted" | "archived"): void {
+      clearInterval(timer);
+      res.end(`event: ${event}\ndata: {}\n\n`);
+    }
     res.on("close", () => clearInterval(timer));
   }
 }
@@ -554,7 +935,8 @@ function errorStatus(error: unknown): [number, { error: string }] {
   if (error instanceof NotFound) return [404, { error: "not found" }];
   if (error instanceof WebAuthnError) return [400, { error: `passkey: ${error.message}` }];
   const code = (error as Failure).exitCode;
-  if (typeof code === "number") return [400, { error: (error as Error).message }];
+  if (typeof code === "number")
+    return [code === 4 ? 409 : 400, { error: (error as Error).message }];
   return [500, { error: "internal error" }];
 }
 
@@ -567,7 +949,12 @@ export async function startWeb(
 ): Promise<WebServer> {
   const allow = options.allowPeer ?? platformPeerCheck(options.peerUid ?? 0);
   const http = createServer(await createWebHandler(dir, config, options));
+  // The net server owns the listening socket. Track even peers still being checked
+  // so an open SSE stream or a slow peer lookup cannot hold the port during handoff.
+  const connections = new Set<Socket>();
   const server = createNetServer({ pauseOnConnect: true }, (socket) => {
+    connections.add(socket);
+    socket.once("close", () => connections.delete(socket));
     const { remotePort, localPort } = socket;
     void (async () => {
       let ok = false;
@@ -595,8 +982,8 @@ export async function startWeb(
     port: (server.address() as AddressInfo).port,
     close: () =>
       new Promise<void>((resolve) => {
-        http.closeAllConnections();
         server.close(() => resolve());
+        for (const socket of connections) socket.destroy();
       }),
   };
 }
