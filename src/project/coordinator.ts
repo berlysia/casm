@@ -8,7 +8,7 @@ import { cardsOf, deriveAll, visible } from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
 import { requireHuman } from "./human.ts";
 import type { Tty } from "./human.ts";
-import { append, appendEvents, COORD, readConfig, readEvents } from "./store.ts";
+import { append, appendEvents, COORD, requireActiveProject, readEvents } from "./store.ts";
 import type { ProjectConfig } from "./store.ts";
 import { memoryHead } from "./memory.ts";
 import { route } from "./route.ts";
@@ -79,7 +79,7 @@ export async function renewCoordinator(
   origin: "human" | "hub",
   extraEvent: Record<string, unknown> = {},
 ): Promise<string> {
-  const config = readConfig(dir, project);
+  const config = requireActiveProject(dir, project);
   const casmId = randomUUID();
   const handle = `${config.coordinator}:casm-${casmId}`;
   append(dir, project, {
@@ -122,6 +122,7 @@ export async function renew(
   project: string,
   tty: Tty,
 ): Promise<{ casmId: string }> {
+  requireActiveProject(dir, project);
   requireHuman(env, tty, "coordinator renew");
   const views = deriveAll(readEvents(dir, project), recordLookup(dir));
   const coord = views.find((view) => view.thread === COORD)!;

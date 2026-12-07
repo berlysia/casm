@@ -6,7 +6,14 @@ import { failure } from "../state.ts";
 import { cardsOf, visible } from "./derive.ts";
 import type { Card } from "./derive.ts";
 import { textProblem } from "./protocol.ts";
-import { appendEvents, checkCard, checkThread, COORD, readEvents } from "./store.ts";
+import {
+  appendEvents,
+  checkCard,
+  checkThread,
+  COORD,
+  requireActiveProject,
+  readEvents,
+} from "./store.ts";
 import type { Event, Origin } from "./store.ts";
 import { threadView } from "./thread.ts";
 
@@ -65,6 +72,7 @@ export function answer(
   env: NodeJS.ProcessEnv,
   tty: Tty,
 ): { card: string; option: number; label: string } {
+  requireActiveProject(dir, project);
   parseAnswer(cardId, choice);
   requireHuman(env, tty, "answer");
   return recordAnswer(dir, project, cardId, choice, { assurance: "tty" });
@@ -149,6 +157,7 @@ export function recordMessage(
   text: string,
   proof: Proof,
 ): Event {
+  requireActiveProject(dir, project);
   checkThread(thread);
   checkMessage(text);
   if (thread !== COORD) {
@@ -171,6 +180,7 @@ export function send(
   tty: Tty,
   bodyOnStdin: boolean,
 ): Event {
+  requireActiveProject(dir, project);
   checkThread(thread);
   if (thread === COORD)
     throw failure(2, `Use casm say to talk to the coordinator — 例: casm say ${project} -- "..."`);
@@ -230,6 +240,7 @@ export function close(
   env: NodeJS.ProcessEnv,
   tty: Tty,
 ): Event {
+  requireActiveProject(dir, project);
   checkClose(thread, verdict);
   requireHuman(env, tty, "thread close");
   return recordClose(dir, project, thread, verdict, { assurance: "tty" });
@@ -255,6 +266,7 @@ export function recordClose(
   proof: Proof,
   check?: () => void,
 ): Event {
+  requireActiveProject(dir, project);
   checkClose(thread, verdict);
   threadView(dir, project, thread);
   return appendEvents(dir, project, (events) => {

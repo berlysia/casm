@@ -15,6 +15,10 @@ import { checkClose, findCard, recordAnswer, recordClose, recordMessage } from "
 import { indexText, topicBody, topics } from "../memory.ts";
 import { inboxJson, threadEvents, threadListJson } from "../render.ts";
 import {
+  archiveProject,
+  unarchiveProject,
+  deleteProject,
+  initProject,
   checkCard,
   checkName,
   checkThread,
@@ -28,7 +32,14 @@ import { allThreads, threadView } from "../thread.ts";
 import { checkRequest, Forbidden } from "./auth.ts";
 import { Challenges, signedChallenge } from "./challenges.ts";
 import type { Bound } from "./challenges.ts";
-import { publicOrigin } from "./config.ts";
+import {
+  creationOptions,
+  listProposals,
+  markProposal,
+  pendingProposal,
+  proposeProject,
+} from "./proposals.ts";
+import { allowedRepos, publicOrigin } from "./config.ts";
 import type { WebConfig } from "./config.ts";
 import {
   addCredential,
@@ -126,22 +137,35 @@ export function createWebHandler(
     };
   };
 
+  const issue = (bound: Bound) => ({
+    challenge: challenges.issue(bound),
+    rpId: config.host,
+    allowCredentials: allowCredentials(),
+  });
+  const consume = (challenge: string): void => {
+    if (!challenges.consume(challenge)) throw new WebAuthnError("challenge is not live");
+  };
+
+  function summary(name: string) {
+    const views = allThreads(dir, name);
+    const threads = views.filter((v) => v.role === "thread");
+    return {
+      name,
+      threads: threads.length,
+      open: threads.filter((v) => v.state !== "done").length,
+      cards: views.reduce((n, v) => n + v.cards.filter((c) => c.answered === null).length, 0),
+      working: views.filter((v) => v.state === "working").length,
+    };
+  }
+
   const routes: Route[] = [
     {
       method: "GET",
       pattern: /^\/api\/projects$/,
       run: () =>
         listProjects(dir).map((name) => {
-          const threads = allThreads(dir, name).filter((v) => v.role === "thread");
-          return {
-            name,
-            threads: threads.length,
-            open: threads.filter((v) => v.state !== "done").length,
-            cards: allThreads(dir, name).reduce(
-              (n, v) => n + v.cards.filter((c) => c.answered === null).length,
-              0,
-            ),
-          };
+          const { threads, open, cards } = summary(name);
+          return { name, threads, open, cards };
         }),
     },
     {
@@ -321,6 +345,138 @@ export function createWebHandler(
       },
     },
     {
+      method: "GET",
+      pattern: /^\/api\/projects\/manage$/,
+      run: () => {
+        const rows = listProjects(dir, "all").map((name) => {
+          const { projectId, revision, repo, coordinator, agents, archivedAt } = readConfig(
+            dir,
+            name,
+          );
+          return {
+            ...summary(name),
+            projectId,
+            revision,
+            repo,
+            coordinator,
+            agents,
+            archivedAt: archivedAt ?? null,
+          };
+        });
+        return {
+          active: rows.filter((p) => p.archivedAt === null),
+          archived: rows.filter((p) => p.archivedAt !== null),
+          repos: allowedRepos(dir, config),
+          proposals: listProposals(dir).filter((p) => p.status === "pending"),
+        };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/project-proposals$/,
+      run: (_match, { login, body }) => proposeProject(dir, config, { ...body, from: login }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/projects\/create-challenge$/,
+      run: (_match, { body }) => {
+        const proposal =
+          body.proposalId == null ? null : pendingProposal(listProposals(dir), body.proposalId);
+        const creation = creationOptions(dir, config, proposal ?? body);
+        if (listProjects(dir, "all").includes(creation.name))
+          throw failure(2, "Project already exists");
+        return issue({ kind: "project.create", ...creation, proposalId: proposal?.id ?? null });
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/projects\/create$/,
+      run: (_match, { body }) => {
+        const { bound, challenge } = approve(body, "project.create");
+        for (const key of ["name", "repo", "coordinator", "agents", "proposalId"] as const)
+          if (body[key] !== undefined && JSON.stringify(body[key]) !== JSON.stringify(bound[key]))
+            throw new WebAuthnError("challenge was issued for another project request");
+        const creation = creationOptions(dir, config, bound);
+        consume(challenge);
+        if (bound.proposalId === null)
+          return initProject(dir, { ...creation, canonicalRepo: true });
+        markProposal(dir, bound.proposalId, "approved", () => {
+          initProject(dir, { ...creation, canonicalRepo: true });
+        });
+        return { project: bound.name, dir: projectPath(dir, bound.name) };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/(archive|unarchive|delete)-challenge$/,
+      run: ([name, action], { body }) => {
+        const { projectId, revision, archivedAt } = readConfig(dir, name!);
+        if (
+          (body.revision !== undefined && body.revision !== revision) ||
+          (body.projectId !== undefined && body.projectId !== projectId)
+        )
+          throw failure(2, "Project changed after selection");
+        const target = { project: name!, projectId, revision };
+        if (action === "delete") {
+          if (body.confirmName !== name)
+            throw failure(2, "confirmName must match the project name");
+          return issue({ kind: "project.delete", ...target, confirmName: name! });
+        }
+        if ((action === "archive") === (archivedAt !== undefined))
+          throw failure(2, "Project is already in the selected state");
+        return issue({
+          kind: action === "archive" ? "project.archive" : "project.unarchive",
+          ...target,
+        });
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/(archive|unarchive|delete)$/,
+      run: ([name, action], { login, body }) => {
+        const kind =
+          action === "delete"
+            ? "project.delete"
+            : action === "archive"
+              ? "project.archive"
+              : "project.unarchive";
+        const { bound, challenge, proof } = approve(body, kind);
+        if (bound.project !== name)
+          throw new WebAuthnError("challenge was issued for another project");
+        if (
+          bound.kind === "project.delete" &&
+          (bound.confirmName !== name ||
+            (body.confirmName !== undefined && body.confirmName !== name))
+        )
+          throw failure(2, "confirmName must match the project name");
+        consume(challenge);
+        const version = { projectId: bound.projectId, revision: bound.revision };
+        if (bound.kind === "project.delete") {
+          deleteProject(dir, name, version);
+          return { project: name };
+        }
+        const update = bound.kind === "project.archive" ? archiveProject : unarchiveProject;
+        return update(dir, name, { ...proof, assurance: "passkey", by: login, ...version });
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/project-proposals\/([^/]+)\/reject-challenge$/,
+      run: ([id]) =>
+        issue({ kind: "proposal.reject", proposalId: pendingProposal(listProposals(dir), id).id }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/project-proposals\/([^/]+)\/reject$/,
+      run: ([id], { body }) => {
+        const { bound, challenge } = approve(body, "proposal.reject");
+        if (bound.proposalId !== id)
+          throw new WebAuthnError("challenge was issued for another proposal");
+        consume(challenge);
+        return markProposal(dir, id, "rejected");
+      },
+    },
+    {
       method: "POST",
       pattern: /^\/api\/enroll\/options$/,
       run: (_match, { body }) => {
@@ -412,6 +568,7 @@ export function createWebHandler(
 
   function stream(name: string, res: ServerResponse): void {
     const ledger = join(projectPath(dir, name), "events.jsonl");
+    const initial = readConfig(dir, name);
     const size = (): number => statSync(ledger).size;
     let last = size();
     res.writeHead(200, {
@@ -423,12 +580,24 @@ export function createWebHandler(
     let beats = 0;
     const timer = setInterval(() => {
       beats += 1;
-      const now = size();
-      if (now !== last) {
-        last = now;
-        res.write(`event: changed\ndata: ${now}\n\n`);
-      } else if (beats % 15 === 0) res.write(": keepalive\n\n");
+      try {
+        const current = readConfig(dir, name);
+        if (current.projectId !== initial.projectId) return end("deleted");
+        if (current.archivedAt !== undefined || current.revision !== initial.revision)
+          return end("archived");
+        const now = size();
+        if (now !== last) {
+          last = now;
+          res.write(`event: changed\ndata: ${now}\n\n`);
+        } else if (beats % 15 === 0) res.write(": keepalive\n\n");
+      } catch {
+        end("deleted");
+      }
     }, 1000);
+    function end(event: "deleted" | "archived"): void {
+      clearInterval(timer);
+      res.end(`event: ${event}\ndata: {}\n\n`);
+    }
     res.on("close", () => clearInterval(timer));
   }
 }
@@ -502,7 +671,8 @@ function errorStatus(error: unknown): [number, { error: string }] {
   if (error instanceof NotFound) return [404, { error: "not found" }];
   if (error instanceof WebAuthnError) return [400, { error: `passkey: ${error.message}` }];
   const code = (error as Failure).exitCode;
-  if (typeof code === "number") return [400, { error: (error as Error).message }];
+  if (typeof code === "number")
+    return [code === 4 ? 409 : 400, { error: (error as Error).message }];
   return [500, { error: "internal error" }];
 }
 

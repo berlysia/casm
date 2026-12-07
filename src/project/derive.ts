@@ -55,6 +55,8 @@ export type ThreadView = {
 export type RecordLookup = (casmId: string) => SessionRecord | null;
 
 export const KNOWN = new Set([
+  "project.archived",
+  "project.unarchived",
   "thread.created",
   "thread.failed",
   "thread.closed",

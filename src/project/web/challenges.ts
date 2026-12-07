@@ -5,7 +5,25 @@ import { createHash, randomBytes } from "node:crypto";
 export type Bound =
   | { kind: "card"; project: string; card: string; option: number; cardSha256: string }
   | { kind: "close"; project: string; thread: string; verdict: string | null }
-  | { kind: "enroll"; token: string };
+  | { kind: "enroll"; token: string }
+  | {
+      kind: "project.create";
+      name: string;
+      repo: string;
+      coordinator: "claude" | "codex" | "agy";
+      agents: string[];
+      proposalId: string | null;
+    }
+  | { kind: "project.archive"; project: string; projectId: string; revision: number }
+  | { kind: "project.unarchive"; project: string; projectId: string; revision: number }
+  | {
+      kind: "project.delete";
+      project: string;
+      projectId: string;
+      revision: number;
+      confirmName: string;
+    }
+  | { kind: "proposal.reject"; proposalId: string };
 
 export const CHALLENGE_TTL_MS = 60 * 1000;
 

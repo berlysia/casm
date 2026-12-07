@@ -11,7 +11,14 @@ import { compactStep, compacting } from "./compact.ts";
 import { processRequests } from "./coordinator.ts";
 import { cardsOf, deriveAll, isHumanInput, isPersonMessage, visible } from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
-import { append, appendEvents, COORD, listProjects, readConfig, readEvents } from "./store.ts";
+import {
+  append,
+  appendEvents,
+  COORD,
+  listProjects,
+  requireActiveProject,
+  readEvents,
+} from "./store.ts";
 import type { Event, ProjectConfig } from "./store.ts";
 import { memoryHead, processProposals } from "./memory.ts";
 import { record as recordOutcome } from "./route.ts";
@@ -287,17 +294,22 @@ export async function sweep(
   project: string,
   options: HubOptions,
 ): Promise<number> {
-  const config = readConfig(dir, project);
-  const graceMs = milliseconds(env, "CASM_HUB_GRACE_MS", 60_000);
-  failOrphans(dir, project, views(dir, project).list, graceMs);
-  processProposals(dir, project);
-  await startWaiting(dir, env, project);
-  await processRequests(dir, env, project, config);
-  limitSends(dir, project, config, readEvents(dir, project));
-  report(dir, project, views(dir, project).list);
-  recordClosed(dir, env, project, config);
-  const compacted = await compactStep(dir, env, project, config, views(dir, project).list);
-  return (compacted ? 1 : 0) + (await wake(dir, env, project, config, options));
+  const release = acquireKeyedLock(dir, `sweep:${project}`);
+  try {
+    const config = requireActiveProject(dir, project);
+    const graceMs = milliseconds(env, "CASM_HUB_GRACE_MS", 60_000);
+    failOrphans(dir, project, views(dir, project).list, graceMs);
+    processProposals(dir, project);
+    await startWaiting(dir, env, project);
+    await processRequests(dir, env, project, config);
+    limitSends(dir, project, config, readEvents(dir, project));
+    report(dir, project, views(dir, project).list);
+    recordClosed(dir, env, project, config);
+    const compacted = await compactStep(dir, env, project, config, views(dir, project).list);
+    return (compacted ? 1 : 0) + (await wake(dir, env, project, config, options));
+  } finally {
+    release();
+  }
 }
 
 export async function runHub(
@@ -305,6 +317,7 @@ export async function runHub(
   env: NodeJS.ProcessEnv,
   options: HubOptions,
 ): Promise<{ woke: number }> {
+  if (options.project !== undefined) requireActiveProject(dir, options.project);
   const release = acquireKeyedLock(dir, "casm-hub", { attempts: 1 });
   const pollMs = milliseconds(env, "CASM_HUB_POLL_MS", 2000);
   let stop = false;
