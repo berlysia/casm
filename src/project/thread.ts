@@ -1,4 +1,5 @@
 // casm project: creating a thread (a casm worker bound to the project) and reading thread state.
+import { spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { getAdapter } from "../adapters/index.ts";
 import type { Agent } from "../handle.ts";
@@ -19,6 +20,22 @@ import {
   readEvents,
 } from "./store.ts";
 import type { Event, NewEvent, Origin } from "./store.ts";
+
+export function repoGit(repo: string, args: string[], env = process.env) {
+  return spawnSync("git", ["-C", repo, ...args], { encoding: "utf8", env });
+}
+
+export function branchRef(repo: string, value: unknown): string {
+  if (typeof value !== "string" || !value || value.includes("\0"))
+    throw failure(2, "Expected an existing local branch");
+  const ref = value.startsWith("refs/heads/") ? value : "refs/heads/" + value;
+  if (
+    repoGit(repo, ["check-ref-format", ref]).status !== 0 ||
+    repoGit(repo, ["show-ref", "--verify", "--quiet", ref]).status !== 0
+  )
+    throw failure(2, "Local branch does not exist: " + ref);
+  return ref;
+}
 
 export function recordLookup(dir: string): RecordLookup {
   const cache = new Map<string, SessionRecord | null>();
@@ -110,6 +127,9 @@ export async function newThread(
       casmId,
       mode,
       role,
+      ...(mode === "worktree"
+        ? { targetRef: repoGit(cwd, ["symbolic-ref", "-q", "HEAD"], env).stdout?.trim() || null }
+        : {}),
       briefSha256: createHash("sha256").update(options.brief, "utf8").digest("hex"),
       briefHead: firstLineOfPrompt(options.brief.replace(/\n/g, " "), 2048),
       ...(options.from === undefined ? {} : { from: options.from }),

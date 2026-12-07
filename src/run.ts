@@ -1,3 +1,5 @@
+import { rmSync, writeFileSync } from "node:fs";
+import { ingestTurn } from "./project/ingest.ts";
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import { getAdapter } from "./adapters/index.ts";
@@ -7,6 +9,7 @@ import type { BoardAccess, BoardState } from "./board.ts";
 import { parseHandle } from "./handle.ts";
 import type { Agent } from "./handle.ts";
 import {
+  interruptMarker,
   launchWorker,
   milliseconds,
   signalGroup,
@@ -213,9 +216,12 @@ export async function cancel(
   handle: string,
   env: NodeJS.ProcessEnv = process.env,
   dir = ensureState(),
+  options: { interrupted?: boolean; turn?: number } = {},
 ): Promise<SessionRecord> {
   const current = status(handle, dir);
   if (current.status !== "running") return current;
+  if (options.turn !== undefined && current.turns.length + 1 !== options.turn) return current;
+  if (options.interrupted) writeFileSync(interruptMarker(dir, current), "", { mode: 0o600 });
   const pid = current.pid;
   const startToken = current.processStart;
   const grace = milliseconds(env, "CASM_KILL_GRACE_MS", 5000);
@@ -234,14 +240,21 @@ export async function cancel(
   const release = acquireLock(dir, current.aliases[0]!);
   try {
     const latest = readRecord(dir, current.casmId);
-    if (latest.status !== "running") return latest;
+    if (latest.status !== "running" || latest.turns.length !== current.turns.length) return latest;
     snapshot(latest, env);
     const finishedAt = new Date().toISOString();
-    latest.status = "failed";
-    latest.reason = cancelReason(latest);
+    latest.status = options.interrupted ? "done" : "failed";
+    latest.reason = options.interrupted ? "interrupted" : cancelReason(latest);
+    if (options.interrupted && latest.project) {
+      const ingested = ingestTurn(dir, latest, null, "interrupted", latest.reason, false);
+      if (!ingested.ok) {
+        latest.status = "failed";
+        latest.reason = ingested.note;
+      }
+    }
     latest.finishedAt = finishedAt;
     latest.turns.push({
-      status: "failed",
+      status: latest.status,
       result: null,
       reason: latest.reason,
       startedAt: latest.turnStartedAt ?? latest.startedAt,
@@ -250,6 +263,7 @@ export async function cancel(
       promptFirstLine: firstLineOfPrompt(latest.prompt),
     });
     saveRecord(dir, latest);
+    if (options.interrupted) rmSync(interruptMarker(dir, current), { force: true });
     return latest;
   } finally {
     release();

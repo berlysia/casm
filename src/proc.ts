@@ -1,5 +1,15 @@
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, constants, fchmodSync, openSync, realpathSync, writeSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fchmodSync,
+  openSync,
+  realpathSync,
+  rmSync,
+  writeSync,
+} from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getAdapter } from "./adapters/index.ts";
 import {
@@ -44,6 +54,10 @@ import { projectReadable } from "./project/store.ts";
 import { projectAppendix, withAppendix } from "./project/instructions.ts";
 import { CLOUD_AGENT, cloudAppendix } from "./cloud.ts";
 import type { CloudJob, CloudLine } from "./cloud.ts";
+
+export function interruptMarker(dir: string, record: SessionRecord): string {
+  return join(dir, "interrupt-" + record.casmId + "-" + (record.turns.length + 1));
+}
 
 export const cliPath = fileURLToPath(new URL("./cli.ts", import.meta.url));
 export const sleep = (ms: number): Promise<void> =>
@@ -294,6 +308,7 @@ export async function worker(dir: string, id: string): Promise<void> {
   let attempts = 0;
   // casm project: the turn is tainted when the worker reads outside content, and also when the hub
   // delivered events from a tainted turn (the taint floor), so taint is not laundered by a hop.
+  const marker = interruptMarker(dir, record);
   const projectActive = record.project !== null;
   let projectTainted =
     projectActive && (process.env.CASM_PROJECT_TAINTED === "1" || alwaysTainted(record.agent));
@@ -361,7 +376,7 @@ export async function worker(dir: string, id: string): Promise<void> {
     }
     rememberId(event.nativeId);
     if (projectActive && !projectTainted && taints(event)) projectTainted = true;
-    if (projectActive && !finished)
+    if (projectActive && !finished && !existsSync(marker))
       for (const text of event.texts)
         ingestLive(dir, record, text, projectTainted, projectBudget, projectLive);
     if (!boardActive) return;
@@ -411,12 +426,14 @@ export async function worker(dir: string, id: string): Promise<void> {
       };
     }
     rememberId(parsed.nativeId);
-    record.status = forcedReason === null ? parsed.status : "failed";
+    const interrupted = existsSync(marker);
+    if (interrupted) forcedReason = "interrupted";
+    record.status = interrupted ? "done" : forcedReason === null ? parsed.status : "failed";
     record.result =
       boardActive && parsed.result !== null ? stripCandidates(parsed.result) : parsed.result;
     record.reason =
       forcedReason ?? (record.status === "failed" ? stderr.slice(-2000) || parsed.reason : null);
-    if (profileNote !== null)
+    if (!interrupted && profileNote !== null)
       record.reason = [record.reason, profileNote].filter(Boolean).join("; ");
     snapshot(record, process.env);
     if (record.project !== null) {
@@ -425,7 +442,7 @@ export async function worker(dir: string, id: string): Promise<void> {
         dir,
         record,
         record.result,
-        record.status,
+        interrupted ? "interrupted" : record.status,
         record.reason,
         projectTainted,
         { budget: projectBudget, live: projectLive, usage: parsed.usage ?? null },
@@ -448,6 +465,7 @@ export async function worker(dir: string, id: string): Promise<void> {
       promptFirstLine: firstLineOfPrompt(record.prompt),
     });
     saveRecord(dir, record);
+    if (interrupted) rmSync(marker, { force: true });
     closeSync(out);
     closeSync(err);
     release();

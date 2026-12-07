@@ -35,6 +35,7 @@ export type ThreadView = {
   agent: string;
   casmId: string | null;
   branch: string | null;
+  targetRef: string | null;
   handle: string | null;
   createdAt: string | null;
   createdSeq: number | null;
@@ -60,6 +61,8 @@ export const KNOWN = new Set([
   "thread.created",
   "thread.failed",
   "thread.closed",
+  "thread.target",
+  "coord.interrupt",
   "thread.paused",
   "post",
   "progress",
@@ -180,8 +183,13 @@ export function deriveThread(
   const turnsFinished = mine.filter((e) => e.kind === "turn.finished" && e.casmId === casmId);
   const lastTurn = turnsFinished.at(-1) ?? null;
   const delivered = new Set<number>();
+  const interrupted = mine.filter((e) => e.kind === "turn.finished" && e.status === "interrupted");
   for (const event of mine)
-    if (event.kind === "delivered") for (const seq of event.seqs as number[]) delivered.add(seq);
+    if (
+      event.kind === "delivered" &&
+      !interrupted.some((e) => e.casmId === event.casmId && e.turn === event.turn)
+    )
+      for (const seq of event.seqs as number[]) delivered.add(seq);
   const refused = new Set<number>();
   for (const event of events)
     if (event.kind === "thread.refused" && typeof event.about === "number")
@@ -251,7 +259,8 @@ export function deriveThread(
   } else if (lastTurn !== null && lastTurn.status === "failed") {
     state = "failed";
     reason = (lastTurn.reason as string) ?? null;
-  } else if (pausedEvent !== null) {
+  } else if (lastTurn?.status === "interrupted") state = "idle";
+  else if (pausedEvent !== null) {
     state = "paused";
     reason = (pausedEvent.reason as string) ?? null;
   } else if (openCards.length > 0) state = "blocked";
@@ -271,6 +280,10 @@ export function deriveThread(
     title: (created?.title as string) ?? (thread === COORD ? "調整役" : thread),
     agent: (session?.agent as string) ?? (created?.agent as string) ?? "",
     casmId,
+    targetRef:
+      ((mine.findLast((e) => e.kind === "thread.target") ?? created)?.targetRef as
+        | string
+        | undefined) ?? null,
     branch: record?.worktree?.branch ?? record?.cloud?.branch ?? null,
     handle: (session?.handle as string) ?? null,
     createdAt: (created?.at as string) ?? null,

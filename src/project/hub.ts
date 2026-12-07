@@ -3,13 +3,20 @@
 // resume each. Delivery is at least once: a crash between the resume and its "delivered" record
 // delivers the same seqs again, which the body's [seq N] markers let the reader see.
 import { milliseconds, sleep } from "../proc.ts";
-import { resume } from "../run.ts";
+import { cancel, resume } from "../run.ts";
 import { acquireKeyedLock, errorMessage } from "../state.ts";
-import type { Failure } from "../state.ts";
+import type { Failure, SessionRecord } from "../state.ts";
 import { wakeBody } from "./body.ts";
 import { compactStep, compacting } from "./compact.ts";
-import { processRequests } from "./coordinator.ts";
-import { cardsOf, deriveAll, isHumanInput, isPersonMessage, visible } from "./derive.ts";
+import { processRequests, renewCoordinator } from "./coordinator.ts";
+import {
+  cardsOf,
+  deriveAll,
+  deriveThread,
+  isHumanInput,
+  isPersonMessage,
+  visible,
+} from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
 import {
   append,
@@ -19,14 +26,20 @@ import {
   requireActiveProject,
   readEvents,
 } from "./store.ts";
-import type { Event, ProjectConfig } from "./store.ts";
+import type { Event, NewEvent, ProjectConfig } from "./store.ts";
 import { memoryHead, processProposals } from "./memory.ts";
 import { record as recordOutcome } from "./route.ts";
-import { newThread, recordLookup, startWaiting } from "./thread.ts";
+import { newThread, recordLookup, repoGit, startWaiting } from "./thread.ts";
 
 export type HubOptions = { project?: string; once: boolean; maxConcurrent: number };
 const COORD_FAILURE_LIMIT = 3;
-const REPORTED: ReadonlySet<string> = new Set(["blocked", "review_ready", "failed", "paused"]);
+const REPORTED: ReadonlySet<string> = new Set([
+  "blocked",
+  "review_ready",
+  "failed",
+  "paused",
+  "done",
+]);
 function views(dir: string, project: string): { events: Event[]; list: ThreadView[] } {
   const events = readEvents(dir, project);
   return { events, list: deriveAll(events, recordLookup(dir)) };
@@ -46,35 +59,156 @@ function failOrphans(dir: string, project: string, list: ThreadView[], graceMs: 
     );
   }
 }
-function report(dir: string, project: string, list: ThreadView[]): void {
-  for (const view of list) {
-    if (view.thread === COORD || !REPORTED.has(view.state)) continue;
-    const card = view.cards.find((c) => c.answered === null);
-    appendEvents(dir, project, (events) =>
-      events.some(
-        (e) =>
-          e.kind === "report" &&
-          e.about === view.thread &&
-          e.casmId === view.casmId &&
-          e.turn === view.turns &&
-          e.state === view.state,
-      )
-        ? []
-        : [
-            {
-              kind: "report",
-              origin: "hub",
-              thread: COORD,
-              about: view.thread,
-              state: view.state,
-              casmId: view.casmId,
-              turn: view.turns,
-              ...(card === undefined ? {} : { card: card.card }),
-            },
-          ],
-    );
+function reports(
+  events: Event[],
+  view: ThreadView,
+  closed?: NewEvent,
+  recipients = [COORD],
+): NewEvent[] {
+  const state = closed ? "done" : view.state;
+  const card = view.cards.find((c) => c.answered === null);
+  return recipients
+    .filter(
+      (thread) =>
+        !events.some(
+          (e) =>
+            e.kind === "report" &&
+            e.thread === thread &&
+            e.about === view.thread &&
+            e.state === state &&
+            (closed !== undefined || (e.casmId === view.casmId && e.turn === view.turns)),
+        ),
+    )
+    .map((thread) => ({
+      kind: "report",
+      origin: "hub",
+      thread,
+      about: view.thread,
+      state,
+      casmId: view.casmId,
+      turn: view.turns,
+      ...(closed
+        ? {
+            verdict: closed.verdict ?? null,
+            merged: closed.merged ?? null,
+            auto: closed.auto === true,
+          }
+        : card
+          ? { card: card.card }
+          : {}),
+    }));
+}
+
+function automaticClose(view: ThreadView, record: SessionRecord | null): NewEvent | null {
+  if (
+    record?.status !== "done" ||
+    record.turns.at(-1)?.status !== "done" ||
+    ["working", "waiting", "failed", "done"].includes(view.state) ||
+    view.cards.some((card) => card.answered === null) ||
+    view.undelivered.length > 0
+  )
+    return null;
+
+  const tree = record.worktree;
+  const closed: NewEvent = {
+    kind: "thread.closed",
+    origin: "hub",
+    thread: view.thread,
+    auto: true,
+  };
+  if (record.mode === "worktree" && (!tree || tree.error)) return null;
+  if (record.mode === "read-only" || (tree && (tree.commits === 0 || tree.head === tree.base))) {
+    return view.state === "review_ready" ||
+      (view.state === "idle" && view.turns > 0 && record.reason !== "interrupted")
+      ? closed
+      : null;
+  }
+  if (
+    record.mode !== "worktree" ||
+    !tree ||
+    !view.targetRef?.startsWith("refs/heads/") ||
+    view.targetRef === "refs/heads/" + tree.branch ||
+    !tree.head ||
+    repoGit(tree.repo, ["merge-base", "--is-ancestor", tree.head, view.targetRef]).status !== 0
+  )
+    return null;
+  return {
+    ...closed,
+    verdict: "adopted",
+    merged: { branch: tree.branch, into: view.targetRef, commit: tree.head },
+  };
+}
+
+function reportAndClose(dir: string, project: string): void {
+  const { events: initialEvents, list } = views(dir, project);
+  // All recipients of a completion are written in one append. A restart can skip that whole fan-out.
+  const reportedDone = new Set(
+    initialEvents
+      .filter((e) => e.kind === "report" && e.thread === COORD && e.state === "done")
+      .map((e) => e.about),
+  );
+  for (const candidate of list.toSorted(
+    (a, b) => Number(b.state === "done") - Number(a.state === "done"),
+  )) {
+    if (
+      candidate.thread === COORD ||
+      reportedDone.has(candidate.thread) ||
+      ["working", "waiting"].includes(candidate.state)
+    )
+      continue;
+    appendEvents(dir, project, (events) => {
+      const lookup = recordLookup(dir);
+      const view = deriveThread(events, candidate.thread, lookup);
+      const out = REPORTED.has(view.state) && view.state !== "done" ? reports(events, view) : [];
+      let closed: NewEvent | undefined = events.find(
+        (e) => e.kind === "thread.closed" && e.thread === view.thread,
+      );
+      if (!closed) {
+        const auto = automaticClose(view, view.casmId ? lookup(view.casmId) : null);
+        if (!auto) return out;
+        if (!REPORTED.has(view.state)) out.push(...reports(events, view));
+        out.push(auto);
+        closed = auto;
+      }
+      const recipients = new Set([COORD]);
+      for (const link of events) {
+        if (
+          link.kind !== "thread.linked" ||
+          link.from !== view.thread ||
+          typeof link.to !== "string" ||
+          link.to === COORD ||
+          (typeof closed.seq === "number" && link.seq > closed.seq)
+        )
+          continue;
+        const listener = deriveThread(events, link.to, lookup);
+        if (
+          listener.casmId &&
+          lookup(listener.casmId) &&
+          !["done", "failed", "waiting"].includes(listener.state)
+        )
+          recipients.add(link.to);
+      }
+      out.push(...reports(events, view, closed, [...recipients]));
+      return out;
+    });
   }
 }
+
+async function interruptCoordinator(
+  dir: string,
+  project: string,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  const events = readEvents(dir, project);
+  const view = deriveThread(events, COORD, recordLookup(dir));
+  if (view.state !== "working" || !view.handle || !view.casmId) return;
+  const turn = view.turns + 1;
+  if (
+    events.some((e) => e.kind === "coord.interrupt" && e.casmId === view.casmId && e.turn === turn)
+  )
+    await cancel(view.handle, env, dir, { interrupted: true, turn });
+}
+
 function utcDay(at: string): string {
   return at.slice(0, 10);
 }
@@ -104,6 +238,14 @@ function permanent(error: Failure): boolean {
   return error.exitCode === 2 || error.exitCode === 5 || /Session not found/.test(error.message);
 }
 
+function hasCompletion(view: ThreadView): boolean {
+  return view.undelivered.some((e) => e.kind === "report" && e.state === "done");
+}
+
+function interruptPriority(view: ThreadView): number {
+  return Number(view.thread === COORD && view.undelivered.some((e) => e.interrupt === true));
+}
+
 async function wake(
   dir: string,
   env: NodeJS.ProcessEnv,
@@ -118,17 +260,22 @@ async function wake(
   let woke = 0;
   const candidates = list
     .filter((view) => view.undelivered.length > 0)
-    .filter((view) => !["working", "waiting", "paused", "done", "failed"].includes(view.state))
-    .toSorted((a, b) => a.undelivered[0]!.seq - b.undelivered[0]!.seq);
+    .filter((view) => !["working", "waiting", "done", "failed"].includes(view.state))
+    .filter((view) => view.state !== "paused" || hasCompletion(view))
+    .toSorted((a, b) => {
+      return (
+        interruptPriority(b) - interruptPriority(a) || a.undelivered[0]!.seq - b.undelivered[0]!.seq
+      );
+    });
   const head = memoryHead(dir, project);
   const compactInProgress = compacting(events) !== null;
   for (const view of candidates) {
     if (running >= options.maxConcurrent) break;
     const pending = view.undelivered;
-    const human = pending.some(isHumanInput);
+    const applyWakeLimit = !pending.some(isHumanInput) && !hasCompletion(view);
     if (
       view.thread !== COORD &&
-      !human &&
+      applyWakeLimit &&
       view.autonomousWakes >= config.autonomy.coordinatorTurns
     ) {
       // Threads waking each other along links without the person (CP16).
@@ -151,9 +298,9 @@ async function wake(
     }
     if (view.thread === COORD) {
       // During a compact, what arrives waits for the new session.
-      if (compactInProgress) continue;
+      if (compactInProgress && !pending.some((e) => e.interrupt === true)) continue;
       if (view.casmId === null && !pending.some(isPersonMessage)) continue;
-      if (!human && view.autonomousWakes >= config.autonomy.coordinatorTurns) {
+      if (applyWakeLimit && view.autonomousWakes >= config.autonomy.coordinatorTurns) {
         appendEvents(dir, project, (latest) =>
           latest.some((e) => e.kind === "coordinator.paused" && e.seq > view.lastHumanSeq)
             ? []
@@ -169,11 +316,53 @@ async function wake(
         continue;
       }
     }
-    const body = wakeBody(project, view.thread, pending, cards, byThread, events, head);
-    const workerEnv = body.tainted ? { ...env, CASM_PROJECT_TAINTED: "1" } : env;
+    const previous = view.thread === COORD && view.casmId ? recordLookup(dir)(view.casmId) : null;
+    const interrupted = previous?.reason === "interrupted";
+    // A replacement session also needs the complete previous prompt, including handoff or a direct brief.
+    const renewing = interrupted && previous.nativeId === null;
+    const replayed = renewing
+      ? new Set(
+          events
+            .filter(
+              (e) =>
+                e.kind === "delivered" && e.casmId === previous.casmId && e.turn === view.turns,
+            )
+            .flatMap((e) => e.seqs as number[]),
+        )
+      : null;
+    const body = wakeBody(
+      project,
+      view.thread,
+      replayed ? pending.filter((e) => !replayed.has(e.seq)) : pending,
+      cards,
+      byThread,
+      events,
+      head,
+      interrupted,
+    );
+    const workerEnv =
+      body.tainted || (interrupted && view.tainted) ? { ...env, CASM_PROJECT_TAINTED: "1" } : env;
     const seqs = pending.map((event) => event.seq);
     try {
-      if (view.thread === COORD && view.casmId === null) {
+      if (renewing) {
+        const prompt = previous.prompt + "\\n\\n" + body.text;
+        const casmId = await renewCoordinator(
+          dir,
+          workerEnv,
+          project,
+          "interrupted",
+          prompt,
+          "hub",
+        );
+        append(dir, project, {
+          kind: "delivered",
+          origin: "hub",
+          thread: COORD,
+          seqs,
+          casmId,
+          turn: 1,
+        });
+      } else if (view.thread === COORD && view.casmId === null) {
         const created = await newThread(dir, workerEnv, {
           project,
           agent: config.coordinator,
@@ -303,9 +492,14 @@ export async function sweep(
     await startWaiting(dir, env, project);
     await processRequests(dir, env, project, config);
     limitSends(dir, project, config, readEvents(dir, project));
-    report(dir, project, views(dir, project).list);
+    reportAndClose(dir, project);
+    await interruptCoordinator(dir, project, env);
     recordClosed(dir, env, project, config);
-    const compacted = await compactStep(dir, env, project, config, views(dir, project).list);
+    const latest = views(dir, project);
+    const interrupted =
+      latest.events.findLast((e) => e.kind === "turn.finished" && e.thread === COORD)?.status ===
+      "interrupted";
+    const compacted = !interrupted && (await compactStep(dir, env, project, config, latest.list));
     return (compacted ? 1 : 0) + (await wake(dir, env, project, config, options));
   } finally {
     release();
