@@ -53,7 +53,9 @@ test("following a thread hash disables the old thread's close actions until it l
   const close = pane.getByRole("button", { name: /^採用（adopted）/ });
   try {
     await pane.getByRole("tab", { name: "閉じる", exact: true }).click();
+    await pane.getByText("その他の結果で閉じる").click();
     await expect(merge).toBeEnabled();
+    await expect(close).toBeEnabled();
     await page.evaluate((thread) => {
       location.hash = `#/p/demo/t/${thread}`;
     }, questions);

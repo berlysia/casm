@@ -40,7 +40,7 @@ export function LiveOutput({ thread }: { thread: string }) {
         <ol>
           {snapshot?.steps.map((step) => (
             <li key={step.id}>
-              {step.label}{" "}
+              <span>{step.label}</span>{" "}
               <small>
                 {step.kind} · {step.state === "done" ? "完了" : "実行中"}
               </small>
