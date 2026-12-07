@@ -6,9 +6,9 @@ import { eventBody } from "../src/project/body.ts";
 import { deriveThread } from "../src/project/derive.ts";
 import { close, recordTarget, say, send } from "../src/project/human.ts";
 import { sweep } from "../src/project/hub.ts";
-import { append, readEvents } from "../src/project/store.ts";
+import { append, archiveProject, readEvents, setVerify } from "../src/project/store.ts";
 import { newThread, recordLookup, threadView } from "../src/project/thread.ts";
-import { readRecord } from "../src/state.ts";
+import { processStart, readRecord } from "../src/state.ts";
 import { cli, git, IDENTITY, until } from "./helpers.ts";
 import { human, hubOnce, projectBox, settle } from "./project-helpers.ts";
 
@@ -71,6 +71,42 @@ test("successful read-only and unchanged worktree turns report before auto close
       assert.equal(reports[1]!.state, "done");
       assert.throws(() => send(box.dir, "demo", thread, "late", {}, human, false), { exitCode: 2 });
     }
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("a review stays open during verification and closes after its exact commit passes", async () => {
+  const box = fixture();
+  try {
+    box.setResult('@casm {"kind":"state","state":"review_ready"}');
+    const { thread, casmId } = await open(box, "worktree");
+    const commit = readRecord(box.dir, casmId).worktree!.head;
+    setVerify(box.dir, "demo", { command: ["true"] });
+    const started = append(box.dir, "demo", {
+      kind: "verify.started",
+      origin: "hub",
+      thread: "coord",
+      about: thread,
+      commit,
+      command: "true",
+      pid: process.pid,
+      pidStart: processStart(process.pid),
+    });
+    await sweep(box.dir, box.env, "demo", hubOnce);
+    assert.equal(threadView(box.dir, "demo", thread).state, "review_ready");
+    assert.throws(() => archiveProject(box.dir, "demo", { assurance: "tty" }), { exitCode: 4 });
+    append(box.dir, "demo", {
+      kind: "verify.finished",
+      thread: "coord",
+      about: thread,
+      started: started.seq,
+      origin: "hub",
+      ok: true,
+      exitCode: 0,
+    });
+    await sweep(box.dir, box.env, "demo", hubOnce);
+    assert.equal(threadView(box.dir, "demo", thread).state, "done");
   } finally {
     box.cleanup();
   }

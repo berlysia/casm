@@ -1,0 +1,410 @@
+import { flushSync } from "react-dom";
+import type { ThreadResponse } from "../types.ts";
+import { useMemo, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { LiveOutput } from "./LiveOutput.tsx";
+import { useOutgoingMessages, useReply } from "./Composer.tsx";
+import type { Conversation, ConversationItem } from "./model/timeline.ts";
+import { UNDELIVERED_LABEL } from "./model/timeline.ts";
+import { cardOptions, isCardAnswerable } from "./model/cards.ts";
+import { chatTime, formatTime } from "./model/text.ts";
+import { stateLabel } from "./model/status.ts";
+import { projectBase } from "./model/routes.ts";
+import { SanitizedContent } from "./SanitizedContent.tsx";
+import { actionError, api, projectKey, sign } from "./data.ts";
+import { useStatus } from "./Shell.tsx";
+import { useWorkspace } from "./workspace-context.ts";
+
+export function StateBadge({ state }: { state: string }) {
+  return <span className={`badge state-${state}`}>{stateLabel(state)}</span>;
+}
+export function DetailToggle({
+  checked,
+  change,
+}: {
+  checked: boolean;
+  change: (value: boolean) => void;
+}) {
+  return (
+    <label className="toggle-label">
+      <input type="checkbox" checked={checked} onChange={(e) => change(e.target.checked)} />
+      <span>詳細ログを表示</span>
+    </label>
+  );
+}
+function Time({ at }: { at: string | null }) {
+  return at ? (
+    <time className="msg-time" dateTime={at} title={formatTime(at)}>
+      {chatTime(at)}
+    </time>
+  ) : null;
+}
+function OpenThread({ id }: { id: string }) {
+  const { openThread } = useWorkspace();
+  return (
+    <button type="button" className="btn-sm btn-open-thread" onClick={() => openThread(id)}>
+      スレッドを開く
+    </button>
+  );
+}
+
+function Question({
+  item: { card, owner },
+  main,
+}: {
+  item: Extract<ConversationItem, { kind: "card" }>;
+  main: boolean;
+}) {
+  const { archived, project, signing, setSigning, passkey, threadSwitching } = useWorkspace();
+  const say = useStatus();
+  const cache = useQueryClient();
+  const active = useRef<AbortController | null>(null);
+  const answerable = isCardAnswerable(card, owner);
+  const disabled = archived || signing || (!main && threadSwitching);
+  // A ledger update can withdraw this question during the challenge or the native prompt.
+  useLayoutEffect(() => () => active.current?.abort(), [answerable]);
+  const answer = async (option: number) => {
+    if (!answerable || disabled || passkey.current) return;
+    const controller = new AbortController();
+    passkey.current = active.current = controller;
+    setSigning(true);
+    say("passkey で確かめています…");
+    const base = `${projectBase(project)}/cards/${encodeURIComponent(card.card)}`;
+    try {
+      const credential = await sign(`${base}/challenge`, { option }, controller.signal);
+      controller.signal.throwIfAborted();
+      active.current = null;
+      const result = await api<{ card: string; option: number; label: string }>(`${base}/answer`, {
+        credential,
+      });
+      say(`${result.card} に ${result.option}（${result.label}）と答えました`, "ok");
+    } catch (error) {
+      if (active.current === controller && controller.signal.aborted) say("");
+      else say(actionError("答えられなかった　", error), "error");
+    } finally {
+      active.current = passkey.current = null;
+      setSigning(false);
+      await cache.invalidateQueries({ queryKey: projectKey(project) });
+    }
+  };
+  const coordinator = owner.thread === "coord" || owner.role === "coordinator";
+  return (
+    <div className="msg msg-left msg-card" data-card={card.card}>
+      <div
+        className={
+          answerable
+            ? "card"
+            : `card card-closed${card.answered ? " is-answered" : ""}${card.withdrawn ? " is-withdrawn" : ""}`
+        }
+      >
+        <div className="card-meta">
+          <div className="marks">
+            {main &&
+              (coordinator ? (
+                <span className="badge">調整役からの質問</span>
+              ) : (
+                <>
+                  <strong className="card-owner">{owner.title || owner.thread}</strong>
+                  {owner.title && owner.title !== owner.thread && (
+                    <span className="badge badge-subtle">{owner.thread}</span>
+                  )}
+                  <StateBadge state={owner.state} />
+                </>
+              ))}
+            <span className="badge badge-subtle">{card.card}</span>
+            {card.tainted && <span className="badge badge-tainted">外を読んだ</span>}
+          </div>
+          {main && !coordinator && <OpenThread id={owner.thread} />}
+        </div>
+        <SanitizedContent className="card-question" text={card.question} />
+        {!answerable &&
+          (card.answered ? (
+            <p className="card-note card-note-answered">
+              回答済み　{card.answered.option}. {card.answered.label}
+            </p>
+          ) : (
+            <p className="card-note">
+              {card.withdrawn
+                ? "スレッドが先に進んだため取り下げ"
+                : "スレッドが終了したため回答できません"}
+            </p>
+          ))}
+        <div className="option-list">
+          {cardOptions(card).map((option) => {
+            const label = `${option.number}. ${option.label}${option.recommended ? "（推奨）" : ""}`;
+            return (
+              <div
+                key={option.number}
+                className={
+                  answerable
+                    ? "option-item"
+                    : `option-item option-static${option.chosen ? " is-chosen" : ""}`
+                }
+              >
+                {answerable ? (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    className={option.recommended ? "option-btn recommended" : "option-btn"}
+                    title={option.consequence}
+                    onClick={() => answer(option.number)}
+                  >
+                    {"　" + label.slice(0, 100)}
+                  </button>
+                ) : (
+                  <div className="option-static-label">
+                    {option.chosen && "✓ "}
+                    {"　" + label.slice(0, 100)}
+                  </div>
+                )}
+                <div className="option-consequence">{option.consequence}</div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MessageBubble({
+  item: { text, side = "right", who = "あなた", tone, at = null, tainted, undelivered },
+  sending = false,
+}: {
+  item: Partial<Extract<ConversationItem, { kind: "message" }>> & { text: string };
+  sending?: boolean;
+}) {
+  return (
+    <div
+      className={`msg msg-${side}${tone ? " msg-" + tone : ""}${undelivered ? " is-undelivered" : ""}`}
+    >
+      <div className="msg-meta">
+        <span className="msg-who">{who}</span>
+        <Time at={at} />
+        {tainted && <span className="badge badge-tainted">外を読んだ</span>}
+      </div>
+      <SanitizedContent className="msg-bubble" text={text} />
+      {sending && (
+        <div className="msg-flag" role="status">
+          送信中
+        </div>
+      )}
+      {undelivered && (
+        <div className="msg-flag" role="note">
+          {UNDELIVERED_LABEL}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Row({ item, main }: { item: ConversationItem; main: boolean }) {
+  const { setSection, startThreadTransition } = useWorkspace();
+  switch (item.kind) {
+    case "message":
+      return <MessageBubble item={item} />;
+    case "answer":
+      return (
+        <div className="msg msg-right msg-answer">
+          <div className="msg-meta">
+            <span className="msg-who">あなた</span>
+            <Time at={item.at} />
+          </div>
+          <div className="msg-bubble">
+            <div className="answer-q">{item.question}</div>
+            <div className="answer-a">{item.text}</div>
+          </div>
+        </div>
+      );
+    case "card":
+      return <Question item={item} main={main} />;
+    case "brief":
+      return (
+        <details className="brief">
+          <summary>依頼文の冒頭を見る</summary>
+          <div className="brief-text">{item.text}</div>
+        </details>
+      );
+    case "log":
+      return (
+        <div className="log-line">
+          <span className="log-time">{chatTime(item.at)}</span>
+          <span className="log-kind">{item.eventKind}</span>
+          <span className="log-text">{item.text}</span>
+        </div>
+      );
+    case "divider":
+      return (
+        <div role="separator" className={`sys-divider${item.tone ? " sys-" + item.tone : ""}`}>
+          <div className="sys-body">
+            <span className="sys-text">{item.text}</span>
+            <Time at={item.at} />
+            {item.action?.kind === "thread" && <OpenThread id={item.action.thread} />}
+            {item.action?.kind === "diff" && (
+              <button
+                type="button"
+                className="btn-sm"
+                onClick={() => startThreadTransition(() => setSection("diff"))}
+              >
+                変更差分を見る
+              </button>
+            )}
+          </div>
+        </div>
+      );
+  }
+}
+
+const excerpt = (item: ConversationItem) => (item.kind === "card" ? item.card.question : item.text);
+
+export function Chat({
+  conversation,
+  thread,
+  main = false,
+  writable = true,
+  turn,
+}: {
+  conversation: Conversation;
+  thread?: string;
+  main?: boolean;
+  writable?: boolean;
+  turn: number;
+}) {
+  const { archived, project, setTab, setSection, thread: selected } = useWorkspace();
+  const cache = useQueryClient();
+  const bySeq = useMemo(
+    () => new Map(conversation.items.map((item) => [item.seq, item])),
+    [conversation.items],
+  );
+  const quote = (seq: number) => {
+    const target = bySeq.get(seq);
+    const other = main ? selected : "coord";
+    const source =
+      other &&
+      cache
+        .getQueryData<ThreadResponse>([...projectKey(project), "thread", other])
+        ?.events.find((event) => event.seq === seq);
+    const label = target
+      ? excerpt(target)
+      : source
+        ? String(source.text ?? source.question ?? "")
+        : "";
+    return target || source ? (
+      <button
+        type="button"
+        className="quote-link"
+        onClick={() => {
+          const pane = target ? (main ? "coord" : "thread") : main ? "thread" : "coord";
+          flushSync(() => {
+            setTab(pane);
+            if (pane === "thread") setSection("chat");
+          });
+          const row = document.querySelector<HTMLElement>(
+            `.${pane === "coord" ? "pane-main" : "pane-sub"} [data-seq="${seq}"]`,
+          );
+          row?.focus({ preventScroll: true });
+          row?.scrollIntoView({ block: "center" });
+          row?.classList.add("quote-highlight");
+          setTimeout(() => row?.classList.remove("quote-highlight"), 1600);
+        }}
+      >
+        返信元 #{seq}
+        {"　" + label.slice(0, 100)}
+      </button>
+    ) : (
+      <span>返信元 #{seq}</span>
+    );
+  };
+  const reply = useReply(thread);
+  const outgoing = useOutgoingMessages(thread, conversation.items);
+  return (
+    <div className="chat" aria-live={main ? "off" : undefined}>
+      {conversation.items.map((item) => (
+        <div key={`${item.seq}-${item.kind}`} data-seq={item.seq} tabIndex={-1}>
+          {item.kind === "message" && item.replyTo && quote(item.replyTo)}
+          <Row item={item} main={main} />
+          {writable && !archived && (
+            <button
+              type="button"
+              className="reply-action"
+              onClick={() => reply(item.seq, excerpt(item))}
+            >
+              返信
+            </button>
+          )}
+        </div>
+      ))}
+      {outgoing.map((item) => (
+        <MessageBubble key={`sending-${item.attempt}`} item={item} sending />
+      ))}
+      {!conversation.items.length &&
+        !outgoing.length &&
+        (main ? (
+          <div className="empty-state">
+            <p className="guide-title">調整役に頼みたいことを書く</p>
+          </div>
+        ) : (
+          <p className="muted small">まだ会話はありません。</p>
+        ))}
+      {conversation.working && (
+        <div className="working" role="status" aria-live="polite">
+          <div className="working-head">
+            <span className="working-dots" aria-hidden="true">
+              <span className="dot" />
+              <span className="dot" />
+              <span className="dot" />
+            </span>
+            <span className="working-text">{main && "調整役が"}作業中…</span>
+          </div>
+          <LiveOutput key={`${thread ?? "coord"}-${turn}`} thread={thread ?? "coord"} />
+          {!!conversation.progress?.length && (
+            <ul className="progress-list">
+              {conversation.progress.map((step, i) => (
+                <li key={i} className={`progress-item progress-${step.status || "todo"}`}>
+                  <span className="progress-mark">
+                    {step.status === "done" ? "✓" : step.status === "doing" ? "▶" : "○"}
+                  </span>
+                  <span>{step.text}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+      {conversation.undeliveredCount > 0 && (
+        <div className="undelivered-note" role="note">
+          <strong>
+            {UNDELIVERED_LABEL} {conversation.undeliveredCount} 件
+          </strong>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ChatScroll({
+  children,
+  follow,
+}: {
+  children: ReactNode;
+  follow: { current: boolean };
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    follow.current = true;
+  }, [follow]);
+  useLayoutEffect(() => {
+    if (follow.current) ref.current!.scrollTop = ref.current!.scrollHeight;
+  });
+  return (
+    <div
+      ref={ref}
+      className="pane-scroll chat-scroll"
+      onScroll={({ currentTarget: el }) => {
+        if (el.clientHeight) follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      }}
+    >
+      {children}
+    </div>
+  );
+}

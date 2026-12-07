@@ -6,9 +6,11 @@ import { errorMessage, failure } from "../state.ts";
 import { clip, quote } from "./body.ts";
 import { cardsOf, deriveAll, visible } from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
+import { alwaysTainted } from "../board.ts";
 import { requireHuman } from "./human.ts";
 import type { Tty } from "./human.ts";
 import { append, appendEvents, COORD, requireActiveProject, readEvents } from "./store.ts";
+import type { Event } from "./store.ts";
 import type { ProjectConfig } from "./store.ts";
 import { memoryHead } from "./memory.ts";
 import { route } from "./route.ts";
@@ -99,6 +101,8 @@ export async function renewCoordinator(
         prompt: body,
         mode: "read-only",
         cwd: config.repo,
+        ...(config.coordinatorModel === undefined ? {} : { model: config.coordinatorModel }),
+        ...(config.coordinatorEffort === undefined ? {} : { effort: config.coordinatorEffort }),
         background: true,
         casmId,
         project: { name: project, thread: COORD, role: "coordinator" },
@@ -140,6 +144,18 @@ export async function renew(
   return { casmId };
 }
 
+// The hub gates a tainted request without judging it, so the card says why it asks and shows the
+// head of the brief for the person to judge; it carries no recommendation.
+function gateQuestion(coordinator: string, request: Event): string {
+  const flat = (value: unknown): string => String(value).replace(/\s+/g, " ").trim();
+  const why = alwaysTainted(coordinator as Agent)
+    ? `${coordinator} の調整役は外の内容を読んだかを casm が見分けられないため、毎回確かめる`
+    : "調整役が外の内容（Web など）を読んだターンの依頼のため確かめる";
+  return clip(
+    `${request.agent} のスレッド「${flat(request.title)}」を立てますか（${why}）。依頼文: ${flat(request.brief)}`,
+    600,
+  );
+}
 // Requests the coordinator made with thread.new. A request is handled once: by a thread.created
 // that names it (requestSeq) or a thread.refused about it, so a hub restart cannot double it.
 export async function processRequests(
@@ -174,15 +190,12 @@ export async function processRequests(
                   origin: "hub",
                   thread: COORD,
                   about: request.seq,
-                  question: clip(
-                    `外の内容を読んだ調整役が ${String(request.agent)} のスレッド「${String(request.title).replace(/\n/g, " ")}」を頼んだ。立てますか`,
-                    300,
-                  ),
+                  question: gateQuestion(config.coordinator, request),
                   options: [
                     { label: "立てる", consequence: "依頼文のとおりにスレッドを立てる" },
                     { label: "立てない", consequence: "依頼を断り、調整役に伝える" },
                   ],
-                  recommended: 1,
+                  recommended: null,
                   tainted: false,
                 },
               ],
@@ -196,8 +209,10 @@ export async function processRequests(
       }
     }
     let agent = String(request.agent);
-    let model: string | undefined;
-    let effort: string | undefined;
+    // The coordinator may name the model and effort of a thread it asks for; a routed request
+    // takes the router's instead.
+    let model = typeof request.model === "string" ? request.model : undefined;
+    let effort = typeof request.effort === "string" ? request.effort : undefined;
     if (agent === "auto") {
       // The routing decision is kept in the ledger, so a retried request reuses it.
       let routed = readEvents(dir, project).find(
@@ -230,8 +245,8 @@ export async function processRequests(
         });
       }
       agent = String(routed.agent);
-      if (typeof routed.model === "string") model = routed.model;
-      if (typeof routed.effort === "string") effort = routed.effort;
+      model = typeof routed.model === "string" ? routed.model : undefined;
+      effort = typeof routed.effort === "string" ? routed.effort : undefined;
     }
     if (!config.agents.includes(agent as Agent)) {
       refuse(dir, project, request.seq, "agent not allowed");

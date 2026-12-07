@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { read } from "../src/project/protocol.ts";
-import { close } from "../src/project/human.ts";
+import { close, say } from "../src/project/human.ts";
 import { runHub } from "../src/project/hub.ts";
 import { route } from "../src/project/route.ts";
 import { append, projectPath, readConfig, readEvents } from "../src/project/store.ts";
@@ -141,6 +141,41 @@ test("a closed thread with a verdict is recorded once", async () => {
     close(box.dir, "demo", second.thread, "discarded", {}, human);
     await runHub(box.dir, box.env, hubOnce);
     assert.equal(kinds(box, "recorder.failed")[0]!.thread, second.thread);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("the coordinator may name a thread's model and effort; project.json names its own", async () => {
+  const box = projectBox({}, { agents: ["claude", "codex"] });
+  try {
+    configure(box, { coordinatorModel: "coord-model", coordinatorEffort: "high" });
+    box.setResult("ok");
+    const request = append(box.dir, "demo", {
+      kind: "thread.requested",
+      origin: "agent",
+      thread: "coord",
+      agent: "codex",
+      title: "設計",
+      brief: "設計して",
+      mode: "read-only",
+      model: "design-model",
+      effort: "xhigh",
+      tainted: false,
+    });
+    await runHub(box.dir, box.env, hubOnce);
+    await settle(box.dir);
+    const created = kinds(box, "thread.created").find((e) => e.requestSeq === request.seq)!;
+    const record = sessions(box.dir).find((r) => r.casmId === created.casmId)!;
+    assert.equal(record.model, "design-model");
+    assert.equal(record.effort, "xhigh");
+
+    say(box.dir, "demo", "進めて", {}, human, false);
+    await runHub(box.dir, box.env, hubOnce);
+    await settle(box.dir);
+    const coord = sessions(box.dir).find((r) => r.project?.role === "coordinator")!;
+    assert.equal(coord.model, "coord-model");
+    assert.equal(coord.effort, "high");
   } finally {
     box.cleanup();
   }

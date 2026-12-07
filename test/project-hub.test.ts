@@ -235,7 +235,7 @@ test("the coordinator's follow-up and the person's session are requests; a taint
     const body = prompts(box).at(-1)!;
     assert.match(
       body,
-      /\[casm hub\] 調整役からの追加の依頼（依頼文と同じく扱う）\n> git diff を貼って/,
+      /\[casm hub\] 調整役からの追加の依頼（依頼文と同じく扱う。戻せない操作の前は人に確かめる）\n> git diff を貼って/,
     );
     append(box.dir, "demo", {
       kind: "message",

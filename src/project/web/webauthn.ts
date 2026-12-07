@@ -5,16 +5,12 @@
 import { createHash, createPublicKey, timingSafeEqual, verify } from "node:crypto";
 import { decodeCbor, decodeCborPrefix } from "./cbor.ts";
 import type { CborValue } from "./cbor.ts";
+import type { Assertion, Registration } from "./types.ts";
+
+export type { Assertion, Registration } from "./types.ts";
 
 export type Expected = { challenge: string; origin: string; rpId: string };
 export type StoredCredential = { id: string; publicKeyPem: string; signCount: number };
-export type Assertion = {
-  id: string;
-  clientDataJSON: string;
-  authenticatorData: string;
-  signature: string;
-};
-export type Registration = { id: string; clientDataJSON: string; attestationObject: string };
 
 export class WebAuthnError extends Error {}
 const fail = (step: string, why: string): never => {

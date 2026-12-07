@@ -5,21 +5,8 @@ import { isMissing, readRecord } from "../../state.ts";
 import { PREFIX, sanitize, splitLines } from "../protocol.ts";
 import { threadView } from "../thread.ts";
 
-type LiveStep = {
-  id: string;
-  kind: "tool" | "thinking" | "status";
-  label: string;
-  detail: string | null;
-  state: "running" | "done";
-};
-type LiveOutput = { steps: LiveStep[]; text: string; truncated: boolean };
-export type LiveSnapshot = LiveOutput & {
-  running: boolean;
-  agent: string | null;
-  startedAt: string | null;
-  lastOutputAt: string | null;
-};
-
+import type { LiveStep, LiveOutput, LiveSnapshot } from "./types.ts";
+export type { LiveSnapshot } from "./types.ts";
 const STEP_LIMIT = 200;
 const TEXT_LIMIT = 64 * 1024;
 const OUTPUT_LIMIT = 256 * 1024;

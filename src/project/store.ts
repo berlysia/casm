@@ -31,21 +31,15 @@ import {
   failure,
   isMissing,
   privateRead,
+  processMatches,
   rethrow,
 } from "../state.ts";
+import type { Event, Origin } from "./types.ts";
+
+export type { Event, Origin } from "./types.ts";
 
 export const LEDGER_VERSION = 1;
 export const COORD = "coord";
-export type Origin = "human" | "agent" | "hub";
-export type Event = {
-  v: number;
-  seq: number;
-  at: string;
-  kind: string;
-  origin: Origin;
-  thread?: string;
-  [key: string]: unknown;
-};
 export type NewEvent = { kind: string; origin: Origin; thread?: string; [key: string]: unknown };
 export type ProjectConfig = {
   schemaVersion: number;
@@ -56,6 +50,9 @@ export type ProjectConfig = {
   archivedAt?: string;
   repo: string;
   coordinator: "claude" | "codex" | "agy";
+  // Optional: passed to the coordinator's CLI when a coordinator session starts (renew included).
+  coordinatorModel?: string;
+  coordinatorEffort?: string;
   agents: Agent[];
   dailyThreads?: number;
   autonomy: { coordinatorTurns: number; threadSendsPerDay: number };
@@ -64,6 +61,8 @@ export type ProjectConfig = {
   recorder?: { command: string[] };
   defaultAgent?: string;
   compact?: { contextTokens?: number; turns?: number };
+  // The person's check command, run by the hub in a review_ready thread's worktree (verify.ts).
+  verify?: { command: string[]; timeoutSec?: number };
 };
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -167,6 +166,8 @@ export function initProject(
     name: string;
     repo: string;
     coordinator?: string;
+    coordinatorModel?: string;
+    coordinatorEffort?: string;
     agents?: string[];
     canonicalRepo?: boolean;
   },
@@ -208,6 +209,8 @@ export function initProject(
       projectId: randomUUID(),
       revision: 0,
       ...settings,
+      ...(options.coordinatorModel && { coordinatorModel: options.coordinatorModel }),
+      ...(options.coordinatorEffort && { coordinatorEffort: options.coordinatorEffort }),
       autonomy: { coordinatorTurns: 10, threadSendsPerDay: 20 },
     };
     const staging = mkdtempSync(join(root, ".create-"));
@@ -220,6 +223,24 @@ export function initProject(
       throw error;
     }
     return { project: options.name, dir: path };
+  } finally {
+    release();
+  }
+}
+// The person's check command (verify.ts); undefined removes it.
+export function setVerify(
+  dir: string,
+  name: string,
+  verify: { command: string[]; timeoutSec?: number } | undefined,
+): ProjectConfig {
+  const release = acquireKeyedLock(dir, `project:${checkName(name)}`);
+  try {
+    const config = requireActiveProject(dir, name);
+    const next: ProjectConfig = { ...config };
+    if (verify === undefined) delete next.verify;
+    else next.verify = verify;
+    atomicWrite(join(projectPath(dir, name), "project.json"), `${JSON.stringify(next, null, 2)}\n`);
+    return next;
   } finally {
     release();
   }
@@ -361,7 +382,19 @@ function changeProject<T>(
 }
 
 function requireIdle(dir: string, name: string): void {
+  const events = readEvents(dir, name);
+  const finished = new Set(
+    events.filter((e) => e.kind === "verify.finished").map((e) => e.started),
+  );
+  const verifying = events.some(
+    (e) =>
+      e.kind === "verify.started" &&
+      !finished.has(e.seq) &&
+      typeof e.pid === "number" &&
+      processMatches(e.pid, typeof e.pidStart === "string" ? e.pidStart : null),
+  );
   if (
+    verifying ||
     sessions(dir).some((record) => record.project?.name === name && record.status === "running") ||
     allThreads(dir, name).some((thread) => thread.state === "working")
   )

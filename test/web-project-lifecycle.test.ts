@@ -35,11 +35,11 @@ const web: WebConfig = {
 };
 const tty = { assurance: "tty" } as const;
 
-function fixture(t: TestContext) {
+async function fixture(t: TestContext) {
   const box = projectBox();
   t.after(box.cleanup);
   const config = { ...web, repos: [box.repo] };
-  const handle = createWebHandler(box.dir, config);
+  const handle = await createWebHandler(box.dir, config);
   const origin = "https://" + config.host;
   const auth = new SoftAuthenticator(config.host, origin);
   function request(path: string, body?: unknown, owner = config.owner) {
@@ -87,7 +87,7 @@ function fixture(t: TestContext) {
 }
 
 test("management lists active and archived projects and keeps the original index shape", async (t) => {
-  const w = fixture(t);
+  const w = await fixture(t);
   initProject(w.dir, { name: "hidden", repo: w.repo });
   const hidden = archiveProject(w.dir, "hidden", tty);
   assert.deepEqual(await w.ok("/api/projects"), [{ name: "demo", threads: 0, open: 0, cards: 0 }]);
@@ -115,7 +115,7 @@ test("management lists active and archived projects and keeps the original index
 });
 
 test("creation and lifecycle confirmations bind the fields, project identity and revision", async (t) => {
-  const w = fixture(t);
+  const w = await fixture(t);
   await w.enroll();
   const create = "/api/projects/create";
   const fields = { name: "next", repo: w.repo, coordinator: "agy", agents: ["codex"] };
@@ -171,7 +171,7 @@ test("creation and lifecycle confirmations bind the fields, project identity and
 });
 
 test("repo allow-list is canonical, shallow and fail-closed; both APIs hide arbitrary paths", async (t) => {
-  const w = fixture(t);
+  const w = await fixture(t);
   const roots = join(w.root, "roots");
   const direct = join(roots, "direct");
   const nested = join(roots, "group", "nested");
@@ -214,7 +214,7 @@ test("repo allow-list is canonical, shallow and fail-closed; both APIs hide arbi
 });
 
 test("tailnet proposals are validated; passkeys approve the proposed fields or reject one proposal", async (t) => {
-  const w = fixture(t);
+  const w = await fixture(t);
   await w.enroll();
   const route = "/api/project-proposals";
   const fields = {
@@ -276,7 +276,7 @@ test("tailnet proposals are validated; passkeys approve the proposed fields or r
 });
 
 test("approval leaves the proposal pending if the project name was taken", async (t) => {
-  const w = fixture(t);
+  const w = await fixture(t);
   await w.enroll();
   const proposal = await w.ok("/api/project-proposals", {
     name: "next",
@@ -292,7 +292,7 @@ test("approval leaves the proposal pending if the project name was taken", async
 });
 
 test("a project that starts working after confirmation returns HTTP 409", async (t) => {
-  const w = fixture(t);
+  const w = await fixture(t);
   await w.enroll();
   const archive = "/api/p/demo/archive";
   const del = "/api/p/demo/delete";
@@ -305,7 +305,7 @@ test("a project that starts working after confirmation returns HTTP 409", async 
 
 for (const action of ["deleted", "archived"] as const) {
   test("SSE ends when a project is " + action, { timeout: 4000 }, async (t) => {
-    const w = fixture(t);
+    const w = await fixture(t);
     const finished = new Promise<string>((resolve) => {
       const res = {
         writeHead() {},

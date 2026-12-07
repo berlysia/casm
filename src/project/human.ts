@@ -1,6 +1,8 @@
 // casm project: entry points that record the person's own word (answer, close, human send/say).
 // The check is a fence, not a boundary: a process with the user's uid can allocate a terminal and
 // clear these variables. Stage 5 adds presence-bound approval; until then assurance is "tty".
+import { adopt } from "./adopt.ts";
+
 import { AGENT_HINTS, localAgentName } from "../envelope.ts";
 import { failure } from "../state.ts";
 import { cardsOf, deriveThread, visible } from "./derive.ts";
@@ -8,7 +10,7 @@ import type { Card } from "./derive.ts";
 import { textProblem } from "./protocol.ts";
 import { appendEvents, checkCard, checkThread, COORD, requireActiveProject } from "./store.ts";
 import type { Event, NewEvent, Origin } from "./store.ts";
-import { branchRef, recordLookup } from "./thread.ts";
+import { branchRef, recordLookup, threadView } from "./thread.ts";
 
 export type Tty = { stdin: boolean; stderr: boolean };
 const AGENT_MARKERS = ["CASM_DEPTH", "CASM_SELF", "CASM_PARENT", ...AGENT_HINTS];
@@ -125,6 +127,11 @@ export function findCard(events: Event[], cardId: string, seq = checkCard(cardId
     throw failure(
       2,
       `Card already answered: ${cardId} — 答えは取り消せない。続きは受信箱で確かめる`,
+    );
+  if (card.withdrawn !== null)
+    throw failure(
+      2,
+      `Card withdrawn: ${cardId} — スレッドが答えを待たずに先へ進んだので答えなくてよい`,
     );
   if (closedOrFailed(events, card.thread))
     throw failure(
@@ -290,14 +297,20 @@ export function close(
   verdict: string | undefined,
   env: NodeJS.ProcessEnv,
   tty: Tty,
+  options: { merge?: boolean } = {},
 ): Event {
   requireActiveProject(dir, project);
-  checkClose(thread, verdict);
+  checkClose(thread, verdict, options.merge === true);
   requireHuman(env, tty, "thread close");
-  return recordClose(dir, project, thread, verdict, { assurance: "tty" });
+  return recordClose(dir, project, thread, verdict, () => ({
+    assurance: "tty",
+    ...(options.merge && { merged: adopt(dir, threadView(dir, project, thread)) }),
+  }));
 }
-export function checkClose(thread: string, verdict: string | undefined): void {
+export function checkClose(thread: string, verdict: string | undefined, merge = false): void {
   checkThread(thread);
+  if (merge && verdict !== "adopted")
+    throw failure(2, "--merge goes with --verdict adopted — 取り込むのは採用したときだけ");
   if (thread === COORD)
     throw failure(
       2,

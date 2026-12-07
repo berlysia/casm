@@ -13,7 +13,7 @@ import {
 import { join } from "node:path";
 import { test } from "node:test";
 import { deriveAll } from "../src/project/derive.ts";
-import { append, appendEvents, initProject, readEvents } from "../src/project/store.ts";
+import { append, appendEvents, initProject, readConfig, readEvents } from "../src/project/store.ts";
 import { acquireKeyedLock } from "../src/state.ts";
 import { cli, initGitRepo, sandbox } from "./helpers.ts";
 
@@ -80,8 +80,11 @@ test("init requires --cwd outside the state directory", async () => {
       repo,
       "--coordinator",
       "agy",
+      "--coordinator-model",
+      "gemini-4-carbon-high",
     ]);
     assert.equal(agyCoord.code, 0, agyCoord.stderr);
+    assert.equal(readConfig(box.dir, "e").coordinatorModel, "gemini-4-carbon-high");
     assert.equal(
       (await cli(box.env, ["project", "init", "d", "--cwd", repo, "--agents", "codex,foo"])).code,
       2,

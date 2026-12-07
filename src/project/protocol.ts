@@ -77,6 +77,8 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       after: { type: "threads", optional: true },
       work: { type: "enum", values: KINDS, optional: true },
       size: { type: "enum", values: ["S", "M", "L"], optional: true },
+      model: { type: "text", min: 1, max: 100, optional: true },
+      effort: { type: "enum", values: ["low", "medium", "high", "xhigh", "max"], optional: true },
     },
   },
   "thread.send": {

@@ -281,13 +281,13 @@ test("readLiveSnapshot bounds stdout reads and ignores unsafe permissions and sy
 });
 
 // Use the HTTP parser and ServerResponse without binding a port.
-function connect(
+async function connect(
   t: TestContext,
   dir: string,
   id: string,
   login?: string,
 ): Promise<IncomingMessage> {
-  const server = createServer(createWebHandler(dir, config));
+  const server = createServer(await createWebHandler(dir, config));
   const requestBytes = new PassThrough();
   const responseBytes = new PassThrough();
   const client = Duplex.from({ readable: responseBytes, writable: requestBytes });

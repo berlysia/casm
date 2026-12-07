@@ -13,12 +13,12 @@ import { git, parentRecord } from "./helpers.ts";
 import { projectBox } from "./project-helpers.ts";
 import { SoftAuthenticator } from "./soft-authenticator.ts";
 
-function fixture() {
+async function fixture() {
   const box = projectBox();
   const host = "test.tail0000.ts.net",
     owner = "owner@example.org",
     origin = "https://" + host;
-  const handler = createWebHandler(box.dir, {
+  const handler = await createWebHandler(box.dir, {
     owner,
     host,
     httpsPort: 443,
@@ -109,7 +109,7 @@ function fixture() {
 }
 
 test("passkey merge binds source OID and target, and returns the actual merge commit", async () => {
-  const w = fixture();
+  const w = await fixture();
   try {
     await w.enroll();
     const assertion = await w.challenge();
@@ -149,7 +149,7 @@ test("passkey merge binds source OID and target, and returns the actual merge co
 });
 
 test("merge conflicts restore the clean target and leave the thread open", async () => {
-  const w = fixture();
+  const w = await fixture();
   try {
     await w.enroll();
     writeFileSync(join(w.repo, "feature"), "person\n");
@@ -170,7 +170,7 @@ test("merge conflicts restore the clean target and leave the thread open", async
 });
 
 test("target, unsupported merges and reply/interrupt messages are validated by the owner routes", async () => {
-  const w = fixture();
+  const w = await fixture();
   try {
     git(w.repo, "branch", "release");
     assert.equal((await w.post(w.url + "target", { targetRef: "missing" })).status, 400);

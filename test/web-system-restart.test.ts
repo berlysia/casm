@@ -14,11 +14,11 @@ import { SoftAuthenticator } from "./soft-authenticator.ts";
 
 const config = { host: "hub.test", owner: "me", port: 0, httpsPort: 443, notify: { ntfy: null } };
 const origin = "https://hub.test";
-function windowBox() {
+async function windowBox() {
   const box = projectBox();
   const sourceRoot = join(box.root, "src");
   cpSync(new URL("../src/", import.meta.url), sourceRoot, { recursive: true });
-  const handler = createWebHandler(box.dir, config, { sourceRoot });
+  const handler = await createWebHandler(box.dir, config, { sourceRoot });
   // Exercise Node's response serialization and finish event over an in-memory transport.
   function call(path: string, body?: unknown, onFinish?: (res: ServerResponse) => void) {
     let output = "";
@@ -62,7 +62,7 @@ test(
   "global events send the initial system and push a static-only update",
   { timeout: 8000 },
   async () => {
-    const w = windowBox();
+    const w = await windowBox();
     const stream = w.call("/api/events");
     try {
       const { status, value } = await w.call("/api/system").json();
@@ -100,7 +100,7 @@ test(
 );
 
 test("restart requires a passkey bound to the operation, target and live generation; signals after HTTP 200 finishes", async (t) => {
-  const w = windowBox();
+  const w = await windowBox();
   const manager = { INVOCATION_ID: "test", XPC_SERVICE_NAME: "test" };
   let stopWeb = registerRuntime(w.dir, "web", manager);
   const stopHub = registerRuntime(w.dir, "hub", manager);

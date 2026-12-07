@@ -3,6 +3,7 @@ import { resolve as resolvePath } from "node:path";
 import { localAgentName } from "../envelope.ts";
 import { proposeProject } from "./web/proposals.ts";
 import { readFileSync } from "node:fs";
+import { milliseconds } from "../proc.ts";
 import { failure, ensureState } from "../state.ts";
 import type { WorkerMode } from "../worktree.ts";
 import { renew } from "./coordinator.ts";
@@ -19,11 +20,13 @@ import {
 import type { Tty } from "./human.ts";
 import { registerRuntime, restart, systemStatus } from "./runtime.ts";
 import type { Target } from "./runtime.ts";
+import { follow } from "./follow.ts";
 import { runHub } from "./hub.ts";
 import { watch } from "./watch.ts";
 import { loadWebConfig, publicOrigin } from "./web/config.ts";
 import { createEnrollToken, listCredentials, revokeCredential } from "./web/credentials.ts";
 import { startNotify } from "./web/notify.ts";
+import { browserOpener, listening, openInBrowser, windowUrl } from "./web/open.ts";
 import { startWeb } from "./web/server.ts";
 import {
   inboxJson,
@@ -46,6 +49,7 @@ import {
   initProject,
   listProjects,
   readConfig,
+  setVerify,
   readEvents,
 } from "./store.ts";
 import { allThreads, newThread, threadView } from "./thread.ts";
@@ -129,22 +133,25 @@ function positionals(parsed: Parsed, count: number, usage: string): string[] {
   return parsed.positionals;
 }
 
-export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--agents <a,b,...>]
+export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--coordinator-model <m>] [--coordinator-effort <e>] [--agents <a,b,...>]
   project list [--all|--archived] [--json]
   project archive|unarchive <name>
   project delete <name> --yes
   project propose <name> --cwd <repo> [--coordinator <agent>] [--agents <a,b,...>] [--why <text>]
+  project verify <name> [--off | [--timeout <sec>] -- <command> [args...]]   (person only; the hub runs it on each review_ready branch)
   thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
   thread send <project> <thread> [--reply-to <seq>] -- <message|->
   thread list <project> [--json]
   thread read <project> <thread> [--json]
   thread target <project> <thread> <ref>
-  thread close <project> <thread> [--verdict adopted|patched|redone|discarded]   (person only)
+  thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--merge]   (person only; --merge merges the branch first)
   say <project> [--interrupt] [--reply-to <seq>] -- <message|->
   answer <project> <card> <number>   (person only)
   inbox <project> [--json]
   watch <project>   (keeps the inbox on screen; the person answers cards there)
+  follow <project> [--after <seq>] [--once] [--timeout <s>]   (one JSON line per reply, card or thread report, for the agent that asked)
   web   (the web window on 127.0.0.1 for Tailscale Serve; needs web.json)
+  web open [<project>] [--print]   (the running window's URL; opens it in this desktop's browser)
   web enroll | web passkeys | web revoke <id>   (enroll and revoke: person only)
   hub run [--project <p>] [--once] [--max-concurrent <n>]
   coordinator renew <project>   (person only)
@@ -170,25 +177,35 @@ const HELP: Record<string, string> = {
 
 ${START}
 使い方:
-  casm project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--agents <a,b,...>]
+  casm project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--coordinator-model <m>] [--coordinator-effort <e>] [--agents <a,b,...>]
   casm project list [--all|--archived] [--json]
   casm project archive|unarchive <name>   （本人のみ）
   casm project delete <name> --yes       （本人のみ）
   casm project propose <name> --cwd <repo> [--coordinator <agent>] [--agents <a,b,...>] [--why <text>]
+  casm project verify <name> [--off | [--timeout <sec>] -- <command> [args...]]   （本人のみ）
 
   <name> は小文字英数字とハイフンで 1〜40 文字（先頭は英数字）。
   --coordinator は調整役のエージェント（既定 claude）、--agents はスレッドに使ってよい
   エージェント（既定 claude,codex,opencode,agy）。
   エージェントセッションから作成するときは propose で提案し、Web で本人が承認する。
+  --coordinator-model・--coordinator-effort は調整役の CLI に渡すモデルと effort（既定は各 CLI の既定）。
+  作った後で変えるときは project.json の coordinatorModel・coordinatorEffort を書き換え、
+  casm coordinator renew <project> で調整役を替える。
+
+  verify は、スレッドが review_ready になったとき hub がそのブランチで走らせる確認のコマンド。
+  結果は調整役に届き、調整役は通過したものだけを人に渡す。
 
 例:
   casm project init my-app --cwd ~/src/my-app
+  casm project verify my-app -- pnpm run test
+  casm project init my-app --cwd ~/src/my-app --coordinator agy --coordinator-model gemini-4-carbon-high
   casm project list
 
 主なコマンド（それぞれ --help で説明と例）:
   casm say <project> -- "..."        調整役に話しかける
   casm inbox <project>               受信箱（質問カードと各スレッドの様子）を一度表示
   casm watch <project>               受信箱を表示し続け、その場でカードに答える
+  casm follow <project>              返信・カード・スレッドの報告が届くたびに JSON を 1 行出す（頼んだエージェント向け）
   casm answer <project> <card> <n>   カードに番号で答える（本人のみ）
   casm thread list|read|send|new|close ...   スレッドを見る・話す・作る・閉じる
   casm hub run [--project <p>]       調整役とスレッドを動かす常駐プロセス
@@ -208,7 +225,8 @@ ${START}
   casm thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place]
                   [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
   casm thread target <project> <thread> <ref>
-  casm thread close <project> <thread> [--verdict adopted|patched|redone|discarded]   （本人のみ）
+  casm thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--merge]   （本人のみ）
+      --merge はブランチをリポジトリの今のブランチへ --no-ff で取り込んでから閉じる（--verdict adopted のときだけ）
 
   <thread> は t- と 16 進 8 桁（例: t-0123abcd）。casm thread list <project> で確かめる。
   ふだんスレッドは調整役が作る。人は list / read で様子を見て、send で伝え、close で閉じる。
@@ -217,7 +235,7 @@ ${START}
   casm thread list my-app
   casm thread read my-app t-0123abcd
   casm thread send my-app t-0123abcd -- "テストも足して"
-  casm thread close my-app t-0123abcd --verdict adopted
+  casm thread close my-app t-0123abcd --verdict adopted --merge
 `,
   say: `casm say — 調整役に話しかける（依頼・追加の指示・質問）
 
@@ -226,6 +244,7 @@ ${START}
 
   本文は -- の後ろに 1 つの引数で渡す（空白を含むなら引用符で囲む）。
   -- - なら標準入力から読む。調整役は casm hub run が動いていれば次の巡回で読む。
+  出力の seq を casm follow <project> --after <seq> に渡すと、この発言の後の返信を待てる。
 
 例:
   casm say my-app -- "ログイン画面のバグを直して、テストも足して"
@@ -255,6 +274,22 @@ ${START}
 例:
   casm inbox my-app
   casm answer my-app c-12 1
+`,
+  follow: `casm follow — 返信・カード・スレッドの報告を、頼んだエージェントへ届ける
+
+使い方:
+  casm follow <project> [--after <seq>] [--once] [--timeout <s>]
+
+  調整役の返信、答えを待つカード、スレッドの確認待ち・失敗・一時停止・ブロック、調整役の停止を、
+  届くたびに JSON で 1 行ずつ出す。各行の seq を次の --after に渡すと続きから待てる。
+  --after を省くと今の末尾から（これから届くものだけ）。say や thread send の出力の seq を渡すと取りこぼさない。
+  --once は最初の 1 回分を出して終わる（終了コード 0）。--timeout を過ぎると {"kind":"timeout"} を出して終了コード 10。
+  hub が動いていないと何も届かないので、標準エラーに知らせる。
+
+例:
+  casm say my-app -- "README の誤字を直して"      # {"seq":42,...}
+  casm follow my-app --after 42 --once --timeout 3600
+  casm follow my-app --after 42                    # 出し続ける（行ごとに知らせる道具向け）
 `,
   watch: `casm watch — 受信箱を表示し続け、その場で質問カードに答える
 
@@ -290,6 +325,7 @@ ${START}
   casm web                       127.0.0.1 で待ち受ける（Tailscale Serve で公開する）
   casm web status [--json]
   casm web restart               （本人のみ）
+  casm web open [<project>]      動いている窓の URL を出し、手元のデスクトップならブラウザで開く（--print で出すだけ）
   casm web enroll                passkey を登録する URL を出す（本人のみ）
   casm web passkeys              登録済みの passkey を一覧
   casm web revoke <id>           passkey を取り消す（本人のみ）
@@ -301,6 +337,7 @@ ${START}
 
 例:
   casm web
+  casm web open my-app
   casm web enroll
 `,
   coordinator: `casm coordinator — 調整役のセッションを扱う
@@ -401,6 +438,39 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         );
       return 0;
     }
+    if (sub === "verify") {
+      // The words after -- are the command itself (no shell), so they are not one text.
+      const dash = rest.indexOf("--");
+      const head = dash === -1 ? rest : rest.slice(0, dash);
+      const command = dash === -1 ? [] : rest.slice(dash + 1);
+      const parsed = parse(head, ["--timeout"], ["--off"]);
+      const [name] = positionals(
+        parsed,
+        1,
+        "casm project verify <name> [--off | [--timeout <sec>] -- <command> [args...]]",
+      );
+      const dir = ensureState();
+      if (command.length === 0 && !parsed.flags.has("--off")) {
+        json({ project: name, verify: readConfig(dir, name!).verify ?? null });
+        return 0;
+      }
+      requireHuman(process.env, tty(), "project verify");
+      if (parsed.flags.has("--off")) {
+        setVerify(dir, name!, undefined);
+        json({ project: name, verify: null });
+        return 0;
+      }
+      const timeout = value(parsed, "--timeout");
+      const timeoutSec = timeout === undefined ? undefined : Number(timeout);
+      if (timeoutSec !== undefined && !(Number.isInteger(timeoutSec) && timeoutSec > 0))
+        throw failure(2, "--timeout takes whole seconds, e.g. --timeout 900");
+      const next = setVerify(dir, name!, {
+        command,
+        ...(timeoutSec === undefined ? {} : { timeoutSec }),
+      });
+      json({ project: name, verify: next.verify });
+      return 0;
+    }
     if (sub === "archive" || sub === "unarchive" || sub === "delete") {
       const parsed = parse(rest, [], sub === "delete" ? ["--yes"] : []);
       const [name] = positionals(parsed, 1, `casm project ${sub} <name>`);
@@ -420,11 +490,17 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     if (sub !== "init" && sub !== "propose")
       throw failure(
         2,
-        `usage: casm project init|list|archive|unarchive|delete|propose ... (unknown subcommand: ${sub})`,
+        `usage: casm project init|list|archive|unarchive|delete|propose|verify ... (unknown subcommand: ${sub})`,
       );
     const parsed = parse(
       rest,
-      ["--cwd", "--coordinator", "--agents", ...(sub === "propose" ? ["--why"] : [])],
+      [
+        "--cwd",
+        "--coordinator",
+        "--agents",
+        ...(sub === "init" ? ["--coordinator-model", "--coordinator-effort"] : []),
+        ...(sub === "propose" ? ["--why"] : []),
+      ],
       [],
     );
     const [name] = positionals(parsed, 1, `casm project ${sub} <name> --cwd <repo>`);
@@ -444,6 +520,12 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       ...(value(parsed, "--coordinator") === undefined
         ? {}
         : { coordinator: value(parsed, "--coordinator")! }),
+      ...(value(parsed, "--coordinator-model") === undefined
+        ? {}
+        : { coordinatorModel: value(parsed, "--coordinator-model")! }),
+      ...(value(parsed, "--coordinator-effort") === undefined
+        ? {}
+        : { coordinatorEffort: value(parsed, "--coordinator-effort")! }),
       ...(agents === undefined ? {} : { agents: agents.split(",").filter(Boolean) }),
     };
     const dir = ensureState();
@@ -571,11 +653,17 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       return 0;
     }
     if (sub === "close") {
-      const parsed = parse(rest, ["--verdict"], []);
+      const parsed = parse(rest, ["--verdict"], ["--merge"]);
       const [project, thread] = positionals(parsed, 2, "casm thread close <project> <thread>");
       checkName(project!);
-      const event = close(dir, project!, thread!, value(parsed, "--verdict"), process.env, tty());
-      json({ seq: event.seq, thread });
+      const event = close(dir, project!, thread!, value(parsed, "--verdict"), process.env, tty(), {
+        merge: parsed.flags.has("--merge"),
+      });
+      json({
+        seq: event.seq,
+        thread,
+        ...(event.merged === undefined ? {} : { merged: event.merged }),
+      });
       return 0;
     }
     throw failure(
@@ -632,6 +720,11 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     const dir = ensureState();
     if (sub === undefined) {
       const config = loadWebConfig(dir);
+      if (await listening(config.port))
+        throw failure(
+          1,
+          `casm web is already running on 127.0.0.1:${config.port}; open ${windowUrl(config, null)} (or run casm web open)`,
+        );
       const server = await startWeb(dir, config);
       let stopped;
       try {
@@ -662,6 +755,25 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       stopped();
       return 0;
     }
+    if (sub === "open") {
+      const parsed = parse(rest, [], ["--print"]);
+      if (parsed.positionals.length > 1)
+        throw failure(2, "usage: casm web open [<project>] [--print]");
+      const [project] = parsed.positionals;
+      if (project !== undefined) checkName(project);
+      const config = loadWebConfig(dir);
+      const url = windowUrl(config, project ?? null);
+      process.stdout.write(`${url}\n`);
+      if (!(await listening(config.port)))
+        process.stderr.write(
+          `casm web is not running on 127.0.0.1:${config.port}. Start its service, or run casm web in another terminal; then publish it once with\n  tailscale serve --bg --https=${config.httpsPort} http://127.0.0.1:${config.port}\n`,
+        );
+      const opener = parsed.flags.has("--print")
+        ? null
+        : browserOpener(process.platform, process.env);
+      if (opener !== null) openInBrowser(opener, url);
+      return 0;
+    }
     if (sub === "enroll") {
       positionals(parse(rest, [], []), 0, "casm web enroll");
       requireHuman(process.env, tty(), "web enroll");
@@ -683,7 +795,36 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       json(revokeCredential(dir, id!).map(({ id: removed, name }) => ({ id: removed, name })));
       return 0;
     }
-    throw failure(2, `usage: casm web [enroll|passkeys|revoke <id>] (unknown subcommand: ${sub})`);
+    throw failure(
+      2,
+      `usage: casm web [open|enroll|passkeys|revoke <id>] (unknown subcommand: ${sub})`,
+    );
+  },
+  follow: async (args) => {
+    if (wantsHelp(args)) return help("follow");
+    const parsed = parse(args, ["--after", "--timeout"], ["--once"]);
+    const [project] = positionals(
+      parsed,
+      1,
+      "casm follow <project> [--after <seq>] [--once] [--timeout <s>]",
+    );
+    checkName(project!);
+    const after = value(parsed, "--after");
+    if (after !== undefined && !/^(0|[1-9][0-9]*)$/.test(after))
+      throw failure(
+        2,
+        "--after takes a seq (a whole number from say, thread send or a follow line)",
+      );
+    const timeout = value(parsed, "--timeout");
+    const timeoutSec = timeout === undefined ? undefined : Number(timeout);
+    if (timeoutSec !== undefined && !(Number.isFinite(timeoutSec) && timeoutSec > 0))
+      throw failure(2, "--timeout must be positive seconds, e.g. --timeout 3600");
+    return await follow(ensureState(), project!, {
+      once: parsed.flags.has("--once"),
+      pollMs: milliseconds(process.env, "CASM_FOLLOW_POLL_MS", 1000),
+      ...(after === undefined ? {} : { after: Number(after) }),
+      ...(timeoutSec === undefined ? {} : { timeoutSec }),
+    });
   },
   watch: async (args) => {
     if (wantsHelp(args)) return help("watch");

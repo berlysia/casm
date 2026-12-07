@@ -1,0 +1,375 @@
+import type { Card, Event, ThreadView } from "../../../types.ts";
+import type { InboxResponse, ThreadResponse } from "../../types.ts";
+import { isCardAnswerable, isCardOpen } from "./cards.ts";
+import { stateLabel, verdictLabel } from "./status.ts";
+import { clip } from "./text.ts";
+
+const INTERNAL_EVENTS = new Set([
+  "delivered",
+  "turn.finished",
+  "progress",
+  "report",
+  "state",
+  "card.answered",
+  "compact.started",
+  "thread.linked",
+  "thread.routed",
+  "recorder.done",
+  "recorder.failed",
+  "protocol.rejected",
+]);
+const REPORT_DIVIDER_STATES = new Set(["review_ready", "failed", "paused", "done"]);
+export const UNDELIVERED_LABEL = "未配達";
+
+type CardOwner = Pick<ThreadView, "thread" | "role" | "title" | "state">;
+type DividerAction = { kind: "thread"; thread: string } | { kind: "diff" };
+type Item =
+  | {
+      kind: "message";
+      side: "left" | "right";
+      who: string;
+      replyTo?: number;
+      text: string;
+      tainted: boolean;
+      undelivered: boolean;
+      tone: "relay" | "proxy" | null;
+    }
+  | { kind: "divider"; text: string; tone: string | null; action: DividerAction | null }
+  | { kind: "card"; card: Card; owner: CardOwner }
+  | { kind: "answer"; question: string; text: string }
+  | { kind: "log"; eventKind: string; text: string }
+  | { kind: "brief"; text: string };
+
+export type ConversationItem = Item & { seq: number; at: string | null };
+export type Conversation = {
+  items: ConversationItem[];
+  working: boolean;
+  progress: ThreadView["progress"];
+  undeliveredCount: number;
+};
+
+export function eventSummary(event: Event): string {
+  const parts = [`#${event.seq}`];
+  if (event.origin) parts.push(event.origin);
+  if (event.kind === "delivered" && Array.isArray(event.seqs)) {
+    parts.push(`配達　${event.seqs.map((s) => `#${s}`).join(", ")}`);
+  } else if (event.kind === "turn.finished") {
+    if (event.turn !== undefined) parts.push(`turn ${event.turn}`);
+    if (event.status) parts.push(`status: ${event.status}`);
+    if (event.reason) parts.push(`理由　${event.reason}`);
+  } else if (event.kind === "report") {
+    if (event.about) parts.push(String(event.about));
+    if (event.state) parts.push(stateLabel(String(event.state)));
+    if (event.card) parts.push(String(event.card));
+  } else if (event.kind === "state") {
+    parts.push(
+      `${stateLabel(String(event.state ?? ""))}${event.reason ? ` — ${event.reason}` : ""}`,
+    );
+  } else if (event.kind === "progress" && Array.isArray(event.items)) {
+    parts.push(
+      event.items
+        .map((i) => `${i.status === "done" ? "✓" : i.status === "doing" ? "▶" : "○"} ${i.text}`)
+        .join(" / "),
+    );
+  } else if (event.kind === "card.answered") {
+    parts.push(`${event.card ?? ""}: ${event.option}. ${event.label ?? ""}`);
+  } else {
+    const body = event.text ?? event.question ?? event.reason ?? event.title ?? event.state ?? "";
+    if (body) parts.push(clip(body, 200));
+  }
+  return parts.join("  ");
+}
+
+function logItem(event: Event): ConversationItem {
+  return {
+    kind: "log",
+    seq: event.seq,
+    at: event.at,
+    eventKind: event.kind,
+    text: eventSummary(event),
+  };
+}
+
+function divider(
+  event: { seq: number; at: string | null },
+  text: string,
+  tone: string | null = null,
+  action: DividerAction | null = null,
+): ConversationItem {
+  return { kind: "divider", seq: event.seq, at: event.at, text, tone, action };
+}
+
+function message(
+  event: Event,
+  who: string,
+  side: "left" | "right" = "left",
+  tone: "relay" | "proxy" | null = null,
+  undelivered = false,
+): ConversationItem {
+  return {
+    kind: "message",
+    seq: event.seq,
+    at: event.at,
+    who,
+    ...(typeof event.replyTo === "number" && { replyTo: event.replyTo }),
+    side,
+    text: String(event.text ?? ""),
+    tone,
+    tainted: Boolean(event.tainted),
+    undelivered,
+  };
+}
+
+function messageItem(event: Event, pending: ReadonlySet<number>): ConversationItem {
+  const undelivered = pending.has(event.seq);
+  if (event.origin === "human") return message(event, "あなた", "right", null, undelivered);
+  if (event.vouched === true) {
+    const agent = String(event.from ?? "").split(":")[0] || "手元";
+    return message(event, `代理送信（${agent} のセッション）`, "right", "proxy", undelivered);
+  }
+  return message(event, `${event.from || "エージェント"} からの伝言`, "left", "relay", undelivered);
+}
+
+function cardItem(card: Card, owner: CardOwner): ConversationItem {
+  return { kind: "card", seq: card.seq, at: null, card, owner };
+}
+
+function answerItem(card: Card, answer: NonNullable<Card["answered"]>): ConversationItem {
+  return {
+    kind: "answer",
+    seq: answer.seq,
+    at: answer.at,
+    question: clip(card.question, 80),
+    text: `${answer.option}. ${answer.label}`,
+  };
+}
+
+function reasonSuffix(event: Event): string {
+  return event.reason ? `: ${event.reason}` : "";
+}
+
+function coordinatorEvent(
+  event: Event,
+  owners: ReadonlyMap<string, CardOwner>,
+  pending: ReadonlySet<number>,
+): ConversationItem | null {
+  switch (event.kind) {
+    case "message":
+      return messageItem(event, pending);
+    case "reply":
+    case "post":
+    case "handoff":
+      return message(event, "調整役");
+    case "report": {
+      const state = String(event.state ?? "");
+      if (!REPORT_DIVIDER_STATES.has(state) && !(state === "blocked" && !event.card))
+        return logItem(event);
+      const about = String(event.about ?? "");
+      const name = owners.get(about)?.title || about || "スレッド";
+      return divider(
+        event,
+        `${name} が「${stateLabel(state)}」になりました`,
+        state,
+        about ? { kind: "thread", thread: about } : null,
+      );
+    }
+    case "thread.requested":
+      return divider(event, `調整役がスレッドを手配　${event.title || event.agent || ""}`);
+    case "thread.refused":
+      return divider(event, `スレッドの手配が見送られました${reasonSuffix(event)}`, "failed");
+    case "coordinator.failed":
+      return divider(event, `調整役が失敗しました${reasonSuffix(event)}`, "failed");
+    case "coordinator.paused":
+      return divider(event, `調整役が一時停止しました${reasonSuffix(event)}`, "paused");
+    case "coordinator.renewed":
+      return divider(event, "調整役が起動しました");
+    case "thread.created":
+      if (event.thread === "coord") return divider(event, "調整役が起動しました");
+      break;
+    case "wake.failed":
+      return divider(event, `調整役を起こせませんでした${reasonSuffix(event)}`, "failed");
+    case "ask":
+      // The inbox supplies cards together with the owner's current state.
+      return null;
+    case "verify.finished":
+    case "verify.skipped": {
+      const thread = String(event.about);
+      const name = owners.get(thread)?.title || thread;
+      const action = { kind: "thread", thread } as const;
+      if (event.kind === "verify.skipped")
+        return divider(event, `${name} の確認は未実行`, "failed", action);
+      if (event.ok === true) return divider(event, `${name} の確認 通過`, "ok", action);
+      const exit = event.exitCode == null ? "" : `（exit ${event.exitCode}）`;
+      return divider(event, `${name} の確認 失敗${exit}`, "failed", action);
+    }
+    case "verify.started":
+      return logItem(event);
+  }
+  if (INTERNAL_EVENTS.has(event.kind)) return logItem(event);
+  return divider(event, `${event.kind}: ${eventSummary(event)}`);
+}
+
+function conversation(
+  items: ConversationItem[],
+  view: ThreadResponse["view"],
+  showDetail: boolean,
+): Conversation {
+  return {
+    items: showDetail ? items : items.filter((item) => item.kind !== "log"),
+    working: view.state === "working",
+    progress: view.progress,
+    undeliveredCount: (view.undelivered ?? []).length,
+  };
+}
+
+export function coordinatorTimeline(
+  inbox: Pick<InboxResponse, "threads">,
+  { view, events }: Pick<ThreadResponse, "view" | "events">,
+  showDetail = false,
+): Conversation & { waitingCards: Card[] } {
+  const owners = new Map(inbox.threads.map((t) => [t.thread, t]));
+  const pending = new Set((view.undelivered ?? []).map((e) => e.seq));
+  const items: ConversationItem[] = [];
+  const waitingCards: Card[] = [];
+  for (const event of Array.isArray(events) ? events : []) {
+    const item = coordinatorEvent(event, owners, pending);
+    if (item) items.push(item);
+  }
+
+  for (const owner of inbox.threads) {
+    if (
+      owner.role === "thread" &&
+      owner.thread !== "coord" &&
+      typeof owner.createdSeq === "number"
+    ) {
+      items.push(
+        divider(
+          { seq: owner.createdSeq, at: owner.createdAt },
+          `スレッド作成　${owner.title || owner.thread}${owner.agent ? `（${owner.agent}）` : ""}`,
+          null,
+          { kind: "thread", thread: owner.thread },
+        ),
+      );
+    }
+    for (const card of owner.cards) {
+      items.push(cardItem(card, owner));
+      if (card.answered) items.push(answerItem(card, card.answered));
+      if (isCardAnswerable(card, owner)) waitingCards.push(card);
+    }
+  }
+  if (!owners.has("coord")) {
+    for (const card of view.cards ?? []) {
+      items.push(cardItem(card, view));
+      if (card.answered) items.push(answerItem(card, card.answered));
+      if (isCardOpen(card)) waitingCards.push(card);
+    }
+  }
+  items.sort((a, b) => a.seq - b.seq);
+  waitingCards.sort((a, b) => a.seq - b.seq);
+  return { ...conversation(items, view, showDetail), waitingCards };
+}
+
+function threadEvent(
+  event: Event,
+  view: ThreadResponse["view"],
+  cards: ReadonlyMap<string, Card>,
+  pending: ReadonlySet<number>,
+): ConversationItem[] {
+  const agentName = view.agent ? `スレッド（${view.agent}）` : "スレッド";
+  switch (event.kind) {
+    case "thread.created": {
+      const items = [divider(event, `スレッド作成${event.agent ? `（${event.agent}）` : ""}`)];
+      if (event.briefHead)
+        items.push({ kind: "brief", seq: event.seq, at: event.at, text: String(event.briefHead) });
+      return items;
+    }
+    case "message":
+      return [messageItem(event, pending)];
+    case "post":
+      return [message(event, agentName)];
+    case "handoff":
+      return [message(event, `${agentName}・引き継ぎ`, "left", "relay")];
+    case "ask": {
+      const card = cards.get(`c-${event.seq}`);
+      return [card ? cardItem(card, view) : logItem(event)];
+    }
+    case "card.answered": {
+      const items: ConversationItem[] = [];
+      const card = cards.get(String(event.card));
+      if (card?.answered) items.push(answerItem(card, card.answered));
+      items.push(
+        pending.has(event.seq)
+          ? divider(event, `${event.card ?? "質問"} への回答は${UNDELIVERED_LABEL}`, "pending")
+          : logItem(event),
+      );
+      return items;
+    }
+    case "report": {
+      const state = String(event.state ?? "");
+      if (!REPORT_DIVIDER_STATES.has(state)) return [logItem(event)];
+      return [
+        divider(
+          event,
+          `状態が「${stateLabel(state)}」になりました`,
+          state,
+          state === "review_ready" ? { kind: "diff" } : null,
+        ),
+      ];
+    }
+    case "thread.closed":
+      return [
+        divider(
+          event,
+          `スレッドを閉じました（結果　${verdictLabel(event.verdict == null ? null : String(event.verdict))}）`,
+          "done",
+        ),
+      ];
+    case "thread.failed":
+      return [divider(event, `スレッドが失敗しました${reasonSuffix(event)}`, "failed")];
+    case "thread.paused":
+      return [divider(event, `一時停止しました${reasonSuffix(event)}`, "paused")];
+    case "wake.failed":
+      return [divider(event, `起動できませんでした${reasonSuffix(event)}`, "failed")];
+    case "file.put":
+      return [
+        divider(
+          event,
+          `棚へ保存　${event.path ?? ""}${event.bytes ? `（${event.bytes} bytes）` : ""}`,
+        ),
+      ];
+    case "memory.proposed":
+      return [
+        divider(
+          event,
+          `記憶の提案　${event.topic ?? ""}（${event.op === "append" ? "追記" : "置き換え"}）`,
+        ),
+      ];
+    case "memory.accepted":
+    case "memory.applied":
+    case "memory.rejected": {
+      const label = {
+        "memory.accepted": "記憶の承認",
+        "memory.applied": "記憶へ反映",
+        "memory.rejected": "記憶の却下",
+      }[event.kind];
+      return [divider(event, `${label}${event.topic ? `: ${event.topic}` : ""}`)];
+    }
+  }
+  return [
+    INTERNAL_EVENTS.has(event.kind)
+      ? logItem(event)
+      : divider(event, `${event.kind}: ${eventSummary(event)}`),
+  ];
+}
+
+export function threadTimeline(
+  { view, events }: Pick<ThreadResponse, "view" | "events">,
+  showDetail = false,
+): Conversation {
+  const pending = new Set((view.undelivered ?? []).map((e) => e.seq));
+  const cards = new Map((view.cards ?? []).map((card) => [card.card, card]));
+  const items = (Array.isArray(events) ? events : []).flatMap((e) =>
+    threadEvent(e, view, cards, pending),
+  );
+  return conversation(items, view, showDetail);
+}

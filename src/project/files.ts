@@ -54,7 +54,13 @@ export function readShelfFile(
   dir: string,
   project: string,
   relativePath: string,
-): { path: string; text: string | null; bytes: number; truncated: boolean; binary: boolean } | null {
+): {
+  path: string;
+  text: string | null;
+  bytes: number;
+  truncated: boolean;
+  binary: boolean;
+} | null {
   const [owner = "", ...parts] = relativePath.split("/");
   if ((owner !== "human" && !/^t-[0-9a-f]{8}$/.test(owner)) || shelfPath(parts.join("/")) === null)
     throw failure(2, "Invalid shelf path");
@@ -76,7 +82,8 @@ export function readShelfFile(
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException;
     if (code === "ENOENT") return null;
-    if (code === "ELOOP" || code === "ENXIO") throw failure(3, `Unsafe shelf file: ${relativePath}`);
+    if (code === "ELOOP" || code === "ENXIO")
+      throw failure(3, `Unsafe shelf file: ${relativePath}`);
     throw error;
   }
 

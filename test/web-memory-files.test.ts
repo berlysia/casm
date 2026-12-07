@@ -20,10 +20,10 @@ const config: WebConfig = {
   notify: { ntfy: null },
 };
 
-function fixture(t: TestContext) {
+async function fixture(t: TestContext) {
   const box = projectBox();
   t.after(box.cleanup);
-  const handle = createWebHandler(box.dir, config);
+  const handle = await createWebHandler(box.dir, config);
   const get = (path: string, authenticated = true) =>
     new Promise<{ status: number; json: unknown }>((resolve, reject) => {
       const req = new IncomingMessage(new Socket());
@@ -59,7 +59,7 @@ function fixture(t: TestContext) {
 }
 
 test("the memory topic endpoint returns the body without the source header", async (t) => {
-  const { dir, get } = fixture(t);
+  const { dir, get } = await fixture(t);
   const body = "# Routing\n\nルートの記憶。\n";
   writeByPerson(dir, "demo", { topic: "routing", op: "replace", text: body });
   assert.deepEqual(await get("memory"), {
@@ -81,7 +81,7 @@ test("the memory topic endpoint returns the body without the source header", asy
 });
 
 test("the shelf endpoint returns an authenticated text preview and rejects invalid paths", async (t) => {
-  const { dir, get, put } = fixture(t);
+  const { dir, get, put } = await fixture(t);
   const path = "human/notes/spec.md";
   const text = "仕様書\n";
   assert.equal((await get(`files/${path}`)).status, 404);
@@ -121,7 +121,7 @@ test("the shelf endpoint returns an authenticated text preview and rejects inval
 });
 
 test("the shelf endpoint rejects symlinks, unsafe modes and non-files", async (t) => {
-  const { dir, get, put } = fixture(t);
+  const { dir, get, put } = await fixture(t);
   put("notes/spec.md", "contents");
   const root = shelfRoot(dir, "demo");
   const human = join(root, "human");
@@ -131,7 +131,13 @@ test("the shelf endpoint rejects symlinks, unsafe modes and non-files", async (t
   writeFileSync(publicFile, "private", { mode: 0o600 });
   chmodSync(publicFile, 0o644);
 
-  for (const path of ["linked.md", "linked-dir/spec.md", "public.md", "notes", "public.md/spec.md"]) {
+  for (const path of [
+    "linked.md",
+    "linked-dir/spec.md",
+    "public.md",
+    "notes",
+    "public.md/spec.md",
+  ]) {
     assert.equal((await get(`files/human/${path}`)).status, 400, path);
   }
   const movedRoot = `${root}-moved`;
@@ -141,7 +147,7 @@ test("the shelf endpoint rejects symlinks, unsafe modes and non-files", async (t
 });
 
 test("the shelf endpoint caps previews at a UTF-8 boundary and marks binary files", async (t) => {
-  const { get, put } = fixture(t);
+  const { get, put } = await fixture(t);
   const limit = 256 * 1024;
   const prefix = "a".repeat(limit - 1);
   const text = `${prefix}続き`;

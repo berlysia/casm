@@ -15,6 +15,42 @@ export const AGY_READONLY_DENY_RULES = [
   "notebook_execution(*)",
 ] as const;
 
+// Tools that only touch the worktree or the agy session (names seen in 1.5.21 and 1.5.25
+// stream-json). Every other tool is passed on as `agy:<name>` and taints the turn, so a tool agy
+// adds later (browser_*, read_resource, ...) is counted as reading outside until it is listed here.
+const AGY_LOCAL_TOOLS = new Set([
+  "view_file",
+  "list_dir",
+  "find_by_name",
+  "grep_search",
+  "write_file",
+  "edit_file",
+  "write_to_file",
+  "replace_file_content",
+  "multi_replace_file_content",
+  "sed_file",
+  "command_status",
+  "finish",
+  "wait",
+  "wait_5_seconds",
+  "ask_question",
+  "list_permissions",
+]);
+
+// Maps an agy tool to the names board.ts judges (Bash, WebSearch, WebFetch), as codex.ts does.
+export function agyToolUse(name: string, parameters: unknown): OutputEvent["toolUses"][number] {
+  if (AGY_LOCAL_TOOLS.has(name)) return { name, input: parameters };
+  const input = (parameters ?? {}) as { CommandLine?: unknown };
+  if (name === "run_command")
+    return {
+      name: "Bash",
+      input: { command: typeof input.CommandLine === "string" ? input.CommandLine : "" },
+    };
+  if (name === "search_web") return { name: "WebSearch", input: parameters };
+  if (name === "read_url_content") return { name: "WebFetch", input: parameters };
+  return { name: `agy:${name}`, input: parameters };
+}
+
 export const AGY_WRITE_ALLOW_RULES = ["command(*)", "unsandboxed(*)", "write_file(*)"] as const;
 
 type AgyStreamLine = {
@@ -166,10 +202,9 @@ export const agy: Adapter = {
       value.step_update.state === "ACTIVE" &&
       typeof value.step_update.tool_name === "string"
     ) {
-      event.toolUses.push({
-        name: value.step_update.tool_name,
-        input: value.step_update.tool_info?.parameters ?? null,
-      });
+      event.toolUses.push(
+        agyToolUse(value.step_update.tool_name, value.step_update.tool_info?.parameters ?? null),
+      );
     }
     if (
       value.event === "result" &&

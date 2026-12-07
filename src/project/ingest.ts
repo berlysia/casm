@@ -84,6 +84,8 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         ...(after.length === 0 ? {} : { after }),
         ...(fields.work === undefined ? {} : { workKind: fields.work }),
         ...(fields.size === undefined ? {} : { size: fields.size }),
+        ...(fields.model === undefined ? {} : { model: fields.model }),
+        ...(fields.effort === undefined ? {} : { effort: fields.effort }),
       };
     }
     case "thread.send": {

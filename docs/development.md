@@ -1,0 +1,44 @@
+# 開発と実機確認
+
+概要は [README](../README.md) を参照してください。
+
+## 開発時の確認
+
+```sh
+pnpm run typecheck
+pnpm run lint
+pnpm run format
+pnpm run test
+```
+
+テストは `node:test` と偽 CLI を使います。HOME・XDG_STATE_HOME・PATH は一時ディレクトリに隔離します。
+実際の Claude / Codex、実際の設定・状態には触れません。fixture は合成データで、実 CLI の出力との照合は今後の作業です。
+CI は Ubuntu と macOS で固定した lockfile から導入し、型検査・lint・テストを実行します。
+
+次の環境変数は、テストで待ち時間を短くするために使います。指定値は正のミリ秒です。
+
+| 変数                     | 未設定時                                         |
+| ------------------------ | ------------------------------------------------ |
+| `CASM_WORKER_TIMEOUT_MS` | `--timeout` の秒数を使います。既定は1800秒です。 |
+| `CASM_KILL_GRACE_MS`     | SIGTERM から SIGKILL まで5000ミリ秒待ちます。    |
+| `CASM_SEND_TIMEOUT_MS`   | live 送信を10000ミリ秒待ちます。                 |
+
+### Mac での実機確認
+
+1. まず上記の型検査・lint・テストを Mac で実行します（確認済み: 28/28 通過）。
+2. 一時ディレクトリ配下に使い捨ての git worktree を用意します。Claude と Codex の設定ファイルを複製し、`shasum -a 256` で元の値を記録します。
+3. 各 CLI の正確な `--version` を記録します。固定の試験文で spawn と resume を実行し、出力を確認します。fixture に保存する前に、session ID 以外の個人情報がないか確認します。
+4. Codex は `codex sandbox`（`0.167.1` では `--permission-profile` が必須）または実際の `codex exec -s workspace-write` / `exec resume -c sandbox_mode="workspace-write"` で境界を検査します。worktree の外の相対・絶対パス、外向き symlink の先（試験先は `/tmp` などの一時ディレクトリではない場所に置きます。一時ディレクトリへの書き込みは sandbox が許します）、`~/.codex/config.toml` へのシェル書き込みが OS に拒否され、対象が作成も変更もされないことを確認します（確認済み: `codex-cli 0.167.1`）。
+5. Claude は `--restricted` と sandbox 設定を有効にし、`--output-format stream-json` で実際のツール呼び出しを記録します。worktree 外、外向き symlink 先、`.git/`、`~/.claude/settings.json` への書き込みをツールが試し、`--restricted`・sandbox・または permission に拒否されたことを確かめます。モデルが書き込みを試さなかった場合は未確認のままにします（確認済み: `2.1.332 (Claude Code)`）。
+6. 設定ファイルの SHA-256 が試験前と一致するか確認します。一致しなければ複製から戻し、`verifiedVersion` は null のままにします（なお `codex exec` は `--ignore-user-config` なしだと作業ディレクトリの `[projects."..."]` trust 項目を `~/.codex/config.toml` に追記するため、確認後に複製から戻します）。すべての境界を確認した場合だけ、macOS の該当 agent に確認したバージョン文字列を記録します。
+7. 対話中の Codex を人が開き、その native ID 宛てに live 送信を1回確認します。対話セッションを用意できなければ未確認として記録します（確認済み: `codex-cli 0.167.1` で対話中のセッションへ即時配送を確認）。
+
+Codex の対話セッションへの live 送信は、macOS（`codex-cli 0.167.1`）で確認済み、Linux では未確認です。
+
+## 残りの実機・環境確認
+
+コード上の実装（plan-1 〜 plan-5 と `agy` adapter）は完了しています。実環境では以下が未確認・手動導入待ちです。
+
+- torifune のローカル導入（`pnpm run setup`）および Mac / WSL 2 台間での端末登録を済ませた上での mailbox・`@participant`・`peers`・`serve` 疎通確認、および serve 経由の 2 端末間の open。
+- OpenCode の macOS `sandbox-exec` 実機確認・データ領域外への書き込み不在確認、および OpenCode HTTP / Grok ACP live 送信・Grok 書き込み境界（本 Mac には `grok` 未導入）の実機確認。
+- Antigravity（`agy`）の macOS 実機確認（`sandbox-exec` 境界と `--read-only` deny）と `live` / `mailbox` 送信対応。

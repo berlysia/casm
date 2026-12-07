@@ -1,0 +1,360 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Card, ThreadView } from "../src/project/derive.ts";
+import type { Event } from "../src/project/store.ts";
+import {
+  coordinatorTimeline,
+  eventSummary,
+  threadTimeline,
+} from "../src/project/web/client/model/timeline.ts";
+
+const at = "2026-12-07T08:00:00Z";
+
+function event(seq: number, kind: string, fields: Partial<Event> = {}): Event {
+  return { v: 1, seq, at, kind, origin: "hub", ...fields };
+}
+
+function view(fields: Partial<ThreadView> = {}): ThreadView {
+  return {
+    thread: "worker",
+    role: "thread",
+    title: "調査",
+    agent: "codex",
+    casmId: null,
+    branch: null,
+    targetRef: null,
+    handle: null,
+    createdAt: at,
+    createdSeq: 1,
+    requestSeq: null,
+    state: "idle",
+    reason: null,
+    lastPost: null,
+    progress: null,
+    cards: [],
+    undelivered: [],
+    rejected: 0,
+    tainted: false,
+    turns: 0,
+    lastHumanSeq: 0,
+    autonomousWakes: 0,
+    after: [],
+    ...fields,
+  };
+}
+
+function card(seq: number, fields: Partial<Card> = {}): Card {
+  return {
+    card: `c-${seq}`,
+    seq,
+    thread: "worker",
+    question: "どちらにしますか？",
+    options: [],
+    recommended: null,
+    cardSha256: "hash",
+    origin: "agent",
+    about: null,
+    tainted: false,
+    answered: null,
+    withdrawn: null,
+    ...fields,
+  };
+}
+
+test("the coordinator interleaves ledger events, thread births, cards and answers by sequence", () => {
+  const answered = card(5, {
+    question: "問".repeat(81),
+    answered: { at, seq: 8, option: 2, label: "続ける" },
+  });
+  const withdrawn = card(6, { withdrawn: 15 });
+  const waiting = card(10);
+  const coordCard = card(2, { thread: "coord" });
+  const progress = [{ text: "確認", status: "doing" }];
+  const coord = view({
+    thread: "coord",
+    role: "coordinator",
+    state: "working",
+    cards: [coordCard],
+    progress,
+  });
+  const worker = view({ cards: [waiting, withdrawn, answered], state: "blocked" });
+  const finished = view({
+    thread: "finished",
+    createdSeq: null,
+    state: "done",
+    cards: [card(11, { thread: "finished" })],
+  });
+  const events = [
+    event(9, "report", { about: "worker", state: "review_ready" }),
+    event(7, "report", { about: "worker", state: "blocked", card: withdrawn.card }),
+    event(5, "ask"),
+    event(4, "report", { about: "worker", state: "blocked" }),
+    event(3, "reply", { text: "見ています" }),
+  ];
+  const inbox = { threads: [worker, finished] };
+  const result = coordinatorTimeline(inbox, { view: coord, events });
+  assert.deepEqual(
+    result.items.map(({ seq, kind }) => [seq, kind]),
+    [
+      [1, "divider"],
+      [2, "card"],
+      [3, "message"],
+      [4, "divider"],
+      [5, "card"],
+      [6, "card"],
+      [8, "answer"],
+      [9, "divider"],
+      [10, "card"],
+      [11, "card"],
+    ],
+  );
+  assert.equal(result.working, true);
+  assert.equal(result.progress, progress);
+  assert.deepEqual(result.waitingCards, [coordCard, waiting]);
+  assert.deepEqual(
+    result.items.find((item) => item.seq === 8),
+    {
+      kind: "answer",
+      seq: 8,
+      at,
+      question: `${"問".repeat(80)}…`,
+      text: "2. 続ける",
+    },
+  );
+  assert.deepEqual(
+    result.items.find((item) => item.seq === 1),
+    {
+      kind: "divider",
+      seq: 1,
+      at,
+      text: "スレッド作成　調査（codex）",
+      tone: null,
+      action: { kind: "thread", thread: "worker" },
+    },
+  );
+  assert.deepEqual(
+    result.items.find((item) => item.seq === 9),
+    {
+      kind: "divider",
+      seq: 9,
+      at,
+      text: "調査 が「確認待ち」になりました",
+      tone: "review_ready",
+      action: { kind: "thread", thread: "worker" },
+    },
+  );
+  assert.deepEqual(
+    result.items.find((item) => item.seq === 6),
+    {
+      kind: "card",
+      seq: 6,
+      at: null,
+      card: withdrawn,
+      owner: worker,
+    },
+  );
+  assert.deepEqual(
+    coordinatorTimeline(inbox, { view: coord, events }, true)
+      .items.filter((item) => item.kind === "log")
+      .map((item) => item.seq),
+    [7],
+  );
+  assert.deepEqual(
+    events.map((e) => e.seq),
+    [9, 7, 5, 4, 3],
+  );
+});
+
+test("the coordinator uses the inbox copy of its own cards when present", () => {
+  const coord = view({
+    thread: "coord",
+    role: "coordinator",
+    cards: [card(4, { thread: "coord" })],
+  });
+  const inboxCoord = { ...coord, cards: [card(5, { thread: "coord" })] };
+  const result = coordinatorTimeline(
+    { threads: [inboxCoord] },
+    { view: coord, events: [event(4, "ask")] },
+  );
+  assert.deepEqual(
+    result.items.map((item) => item.seq),
+    [5],
+  );
+  assert.deepEqual(result.waitingCards, inboxCoord.cards);
+});
+
+test("both conversations identify human, vouched proxy and relayed messages", () => {
+  const human = event(1, "message", { origin: "human", text: "人の発言" });
+  const proxy = event(2, "message", {
+    origin: "agent",
+    vouched: true,
+    from: "codex:123",
+    text: "代理",
+  });
+  const relay = event(3, "message", {
+    origin: "agent",
+    from: "worker",
+    tainted: true,
+    text: "伝言",
+  });
+  const fallback = event(4, "message", { origin: "agent", vouched: true, text: "代理" });
+  const data = { events: [human, proxy, relay, fallback], view: view({ undelivered: [proxy] }) };
+  for (const result of [threadTimeline(data), coordinatorTimeline({ threads: [] }, data)]) {
+    assert.equal(result.undeliveredCount, 1);
+    assert.deepEqual(
+      result.items.map((item) => {
+        assert.equal(item.kind, "message");
+        return [item.side, item.who, item.tone, item.undelivered, item.tainted, item.text];
+      }),
+      [
+        ["right", "あなた", null, false, false, "人の発言"],
+        ["right", "代理送信（codex のセッション）", "proxy", true, false, "代理"],
+        ["left", "worker からの伝言", "relay", false, true, "伝言"],
+        ["right", "代理送信（手元 のセッション）", "proxy", false, false, "代理"],
+      ],
+    );
+  }
+});
+
+test("the thread keeps event order and shows a pending answer after its bubble", () => {
+  const answer = event(9, "card.answered", { card: "c-3", option: 1, label: "続ける" });
+  const answered = card(3, { answered: { option: 1, label: "続ける", seq: 9, at } });
+  const events = [
+    event(2, "thread.created", { agent: "codex", briefHead: "依頼の冒頭" }),
+    event(3, "ask"),
+    event(4, "ask"),
+    answer,
+    event(7, "report", { state: "review_ready" }),
+    event(10, "thread.closed", { verdict: "adopted" }),
+  ];
+  const data = { events, view: view({ cards: [answered], undelivered: [answer] }) };
+  const result = threadTimeline(data);
+  assert.deepEqual(
+    result.items.map(({ seq, kind }) => [seq, kind]),
+    [
+      [2, "divider"],
+      [2, "brief"],
+      [3, "card"],
+      [9, "answer"],
+      [9, "divider"],
+      [7, "divider"],
+      [10, "divider"],
+    ],
+  );
+  assert.equal(result.working, false);
+  assert.equal(result.undeliveredCount, 1);
+  assert.deepEqual(result.items[1], { kind: "brief", at, seq: 2, text: "依頼の冒頭" });
+  assert.deepEqual(result.items[4], {
+    kind: "divider",
+    seq: 9,
+    at,
+    text: "c-3 への回答は未配達",
+    tone: "pending",
+    action: null,
+  });
+  assert.deepEqual(result.items[5], {
+    kind: "divider",
+    seq: 7,
+    at,
+    text: "状態が「確認待ち」になりました",
+    tone: "review_ready",
+    action: { kind: "diff" },
+  });
+  assert.deepEqual(result.items[6], {
+    kind: "divider",
+    seq: 10,
+    at,
+    text: "スレッドを閉じました（結果　採用（adopted））",
+    tone: "done",
+    action: null,
+  });
+
+  const delivered = { ...data, view: { ...data.view, undelivered: [] } };
+  assert.deepEqual(
+    threadTimeline(delivered)
+      .items.filter((item) => item.seq === 9)
+      .map((item) => item.kind),
+    ["answer"],
+  );
+  assert.deepEqual(
+    threadTimeline(delivered, true)
+      .items.filter((item) => item.kind === "log")
+      .map((item) => [item.seq, item.eventKind]),
+    [
+      [4, "ask"],
+      [9, "card.answered"],
+    ],
+  );
+});
+
+test("the coordinator shows verification outcomes with a link target and shows starts only in detail", () => {
+  const events = [
+    event(2, "verify.started", { about: "worker" }),
+    event(3, "verify.finished", { about: "worker", ok: true }),
+    event(4, "verify.finished", { about: "worker", ok: false, exitCode: 1 }),
+    event(5, "verify.skipped", { about: "other" }),
+  ];
+  const coord = view({ thread: "coord", role: "coordinator" });
+  const inbox = { threads: [view({ createdSeq: null })] };
+  const data = { view: coord, events };
+  assert.deepEqual(coordinatorTimeline(inbox, data).items, [
+    {
+      kind: "divider",
+      seq: 3,
+      at,
+      text: "調査 の確認 通過",
+      tone: "ok",
+      action: { kind: "thread", thread: "worker" },
+    },
+    {
+      kind: "divider",
+      seq: 4,
+      at,
+      text: "調査 の確認 失敗（exit 1）",
+      tone: "failed",
+      action: { kind: "thread", thread: "worker" },
+    },
+    {
+      kind: "divider",
+      seq: 5,
+      at,
+      text: "other の確認は未実行",
+      tone: "failed",
+      action: { kind: "thread", thread: "other" },
+    },
+  ]);
+  assert.equal(coordinatorTimeline(inbox, data, true).items[0]?.kind, "log");
+});
+
+test("the detail log summarizes delivery, reports and progress; unknown events remain visible", () => {
+  assert.equal(eventSummary(event(8, "delivered", { seqs: [2, 4] })), "#8  hub  配達　#2, #4");
+  assert.equal(
+    eventSummary(event(9, "report", { about: "worker", state: "paused" })),
+    "#9  hub  worker  一時停止",
+  );
+  assert.equal(
+    eventSummary(
+      event(10, "progress", {
+        items: [
+          { status: "done", text: "a" },
+          { status: "doing", text: "b" },
+          { status: "todo", text: "c" },
+        ],
+      }),
+    ),
+    "#10  hub  ✓ a / ▶ b / ○ c",
+  );
+  assert.deepEqual(
+    threadTimeline({ view: view(), events: [event(11, "new.event", { text: "detail" })] }).items,
+    [
+      {
+        kind: "divider",
+        seq: 11,
+        at,
+        tone: null,
+        action: null,
+        text: "new.event: #11  hub  detail",
+      },
+    ],
+  );
+});

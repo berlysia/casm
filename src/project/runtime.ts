@@ -1,8 +1,7 @@
 // Runtime identity, source versions and generation-bound restarts shared by the CLI and Web.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
-import { createRequire } from "node:module";
+import { readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
@@ -16,11 +15,9 @@ import {
   processMatches,
   processStart,
 } from "../state.ts";
-import { VENDOR } from "./web/vendor.ts";
 
 export type Target = "web" | "hub";
 const source = fileURLToPath(new URL("../", import.meta.url));
-const require = createRequire(new URL("./web/vendor.ts", import.meta.url));
 const digests = new Map<string, { stamp: string; digest: string }>();
 
 function digest(path: string): string {
@@ -66,19 +63,19 @@ export function versions(root = source) {
       hash.update(relative(root, path)).update("\0").update(digest(path)).update("\0");
     return hash;
   };
-  const assets = group(
-    ["index.html", "app.js", "style.css"].map((name) => join(root, "project/web/static", name)),
-  );
-  for (const [url, { pkg, file }] of Object.entries(VENDOR)) {
-    const base = require.resolve
-      .paths(pkg)
-      ?.find((dir) => existsSync(join(dir, pkg, "package.json")));
-    assets
-      .update(url)
-      .update("\0")
-      .update(base ? digest(join(base, pkg, file)) : "missing")
-      .update("\0");
-  }
+  const files = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const path = join(dir, entry.name);
+      return entry.isDirectory() ? files(path) : [path];
+    });
+  const assets = group([
+    ...files(join(root, "project/web/client")).toSorted(),
+    ...files(join(root, "project/web/static")).toSorted(),
+    join(root, "project/thread-state.ts"),
+    join(root, "../pnpm-lock.yaml"),
+    join(root, "../package.json"),
+    join(root, "../tsconfig.json"),
+  ]);
   const shared = group([...workers, ...ts("adapters")]);
   return {
     staticHash: assets.digest("hex"),

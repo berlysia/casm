@@ -17,6 +17,7 @@ import {
   deriveThread,
   isHumanInput,
   isPersonMessage,
+  isOpen,
   visible,
 } from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
@@ -32,6 +33,7 @@ import type { Event, NewEvent, ProjectConfig } from "./store.ts";
 import { memoryHead, processProposals } from "./memory.ts";
 import { record as recordOutcome } from "./route.ts";
 import { newThread, recordLookup, repoGit, startWaiting } from "./thread.ts";
+import { startVerifies, verifyConfig, verifyOf } from "./verify.ts";
 
 export type HubOptions = { project?: string; once: boolean; maxConcurrent: number };
 const COORD_FAILURE_LIMIT = 3;
@@ -68,7 +70,7 @@ function reports(
   recipients = [COORD],
 ): NewEvent[] {
   const state = closed ? "done" : view.state;
-  const card = view.cards.find((c) => c.answered === null);
+  const card = view.cards.find(isOpen);
   return recipients
     .filter(
       (thread) =>
@@ -106,7 +108,7 @@ function automaticClose(view: ThreadView, record: SessionRecord | null): NewEven
     record?.status !== "done" ||
     record.turns.at(-1)?.status !== "done" ||
     ["working", "waiting", "failed", "done"].includes(view.state) ||
-    view.cards.some((card) => card.answered === null) ||
+    view.cards.some(isOpen) ||
     view.undelivered.length > 0
   )
     return null;
@@ -141,7 +143,7 @@ function automaticClose(view: ThreadView, record: SessionRecord | null): NewEven
   };
 }
 
-function reportAndClose(dir: string, project: string): void {
+function reportAndClose(dir: string, project: string, config: ProjectConfig): void {
   const { events: initialEvents, list } = views(dir, project);
   // All recipients of a completion are written in one append. A restart can skip that whole fan-out.
   const reportedDone = new Set(
@@ -166,7 +168,12 @@ function reportAndClose(dir: string, project: string): void {
         (e) => e.kind === "thread.closed" && e.thread === view.thread,
       );
       if (!closed) {
-        const auto = automaticClose(view, view.casmId ? lookup(view.casmId) : null);
+        const record = view.casmId ? lookup(view.casmId) : null;
+        if (view.state === "review_ready" && verifyConfig(config) && record?.worktree) {
+          const result = verifyOf(events, view.thread);
+          if (result?.state !== "passed" || result.commit !== record.worktree.head) return out;
+        }
+        const auto = automaticClose(view, record);
         if (!auto) return out;
         if (!REPORTED.has(view.state)) out.push(...reports(events, view));
         out.push(auto);
@@ -331,6 +338,7 @@ async function wake(
             .flatMap((e) => e.seqs as number[]),
         )
       : null;
+    const check = verifyConfig(config);
     const body = wakeBody(
       project,
       view.thread,
@@ -339,6 +347,7 @@ async function wake(
       byThread,
       events,
       head,
+      check?.command.join(" ") ?? null,
       interrupted,
     );
     const workerEnv =
@@ -367,6 +376,8 @@ async function wake(
         const created = await newThread(dir, workerEnv, {
           project,
           agent: config.coordinator,
+          ...(config.coordinatorModel === undefined ? {} : { model: config.coordinatorModel }),
+          ...(config.coordinatorEffort === undefined ? {} : { effort: config.coordinatorEffort }),
           brief: body.text,
           title: "調整役",
           role: "coordinator",
@@ -505,7 +516,8 @@ export async function sweep(
     await processRequests(dir, env, project, config, canStart);
     if (stopping()) return 0;
     limitSends(dir, project, config, readEvents(dir, project));
-    reportAndClose(dir, project);
+    reportAndClose(dir, project, config);
+    startVerifies(dir, env, project, config, views(dir, project).list);
     await interruptCoordinator(dir, project, env);
     recordClosed(dir, env, project, config);
     const latest = views(dir, project);
