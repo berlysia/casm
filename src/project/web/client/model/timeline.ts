@@ -3,6 +3,7 @@ import type { InboxResponse, ThreadResponse } from "../../types.ts";
 import { isCardAnswerable, isCardOpen } from "./cards.ts";
 import { stateLabel, verdictLabel } from "./status.ts";
 import { clip } from "./text.ts";
+import { modelLabel } from "./models.ts";
 
 const INTERNAL_EVENTS = new Set([
   "delivered",
@@ -148,6 +149,17 @@ function reasonSuffix(event: Event): string {
   return event.reason ? `: ${event.reason}` : "";
 }
 
+function stringOrNull(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+function settingOf(event: Event): string {
+  return modelLabel({
+    agent: stringOrNull(event.agent) ?? "",
+    model: stringOrNull(event.model),
+    effort: stringOrNull(event.effort),
+  });
+}
+
 function coordinatorEvent(
   event: Event,
   owners: ReadonlyMap<string, CardOwner>,
@@ -182,7 +194,14 @@ function coordinatorEvent(
     case "coordinator.paused":
       return divider(event, `調整役が一時停止しました${reasonSuffix(event)}`, "paused");
     case "coordinator.renewed":
-      return divider(event, "調整役が起動しました");
+      return divider(
+        event,
+        event.reason === "switch"
+          ? `調整役が ${settingOf(event)} で引き継ぎました`
+          : "調整役が起動しました",
+      );
+    case "coordinator.configured":
+      return divider(event, `調整役を ${settingOf(event)} に切り替えます（次に動くときから）`);
     case "thread.created":
       if (event.thread === "coord") return divider(event, "調整役が起動しました");
       break;

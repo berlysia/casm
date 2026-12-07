@@ -191,7 +191,9 @@ export function initGitRepo(dir: string, env: NodeJS.ProcessEnv): void {
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
   };
-  spawnSync("/usr/bin/git", ["-C", dir, "init", "--quiet"], { env: gitEnv });
+  spawnSync("/usr/bin/git", ["-C", dir, "init", "--initial-branch=main", "--quiet"], {
+    env: gitEnv,
+  });
   writeFileSync(join(dir, ".gitkeep"), "");
   spawnSync("/usr/bin/git", ["-C", dir, "add", ".gitkeep"], { env: gitEnv });
   spawnSync("/usr/bin/git", ["-C", dir, "commit", "--quiet", "-m", "init"], { env: gitEnv });

@@ -51,6 +51,7 @@ export type SpawnOptions = {
   background?: boolean;
   board?: BoardAccess;
   // casm project: the id is issued before the ledger entry so both name the same worker.
+  startCommit?: string;
   casmId?: string;
   project?: ProjectBinding;
   // Called once the worker runs, before a foreground start waits for it.
@@ -341,7 +342,8 @@ export async function start(
   }
   const casmId = options.casmId ?? randomUUID();
   const handle = `${options.agent}:casm-${casmId}`;
-  const worktree = mode === "worktree" ? createWorktree(dir, requested, casmId, env) : null;
+  const worktree =
+    mode === "worktree" ? createWorktree(dir, requested, casmId, env, options.startCommit) : null;
   const cwd = worktree?.path ?? requested;
   const now = new Date().toISOString();
   const release = acquireLock(dir, handle);

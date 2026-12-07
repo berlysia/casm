@@ -52,6 +52,7 @@ export const LIVENESS: Record<string, Liveness> = {
   "hub restart": "announces",
   upgrade: "announces", // pull, install, build and restart: one line per step
   "coordinator renew": "instant", // starts the new session in the background
+  "coordinator set": "instant", // the hub starts the new session at its next wake
   "memory read": "instant",
   "memory write": "instant",
   "files list": "instant",

@@ -18,6 +18,7 @@ import {
 import { ATTENTION_STATES, workerThreads } from "./model/status.ts";
 import { clip } from "./model/text.ts";
 import { coordinatorTimeline } from "./model/timeline.ts";
+import { CoordinatorModel } from "./Models.tsx";
 import { projectBase } from "./model/routes.ts";
 import { Shell, useStatus } from "./Shell.tsx";
 import { ThreadList } from "./ThreadList.tsx";
@@ -237,7 +238,14 @@ export function Workspace({
                       ) : (
                         <span className="badge state-idle">未起動</span>
                       )}
-                      {view.agent && <span className="badge badge-subtle">{view.agent}</span>}
+                      <CoordinatorModel
+                        running={
+                          view.casmId == null
+                            ? null
+                            : { agent: view.agent, model: view.model, effort: view.effort }
+                        }
+                        configured={inbox.coordinator}
+                      />
                       {view.tainted && <span className="badge badge-tainted">外を読んだ</span>}
                     </div>
                   </div>
@@ -245,6 +253,16 @@ export function Workspace({
                   <DetailToggle checked={mainDetail} change={setMainDetail} />
                 </div>
                 <div className="pane-notice">
+                  {inbox.threads.find((v) => v.role === "coordinator")?.cloneOutstanding}
+                  {threads
+                    .filter((t) => t.delivery)
+                    .map((t) => (
+                      <div key={t.thread}>
+                        <button onClick={() => openThread(t.thread)}>{t.title}</button>{" "}
+                        {t.delivery!.label}　{t.delivery!.owner}が{t.delivery!.next}{" "}
+                        {t.delivery!.reason}
+                      </div>
+                    ))}
                   <RecoveryNotices failedSession={view.state === "failed" ? view.casmId : null} />
                   {view.casmId && view.state === "paused" && (
                     <div className="notice notice-paused small">

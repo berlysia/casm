@@ -1,4 +1,4 @@
-import type { Event, InboxJson, ThreadView, VerifyView } from "../types.ts";
+import type { DeliveryPlan, Event, InboxJson, ThreadView, VerifyView } from "../types.ts";
 
 // JSON data exchanged by the server and browser.
 export type ThreadDiff = {
@@ -16,9 +16,22 @@ export type Assertion = {
 };
 export type Registration = { id: string; clientDataJSON: string; attestationObject: string };
 
+export type CoordinatorSetting = { agent: string; model: string | null; effort: string | null };
 export type InboxResponse = InboxJson & {
   archived?: { projectId: string; revision: number };
   hub: { running: boolean };
+  // What project.json names; the running session (threads[coord]) may still be on the previous one.
+  coordinator: CoordinatorSetting;
+};
+// GET /api/models: per agent, the CLI's model list, the efforts casm accepts, and what the CLI
+// runs when casm passes no model or effort (null when no setting names it).
+export type ModelsResponse = {
+  agents: {
+    agent: string;
+    models: { id: string; label: string }[];
+    efforts: string[];
+    default: { model: string | null; effort: string | null };
+  }[];
 };
 export type ThreadResponse = {
   view: ThreadView;
@@ -31,6 +44,7 @@ export type ThreadResponse = {
 
 export type CredentialDescriptor = { type: "public-key"; id: string };
 export type ChallengeResponse = {
+  plan?: DeliveryPlan;
   challenge: string;
   rpId: string;
   allowCredentials: CredentialDescriptor[];

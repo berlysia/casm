@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Agent } from "../handle.ts";
 import { start } from "../run.ts";
 import { errorMessage, failure } from "../state.ts";
+import type { SessionRecord } from "../state.ts";
 import { clip, mergedLine, quote } from "./body.ts";
 import { cardsOf, deriveAll, deriveThread, visible } from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
@@ -14,8 +15,15 @@ import type { Event } from "./store.ts";
 import type { ProjectConfig } from "./store.ts";
 import { memoryHead } from "./memory.ts";
 import { route } from "./route.ts";
-import { newThread, recordLookup } from "./thread.ts";
+import { outstandingLines } from "./delivery-state.ts";
+import { allThreads, newThread, recordLookup } from "./thread.ts";
 
+export function deliverySummary(dir: string, project: string): string {
+  return [
+    "[casm hub] 未納品の残作業（案件・次の一手・担当）",
+    ...outstandingLines(allThreads(dir, project)).map((line) => quote(clip(line, 700))),
+  ].join("\n");
+}
 const DIGEST_LIMIT = 24 * 1024;
 export function digest(
   dir: string,
@@ -56,6 +64,7 @@ export function digest(
   const extras = memory === null ? [] : [memory];
   const build = (kept: string[]): string =>
     [
+      deliverySummary(dir, project),
       head,
       "[casm hub] 取り込みと最後の post を見て、並行スレッドに未連絡の影響があれば thread.send で変更箇所と対処を伝える。",
       `## スレッド（${threads.length} 件）`,
@@ -78,6 +87,14 @@ export function digest(
   return text;
 }
 
+// Whether a coordinator session runs on the agent, model and effort project.json now names.
+export function runsAsConfigured(record: SessionRecord, config: ProjectConfig): boolean {
+  return (
+    record.agent === config.coordinator &&
+    record.model === (config.coordinatorModel ?? null) &&
+    record.effort === (config.coordinatorEffort ?? null)
+  );
+}
 // Starts a fresh coordinator session; the ledger names it before it runs, so ingest from the old
 // session is rejected as stale from then on.
 export async function renewCoordinator(
@@ -108,6 +125,8 @@ export async function renewCoordinator(
         casmId,
         handle,
         agent: config.coordinator,
+        model: config.coordinatorModel ?? null,
+        effort: config.coordinatorEffort ?? null,
         reason,
       },
     ];

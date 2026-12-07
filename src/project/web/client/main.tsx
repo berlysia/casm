@@ -51,6 +51,9 @@ function Projects() {
             >
               <span className="project-name">{p.name}</span>
               <span className="marks">
+                {p.outstanding?.map((label) => (
+                  <span key={label}>{label}</span>
+                ))}
                 {p.cards > 0 && <span className="badge badge-alert">回答待ち {p.cards} 件</span>}
                 <span className="badge badge-subtle">
                   進行中 {p.open} / 全 {p.threads} スレッド

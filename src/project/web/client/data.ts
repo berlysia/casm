@@ -25,7 +25,13 @@ export async function api<T>(path: string, body?: unknown, signal?: AbortSignal)
   return value;
 }
 
-type Project = { name: string; cards: number; open: number; threads: number };
+type Project = {
+  outstanding?: string[];
+  name: string;
+  cards: number;
+  open: number;
+  threads: number;
+};
 export const projectsQuery = queryOptions({
   queryKey: ["projects"],
   queryFn: ({ signal }) => api<Project[]>("/api/projects", undefined, signal),
