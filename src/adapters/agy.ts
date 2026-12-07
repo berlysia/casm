@@ -20,6 +20,8 @@ export const AGY_READONLY_DENY_RULES = [
 // adds later (browser_*, read_resource, ...) is counted as reading outside until it is listed here.
 const AGY_LOCAL_TOOLS = new Set([
   "view_file",
+  // agy 1.5.25 lists view_file in init but reports the call as read_file in step_update.
+  "read_file",
   "list_dir",
   "find_by_name",
   "grep_search",
@@ -50,6 +52,10 @@ export function agyToolUse(name: string, parameters: unknown): OutputEvent["tool
   if (name === "read_url_content") return { name: "WebFetch", input: parameters };
   return { name: `agy:${name}`, input: parameters };
 }
+
+// Headless agy auto-denies a read it would ask about (for example .git/HEAD) and then ends the
+// turn with no reply. The sandbox already hides what a read-only worker must not see.
+export const AGY_READONLY_ALLOW_RULES = ["read_file(*)"] as const;
 
 export const AGY_WRITE_ALLOW_RULES = ["command(*)", "unsandboxed(*)", "write_file(*)"] as const;
 
@@ -115,7 +121,7 @@ export const agy: Adapter = {
     const settings = JSON.stringify({
       permissions: write
         ? { allow: [...AGY_WRITE_ALLOW_RULES] }
-        : { deny: [...AGY_READONLY_DENY_RULES] },
+        : { allow: [...AGY_READONLY_ALLOW_RULES], deny: [...AGY_READONLY_DENY_RULES] },
     });
     // agy has no system-prompt flag; prepend worker instructions on the first turn.
     const body = nativeId === null ? `${instructions}\n\n${prompt}` : prompt;
