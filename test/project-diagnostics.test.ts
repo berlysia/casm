@@ -1,0 +1,400 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createServer, get } from "node:http";
+import type { IncomingMessage, Server } from "node:http";
+import type { Socket } from "node:net";
+import { join } from "node:path";
+import { duplexPair } from "node:stream";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import { acquireKeyedLock, findRecord, processStart, saveRecord } from "../src/state.ts";
+import { deriveAll } from "../src/project/derive.ts";
+import { diagnoseProject, projectDiagnostics } from "../src/project/diagnostics.ts";
+import { sweep } from "../src/project/hub.ts";
+import { inboxJson } from "../src/project/render.ts";
+import { hubRuntime, registerRuntime } from "../src/project/runtime.ts";
+import {
+  append,
+  appendEvents,
+  archiveProject,
+  initProject,
+  readConfig,
+  readEvents,
+} from "../src/project/store.ts";
+import type { Event, NewEvent } from "../src/project/store.ts";
+import { allThreads } from "../src/project/thread.ts";
+import { createWebHandler } from "../src/project/web/server.ts";
+import type {
+  DiagnosticBlock,
+  DiagnosticsResponse,
+  ThreadDiagnostic,
+} from "../src/project/web/types.ts";
+import { parentRecord } from "./helpers.ts";
+import { hubOnce, projectBox } from "./project-helpers.ts";
+
+const T = "t-0123abcd";
+const DEP = "t-0123abce";
+const hub: DiagnosticsResponse["hub"] = {
+  running: true,
+  maxConcurrent: 1,
+  activeCount: 0,
+  activeWorkers: [],
+};
+
+function fixture(t: TestContext) {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const config = readConfig(box.dir, "demo");
+  const record = findRecord(box.dir, parentRecord(box.dir, null))!;
+  const events: Event[] = [];
+  function add(kind: string, fields: Partial<NewEvent> = {}) {
+    const seq = events.length + 1;
+    const event = {
+      v: 1,
+      seq,
+      at: new Date(seq * 1000).toISOString(),
+      thread: "coord",
+      origin: "hub" as const,
+      ...fields,
+      kind,
+    };
+    events.push(event);
+    return event;
+  }
+  const create = (thread = "coord", fields: Partial<NewEvent> = {}) =>
+    add("thread.created", { thread, casmId: record.casmId, title: thread, ...fields });
+  const diagnose = (over: Partial<typeof hub> = {}) =>
+    diagnoseProject(
+      config,
+      events,
+      deriveAll(events, (id) => (id === record.casmId ? record : null)),
+      { ...hub, ...over },
+    );
+  return { config, record, add, create, diagnose };
+}
+function block(
+  diagnostic: ThreadDiagnostic,
+  kind: DiagnosticBlock["kind"],
+  action: DiagnosticBlock["action"],
+  needsHuman: boolean,
+) {
+  const b = diagnostic.block;
+  assert.ok(b);
+  assert.deepEqual([b.kind, b.action, b.needsHuman], [kind, action, needsHuman]);
+  assert.match(b.summary, /^[^\n]+$/);
+  assert.match(b.resolution, /[ぁ-ん]/);
+  return b;
+}
+const options = [
+  { label: "はい", consequence: "進める" },
+  { label: "いいえ", consequence: "戻る" },
+];
+
+test("project availability takes priority, followed by failure and busy sessions", (t) => {
+  const { config, record, add, create, diagnose } = fixture(t);
+  block(diagnose().coordinator, "coord_unstarted", "send_to_resume", true);
+  add("report");
+  block(diagnose().coordinator, "coord_unstarted", "send_to_resume", true);
+  add("message", { origin: "agent", vouched: true });
+  block(diagnose().coordinator, "ready_soon", "wait", false);
+  create();
+  create(T);
+  record.status = "running";
+  add("compact.started", { casmId: record.casmId });
+  block(diagnose().coordinator, "working", "interrupt_coord", false);
+  block(diagnose().threads[T]!, "working", "wait", false);
+  record.status = "done";
+  assert.equal(diagnose().coordinator.compacting, true);
+  block(diagnose().coordinator, "compacting", "interrupt_coord", false);
+  add("coordinator.failed", { reason: "session lost" });
+  add("thread.failed", { thread: T, reason: "worker lost" });
+  const failed = block(diagnose().coordinator, "failed", "renew_coord", true);
+  assert.ok(failed.action === "renew_coord");
+  assert.deepEqual([failed.command, failed.error], ["casm coordinator renew demo", "session lost"]);
+  const worker = block(diagnose().threads[T]!, "failed", "close_or_redo", true);
+  assert.ok(worker.action === "close_or_redo");
+  assert.equal(worker.error, "worker lost");
+  config.archivedAt = "2026-01-01";
+  block(diagnose().coordinator, "project_archived", "unarchive_project", true);
+  const stopped = block(diagnose({ running: false }).coordinator, "hub_stopped", "start_hub", true);
+  assert.ok(stopped.action === "start_hub");
+  assert.equal(stopped.command, "casm hub run");
+});
+
+test("an unanswered dependency card and review state explain when a waiting thread starts", (t) => {
+  const { add, create, diagnose, record } = fixture(t);
+  create(DEP);
+  create(T, { after: [DEP], casmId: "not-started" });
+  const ask = add("ask", { thread: DEP, origin: "agent", question: "進めますか", options });
+  const card = block(diagnose().threads[DEP]!, "blocked_card", "answer_card", true);
+  assert.ok(card.kind === "blocked_card");
+  assert.equal(card.cardId, `c-${ask.seq}`);
+  const waiting = block(diagnose().threads[T]!, "waiting_after", "open_dependency", false);
+  assert.ok(waiting.kind === "waiting_after");
+  assert.deepEqual(waiting.dependencies, [{ thread: DEP, title: DEP, state: "blocked" }]);
+  assert.ok(waiting.resolution.includes(DEP));
+  add("card.answered", { card: card.cardId, option: 1, label: "はい" });
+  add("state", { thread: DEP, state: "review_ready", turn: 1, casmId: record.casmId });
+  add("turn.finished", { thread: DEP, status: "done", turn: 1, casmId: record.casmId });
+  add("verify.started", { about: DEP, commit: "abc" });
+  block(diagnose().threads[DEP]!, "verify_running", "wait", false);
+  assert.equal(diagnose().threads[DEP]!.verifyState, "running");
+  block(diagnose().threads[T]!, "ready_soon", "wait", false);
+  block(diagnose({ activeCount: 1 }).threads[T]!, "concurrency_full", "wait", false);
+});
+
+test("autonomous wake limits respect pending human input and completion reports", (t) => {
+  const { config, add, create, diagnose } = fixture(t);
+  config.autonomy.coordinatorTurns = 1;
+  create();
+  create(T);
+  for (const thread of ["coord", T]) {
+    const message = add("message", { thread, origin: "agent" });
+    add("delivered", { thread, seqs: [message.seq] });
+    add("report", { thread, state: "blocked" });
+    const diagnostic = () =>
+      thread === "coord" ? diagnose().coordinator : diagnose().threads[thread]!;
+    block(diagnostic(), "paused", "send_to_resume", true);
+    add(thread === "coord" ? "coordinator.paused" : "thread.paused", { thread });
+    block(diagnostic(), "paused", "send_to_resume", true);
+    add(thread === "coord" ? "report" : "message", { thread, state: "done", origin: "human" });
+    block(diagnostic(), "ready_soon", "wait", false);
+  }
+  assert.equal(diagnose().coordinator.autonomyLimit, 1);
+  assert.equal(diagnose().coordinator.autonomousWakes, 1);
+});
+
+test("undelivered counts, interrupted turn redelivery and retry reset follow the ledger", (t) => {
+  const { record, add, create, diagnose } = fixture(t);
+  create();
+  const human = add("message", { origin: "human" });
+  const proxy = add("message", { origin: "agent", vouched: true });
+  add("report");
+  const ask = add("ask", { question: "続けますか", options });
+  add("card.answered", { card: `c-${ask.seq}`, option: 1 });
+  add("verify.finished");
+  add("verify.skipped");
+  add("thread.refused");
+  add("message", { origin: "agent" });
+  add("delivered", { casmId: "old", turn: 1, seqs: [human.seq, proxy.seq] });
+  add("turn.finished", { casmId: "old", turn: 1, status: "interrupted" });
+  add("wake.failed", { reason: "temporary" });
+  add("wake.failed", { reason: "try again" });
+  create(T);
+  const workerInput = add("message", { thread: T, origin: "human" });
+  const workerDelivery = add("delivered", {
+    thread: T,
+    casmId: "old",
+    turn: 1,
+    seqs: [workerInput.seq],
+  });
+  const worker = diagnose().threads[T]!;
+  assert.deepEqual(worker.deliveredAt, { [workerInput.seq]: workerDelivery.at });
+  assert.equal(worker.lastDeliveredAt, workerDelivery.at);
+  assert.equal(worker.undelivered.total, 0);
+  const before = diagnose().coordinator;
+  assert.deepEqual(before.undelivered, {
+    total: 8,
+    human: 1,
+    proxy: 1,
+    report: 1,
+    cardAnswer: 1,
+    verify: 2,
+    refused: 1,
+    other: 1,
+  });
+  assert.deepEqual([before.deliveredAt, before.lastDeliveredAt], [{}, null]);
+  const retry = block(before, "wake_retrying", "wait", false);
+  assert.ok(retry.kind === "wake_retrying");
+  assert.deepEqual(
+    [before.wakeFailures, before.lastWakeError, retry.error],
+    [2, "try again", "try again"],
+  );
+  const delivery = add("delivered", {
+    casmId: record.casmId,
+    turn: 1,
+    seqs: [human.seq, proxy.seq],
+  });
+  const after = diagnose().coordinator;
+  assert.deepEqual(after.deliveredAt, { [human.seq]: delivery.at, [proxy.seq]: delivery.at });
+  assert.equal(after.lastDeliveredAt, delivery.at);
+  assert.deepEqual(
+    [after.undelivered.total, after.wakeFailures, after.lastWakeError],
+    [6, 0, null],
+  );
+  add("wake.failed", { reason: "again" });
+  add("coordinator.renewed", { casmId: record.casmId });
+  assert.equal(diagnose().coordinator.wakeFailures, 0);
+  block(diagnose().coordinator, "ready_soon", "wait", false);
+});
+
+test("requests stay pending through approval until created or refused", (t) => {
+  const { add, create, diagnose } = fixture(t);
+  create();
+  const request = add("thread.requested", { title: "調査", agent: "auto", tainted: true });
+  const item = { seq: request.seq, title: "調査", agent: "auto", cardId: null };
+  for (const [state, reason] of [
+    [{}, "pending_sweep"],
+    [{ activeCount: 1 }, "concurrency_full"],
+    [{ running: false }, "hub_stopped"],
+  ] as const)
+    assert.deepEqual(diagnose(state).coordinator.pendingRequests, [{ ...item, reason }]);
+  block(diagnose().coordinator, "pending_request", "wait", false);
+  block(diagnose({ activeCount: 1 }).coordinator, "concurrency_full", "wait", false);
+  const ask = add("ask", { about: request.seq, question: "起票しますか", options });
+  const cardId = `c-${ask.seq}`;
+  assert.deepEqual(diagnose().coordinator.pendingRequests, [
+    { ...item, reason: "approval_card", cardId },
+  ]);
+  add("card.answered", { card: cardId, option: 1 });
+  assert.deepEqual(diagnose().coordinator.pendingRequests, [{ ...item, reason: "pending_sweep" }]);
+  const refused = add("thread.requested", { title: "取り下げ", agent: "codex" });
+  add("thread.refused", { about: refused.seq });
+  create(T, { requestSeq: request.seq });
+  assert.deepEqual(diagnose().coordinator.pendingRequests, []);
+});
+
+test("the Hub sweep applies the diagnosed dependency failure and opens the request's approval card once", async (t) => {
+  const box = projectBox();
+  const release = acquireKeyedLock(box.dir, "casm-hub");
+  t.after(() => {
+    release();
+    box.cleanup();
+  });
+  appendEvents(box.dir, "demo", () => [
+    {
+      kind: "thread.created",
+      origin: "human",
+      thread: DEP,
+      casmId: randomUUID(),
+      title: "先行作業",
+    },
+    { kind: "thread.failed", origin: "hub", thread: DEP, reason: "no record" },
+    { kind: "thread.created", origin: "human", thread: T, casmId: randomUUID(), after: [DEP] },
+    {
+      kind: "thread.requested",
+      origin: "agent",
+      thread: "coord",
+      title: "調査",
+      brief: "調査",
+      agent: "codex",
+      tainted: true,
+    },
+  ]);
+  const snapshot = () => projectDiagnostics(box.dir, "demo");
+  block(snapshot().threads[T]!, "waiting_after", "open_dependency", false);
+  assert.equal(snapshot().coordinator.pendingRequests[0]?.reason, "pending_sweep");
+  await sweep(box.dir, box.env, "demo", hubOnce);
+  const next = snapshot();
+  const failed = block(next.threads[T]!, "failed", "close_or_redo", true);
+  assert.ok(failed.kind === "failed");
+  assert.equal(failed.error, `dependency failed: ${DEP}`);
+  const card = block(next.coordinator, "blocked_card", "answer_card", true);
+  assert.ok(card.kind === "blocked_card");
+  assert.equal(next.coordinator.pendingRequests[0]?.cardId, card.cardId);
+  assert.equal(next.coordinator.pendingRequests[0]?.reason, "approval_card");
+  await sweep(box.dir, box.env, "demo", hubOnce);
+  assert.equal(readEvents(box.dir, "demo").filter((e) => e.kind === "ask").length, 1);
+});
+
+// Exercise Node's HTTP parser and the authenticated route over an in-memory connection.
+async function getJson(server: Server, path: string) {
+  const [client, peer] = duplexPair();
+  server.emit("connection", peer);
+  try {
+    const response = await new Promise<IncomingMessage>((resolve, reject) => {
+      get(
+        {
+          path,
+          headers: { host: "hub.test", "tailscale-user-login": "owner", connection: "close" },
+          createConnection: () => client as Socket,
+        },
+        resolve,
+      ).on("error", reject);
+    });
+    const chunks: Buffer[] = [];
+    for await (const chunk of response) chunks.push(chunk);
+    assert.equal(response.statusCode, 200, Buffer.concat(chunks).toString());
+    return JSON.parse(Buffer.concat(chunks).toString());
+  } finally {
+    client.destroy();
+    peer.destroy();
+  }
+}
+
+test("HTTP diagnostics count live workers across projects and preserve the inbox response", async (t) => {
+  const box = projectBox();
+  const release = acquireKeyedLock(box.dir, "casm-hub");
+  const finish = registerRuntime(box.dir, "hub", box.env, { maxConcurrent: 1 });
+  t.after(() => {
+    finish();
+    release();
+    box.cleanup();
+  });
+  initProject(box.dir, { name: "other", repo: box.repo });
+  const worker = findRecord(box.dir, parentRecord(box.dir, null, "codex"))!;
+  Object.assign(worker, {
+    status: "running",
+    pid: process.pid,
+    processStart: processStart(process.pid),
+    project: { name: "other", thread: T, role: "thread" },
+  });
+  saveRecord(box.dir, worker);
+  append(box.dir, "other", {
+    kind: "thread.created",
+    origin: "human",
+    thread: T,
+    title: "別の作業",
+    casmId: worker.casmId,
+  });
+  const stale = findRecord(box.dir, parentRecord(box.dir, null))!;
+  Object.assign(stale, {
+    status: "running",
+    project: worker.project,
+    pid: process.pid,
+    processStart: "old",
+  });
+  saveRecord(box.dir, stale);
+  assert.equal(hubRuntime(box.dir)?.maxConcurrent, 1);
+  append(box.dir, "demo", { kind: "message", origin: "human", thread: "coord", text: "調査して" });
+  const server = createServer(
+    await createWebHandler(
+      box.dir,
+      {
+        host: "hub.test",
+        owner: "owner",
+        httpsPort: 443,
+        port: 0,
+        notify: { ntfy: null },
+      },
+      { outdir: join(box.root, "web") },
+    ),
+  );
+  const response = (await getJson(server, "/api/p/demo/diagnostics")) as DiagnosticsResponse;
+  assert.deepEqual(response, projectDiagnostics(box.dir, "demo"));
+  assert.deepEqual(response.hub, {
+    running: true,
+    maxConcurrent: 1,
+    activeCount: 1,
+    activeWorkers: [
+      { project: "other", thread: T, casmId: worker.casmId, agent: "codex", title: "別の作業" },
+    ],
+  });
+  block(response.coordinator, "concurrency_full", "wait", false);
+  assert.deepEqual(await getJson(server, "/api/p/demo/inbox"), {
+    ...inboxJson(allThreads(box.dir, "demo"), readEvents(box.dir, "demo")),
+    hub: { running: true },
+  });
+  const archived = archiveProject(box.dir, "demo", { assurance: "tty" });
+  block(
+    (await getJson(server, "/api/p/demo/diagnostics")).coordinator,
+    "project_archived",
+    "unarchive_project",
+    true,
+  );
+  assert.deepEqual(await getJson(server, "/api/p/demo/inbox"), {
+    ...inboxJson(allThreads(box.dir, "demo"), readEvents(box.dir, "demo")),
+    archived: { projectId: archived.projectId, revision: archived.revision },
+    hub: { running: true },
+  });
+});

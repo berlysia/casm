@@ -24,6 +24,7 @@ import {
 } from "../human.ts";
 import { indexText, topicBody, topics } from "../memory.ts";
 import { verifyConfig, verifyOf } from "../verify.ts";
+import { projectDiagnostics } from "../diagnostics.ts";
 import { isOpen } from "../derive.ts";
 import { inboxJson, threadEvents, threadListJson } from "../render.ts";
 import {
@@ -285,6 +286,11 @@ export async function createWebHandler(
           hub: { running: keyedLockHeld(dir, "casm-hub") },
         };
       },
+    },
+    {
+      method: "GET",
+      pattern: /^\/api\/p\/([^/]+)\/diagnostics$/,
+      run: ([name]) => projectDiagnostics(dir, name!),
     },
     {
       method: "GET",
