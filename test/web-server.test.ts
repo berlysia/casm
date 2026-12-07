@@ -554,7 +554,7 @@ test("the React client defines unified Japanese state labels, verdicts, and pass
     "utf8",
   );
   assert.match(client, /!options.allowCredentials\?\.length/);
-  assert.match(client, /casm web enroll/);
+  assert.match(client, /登録用の URL/);
 });
 
 test("memory and files endpoints return the shapes the inbox drawers read", async () => {

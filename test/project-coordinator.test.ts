@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { TAINT_HEADER } from "../src/project/body.ts";
 import { renew } from "../src/project/coordinator.ts";
 import { answer, say, vouchedBySession } from "../src/project/human.ts";
 import { runHub } from "../src/project/hub.ts";
@@ -216,7 +217,7 @@ test("a failed or orphaned thread reports failed", async () => {
   }
 });
 
-test("three failures stop the coordinator until renew", async () => {
+test("three failed wakes mark the coordinator failed and the person can renew before the next sweep", async () => {
   const box = projectBox();
   try {
     box.setResult("ok");
@@ -230,18 +231,83 @@ test("three failures stop the coordinator until renew", async () => {
     assert.equal(kinds(box, "coordinator.failed").length, 0);
     await cycle(box);
     assert.equal(kinds(box, "coordinator.failed").length, 1);
-    await cycle(box);
-    assert.equal(kinds(box, "coordinator.failed").length, 1);
     const inbox = inboxText("demo", allThreads(box.dir, "demo"), readEvents(box.dir, "demo"));
     assert.match(inbox, /casm coordinator renew demo/);
     await assert.rejects(renew(box.dir, { CLAUDECODE: "1" }, "demo", human), { exitCode: 13 });
     const renewed = await renew(box.dir, { ...box.env }, "demo", human);
     await settle(box.dir);
+    assert.equal(kinds(box, "coordinator.failed").length, 1);
     assert.notEqual(renewed.casmId, casmId);
     assert.match(prompts(box).at(-1)!, /調整役の新しいセッション（理由: human）/);
     assert.equal(allThreads(box.dir, "demo").find((v) => v.thread === "coord")!.state, "idle");
     assert.equal(await cycle(box), 1);
     assert.match(prompts(box).at(-1)!, /発言\nb/);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("pending mail renews a failed coordinator, and a failed first replacement waits for the person", async () => {
+  const box = projectBox();
+  try {
+    const fail = { ...box.env, FAKE_MODE: "error" };
+    say(box.dir, "demo", "initial", {}, human, false);
+    await cycle(box, fail);
+    assert.equal(await cycle(box), 0);
+    const pending = say(box.dir, "demo", "please continue", {}, human, false);
+    const note = append(box.dir, "demo", {
+      kind: "message",
+      origin: "agent",
+      thread: "coord",
+      from: "codex",
+      text: "outside",
+      tainted: true,
+    });
+    assert.equal(await cycle(box, fail), 1);
+    const [replacement] = kinds(box, "coordinator.renewed");
+    assert.equal(replacement?.reason, "failed");
+    assert.equal(replacement.origin, "hub");
+    const delivery = kinds(box, "delivered").at(-1)!;
+    assert.equal(delivery.casmId, replacement.casmId);
+    assert.deepEqual(delivery.seqs, [pending.seq, note.seq]);
+    assert.ok(prompts(box).at(-1)!.startsWith(TAINT_HEADER));
+    assert.equal(delivery.turn, 1);
+    assert.match(prompts(box).at(-1)!, /理由: failed/);
+    assert.match(prompts(box).at(-1)!, /発言\nplease continue/);
+
+    say(box.dir, "demo", "still pending", {}, human, false);
+    assert.equal(await cycle(box), 0);
+    assert.equal(await cycle(box), 0);
+    assert.deepEqual(kinds(box, "coordinator.renewed"), [replacement]);
+    await renew(box.dir, box.env, "demo", human);
+    await settle(box.dir);
+    assert.equal(await cycle(box), 1);
+    assert.match(prompts(box).at(-1)!, /発言\nstill pending/);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("successful first turn allows a later failed turn to recover independently", async () => {
+  const box = projectBox();
+  try {
+    box.setResult("ok");
+    const fail = { ...box.env, FAKE_MODE: "error" };
+    for (const env of [fail, box.env, fail, box.env]) {
+      say(box.dir, "demo", "continue", {}, human, false);
+      assert.equal(
+        await cycle(box, env),
+        1,
+        JSON.stringify(
+          readEvents(box.dir, "demo").map((e) => [e.kind, e.turn, e.status, e.reason]),
+        ),
+      );
+    }
+    assert.deepEqual(
+      kinds(box, "coordinator.renewed").map((e) => e.reason),
+      ["failed", "failed"],
+    );
+    assert.equal(await cycle(box), 0);
   } finally {
     box.cleanup();
   }

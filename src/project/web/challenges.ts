@@ -5,6 +5,8 @@ import { createHash, randomBytes } from "node:crypto";
 import type { MergeSnapshot } from "../adopt.ts";
 
 export type Bound =
+  | { kind: "hub.start" }
+  | { kind: "coordinator.renew"; project: string; casmId: string }
   | { kind: "system.restart"; target: "web" | "hub"; generation: string | null; opId: string }
   | { kind: "card"; project: string; card: string; option: number; cardSha256: string }
   | ({ kind: "close"; project: string; thread: string; verdict: string | null } & (

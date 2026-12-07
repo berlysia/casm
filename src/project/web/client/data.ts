@@ -148,9 +148,7 @@ export async function sign(challengePath: string, body: unknown, signal?: AbortS
 }
 export async function signOptions(options: ChallengeResponse, signal?: AbortSignal) {
   if (!options.allowCredentials?.length)
-    throw new MissingPasskey(
-      "passkey が未登録です。hub 端末の `casm web enroll` が出す URL をこの端末で開いてください",
-    );
+    throw new MissingPasskey("passkey が未登録です。登録用の URL をこの端末で開いてください");
   if (!navigator.credentials) throw new Error(unsupportedPasskey);
   const credential = await navigator.credentials.get({
     publicKey: assertionOptions(options),
