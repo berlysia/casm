@@ -312,6 +312,93 @@ export function prepareRestart(
   }
   return { mode: record.managed ? ("managed" as const) : ("handoff" as const), dispatch };
 }
+export type Restarted =
+  | { target: Target; state: "stopped" | "current"; generation: string | null }
+  | {
+      target: Target;
+      state: "restarted";
+      via: "systemd" | "launchd" | "handoff";
+      generation: string;
+    };
+type Exec = (command: string, args: string[]) => { status: number | null; stderr: string };
+const execIn =
+  (env: NodeJS.ProcessEnv): Exec =>
+  (command, args) => {
+    const result = spawnSync(command, args, { env, encoding: "utf8" });
+    return { status: result.status, stderr: result.error?.message ?? result.stderr ?? "" };
+  };
+
+// Restart a running web or hub on the code now in this clone. A service-managed process is
+// restarted through its manager (systemctl --user restart / launchctl kickstart -k), which works
+// whatever casm version it runs; one started by hand hands over to a replacement it spawns.
+// Running turns survive a hub restart: workers run detached (in their own scope under systemd)
+// and the hub drains an in-flight wake before it exits.
+export async function serviceRestart(
+  dir: string,
+  target: Target,
+  options: { onlyIfStale?: boolean; timeoutMs?: number; run?: Exec; env?: NodeJS.ProcessEnv } = {},
+): Promise<Restarted> {
+  const run = options.run ?? execIn(options.env ?? process.env);
+  const record = live(dir, target);
+  if (!record) {
+    // A web or hub from before runtime records (casm#43) leaves none; under the usual
+    // systemd unit name it is still restarted, so the first upgrade moves it onto new code.
+    const unit = `casm-${target}.service`;
+    if (
+      process.platform !== "linux" ||
+      run("systemctl", ["--user", "is-active", "--quiet", unit]).status !== 0
+    )
+      return { target, state: "stopped", generation: null };
+    return managerRestart(dir, target, null, unit, run, options.timeoutMs);
+  }
+  if (options.onlyIfStale && !systemStatus(dir)[target].updateAvailable)
+    return { target, state: "current", generation: record.generation };
+  if (!record.managed) {
+    await restart(dir, target);
+    return {
+      target,
+      state: "restarted",
+      via: "handoff",
+      generation: live(dir, target)!.generation,
+    };
+  }
+  const service = record.service ?? (process.platform === "linux" ? unitOf(record.pid) : null);
+  if (!service)
+    throw failure(
+      4,
+      `${target} runs under a service manager whose unit casm cannot name; restart it there`,
+    );
+  return managerRestart(dir, target, record.generation, service, run, options.timeoutMs);
+}
+
+async function managerRestart(
+  dir: string,
+  target: Target,
+  generation: string | null,
+  service: string,
+  run: Exec,
+  timeoutMs = 30_000,
+): Promise<Restarted> {
+  const via = process.platform === "darwin" ? "launchd" : "systemd";
+  const uid = process.getuid?.() ?? 0;
+  const [command, args]: [string, string[]] =
+    via === "launchd"
+      ? ["launchctl", ["kickstart", "-k", `gui/${uid}/${service}`]]
+      : ["systemctl", ["--user", "restart", service]];
+  const result = run(command, args);
+  if (result.status !== 0)
+    throw failure(4, `${command} ${args.join(" ")} failed: ${result.stderr.trim()}`);
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const next = live(dir, target);
+    if (next && next.generation !== generation)
+      return { target, state: "restarted", via, generation: next.generation };
+    if (Date.now() >= deadline)
+      throw failure(4, `${target} did not come back after ${command}; check ${service}`);
+    await delay(200);
+  }
+}
+
 export async function restart(dir: string, target: Target) {
   const id = randomUUID();
   prepareRestart(dir, target, live(dir, target)?.generation ?? null, id).dispatch();
