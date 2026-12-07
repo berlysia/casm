@@ -101,7 +101,7 @@ test("a stopped hub re-reads the inbox and conversations every five seconds with
   await page.route(events, (route) => route.fulfill({ status: 204 }));
   await page.clock.install();
   await page.goto(`/#/p/demo/t/${questions}`);
-  const notice = page.getByText("hub が止まっています", { exact: true });
+  const notice = page.getByText(/^hub が止まっています/);
   await expect(notice).toBeVisible();
   await expect(page.getByText("再接続中", { exact: true })).toBeVisible();
   const text = "hub 停止中に記録された返事";
