@@ -18,7 +18,7 @@ import {
   send,
 } from "./human.ts";
 import type { Tty } from "./human.ts";
-import { registerRuntime, restart, systemStatus } from "./runtime.ts";
+import { RELAUNCH_EXIT, registerRuntime, restart, systemStatus } from "./runtime.ts";
 import type { Target } from "./runtime.ts";
 import { follow } from "./follow.ts";
 import { runHub } from "./hub.ts";
@@ -752,8 +752,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         process.on("SIGINT", stop);
         process.on("SIGTERM", stop);
       });
-      stopped();
-      return 0;
+      return stopped() ? RELAUNCH_EXIT : 0;
     }
     if (sub === "open") {
       const parsed = parse(rest, [], ["--print"]);
@@ -860,7 +859,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       maxConcurrent: Number(raw),
     });
     json(result);
-    return 0;
+    return result.relaunch ? RELAUNCH_EXIT : 0;
   },
   coordinator: async (args) => {
     if (wantsHelp(args)) return help("coordinator");

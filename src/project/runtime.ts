@@ -99,6 +99,8 @@ type Runtime = {
   gitHead: string | null;
   startedAt: string;
   managed: boolean;
+  // The unit or launchd label that runs it, when managed (casm upgrade restarts it there).
+  service?: string;
   argv: string[];
   cwd: string;
 };
@@ -200,6 +202,10 @@ export function registerRuntime(dir: string, target: Target, env = process.env) 
     argv: [...process.execArgv, ...process.argv.slice(1)],
     cwd: process.cwd(),
   };
+  if (record.managed) {
+    const service = process.platform === "darwin" ? env.XPC_SERVICE_NAME : unitOf(process.pid);
+    if (service) record.service = service;
+  }
   locked(dir, target, () => {
     if (live(dir, target)) throw failure(4, target + " is already running");
     write(dir, target, record);
@@ -208,12 +214,16 @@ export function registerRuntime(dir: string, target: Target, env = process.env) 
   });
   // Called once listeners and service locks have been released. The replacement inherits
   // the service's environment, working directory and Node options, even for a Web-initiated restart.
-  return () =>
+  // Returns true when a service manager should start the next generation: the caller then exits
+  // with RELAUNCH_EXIT, because systemd (Restart=on-failure) and launchd (KeepAlive
+  // SuccessfulExit=false) leave a process that exited 0 stopped.
+  return (): boolean =>
     locked(dir, target, () => {
-      if (read<Runtime>(dir, target)?.generation !== record.generation) return;
+      if (read<Runtime>(dir, target)?.generation !== record.generation) return false;
       unlinkSync(pathFor(dir, target));
       const op = pending(dir, target);
-      if (!op?.requested || op.generation !== record.generation || record.managed) return;
+      if (!op?.requested || op.generation !== record.generation) return false;
+      if (record.managed) return true;
       const fail = (error: Error) =>
         write(dir, "op-" + op.opId, { ...op, state: "failed", error: error.message });
       try {
@@ -228,7 +238,30 @@ export function registerRuntime(dir: string, target: Target, env = process.env) 
       } catch (error) {
         fail(error as Error);
       }
+      return false;
     });
+}
+
+// EX_TEMPFAIL: not a clean stop, so the service manager starts the process again.
+export const RELAUNCH_EXIT = 75;
+
+// The systemd unit a Linux process runs in, from its cgroup path
+// (".../user@1000.service/app.slice/casm-hub.service" -> "casm-hub.service").
+export function unitOf(
+  pid: number,
+  readCgroup = (p: number) => readFileSync(`/proc/${p}/cgroup`, "utf8"),
+) {
+  let text: string;
+  try {
+    text = readCgroup(pid);
+  } catch {
+    return null;
+  }
+  for (const line of text.split("\n")) {
+    const name = line.split(":").slice(2).join(":").split("/").at(-1) ?? "";
+    if (name.endsWith(".service") && !name.startsWith("user@")) return name;
+  }
+  return null;
 }
 
 // Reserve before replying. Only the finish callback arms the request and signals its exact owner.

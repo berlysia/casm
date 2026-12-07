@@ -536,7 +536,7 @@ export async function runHub(
   dir: string,
   env: NodeJS.ProcessEnv,
   options: HubOptions,
-): Promise<{ woke: number }> {
+): Promise<{ woke: number; relaunch?: true }> {
   if (options.project !== undefined) requireActiveProject(dir, options.project);
   const pollMs = milliseconds(env, "CASM_HUB_POLL_MS", 2000);
   const release = acquireKeyedLock(dir, "casm-hub", { attempts: 1 });
@@ -548,8 +548,9 @@ export async function runHub(
   };
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
-  let woke = 0;
-  let stopped: (() => void) | undefined;
+  // Returned from the loop and completed in finally, once the runtime record is released.
+  const result: { woke: number; relaunch?: true } = { woke: 0 };
+  let stopped: (() => boolean) | undefined;
   try {
     if (!options.once) stopped = registerRuntime(dir, "hub", env);
     for (;;) {
@@ -557,24 +558,24 @@ export async function runHub(
       for (const project of projects) {
         if (stop) break;
         try {
-          woke += await sweep(dir, env, project, options, () => stop);
+          result.woke += await sweep(dir, env, project, options, () => stop);
         } catch (error) {
           if (options.project !== undefined) throw error;
           process.stderr.write(`casm hub: ${project}: ${errorMessage(error as Error)}\n`);
         }
       }
-      if (options.once || stop) return { woke };
+      if (options.once || stop) return result;
       try {
         await delay(pollMs, undefined, { signal: controller.signal });
       } catch (error) {
         if (!stop) throw error;
       }
-      if (stop) return { woke };
+      if (stop) return result;
     }
   } finally {
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
     release();
-    stopped?.();
+    if (stopped?.()) result.relaunch = true;
   }
 }
