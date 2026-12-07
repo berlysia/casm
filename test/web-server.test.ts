@@ -550,3 +550,151 @@ test("memory and files endpoints return the shapes the inbox drawers read", asyn
     await w.close();
   }
 });
+
+test("the coordinator conversation is readable before and after the person speaks", async () => {
+  const w = await windowBox();
+  try {
+    const before = await w.call("GET", "/api/p/demo/threads/coord");
+    assert.equal(before.status, 200, before.text);
+    assert.equal(before.json.view.thread, "coord");
+    assert.equal(before.json.view.casmId, null);
+    assert.ok(Array.isArray(before.json.events));
+    const said = await w.call("POST", "/api/p/demo/say", { text: "hello" });
+    assert.equal(said.status, 200, said.text);
+    const after = await w.call("GET", "/api/p/demo/threads/coord");
+    assert.equal(after.status, 200, after.text);
+    const message = after.json.events.find((e: any) => e.seq === said.json.seq);
+    assert.equal(message.kind, "message");
+    assert.equal(message.origin, "human");
+    assert.equal(message.text, "hello");
+    // Not yet delivered by the hub: the page marks it as such.
+    assert.ok(after.json.view.undelivered.some((e: any) => e.seq === said.json.seq));
+  } finally {
+    await w.close();
+  }
+});
+
+test("the workspace page has panes, chat bubbles, a working line, undelivered marks and open-thread links", () => {
+  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/project/web/static/style.css", import.meta.url), "utf8");
+  // Three panes, the coordinator conversation and its endpoint.
+  for (const needle of ["pane-list", "pane-main", "pane-sub", "workspace-mode", "/threads/coord"])
+    assert.ok(app.includes(needle), needle);
+  // Chat bubbles: the person on the right, agents on the left, with a time.
+  assert.match(app, /event\.origin === "human" \|\| event\.vouched === true/);
+  assert.match(app, /msg-right/);
+  assert.match(app, /msg-left/);
+  assert.match(app, /el\("time"/);
+  // Moving "working…" while a turn runs, and the undelivered label.
+  assert.match(app, /view\.state === "working"/);
+  assert.match(app, /作業中…/);
+  assert.match(app, /UNDELIVERED_LABEL = "未配達"/);
+  assert.match(app, /view\.undelivered/);
+  // Cards in the main conversation lead to their thread; diff and close sit in the thread pane.
+  assert.match(app, /スレッドを開く/);
+  assert.match(app, /取り込まずに閉じる/);
+  assert.match(app, /差分を見る/);
+  assert.match(app, /詳細ログ/);
+  assert.match(app, /質問 \$\{answerable\.length\} 件へ移動/);
+  // Layouts: three columns when wide, two in the middle, tabs on phones; motion respects the user.
+  assert.match(css, /\.workspace-mode/);
+  assert.match(css, /@media \(min-width: 1100px\)/);
+  assert.match(css, /@media \(min-width: 760px\) and \(max-width: 1099px\)/);
+  assert.match(css, /@media \(max-width: 759px\)/);
+  assert.match(css, /\.msg-right/);
+  assert.match(css, /@keyframes working-/);
+  assert.match(css, /prefers-reduced-motion: reduce/);
+  assert.match(css, /\.thread-row\.is-selected/);
+});
+
+test("the window serves the allow-listed library files under /vendor/ and nothing else there", async () => {
+  const w = await windowBox();
+  try {
+    for (const [path, type] of [
+      ["/vendor/marked.esm.js", "text/javascript; charset=utf-8"],
+      ["/vendor/purify.es.mjs", "text/javascript; charset=utf-8"],
+      ["/vendor/diff2html.min.js", "text/javascript; charset=utf-8"],
+      ["/vendor/diff2html.min.css", "text/css; charset=utf-8"],
+    ] as const) {
+      const res = await w.call("GET", path);
+      assert.equal(res.status, 200, `${path} (is the package installed?)`);
+      assert.equal(res.headers["content-type"], type);
+      assert.match(String(res.headers["content-security-policy"]), /script-src 'self'/);
+      assert.ok(res.text.length > 0);
+    }
+    for (const path of [
+      "/vendor/",
+      "/vendor/marked/package.json",
+      "/vendor/%2e%2e%2fpackage.json",
+      "/vendor/..%2f..%2fpackage.json",
+      "/vendor/constructor",
+    ])
+      assert.equal((await w.call("GET", path)).status, 404, path);
+  } finally {
+    await w.close();
+  }
+});
+
+test("Markdown and diffs go through the vendored libraries and DOMPurify; merge-and-close is offered", () => {
+  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../src/project/web/static/index.html", import.meta.url), "utf8");
+  // Loaded from casm web itself, never from another origin.
+  assert.match(app, /import\("\/vendor\/marked\.esm\.js"\)/);
+  assert.match(app, /import\("\/vendor\/purify\.es\.mjs"\)/);
+  assert.match(app, /"\/vendor\/diff2html\.min\.js"/);
+  assert.match(html, /href="\/vendor\/diff2html\.min\.css"/);
+  assert.doesNotMatch(app + html, /https?:\/\/(?!127\.0\.0\.1)[a-z0-9.-]+\.[a-z]{2,}\//i);
+  // Sanitized into a DOM fragment; links limited to http(s), new tab, no opener or referrer.
+  assert.match(app, /RETURN_DOM_FRAGMENT: true/);
+  assert.match(app, /url\.protocol === "http:" \|\| url\.protocol === "https:"/);
+  assert.match(app, /"noopener noreferrer"/);
+  assert.match(app, /"_blank"/);
+  for (const tag of ["h1", "ul", "ol", "strong", "em", "code", "pre", "a", "table", "blockquote"])
+    assert.match(app, new RegExp(`"${tag}"`), tag);
+  // Merge-and-close sends the merge flag with the adopted verdict.
+  assert.match(app, /merge: true/);
+  assert.match(app, /取り込んで閉じる/);
+});
+
+test("the page names actions instead of explaining them", () => {
+  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
+  // Strings the page shows, comments left out.
+  const shown = app
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("//"))
+    .join("\n");
+  for (const phrase of [
+    "この画面だけで完結",
+    "hub が順に届けます",
+    "--no-ff で取り込み",
+    "Ctrl+Enter / Cmd+Enter で送信",
+    "回答済み:",
+    "記録された結果",
+    "次にすること",
+    "あなたの確認が必要なスレッドが",
+    "①",
+    "②",
+    "→",
+    "✓ ",
+  ])
+    assert.ok(!shown.includes(phrase), phrase);
+  // The keyboard shortcut moves to the send button's title; the buttons say what they do.
+  assert.match(app, /title: "Ctrl\+Enter \/ Cmd\+Enter"/);
+  for (const label of ["質問に答える", "この端末を登録", "を取り込んで閉じる", "取り込まずに閉じる"])
+    assert.ok(app.includes(label), label);
+});
+
+test("diff line numbers share the row with their code and the thread title keeps × beside it", () => {
+  const css = readFileSync(new URL("../src/project/web/static/style.css", import.meta.url), "utf8");
+  const rule = (selector: string): string => {
+    const start = css.lastIndexOf(`${selector} {`);
+    assert.ok(start >= 0, selector);
+    return css.slice(start, css.indexOf("}", start));
+  };
+  const numbers = rule(".d2h-host .d2h-code-linenumber");
+  assert.match(numbers, /display: table-cell/);
+  assert.doesNotMatch(numbers, /position: absolute/);
+  assert.match(numbers, /width: var\(--ln-col\)/);
+  assert.match(rule(".d2h-host .d2h-code-line"), /display: block/);
+  assert.match(rule(".sub-head .pane-head-row"), /flex-wrap: nowrap/);
+});
