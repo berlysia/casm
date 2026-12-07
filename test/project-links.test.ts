@@ -94,10 +94,11 @@ test("send reaches only linked threads", async () => {
     box.setResult(line({ kind: "state", state: "review_ready" }));
     // a and c leave a commit: a review_ready thread with nothing to adopt is closed by the hub at
     // once, and a closed thread takes no messages.
-    box.env.FAKE_WRITE = "out.txt";
+    const env: NodeJS.ProcessEnv = box.env;
+    env.FAKE_WRITE = "out.txt";
     const a = await open(box);
     const c = await open(box);
-    delete box.env.FAKE_WRITE;
+    delete env.FAKE_WRITE;
     const b = await open(box, [a.thread]);
     box.setResult(
       [
