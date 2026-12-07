@@ -229,13 +229,13 @@ test("working conversations stream into a disclosure and provide interruption an
   await main.getByRole("button", { name: `返信元 #${seq}` }).click();
   await expect(main.locator(`[data-seq="${seq}"]`)).toHaveClass(/quote-highlight/);
 });
-test("thread review exposes its target ref and separates discard from the other closing verdicts", async ({
+test("thread review exposes its intermediate target ref and separates discard from the other closing verdicts", async ({
   page,
 }) => {
   await page.goto("/#/p/demo/t/" + review);
   const pane = page.locator(".pane-sub");
   await pane.getByRole("tab", { name: "閉じる", exact: true }).click();
-  await expect(pane.getByLabel("取り込み先", { exact: true })).toBeVisible();
+  await expect(pane.getByLabel("中間統合先", { exact: true })).toBeVisible();
   await expect(pane.getByRole("button", { name: "破棄（discarded）" })).toBeVisible();
   await expect(pane.getByRole("button", { name: /修正して採用/ })).toBeHidden();
   await pane.getByText("その他の結果で閉じる").click();

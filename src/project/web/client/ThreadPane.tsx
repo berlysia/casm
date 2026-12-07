@@ -12,6 +12,7 @@ import { projectHash } from "./model/routes.ts";
 import { verdictLabel } from "./model/status.ts";
 import { threadTimeline } from "./model/timeline.ts";
 import { CloseSection, DiffSection, Verify } from "./Review.tsx";
+import { AgentModel } from "./Models.tsx";
 import { useWorkspace, type Section } from "./workspace-context.ts";
 
 function ClearButton() {
@@ -196,7 +197,8 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
         </div>
         <div className="marks">
           <StateBadge state={view.state} />
-          {[view.agent, id, view.branch, view.turns > 0 && view.turns + " ターン"].map(
+          <AgentModel agent={view.agent} model={view.model} effort={view.effort} />
+          {[id, view.branch, view.turns > 0 && view.turns + " ターン"].map(
             (v, i) =>
               v && (
                 <span key={i} className="badge badge-subtle">

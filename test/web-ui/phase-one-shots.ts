@@ -23,6 +23,8 @@ function thread(id: string, title: string, state: ThreadView["state"]): ThreadVi
     state,
     role: id === "coord" ? "coordinator" : "thread",
     agent: "codex",
+    model: null,
+    effort: null,
     casmId: id,
     branch: null,
     targetRef: null,
@@ -48,7 +50,7 @@ const review = thread("t-0000000a", "差分の配色を調整", "review_ready");
 const completed = thread("t-0000000b", "一覧の並び順を確認", "done");
 const rows = [coord, review, completed];
 const projects = [
-  { name: project, cards: 0, open: 1, threads: 2 },
+  { name: project, cards: 0, open: 1, threads: 2, outstanding: ["未納品"] },
   { name: "release-notes", cards: 1, open: 2, threads: 3 },
 ];
 function event(seq: number, kind: string, data: Partial<Event>): Event {
@@ -99,7 +101,15 @@ async function serve(page: Page) {
       proposals: [],
       repos: ["/workspace/workspace-ui"],
     },
-    [base + "/inbox"]: { replies: [], threads: rows, hub: { running: false } },
+    "/api/models": {
+      agents: [{ agent: "codex", models: [], efforts: [], default: { model: null, effort: null } }],
+    },
+    [base + "/inbox"]: {
+      coordinator: { agent: coord.agent, model: coord.model, effort: coord.effort },
+      replies: [],
+      threads: rows,
+      hub: { running: false },
+    },
     [base + "/threads/coord"]: response(coord, [
       event(1, "message", { origin: "human", text: messages[0] }),
       event(2, "reply", { text: messages[1], replyTo: 1 }),
@@ -195,6 +205,12 @@ try {
   await page.getByRole("tab", { name: /^差分/ }).click();
   await expect(page.locator(".d2h-code-line-ctn").filter({ hasText: "#e1f4ec" })).toBeVisible();
   await shot("desktop-dark");
+  await page.getByRole("tab", { name: "閉じる", exact: true }).click();
+  await expect(page.getByRole("button", { name: "納品案を確認" })).toBeVisible();
+  await expect(page.getByLabel("中間統合先", { exact: true })).toBeVisible();
+  await page.locator(".coord-model > summary").click();
+  await expect(page.locator(".coord-model-form").getByLabel("エージェント")).toBeVisible();
+  await page.locator(".coord-model > summary").click();
   await menu.click();
   await dialog.getByRole("button", { name: "自動", exact: true }).click();
   await page.locator(".pane-main .pane-title").click();
@@ -202,6 +218,7 @@ try {
   await page.goto(origin + "/#/");
   await page.getByText("プロジェクト管理", { exact: true }).first().click();
   await expect(page.getByText("新しいプロジェクト", { exact: true })).toBeVisible();
+  await expect(page.locator(".project-card").filter({ hasText: project })).toContainText("未納品");
   await shot("desktop-projects");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(workspace);

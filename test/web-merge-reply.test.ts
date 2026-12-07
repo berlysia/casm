@@ -25,11 +25,11 @@ async function fixture() {
     port: 0,
     notify: { ntfy: null },
   });
-  const post = (url: string, body: object, login = owner) =>
+  const call = (url: string, body?: object, login = owner) =>
     new Promise<{ status: number; json: Record<string, any> }>((resolve) => {
       const req = Object.assign(new IncomingMessage(new Socket()), {
         url,
-        method: "POST",
+        method: body ? "POST" : "GET",
         headers: {
           host,
           origin,
@@ -37,7 +37,7 @@ async function fixture() {
           "tailscale-user-login": login,
         },
       });
-      req.push(Buffer.from(JSON.stringify(body)));
+      if (body) req.push(Buffer.from(JSON.stringify(body)));
       req.push(null);
       let status = 0;
       handler(req, {
@@ -49,6 +49,7 @@ async function fixture() {
         },
       } as ServerResponse);
     });
+  const post = (url: string, body: object, login = owner) => call(url, body, login);
   const passkey = new SoftAuthenticator(host, origin);
   const enroll = async () => {
     const token = createEnrollToken(box.dir);
@@ -68,15 +69,15 @@ async function fixture() {
   git(box.repo, "config", "user.email", "test@example.org");
   const targetRef = git(box.repo, "symbolic-ref", "HEAD");
   const base = git(box.repo, "rev-parse", "HEAD");
-  const branch = "casm/web-test",
+  const handle = parentRecord(box.dir, null);
+  const record = requireRecord(box.dir, handle);
+  const branch = "casm/" + record.casmId.slice(0, 8),
     path = join(box.root, "worker");
   git(box.repo, "worktree", "add", "-b", branch, path, base);
   writeFileSync(join(path, "feature"), "worker\n");
   git(path, "add", "feature");
   git(path, "commit", "-m", "feature");
   const head = git(path, "rev-parse", "HEAD");
-  const handle = parentRecord(box.dir, null);
-  const record = requireRecord(box.dir, handle);
   record.mode = "worktree";
   record.worktree = {
     repo: box.repo,
@@ -105,10 +106,10 @@ async function fixture() {
     assert.equal(response.status, 200, JSON.stringify(response.json));
     return { credential: passkey.assert(response.json.challenge) };
   };
-  return { ...box, record, head, branch, targetRef, post, url, enroll, challenge };
+  return { ...box, record, head, branch, targetRef, post, call, url, enroll, challenge };
 }
 
-test("passkey merge binds source OID and target, and returns the actual merge commit", async () => {
+test("passkey merge binds source OID and target, and records approval without touching the checkout", async () => {
   const w = await fixture();
   try {
     await w.enroll();
@@ -118,37 +119,46 @@ test("passkey merge binds source OID and target, and returns the actual merge co
     assert.equal((await w.post(w.url + "close", assertion)).status, 409);
     assert.equal((await w.post(w.url + "target", { targetRef: w.targetRef })).status, 200);
     writeFileSync(join(w.repo, "dirty"), "local");
-    assert.equal((await w.post(w.url + "close", assertion)).status, 409);
-    git(w.repo, "add", "dirty");
-    git(w.repo, "commit", "-m", "target change");
     git(w.repo, "switch", "-c", "elsewhere");
-    assert.equal((await w.post(w.url + "close", assertion)).status, 409);
-    git(w.repo, "switch", w.targetRef.slice("refs/heads/".length));
     git(w.record.worktree!.path, "commit", "--allow-empty", "-m", "moved");
     assert.equal((await w.post(w.url + "close", assertion)).status, 409);
-    git(w.record.worktree!.path, "reset", "--soft", w.head);
+    git(w.record.worktree!.path, "reset", "--hard", w.head);
     const result = await w.post(w.url + "close", { ...assertion, targetRef: "elsewhere" });
     assert.equal(result.status, 200, JSON.stringify(result.json));
-    const merged = {
-      branch: w.branch,
-      into: w.targetRef,
-      commit: git(w.repo, "rev-parse", "HEAD"),
-    };
-    assert.deepEqual(result.json.merged, merged);
-    assert.equal(git(w.repo, "rev-parse", "HEAD^2"), w.head);
-    const closed = readEvents(w.dir, "demo").at(-1)!;
-    assert.equal(closed.seq, result.json.seq);
-    assert.deepEqual(
-      [closed.kind, closed.assurance, closed.verdict, closed.merged],
-      ["thread.closed", "passkey", "adopted", merged],
+    const approved = readEvents(w.dir, "demo").at(-1)!;
+    assert.equal(approved.seq, result.json.seq);
+    const client = JSON.parse(Buffer.from(String(approved.clientDataJSON), "base64url").toString());
+    assert.equal(
+      Buffer.from(client.challenge, "base64url").subarray(0, 32).toString("hex"),
+      result.json.planId,
     );
-    assert.equal((await w.post(w.url + "target", { targetRef: "elsewhere" })).status, 400);
+    assert.deepEqual(
+      [approved.kind, approved.assurance, approved.verdict],
+      ["delivery.approved", "passkey", "adopted"],
+    );
+    assert.deepEqual(approved.plan, {
+      ...(approved.plan as object),
+      target: "main",
+      head: w.head,
+      branch: w.branch,
+      id: result.json.planId,
+    });
+    const inbox = await w.call("/api/p/demo/inbox");
+    assert.equal(
+      inbox.json.threads.find((v: { thread: string }) => v.thread === "t-01234567").delivery.label,
+      "未納品（PR 待ち）",
+    );
+    const projects = await w.call("/api/projects");
+    assert.ok(projects.json[0].outstanding.includes("未納品（PR 待ち）"));
+    assert.equal(git(w.repo, "branch", "--show-current"), "elsewhere");
+    assert.match(git(w.repo, "status", "--porcelain"), /dirty/);
+    assert.equal((await w.post(w.url + "target", { targetRef: "elsewhere" })).status, 409);
   } finally {
     w.cleanup();
   }
 });
 
-test("merge conflicts restore the clean target and leave the thread open", async () => {
+test("conflicts leave the checkout clean and return the worktree to its thread", async () => {
   const w = await fixture();
   try {
     await w.enroll();
@@ -156,8 +166,9 @@ test("merge conflicts restore the clean target and leave the thread open", async
     git(w.repo, "add", "feature");
     git(w.repo, "commit", "-m", "conflicting change");
     const target = git(w.repo, "rev-parse", "HEAD");
-    const result = await w.post(w.url + "close", await w.challenge());
+    const result = await w.post(w.url + "close-challenge", { merge: true });
     assert.equal(result.status, 409);
+    assert.match(git(w.record.worktree!.path, "ls-files", "-u"), /feature/);
     assert.equal(git(w.repo, "rev-parse", "HEAD"), target);
     assert.equal(git(w.repo, "status", "--porcelain"), "");
     assert.equal(
@@ -177,7 +188,7 @@ test("target, unsupported merges and reply/interrupt messages are validated by t
     assert.equal((await w.post(w.url + "target", { targetRef: "release" }, "other")).status, 403);
     const updated = await w.post(w.url + "target", { targetRef: "release" });
     assert.equal(updated.json.targetRef, "refs/heads/release");
-    w.record.worktree!.commits = 0;
+    w.record.worktree!.error = "snapshot failed";
     saveRecord(w.dir, w.record);
     assert.equal((await w.post(w.url + "close-challenge", { merge: true })).status, 400);
     w.record.worktree = null;

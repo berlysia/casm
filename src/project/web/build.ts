@@ -24,6 +24,7 @@ const inputs = [
   client,
   staticDir,
   join(import.meta.dirname, "../thread-state.ts"),
+  join(import.meta.dirname, "../types.ts"),
   import.meta.filename,
   join(root, "tsconfig.json"),
   join(root, "package.json"),

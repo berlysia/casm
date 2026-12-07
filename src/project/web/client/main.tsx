@@ -63,6 +63,11 @@ function Projects() {
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="marks">
+                    {p.outstanding?.map((label) => (
+                      <Badge key={label} tone="amber">
+                        {label}
+                      </Badge>
+                    ))}
                     {p.cards > 0 && (
                       <Badge tone="amber" className="badge-alert">
                         <HelpCircle className="size-3" aria-hidden="true" />

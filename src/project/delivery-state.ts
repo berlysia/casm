@@ -1,0 +1,125 @@
+import type { SessionRecord } from "../state.ts";
+import { hasOrigin, repoGit } from "./git.ts";
+import type { DeliveryStatus, Event, ThreadState, ThreadView } from "./types.ts";
+
+const stages = {
+  work: ["作業中", "作業と検査を終える", "スレッド"],
+  review: ["承認待ち", "納品案を確認する", "人"],
+  pushed: ["PR 待ち", "PR を作成または再利用する", "hub"],
+  pr: ["チェック待ち", "必須チェックとレビューを確認する", "hub"],
+  checks: ["チェック待ち", "必須チェックとレビューを待つ", "hub"],
+  updating: ["既定の枝を取り込み中", "取り込み後に再検査する", "hub"],
+  conflict: ["衝突解消中", "衝突を解消してテストする", "スレッド"],
+  merging: ["マージ待ち", "既定の枝への到達を確認する", "hub"],
+  merged: ["削除待ち", "到達を確認して枝と worktree を削除する", "hub"],
+  worktreeRemoved: ["削除待ち", "残った枝を削除する", "hub"],
+  localRemoved: ["削除待ち", "リモート枝を削除する", "hub"],
+  remoteRemoved: ["削除待ち", "納品完了を記録する", "hub"],
+  cleanup: ["削除待ち", "変更された枝と残った worktree を確認する", "人"],
+  integrated: ["中間統合済み", "既定の枝への納品案を確認する", "人"],
+  stopped: ["要確認", "停止理由を確認して納品案を見直す", "人"],
+  legacy: ["要確認", "過去の採用結果と既定の枝への到達・後始末を確認する", "調整役"],
+} as const;
+function status(stage: keyof typeof stages, reason?: unknown): DeliveryStatus {
+  const [label, next, owner] = stages[stage];
+  return {
+    stage,
+    label: "未納品（" + label + "）",
+    next,
+    owner,
+    reason: typeof reason === "string" ? reason : null,
+  };
+}
+export function deliveryState(
+  mine: Event[],
+  record: SessionRecord | null,
+  state: ThreadState,
+): DeliveryStatus | undefined {
+  const last = mine.findLast((e) =>
+    ["delivery.approved", "delivery.progress", "thread.closed"].includes(e.kind),
+  );
+  if (last?.kind === "thread.closed") {
+    if (
+      last.verdict !== "adopted" ||
+      (last.cleaned === true && last.pushed === true && last.merged)
+    )
+      return;
+    if (record?.mode === "read-only") return;
+    const audit = mine.findLast((e) => e.kind === "delivery.audit" && e.seq > last.seq);
+    if (audit?.complete === true) return;
+    return status("legacy", audit?.reason);
+  }
+  if (last?.kind === "delivery.approved") return status("pushed");
+  if (last?.kind === "delivery.progress" && Object.hasOwn(stages, String(last.stage))) {
+    if (
+      last.stage === "conflict" &&
+      record?.worktree &&
+      !record.worktree.error &&
+      record.worktree.head !== last.head &&
+      state === "review_ready" &&
+      mine.some((e) => e.seq > last.seq && e.kind === "turn.finished")
+    )
+      return status("review");
+    return status(last.stage as keyof typeof stages, last.reason);
+  }
+  if (record?.worktree || record?.cloud?.branch)
+    return status(
+      ["working", "waiting", "blocked", "failed", "paused"].includes(state) ? "work" : "review",
+    );
+}
+
+// Use locally observed Git refs for the inbox. Reading the window never contacts a remote.
+export function cloneOutstanding(repo: string, fallback: string): string | undefined {
+  const current = repoGit(repo, ["symbolic-ref", "-q", "--short", "HEAD"]).stdout?.trim();
+  if (!current) return;
+  const remote = hasOrigin(repo);
+  const symbolic = remote
+    ? repoGit(repo, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]).stdout?.trim()
+    : "";
+  const base = symbolic?.replace(/^refs\/remotes\/origin\//, "") || fallback;
+  if (base === current) return;
+  const into = (remote ? "refs/remotes/origin/" : "refs/heads/") + base;
+  const count = repoGit(repo, ["rev-list", "--count", into + "..HEAD"]);
+  if (count.status === 0 && Number(count.stdout) > 0)
+    return (
+      "作業 clone の " +
+      current +
+      " に " +
+      base +
+      " へ未納品のコミット " +
+      count.stdout.trim() +
+      " 件（調整役が確認）"
+    );
+}
+export function outstandingLines(views: ThreadView[]): string[] {
+  return views.flatMap((v) => {
+    if (v.cloneOutstanding) return [v.cloneOutstanding];
+    const d = v.delivery;
+    return d
+      ? [
+          v.thread +
+            " " +
+            v.title +
+            "　" +
+            d.label +
+            "　" +
+            d.owner +
+            "が" +
+            d.next +
+            (d.reason ? "　" + d.reason : ""),
+        ]
+      : [];
+  });
+}
+
+export function approvedDelivery(events: Event[], thread: string): Event | undefined {
+  const last = events.findLast(
+    (e) =>
+      e.thread === thread &&
+      (e.kind === "delivery.approved" ||
+        e.kind === "thread.closed" ||
+        (e.kind === "delivery.progress" &&
+          ["conflict", "review", "integrated", "stopped"].includes(String(e.stage)))),
+  );
+  return last?.kind === "delivery.approved" ? last : undefined;
+}
