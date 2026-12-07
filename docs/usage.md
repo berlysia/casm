@@ -35,6 +35,9 @@ node src/cli.ts spawn agy --model gemini-4-carbon-low -- "変更点を確認し�
 | `serve [--poll-ms <ms>]`                                                                                                                                                                                               | `serve.json` の許可ポリシーに従い、他端末からの要求を待ち受けます。                                                                                |
 | `whoami`                                                                                                                                                                                                               | `CASM_SELF` または agent 固有環境変数から自身の handle を出します。                                                                                |
 
+標準出力は機械向けの出力（JSON など）だけです。
+待つ可能性のあるコマンド（前景の `spawn`・`resume`、`wait`、`send`、`--device` 付きの照会、`serve` など）は、何を待っているかと状態の変化を `casm <command>: ...` の行で標準エラーに出します。
+
 prompt と message に `-` を渡すと、本文を標準入力から読みます。
 本文全体を `--` の後ろの1引数として渡してください。casm は shell を介さずに子プロセスを起動します。
 `resume` は、初回の cwd（worktree）・model・書き込みの扱いを引き継ぎます。

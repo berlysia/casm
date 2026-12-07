@@ -20,6 +20,8 @@ Linux と macOS で同じ手順です。macOS で書き込むスレッドに使�
    casm hub run --project demo     # Ctrl-C で止める。--project を省くと全プロジェクト
    ```
 
+   hub は起動時に対象と各プロジェクトの状態を、その後はスレッドや調整役の状態が変わるたびに時刻つきの 1 行を標準エラーへ出します（例: `casm hub: [16:30:05] demo 調整役: 待機中 → 作業中`）。何も出ていなければ、状態の変化がまだ無いということです。
+
    常駐させるときは、dotfiles が配る unit を hub の 1 台でだけ有効にします（Linux は `systemctl --user enable --now casm-hub casm-web`、macOS は `Disabled` 付きで配られるので、`launchctl enable gui/$(id -u)/com.berlysia.casm-hub` の後に `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.berlysia.casm-hub.plist`、casm-web も同じ）。ログは `~/Library/Logs/casm-hub.log` です。
 
 3. **頼む**: 端末か、普段の Claude Code・Codex のセッションから調整役に話します。対話セッションからの `say` は、人に代わって届いた依頼として扱います。

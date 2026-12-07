@@ -53,6 +53,8 @@ export type SpawnOptions = {
   // casm project: the id is issued before the ledger entry so both name the same worker.
   casmId?: string;
   project?: ProjectBinding;
+  // Called once the worker runs, before a foreground start waits for it.
+  onLaunched?: (record: SessionRecord) => void;
 };
 export type TurnOutput = {
   status: "done" | "failed";
@@ -206,7 +208,7 @@ export async function wait(
 }
 export async function waitMany(
   handles: string[],
-  options: { any?: boolean; timeout?: number } = {},
+  options: { any?: boolean; timeout?: number; onFinish?: (record: SessionRecord) => void } = {},
   dir = ensureState(),
 ): Promise<{ records: SessionRecord[]; exitCode: number }> {
   if (handles.length === 0) throw failure(2, "Expected at least one handle");
@@ -214,9 +216,15 @@ export async function waitMany(
   const timeout = options.timeout ?? Infinity;
   const any = options.any ?? false;
   const deadline = Date.now() + timeout * 1000;
+  const told = new Set<string>();
   for (;;) {
     const records = handles.map((handle) => status(handle, dir));
     const finished = records.filter((record) => record.status !== "running");
+    for (const record of finished)
+      if (!told.has(record.casmId)) {
+        told.add(record.casmId);
+        options.onFinish?.(record);
+      }
     if ((any && finished.length > 0) || (!any && finished.length === records.length)) {
       return { records, exitCode: finished.some((record) => record.status === "failed") ? 1 : 0 };
     }
@@ -380,6 +388,7 @@ export async function start(
   };
   try {
     const launched = await launchWorker(dir, record, env, release);
+    options.onLaunched?.(launched);
     return options.background ? launched : (await wait(handle, Infinity, dir)).record;
   } finally {
     release();
@@ -428,6 +437,7 @@ export async function resume(
   notAfter?: number,
   background = false,
   collect = false,
+  onLaunched?: (record: SessionRecord) => void,
 ): Promise<SessionRecord> {
   const settleMs = lockSettleMs(env);
   const existing = requireRecord(dir, handle);
@@ -490,6 +500,7 @@ export async function resume(
       cloud,
     };
     const launched = await launchWorker(dir, next, env, release);
+    onLaunched?.(launched);
     return background ? launched : (await wait(handle, Infinity, dir)).record;
   } finally {
     release();

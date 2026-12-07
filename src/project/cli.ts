@@ -4,6 +4,7 @@ import { localAgentName } from "../envelope.ts";
 import { proposeProject } from "./web/proposals.ts";
 import { readFileSync } from "node:fs";
 import { milliseconds } from "../proc.ts";
+import { progress } from "../progress.ts";
 import { failure, ensureState } from "../state.ts";
 import type { WorkerMode } from "../worktree.ts";
 import { renew } from "./coordinator.ts";
@@ -414,7 +415,13 @@ async function serviceCommand(target: Target, sub: "status" | "restart", args: s
   positionals(parsed, 0, `casm ${target} ${sub}`);
   if (sub === "restart") {
     requireHuman(process.env, tty(), target + " restart");
-    json(await restart(ensureState(), target));
+    progress(
+      `${target} restart`,
+      `${target} の再起動を頼んだ。新しい ${target} が動き出すまで待つ`,
+    );
+    const done = await restart(ensureState(), target);
+    progress(`${target} restart`, "再起動した");
+    json(done);
   } else {
     const status = systemStatus(ensureState())[target];
     if (parsed.flags.has("--json")) json(status);
@@ -769,6 +776,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         const stop = (): void => {
           if (closing) return;
           closing = true;
+          progress("web", "止める");
           stopNotify();
           void server.close().then(() => {
             process.off("SIGINT", stop);
@@ -779,7 +787,12 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         process.on("SIGINT", stop);
         process.on("SIGTERM", stop);
       });
-      return stopped() ? RELAUNCH_EXIT : 0;
+      const relaunch = stopped();
+      progress(
+        "web",
+        relaunch ? "止まった。新しいコードで起き直す（サービス管理が起こし直す）" : "止まった",
+      );
+      return relaunch ? RELAUNCH_EXIT : 0;
     }
     if (sub === "open") {
       const parsed = parse(rest, [], ["--print"]);

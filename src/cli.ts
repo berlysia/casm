@@ -16,10 +16,12 @@ import {
 import type { Agent } from "./handle.ts";
 import { runAgyHost } from "./open-agy-host.ts";
 import { peers } from "./peers.ts";
+import { progress, stamped, upTo } from "./progress.ts";
 import { worker } from "./proc.ts";
 import { buildRequestId, remoteRpc } from "./remote.ts";
 import { cancel, resume, sessions, sessionOutput, start, status, wait, waitMany } from "./run.ts";
 import type { SessionOutput } from "./run.ts";
+import type { SessionRecord } from "./state.ts";
 import type { OpenOutput } from "./open-state.ts";
 import { send } from "./send.ts";
 import { runServe } from "./serve.ts";
@@ -157,6 +159,25 @@ function remoteTimeoutOutput(requestId: string, reason: string, mode: WorkerMode
     requestId,
   };
 }
+// The person's view of a remote call: which device, and how long the reply may take.
+function askingRemote(command: string, device: string, op: string, limit: number): void {
+  progress(command, `${device} の casm serve に ${op} を頼み、返事を待つ${upTo(limit)}`);
+}
+function launched(command: string, record: SessionRecord, background: boolean): void {
+  const output = sessionOutput(record);
+  progress(
+    command,
+    background
+      ? `${output.handle} を裏で動かした。終わりを待つなら casm wait ${output.handle}`
+      : `${output.handle} が動き出した（${output.mode}${output.worktree ? `、${output.worktree.path}` : ""}）。終わるまで待つ（Ctrl-C で待つのをやめても worker は動き続ける）`,
+  );
+}
+function ended(command: string, output: SessionOutput): void {
+  progress(
+    command,
+    `${output.handle} は ${output.status}${output.reason ? `（${output.reason.slice(0, 200)}）` : ""}`,
+  );
+}
 function withDevicePrefix(output: SessionOutput, device: string): SessionOutput {
   return {
     ...output,
@@ -208,6 +229,7 @@ registerCommand("spawn", async (args) => {
     const replyTimeout = seconds(parsed.values["--reply-timeout"], 60);
     const requestId = buildRequestId(parsed.values["--request-id"]);
     const cwd = parsed.values["--cwd"] ?? process.cwd();
+    askingRemote("spawn", device, "spawn", replyTimeout);
     const rpc = await remoteRpc(
       device,
       {
@@ -237,10 +259,12 @@ registerCommand("spawn", async (args) => {
     if (!rpc.response.ok) {
       throw failure(rpc.response.exitCode ?? 1, rpc.response.error ?? "remote spawn rejected");
     }
-    const output = rpc.response.result as SessionOutput;
-    json(withDevicePrefix(output, device));
+    const output = withDevicePrefix(rpc.response.result as SessionOutput, device);
+    ended("spawn", output);
+    json(output);
     return rpc.response.exitCode ?? (output.status === "failed" ? 1 : 0);
   }
+  const background = parsed.flags.has("--background");
   const record = await start({
     agent: agent as Agent,
     prompt: parsed.text!,
@@ -249,9 +273,11 @@ registerCommand("spawn", async (args) => {
     ...(parsed.values["--model"] === undefined ? {} : { model: parsed.values["--model"] }),
     ...(parsed.values["--effort"] === undefined ? {} : { effort: parsed.values["--effort"] }),
     timeout: workerTimeout,
-    background: parsed.flags.has("--background"),
+    background,
     ...(board === undefined ? {} : { board }),
+    onLaunched: (running) => launched("spawn", running, background),
   });
+  if (!background) ended("spawn", sessionOutput(record));
   json(sessionOutput(record));
   return record.status === "failed" ? 1 : 0;
 });
@@ -278,6 +304,7 @@ registerCommand("open", async (args) => {
     if (cwd === undefined) throw failure(2, "--cwd is required for remote open");
     const replyTimeout = seconds(parsed.values["--reply-timeout"], 60);
     const requestId = buildRequestId(parsed.values["--request-id"]);
+    askingRemote("open", device, "open", replyTimeout);
     const rpc = await remoteRpc(
       device,
       {
@@ -312,6 +339,7 @@ registerCommand("open", async (args) => {
     if (rpc.response.error) process.stderr.write(`casm: ${rpc.response.error}\n`);
     return rpc.response.exitCode ?? 0;
   }
+  progress("open", `${agent} のセッションを開く`);
   const result = await openSession({
     agent,
     prompt: parsed.text!,
@@ -345,6 +373,7 @@ registerCommand("resume", async (args) => {
   if (target.device !== null && !("kind" in target)) {
     const replyTimeout = seconds(parsed.values["--reply-timeout"], 60);
     const requestId = buildRequestId(parsed.values["--request-id"]);
+    askingRemote("resume", target.device, "resume", replyTimeout);
     const rpc = await remoteRpc(
       target.device,
       {
@@ -369,10 +398,12 @@ registerCommand("resume", async (args) => {
     if (!rpc.response.ok) {
       throw failure(rpc.response.exitCode ?? 1, rpc.response.error ?? "remote resume rejected");
     }
-    const output = rpc.response.result as SessionOutput;
-    json(withDevicePrefix(output, target.device));
+    const output = withDevicePrefix(rpc.response.result as SessionOutput, target.device);
+    ended("resume", output);
+    json(output);
     return rpc.response.exitCode ?? (output.status === "done" ? 0 : 1);
   }
+  const background = parsed.flags.has("--background");
   const record = await resume(
     handle,
     parsed.text ?? "",
@@ -380,9 +411,11 @@ registerCommand("resume", async (args) => {
     process.env,
     undefined,
     undefined,
-    parsed.flags.has("--background"),
+    background,
     collect,
+    (running) => launched("resume", running, background),
   );
+  if (!background) ended("resume", sessionOutput(record));
   json(sessionOutput(record));
   return record.status === "done" || record.status === "running" ? 0 : 1;
 });
@@ -398,6 +431,7 @@ registerCommand("status", async (args) => {
   if (target.device !== null && !("kind" in target)) {
     const replyTimeout = seconds(parsed.values["--reply-timeout"], 60);
     const requestId = buildRequestId();
+    askingRemote("status", target.device, "status", replyTimeout);
     const rpc = await remoteRpc(
       target.device,
       {
@@ -439,6 +473,7 @@ registerCommand("ls", async (args) => {
   const device = parsed.values["--device"];
   if (device !== undefined) {
     const requestId = buildRequestId();
+    askingRemote("ls", device, "list", 60);
     const rpc = await remoteRpc(
       device,
       {
@@ -496,6 +531,7 @@ registerCommand("wait", async (args) => {
     if (target.device !== null && !("kind" in target)) {
       const replyTimeout = seconds(parsed.values["--reply-timeout"], 60);
       const requestId = buildRequestId();
+      askingRemote("wait", target.device, "wait", replyTimeout);
       const rpc = await remoteRpc(
         target.device,
         {
@@ -518,24 +554,35 @@ registerCommand("wait", async (args) => {
       if (!rpc.response.ok) {
         throw failure(rpc.response.exitCode ?? 1, rpc.response.error ?? "remote wait rejected");
       }
-      const output = rpc.response.result as SessionOutput;
-      json(withDevicePrefix(output, target.device));
+      const output = withDevicePrefix(rpc.response.result as SessionOutput, target.device);
+      ended("wait", output);
+      json(output);
       return rpc.response.exitCode ?? (output.status === "done" ? 0 : 1);
     }
-    const result = await wait(handle, waitTimeout);
+  }
+  const any = parsed.flags.has("--any");
+  const several = parsed.positionals.length > 1 ? (any ? "どれかが" : "全部が") : "が";
+  progress("wait", `${parsed.positionals.join(" ")} ${several}終わるのを待つ${upTo(waitTimeout)}`);
+  if (parsed.positionals.length === 1) {
+    const result = await wait(parsed.positionals[0]!, waitTimeout);
+    if (result.exitCode === 10) progress("wait", "時間切れ（worker は動き続けている）");
+    else ended("wait", sessionOutput(result.record));
     json(sessionOutput(result.record));
     return result.exitCode;
   }
   const result = await waitMany(parsed.positionals, {
-    any: parsed.flags.has("--any"),
+    any,
     timeout: waitTimeout,
+    onFinish: (record) => ended("wait", sessionOutput(record)),
   });
+  if (result.exitCode === 10) progress("wait", "時間切れ（worker は動き続けている）");
   json(result.records.map(sessionOutput));
   return result.exitCode;
 });
 registerCommand("cancel", async (args) => {
   const handle = one(argumentsFor(args, [], []));
   if (openFor(handle) !== null) refuseOpenHandle();
+  if (status(handle).status === "running") progress("cancel", `${handle} を止める`);
   const record = await cancel(handle);
   json(sessionOutput(record));
   return 0;
@@ -561,6 +608,7 @@ registerCommand("send", async (args) => {
   if (target !== null && !("kind" in target) && target.device !== null) {
     const timeout = replyTimeout ?? 60;
     const requestId = buildRequestId(parsed.values["--request-id"]);
+    askingRemote("send", target.device, "send", timeout);
     const rpc = await remoteRpc(
       target.device,
       {
@@ -589,6 +637,10 @@ registerCommand("send", async (args) => {
     json(rpc.response.result as object);
     return rpc.response.exitCode ?? 0;
   }
+  progress(
+    "send",
+    `${targetHandle} へ送る${waitSec === undefined ? "" : `（返事を最大 ${waitSec} 秒待つ）`}`,
+  );
   const result = await send({
     target: targetHandle,
     message: parsed.text!,
@@ -619,6 +671,7 @@ registerCommand("prune", async (args) => {
 registerCommand("peers", async (args) => {
   const parsed = argumentsFor(args, [], ["--json"]);
   if (parsed.positionals.length !== 0) throw failure(2, "peers takes no positional arguments");
+  progress("peers", "torifune と各端末の casm serve に問い合わせる");
   const list = await peers(process.env);
   if (parsed.flags.has("--json")) json(list);
   else {
@@ -642,7 +695,7 @@ registerCommand("serve", async (args) => {
   if (!Number.isFinite(pollMs) || pollMs <= 0) {
     throw failure(2, "--poll-ms must be positive milliseconds");
   }
-  await runServe({ pollMs }, process.env);
+  await runServe({ pollMs }, process.env, undefined, (text) => stamped("serve", text));
   return 0;
 });
 registerCommand("whoami", async (args) => {
