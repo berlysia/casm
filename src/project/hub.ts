@@ -14,9 +14,10 @@ import { acquireKeyedLock, errorMessage, listRecords, processMatches } from "../
 import type { Failure, SessionRecord } from "../state.ts";
 import { wakeBody } from "./body.ts";
 import { compactStep, compacting } from "./compact.ts";
-import { processRequests, renewCoordinator } from "./coordinator.ts";
+import { digest, processRequests, renewCoordinator } from "./coordinator.ts";
 import {
   cardsOf,
+  currentSession,
   deriveAll,
   deriveThread,
   isHumanInput,
@@ -265,6 +266,27 @@ function interruptPriority(view: ThreadView): number {
   return Number(view.thread === COORD && view.undelivered.some((e) => e.interrupt === true));
 }
 
+function mayRecover(events: Event[]): boolean {
+  const known = visible(events);
+  const session = currentSession(known, COORD);
+  if (!session) return false;
+  if (
+    session.kind !== "coordinator.renewed" ||
+    session.origin !== "hub" ||
+    session.reason !== "failed"
+  )
+    return true;
+  // A new sweep (including after a hub restart) must not retry a failed first turn.
+  return known.some(
+    (e) =>
+      e.kind === "turn.finished" &&
+      e.thread === COORD &&
+      e.casmId === session.casmId &&
+      e.turn === 1 &&
+      (e.status === "done" || e.status === "interrupted"),
+  );
+}
+
 async function wake(
   dir: string,
   env: NodeJS.ProcessEnv,
@@ -278,7 +300,11 @@ async function wake(
   let woke = 0;
   const candidates = list
     .filter((view) => view.undelivered.length > 0)
-    .filter((view) => !["working", "waiting", "done", "failed"].includes(view.state))
+    .filter((view) =>
+      view.state === "failed"
+        ? view.thread === COORD && mayRecover(events)
+        : !["working", "waiting", "done"].includes(view.state),
+    )
     .filter((view) => view.state !== "paused" || hasCompletion(view))
     .toSorted((a, b) => {
       return (
@@ -316,7 +342,12 @@ async function wake(
     }
     if (view.thread === COORD) {
       // During a compact, what arrives waits for the new session.
-      if (compactInProgress && !pending.some((e) => e.interrupt === true)) continue;
+      if (
+        view.state !== "failed" &&
+        compactInProgress &&
+        !pending.some((e) => e.interrupt === true)
+      )
+        continue;
       if (view.casmId === null && !pending.some(isPersonMessage)) continue;
       if (applyWakeLimit && view.autonomousWakes >= config.autonomy.coordinatorTurns) {
         appendEvents(dir, project, (latest) =>
@@ -334,8 +365,9 @@ async function wake(
         continue;
       }
     }
+    const recovering = view.state === "failed";
     const previous = view.thread === COORD && view.casmId ? recordLookup(dir)(view.casmId) : null;
-    const interrupted = previous?.reason === "interrupted";
+    const interrupted = previous?.reason === "interrupted" && !recovering;
     // A replacement session also needs the complete previous prompt, including handoff or a direct brief.
     const renewing = interrupted && previous.nativeId === null;
     const replayed = renewing
@@ -356,7 +388,7 @@ async function wake(
       cards,
       byThread,
       events,
-      head,
+      recovering ? digest(dir, project, "failed") : head,
       check?.command.join(" ") ?? null,
       interrupted,
     );
@@ -364,15 +396,16 @@ async function wake(
       body.tainted || (interrupted && view.tainted) ? { ...env, CASM_PROJECT_TAINTED: "1" } : env;
     const seqs = pending.map((event) => event.seq);
     try {
-      if (renewing) {
-        const prompt = previous.prompt + "\\n\\n" + body.text;
+      if (recovering || renewing) {
         const casmId = await renewCoordinator(
           dir,
           workerEnv,
           project,
-          "interrupted",
-          prompt,
+          renewing ? "interrupted" : "failed",
+          renewing ? previous.prompt + "\n\n" + body.text : body.text,
           "hub",
+          {},
+          recovering ? view.casmId! : undefined,
         );
         append(dir, project, {
           kind: "delivered",
@@ -415,7 +448,7 @@ async function wake(
       woke += 1;
     } catch (error) {
       const failed = error as Failure;
-      if (failed.exitCode === 4) continue;
+      if (failed.exitCode === 4 || view.state === "failed") continue;
       const reason = errorMessage(failed).slice(0, 500);
       if (view.thread === COORD) {
         // Failed wakes are kept in the ledger so --once runs and restarts count them too.

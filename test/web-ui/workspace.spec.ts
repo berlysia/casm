@@ -2,7 +2,8 @@ import type { Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { readEvents } from "../../src/project/store.ts";
+import { acquireKeyedLock } from "../../src/state.ts";
+import { append, readEvents } from "../../src/project/store.ts";
 import { expect, test } from "./fixtures.ts";
 import { questions, review } from "./seed.ts";
 
@@ -197,14 +198,14 @@ test("the conversation distinguishes a withdrawn question, an earlier answer and
   );
 });
 
-test("the stopped hub notice gives the command and the question button scrolls to the open card", async ({
+test("the stopped hub notice offers recovery and the question button scrolls to the open card", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 680 });
   await page.goto(project);
   const main = page.getByRole("region", { name: "調整役との会話" });
   await expect(main.getByText("hub が止まっています")).toBeVisible();
-  await expect(main.getByText("casm hub run", { exact: true })).toBeVisible();
+  await expect(main.getByRole("button", { name: "hub を起動する" })).toBeVisible();
   await main
     .getByText("スレッド作成　配色の相談（codex）", { exact: true })
     .scrollIntoViewIfNeeded();
@@ -212,4 +213,60 @@ test("the stopped hub notice gives the command and the question button scrolls t
   await expect(question).not.toBeInViewport();
   await main.getByRole("button", { name: "未回答の質問 1 件へ移動" }).click();
   await expect(question).toBeInViewport();
+});
+
+test("signed recovery buttons report completion after the workspace updates", async ({
+  enrolledPage: page,
+  windowServer,
+}) => {
+  append(windowServer.dir, "demo", { kind: "coordinator.failed", origin: "hub", reason: "test" });
+  await page.goto(project);
+  const status = page.locator("#status");
+  const start = page.getByRole("button", { name: "hub を起動する" });
+  const renew = page.getByRole("button", { name: "調整役を立て直す" });
+  const startPath = "**/api/system/hub/start";
+  const renewPath = "**/api/p/demo/coordinator/renew";
+  const finish = Promise.withResolvers<void>();
+  let releaseHub: (() => void) | undefined;
+  try {
+    await page.route(startPath, async (route) => {
+      await finish.promise;
+      releaseHub = acquireKeyedLock(windowServer.dir, "casm-hub");
+      await route.fulfill({ json: { ok: true } });
+    });
+    const [request] = await Promise.all([page.waitForRequest(startPath), start.click()]);
+    expect(request.postDataJSON().credential.response.signature).toBeTruthy();
+    await expect(start).toBeDisabled();
+    await expect(status).toContainText("hub の起動を待っています");
+    finish.resolve();
+    await expect(status).toContainText("hub が起動しました");
+    await expect(start).toHaveCount(0);
+
+    await page.route(renewPath, async (route) => {
+      const casmId = "00000000-0000-4000-8000-000000000099";
+      append(windowServer.dir, "demo", {
+        kind: "coordinator.renewed",
+        thread: "coord",
+        origin: "human",
+        casmId,
+        reason: "human",
+      });
+      await route.fulfill({ json: { casmId } });
+    });
+    const [renewRequest] = await Promise.all([page.waitForRequest(renewPath), renew.click()]);
+    expect(renewRequest.postDataJSON().credential.response.signature).toBeTruthy();
+    await expect(status).toContainText("調整役を立て直しました");
+    await expect(renew).toHaveCount(0);
+  } finally {
+    finish.resolve();
+    releaseHub?.();
+  }
+});
+
+test("the empty list points to project creation in the window", async ({ page }) => {
+  await page.route("**/api/projects", (route) => route.fulfill({ json: [] }));
+  await page.goto("/#/");
+  await expect(page.getByText(/「プロジェクト管理」を開き/)).toBeVisible();
+  await page.getByText("プロジェクト管理", { exact: true }).first().click();
+  await expect(page.getByText("新しいプロジェクト", { exact: true })).toBeVisible();
 });

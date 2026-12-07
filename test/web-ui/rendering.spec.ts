@@ -11,7 +11,7 @@ test("an unregistered passkey leaves the question open", async ({ page }) => {
     .filter({ hasText: "見出しの色は？" });
   const answer = card.getByRole("button", { name: "1. 青（推奨）" });
   await answer.click();
-  await expect(page.locator("#status")).toContainText("casm web enroll");
+  await expect(page.locator("#status")).toContainText("登録用の URL");
   await expect(answer).toBeEnabled();
 });
 

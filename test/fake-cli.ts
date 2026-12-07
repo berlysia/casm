@@ -3,6 +3,11 @@ import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 
+// Write JSONL to the inherited descriptor even when Node cannot identify the pipe type.
+function emitEvent(event: object): void {
+  writeFileSync(1, JSON.stringify(event) + "\n");
+}
+
 const cmd = basename(process.argv[1]!);
 const args = process.argv.slice(2);
 if (args.includes("--version")) {
@@ -231,22 +236,18 @@ if (cmd.startsWith("torifune")) {
           console.log(JSON.stringify({ sessionId: nativeId, result, isError: false }));
         } else if (cmd.startsWith("claude")) {
           // stream-json: init, optional FAKE_EVENTS lines, then the result line.
-          console.log(
-            JSON.stringify({
-              type: "system",
-              subtype: "init",
-              session_id: nativeId,
-              tools: JSON.parse(process.env.FAKE_TOOLS || '["Read"]'),
-            }),
-          );
+          emitEvent({
+            type: "system",
+            subtype: "init",
+            session_id: nativeId,
+            tools: JSON.parse(process.env.FAKE_TOOLS || '["Read"]'),
+          });
           for (const event of JSON.parse(process.env.FAKE_EVENTS || "[]") as object[])
-            console.log(JSON.stringify(event));
+            emitEvent(event);
           // FAKE_RESULT_DELAY_MS: the turn keeps running after its events (live ingest tests).
           setTimeout(
             () => {
-              console.log(
-                JSON.stringify({ type: "result", session_id: nativeId, result, is_error: false }),
-              );
+              emitEvent({ type: "result", session_id: nativeId, result, is_error: false });
               if (process.env.FAKE_HANG_AFTER) setInterval(() => {}, 1000);
             },
             Number(process.env.FAKE_RESULT_DELAY_MS || "0"),
@@ -293,23 +294,16 @@ if (cmd.startsWith("torifune")) {
             process.exitCode = Number(process.env.FAKE_AGY_EXIT);
           }
         } else {
-          console.log(JSON.stringify({ type: "thread.started", thread_id: nativeId }));
+          emitEvent({ type: "thread.started", thread_id: nativeId });
           for (const event of JSON.parse(process.env.FAKE_EVENTS || "[]") as object[])
-            console.log(JSON.stringify(event));
-          console.log(
-            JSON.stringify({
-              type: "item.completed",
-              item: { type: "agent_message", text: result },
-            }),
-          );
-          console.log(
-            JSON.stringify({
-              type: "turn.completed",
-              ...(process.env.FAKE_USAGE
-                ? { usage: { input_tokens: Number(process.env.FAKE_USAGE) } }
-                : {}),
-            }),
-          );
+            emitEvent(event);
+          emitEvent({ type: "item.completed", item: { type: "agent_message", text: result } });
+          emitEvent({
+            type: "turn.completed",
+            ...(process.env.FAKE_USAGE
+              ? { usage: { input_tokens: Number(process.env.FAKE_USAGE) } }
+              : {}),
+          });
         }
       },
       Number(process.env.FAKE_DELAY_MS || "0"),

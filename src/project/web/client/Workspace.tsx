@@ -5,13 +5,77 @@ import { useDeferredValue, useLayoutEffect, useMemo, useRef, useState, useTransi
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Outlet, useNavigate } from "@tanstack/react-router";
 import { Chat, ChatScroll, DetailToggle, StateBadge } from "./Chat.tsx";
-import { hubPolling, inboxQuery, projectKey, threadQuery, useProjectEvents } from "./data.ts";
+import {
+  actionError,
+  api,
+  sign,
+  hubPolling,
+  inboxQuery,
+  projectKey,
+  threadQuery,
+  useProjectEvents,
+} from "./data.ts";
 import { ATTENTION_STATES, workerThreads } from "./model/status.ts";
 import { clip } from "./model/text.ts";
 import { coordinatorTimeline } from "./model/timeline.ts";
-import { Shell } from "./Shell.tsx";
+import { projectBase } from "./model/routes.ts";
+import { Shell, useStatus } from "./Shell.tsx";
 import { ThreadList } from "./ThreadList.tsx";
-import { WorkspaceContext, type Pane, type Section } from "./workspace-context.ts";
+import { useWorkspace, WorkspaceContext, type Pane, type Section } from "./workspace-context.ts";
+
+function RecoveryNotices({ failedSession }: { failedSession: string | null }) {
+  const { project, hubDown, archived, signing, setSigning, passkey } = useWorkspace();
+  const cache = useQueryClient();
+  const say = useStatus();
+  async function recover(action: "start" | "renew") {
+    if (passkey.current) return;
+    const controller = new AbortController();
+    passkey.current = controller;
+    setSigning(true);
+    say("passkey で確かめています…");
+    try {
+      const start = action === "start";
+      const path = start ? "/api/system/hub/start" : projectBase(project) + "/coordinator/renew";
+      const credential = await sign(
+        path + "-challenge",
+        start ? {} : { casmId: failedSession },
+        controller.signal,
+      );
+      controller.signal.throwIfAborted();
+      say(start ? "hub の起動を待っています…" : "調整役を立て直しています…");
+      await api(path, { credential }, controller.signal);
+      await cache.invalidateQueries({ queryKey: projectKey(project) }, { throwOnError: true });
+      if (start && !cache.getQueryData(inboxQuery(project).queryKey)?.hub.running)
+        throw new Error("hub の稼働を確認できませんでした");
+      say(start ? "hub が起動しました" : "調整役を立て直しました", "ok");
+    } catch (error) {
+      if (!controller.signal.aborted) say(actionError("復旧できませんでした。", error), "error");
+    } finally {
+      passkey.current = null;
+      setSigning(false);
+    }
+  }
+  return (
+    <>
+      {hubDown && (
+        <div className="notice notice-error small">
+          <div>hub が止まっています。起動すると、保留中の発言を届けます。</div>
+          <button type="button" disabled={signing} onClick={() => recover("start")}>
+            hub を起動する
+          </button>
+        </div>
+      )}
+      {failedSession && !archived && (
+        <div className="notice notice-error small">
+          <div>調整役が停止しました。新しいセッションで会話を続けられます。</div>
+          <button type="button" disabled={signing} onClick={() => recover("renew")}>
+            調整役を立て直す
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
 
 export function Workspace({
   project,
@@ -181,25 +245,10 @@ export function Workspace({
                   <DetailToggle checked={mainDetail} change={setMainDetail} />
                 </div>
                 <div className="pane-notice">
-                  {hubDown && (
-                    <div className="notice notice-error small">
-                      <div>hub が止まっています</div>
-                      <div>
-                        起動する（hub 端末）　<code>casm hub run</code>
-                      </div>
-                    </div>
-                  )}
+                  <RecoveryNotices failedSession={view.state === "failed" ? view.casmId : null} />
                   {view.casmId && view.state === "paused" && (
                     <div className="notice notice-paused small">
                       <div>一時停止{view.reason && "　" + view.reason}</div>
-                    </div>
-                  )}
-                  {view.casmId && view.state === "failed" && (
-                    <div className="notice notice-error small">
-                      {view.reason && <div>{view.reason}</div>}
-                      <div>
-                        立て直す（hub 端末）　<code>casm coordinator renew {project}</code>
-                      </div>
                     </div>
                   )}
                 </div>
