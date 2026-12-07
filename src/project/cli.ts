@@ -1,9 +1,12 @@
 // casm project: CLI commands (project init, thread, answer, say, inbox, hub, coordinator).
+import { resolve as resolvePath } from "node:path";
+import { localAgentName } from "../envelope.ts";
+import { proposeProject } from "./web/proposals.ts";
 import { readFileSync } from "node:fs";
 import { failure, ensureState } from "../state.ts";
 import type { WorkerMode } from "../worktree.ts";
 import { renew } from "./coordinator.ts";
-import { answer, close, originOf, requireHuman, say, send } from "./human.ts";
+import { agentMarked, answer, close, originOf, requireHuman, say, send } from "./human.ts";
 import type { Tty } from "./human.ts";
 import { runHub } from "./hub.ts";
 import { watch } from "./watch.ts";
@@ -22,7 +25,11 @@ import {
 import { putByPerson, listShelf } from "./files.ts";
 import { indexText, topicBody, writeByPerson } from "./memory.ts";
 import {
-  append,
+  appendEvents,
+  archiveProject,
+  unarchiveProject,
+  deleteProject,
+  requireActiveProject,
   checkName,
   checkThread,
   initProject,
@@ -106,7 +113,10 @@ function positionals(parsed: Parsed, count: number, usage: string): string[] {
 }
 
 export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--agents <a,b,...>]
-  project list [--json]
+  project list [--all|--archived] [--json]
+  project archive|unarchive <name>
+  project delete <name> --yes
+  project propose <name> --cwd <repo> [--coordinator <agent>] [--agents <a,b,...>] [--why <text>]
   thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
   thread send <project> <thread> -- <message|->
   thread list <project> [--json]
@@ -143,11 +153,15 @@ const HELP: Record<string, string> = {
 ${START}
 使い方:
   casm project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--agents <a,b,...>]
-  casm project list [--json]
+  casm project list [--all|--archived] [--json]
+  casm project archive|unarchive <name>   （本人のみ）
+  casm project delete <name> --yes       （本人のみ）
+  casm project propose <name> --cwd <repo> [--coordinator <agent>] [--agents <a,b,...>] [--why <text>]
 
   <name> は小文字英数字とハイフンで 1〜40 文字（先頭は英数字）。
   --coordinator は調整役のエージェント（既定 claude）、--agents はスレッドに使ってよい
   エージェント（既定 claude,codex,opencode,agy）。
+  エージェントセッションから作成するときは propose で提案し、Web で本人が承認する。
 
 例:
   casm project init my-app --cwd ~/src/my-app
@@ -314,15 +328,23 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     const [sub, ...rest] = args;
     if (sub === undefined) return help("project", 2);
     if (sub === "list") {
-      const parsed = parse(rest, [], ["--json"]);
-      positionals(parsed, 0, "casm project list [--json]");
+      const parsed = parse(rest, [], ["--json", "--all", "--archived"]);
+      positionals(parsed, 0, "casm project list [--all|--archived] [--json]");
+      if (parsed.flags.has("--all") && parsed.flags.has("--archived"))
+        throw failure(2, "Choose --all or --archived");
+      const filter = parsed.flags.has("--all")
+        ? "all"
+        : parsed.flags.has("--archived")
+          ? "archived"
+          : "active";
       const dir = ensureState();
-      const rows = listProjects(dir).map((name) => {
+      const rows = listProjects(dir, filter).map((name) => {
         const config = readConfig(dir, name);
         const threads = allThreads(dir, name).filter((view) => view.role === "thread");
         return {
           name,
           repo: config.repo,
+          ...(filter === "active" ? {} : { archivedAt: config.archivedAt ?? null }),
           coordinator: config.coordinator,
           threads: threads.length,
           open: threads.filter((view) => view.state !== "done").length,
@@ -332,15 +354,40 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       else
         process.stdout.write(
           rows.length === 0
-            ? "（プロジェクトはまだない。次のように作る）\n  casm project init <name> --cwd <repo>\n  例: casm project init my-app --cwd ~/src/my-app\n"
-            : `${rows.map((r) => `${r.name}  スレッド ${r.threads}（閉じていない ${r.open}）  ${r.repo}`).join("\n")}\n`,
+            ? filter === "archived"
+              ? "（アーカイブ済みのプロジェクトはありません）\n"
+              : "（プロジェクトはまだない。次のように作る）\n  casm project init <name> --cwd <repo>\n  例: casm project init my-app --cwd ~/src/my-app\n"
+            : `${rows.map((r) => `${r.name}${r.archivedAt ? "（アーカイブ済み）" : ""}  スレッド ${r.threads}（閉じていない ${r.open}）  ${r.repo}`).join("\n")}\n`,
         );
       return 0;
     }
-    if (sub !== "init")
-      throw failure(2, `usage: casm project init|list ... (unknown subcommand: ${sub})`);
-    const parsed = parse(rest, ["--cwd", "--coordinator", "--agents"], []);
-    const [name] = positionals(parsed, 1, "casm project init <name> --cwd <repo>");
+    if (sub === "archive" || sub === "unarchive" || sub === "delete") {
+      const parsed = parse(rest, [], sub === "delete" ? ["--yes"] : []);
+      const [name] = positionals(parsed, 1, `casm project ${sub} <name>`);
+      if (sub === "delete" && !parsed.flags.has("--yes"))
+        throw failure(2, `削除を確認するには casm project delete ${name} --yes を実行してください`);
+      requireHuman(process.env, tty(), `project ${sub}`);
+      const dir = ensureState();
+      if (sub === "delete") {
+        deleteProject(dir, name!);
+        json({ project: name });
+      } else {
+        const update = sub === "archive" ? archiveProject : unarchiveProject;
+        json(update(dir, name!, { assurance: "tty" }));
+      }
+      return 0;
+    }
+    if (sub !== "init" && sub !== "propose")
+      throw failure(
+        2,
+        `usage: casm project init|list|archive|unarchive|delete|propose ... (unknown subcommand: ${sub})`,
+      );
+    const parsed = parse(
+      rest,
+      ["--cwd", "--coordinator", "--agents", ...(sub === "propose" ? ["--why"] : [])],
+      [],
+    );
+    const [name] = positionals(parsed, 1, `casm project ${sub} <name> --cwd <repo>`);
     checkName(name!);
     // casm <command> help shows the help, so a project named help could not be reached.
     if (name === "help") throw failure(2, 'Project name "help" is reserved — 別の名前にする');
@@ -348,17 +395,35 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     if (cwd === undefined)
       throw failure(
         2,
-        `--cwd is required — エージェントが作業するリポジトリを渡す。例: casm project init ${name} --cwd ~/src/${name}`,
+        `--cwd is required — エージェントが作業するリポジトリを渡す。例: casm project ${sub} ${name} --cwd ~/src/${name}`,
       );
     const agents = value(parsed, "--agents");
-    const created = initProject(ensureState(), {
+    const options = {
       name: name!,
       repo: cwd,
       ...(value(parsed, "--coordinator") === undefined
         ? {}
         : { coordinator: value(parsed, "--coordinator")! }),
       ...(agents === undefined ? {} : { agents: agents.split(",").filter(Boolean) }),
-    });
+    };
+    const dir = ensureState();
+    if (sub === "propose") {
+      json(
+        proposeProject(dir, loadWebConfig(dir), {
+          ...options,
+          repo: resolvePath(cwd),
+          why: value(parsed, "--why") ?? "CLI からのプロジェクト作成提案",
+          from: process.env.CASM_SELF || localAgentName(process.env),
+        }),
+      );
+      return 0;
+    }
+    if (agentMarked(process.env))
+      throw failure(
+        13,
+        `エージェントからの作成は casm project propose ${name} --cwd <repo> で提案し、Web で承認してください`,
+      );
+    const created = initProject(dir, options);
     json(created);
     process.stderr.write(nextSteps(created.project));
     return 0;
@@ -623,6 +688,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         "casm memory write <project> <topic> -- <text|->",
       );
       checkName(project!);
+      requireActiveProject(dir, project!);
       requireHuman(process.env, tty(), "memory write");
       const description = value(parsed, "--description");
       json(
@@ -656,9 +722,9 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         "casm files add <project> <name> <source-file>",
       );
       checkName(project!);
+      requireActiveProject(dir, project!);
       requireHuman(process.env, tty(), "files add");
-      readConfig(dir, project!);
-      json(append(dir, project!, putByPerson(dir, project!, name!, source!)));
+      json(appendEvents(dir, project!, () => [putByPerson(dir, project!, name!, source!)])[0]);
       return 0;
     }
     throw failure(2, `usage: casm files list|add <project> ... (unknown subcommand: ${sub})`);

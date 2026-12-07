@@ -10,7 +10,14 @@ import { clip, quote, TAINT_HEADER } from "./body.ts";
 import { deriveAll, deriveThread } from "./derive.ts";
 import { filesOf } from "./files.ts";
 import type { RecordLookup, ThreadView } from "./derive.ts";
-import { append, appendEvents, COORD, overlapsState, readConfig, readEvents } from "./store.ts";
+import {
+  append,
+  appendEvents,
+  COORD,
+  overlapsState,
+  requireActiveProject,
+  readEvents,
+} from "./store.ts";
 import type { Event, NewEvent, Origin } from "./store.ts";
 
 export function recordLookup(dir: string): RecordLookup {
@@ -66,7 +73,7 @@ export async function newThread(
   env: NodeJS.ProcessEnv,
   options: NewThreadOptions,
 ): Promise<{ thread: string; handle: string; casmId: string; state: "working" | "waiting" }> {
-  const config = readConfig(dir, options.project);
+  const config = requireActiveProject(dir, options.project);
   const adapter = getAdapter(options.agent);
   validateEffort(adapter, options.effort);
   const cwd = options.cwd ?? config.repo;
@@ -197,7 +204,7 @@ export async function startWaiting(
   const events = readEvents(dir, project);
   const lookup = recordLookup(dir);
   const views = new Map(deriveAll(events, lookup).map((view) => [view.thread, view]));
-  const config = readConfig(dir, project);
+  const config = requireActiveProject(dir, project);
   for (const view of views.values()) {
     if (view.state !== "waiting") continue;
     const created = events.find((e) => e.kind === "thread.created" && e.thread === view.thread);
