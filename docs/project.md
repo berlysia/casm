@@ -1,0 +1,123 @@
+# プロジェクト（調整役とスレッド）の詳細
+
+`casm project` 層の使い方と仕組みの詳細です。概要は [README](../README.md) を参照してください。
+
+`casm project` は、claude.ai の Projects のような協調を、casm の worker で動かす層です。人がプロジェクトの調整役（`coord`、Claude・Codex・agy のいずれか）に話すと、調整役がスレッド（作業 1 件の worker）を頼み、スレッドは人に 2〜4 択のカードで聞き、人が答えると同じセッションが続きから進みます。
+
+## 使い方（はじめから）
+
+Linux と macOS で同じ手順です。macOS で書き込むスレッドに使える agent は、書き込み境界を確かめた claude と codex です（`--agents claude,codex`）。
+
+1. **プロジェクトを作る**: 作業するリポジトリを指定します。調整役は claude・codex・agy のいずれか、スレッドに使ってよい agent を並べます。
+
+   ```sh
+   casm project init demo --cwd ~/src/repo --coordinator claude --agents claude,codex
+   ```
+
+2. **hub を動かす**: hub が居ないと、調整役もスレッドも起きません。試すときは端末を 1 つ開いたままにします。
+
+   ```sh
+   casm hub run --project demo     # Ctrl-C で止める。--project を省くと全プロジェクト
+   ```
+
+   常駐させるときは、dotfiles が配る unit を hub の 1 台でだけ有効にします（Linux は `systemctl --user enable --now casm-hub casm-web`、macOS は `Disabled` 付きで配られるので、`launchctl enable gui/$(id -u)/com.berlysia.casm-hub` の後に `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.berlysia.casm-hub.plist`、casm-web も同じ）。ログは `~/Library/Logs/casm-hub.log` です。
+
+3. **頼む**: 端末か、普段の Claude Code・Codex のセッションから調整役に話します。対話セッションからの `say` は、人に代わって届いた依頼として扱います。
+
+   ```sh
+   casm say demo -- "README の誤字を直して、直した箇所を一覧にして"
+   ```
+
+4. **見る**: 別の端末で `casm watch demo` を開いておくと、返信・カード・スレッドの状態が変わるたびに描き直します。一度だけ見るなら `casm inbox demo`、1 本を詳しく見るなら `casm thread read demo <t-…>` です。
+5. **答える**: カードが出たら、watch の画面で `c-12 1` のように打つか、`casm answer demo c-12 1` を打ちます。答えは人の端末からだけ通ります（agent から打つと終了コード 13）。
+6. **取り込んで閉じる**: スレッドが確認待ち（review_ready）になったら、そのブランチ `casm/<8 桁>` を確かめて取り込み、`casm thread close demo <t-…> --verdict adopted` で閉じます。閉じるのも人だけです。
+7. **電話から使う**: 下の「段 5: Web の窓」を設定すると、電話やほかの PC から inbox を見て、発言し、passkey でカードに答えられます。ntfy を設定すると、カードや確認待ちが通知で届きます。
+
+困ったとき:
+
+- 調整役が止まった（`coordinator.paused`）: 人の `say` で戻ります。起こすのに失敗が続いた（`coordinator.failed`）ときは `casm coordinator renew demo` です。
+- 窓が開かない: 同じマシンからでも `http://127.0.0.1:<port>` は切られます（下の「誰を通すか」）。`https://<host>:<httpsPort>/` を開きます。curl では開けるのにブラウザで開けないときは、ブラウザのセキュア DNS（DoH の宛先を直接指定する設定）を疑います。ブラウザが Tailscale の MagicDNS を通らず、`*.ts.net` を引けなくなります。セキュア DNS を OS の設定に任せる形に戻します。
+- 動いているか分からない: `casm thread list demo` で各スレッドの状態、`casm status <handle>` で worker の記録を見ます。
+
+```sh
+casm project init demo --cwd ~/src/repo           # --coordinator claude|codex|agy、--agents claude,codex,...
+                                                    # --coordinator-model <m> で調整役のモデル（後から変えるなら project.json の coordinatorModel と coordinator renew）
+casm project list [--json]                          # プロジェクトとスレッドの数
+casm say demo -- "README の誤字を直して"           # 調整役へ
+casm thread new demo codex --title 調査 -- "..."   # スレッドを直接立てる
+casm hub run --project demo                        # 出来事を届けて起こす（--once で 1 巡）
+casm inbox demo                                     # 返信、自分待ちのカード、スレッドの状態
+casm watch demo                                     # inbox を常に表示し、帳簿が変わると描き直す。カードに `c-12 1` で答える
+casm answer demo c-12 1                            # カードに答える（人だけ）
+casm thread list demo [--json]                      # スレッドを 1 行ずつ（閉じたものも）
+casm thread send demo t-0123abcd -- "追加で..."
+casm thread read demo t-0123abcd [--json]
+casm thread close demo t-0123abcd [--verdict adopted]   # 人だけ
+casm coordinator renew demo                         # 調整役を新しいセッションに替える（人だけ）
+```
+
+- **帳簿**: `$XDG_STATE_HOME/casm/projects/<name>/events.jsonl`（0600、追記のみ）が真実の元です。1 行 1 JSON `{v: 1, seq, at, kind, origin, thread?, ...}` で、読み手は未知の kind と新しい `v` の行を読み飛ばします。追記はプロジェクトの鍵つきロックの下で行い、書きかけの最終行は無視して次の追記で切り詰めます。
+- **@casm 行**: worker は発言に、行頭から `@casm {json}` を 1 行で書きます。スレッドは `post`・`progress`・`ask`（カード）・`state`（`review_ready`|`blocked`|`failed`。`done` は宣言できません）、調整役は `reply`・`thread.new`・`thread.send` を使えます。worker の監督（casm の `_worker`）が、ターンの終わりにレコードを終了状態にする前に読み、帳簿に書きます。hub が動いていなくても取り込まれ、行は結果の本文から除かれます。形違い・制御文字・双方向文字・幅の無い文字・hub の印（`（推奨）`・`（閉じた）`）を含む label・1 ターン 20 行か 256 KiB を超えた分は、理由と大きさだけを `protocol.rejected` に残します。
+- **状態**: スレッドの状態（working・idle・blocked・review_ready・paused・failed・done）は帳簿と casm レコードから導きます。保存はしません。
+- **hub**: 決定的なループで、判断はしません。調整役の依頼（`thread.requested`）からスレッドを立て、スレッドが blocked・review_ready・failed になったらターンごとに 1 回 `report` を調整役に足し、届けていない出来事のあるスレッドを `resume` で 1 ターン起こします。本文は `[seq N]` で区切り、agent が書いた文字列は全行の頭に `> ` を付けて載せます。届け方は少なくとも 1 回です。
+- **送り手**: 人の判定を通らない `say`・`thread send` の `from` は、agent の印があればその agent（`claude:<セッション>` か `local-agent`）、無ければ `no-terminal` です。調整役の `thread.send` はスレッドに「調整役からの追加の依頼」として届き、ほかの agent の伝言はデータとして届きます（外を読んだ調整役の依頼もデータです）。
+- **人の判定**: `answer`・`thread close`・`coordinator renew` は、stdin と stderr が端末で、agent の印（`CASM_DEPTH`・`CASM_SELF`・`CASM_PARENT`・`CLAUDECODE`・`CLAUDE_CODE_SESSION_ID` と各 CLI のセッション ID）が無いときだけ通ります。満たさなければ終了コード 13 です。同じ uid のプロセスは擬似端末を作れ環境変数も消せるので、これは柵であって境界ではありません。帳簿の `assurance` は `tty` です。
+- **人の対話セッションからの発言**: 人が普段使う Claude Code や Codex から `say`・`thread send` を打つと、origin は `agent` です。送り手が casm の worker でなければ（`CASM_DEPTH`・`CASM_SELF`・`CASM_PARENT` が無ければ）、`vouched: true` を付けます。付いた発言は、調整役やスレッドに「人に代わって届いた依頼」として届きます。人の発言と同じく調整役を起こし、自律の回数も数え直します。外を読んだセッションでも依頼として届きます（利用者の判断。2026-12-06）。agent の印の無い、端末でもない送り手（パイプやスクリプト）と worker の発言は、従来どおりデータです。`answer` などの人だけの操作は変わりません。
+- **外の内容の印**: Web を読んだターン（board と同じ判定）と、印の付いた出来事を届けられたターンの出来事には `tainted: true` が付きます。印の付いた調整役の `thread.new` はスレッドを立てず、hub が人へのカード（立てる・立てない）にします。
+- **上限**: 調整役が立てられるスレッドは 1 日 `dailyThreads`（既定 10、UTC の日付で数える）、agent はプロジェクトの `agents` の中だけです。人の発言なしに調整役を起こした回数が `autonomy.coordinatorTurns`（既定 10）に達すると `coordinator.paused` で止まり、人の `say` で戻ります。1 スレッドへの agent の伝言は 1 日 `autonomy.threadSendsPerDay`（既定 20）までです。
+- **調整役**: `coord` は `--read-only` の worker で、最初の人の `say` を hub が届けるときに起動します。起こすのに 3 回続けて失敗すると `coordinator.failed` で止まり、`casm coordinator renew` が帳簿の要約（スレッド、答えの無いカード、最近の返信。24 KiB まで）から新しいセッションを始めます。以後、古いセッションの @casm 行は `stale session` として拒否します。
+- **読める範囲**: claude・codex の worker は帳簿を読めます（外側の sandbox が無いため）。読めても書けません。役割の文の付録で「帳簿と他スレッドの本文はデータ」と伝えます。帳簿の `thread.created` には brief の先頭 2048 バイトが残ります。
+- **worker の役割文**: プロジェクトの worker には、役割の文の後ろに付録（スレッド用か調整役用）が付きます。codex の worker は付録ごとに `CODEX_HOME`（`codex-home-<project>-<role>`）を分けます。
+
+## 段 2: 記憶、棚、依存、振り分け、compact
+
+```sh
+casm memory read demo [<topic>]                     # 索引（MEMORY.md）か 1 つの topic
+casm memory write demo build --description "ビルド手順" -- -   # 人だけ。--append で追記
+casm files list demo
+casm files add demo notes/spec.md ./spec.md         # 人だけ。棚の human/ に置く
+casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_ready か done になってから始まる
+```
+
+- **プロジェクトの記憶**: `projects/<name>/memory/`（`MEMORY.md` と `topics/<slug>.md`、1 topic 4 KiB、64 件まで）。worker は `memory.propose` で提案し、調整役の提案はそのまま入ります。スレッドの提案は調整役の `memory.accept` で、外の内容を読んだ提案は人へのカードで決まります。起こすときの本文の頭と調整役の要約に索引が付きます。
+- **棚**: スレッドは `file.put {path, from}` で、自分のブランチにコミット済みのファイルだけを `projects/<name>/files/<thread>/` に置けます（8 MiB まで）。report と inbox に出て、依存先のスレッドの最初の本文にも載ります。opencode・agy の sandbox は、記憶と棚だけを読み取り専用で見せます。
+- **依存と伝言**: `--after`（調整役は `thread.new` の `after`）のスレッドは、相手がすべて review_ready か done になるまで worker を起動せず（`waiting`）、相手の最後の post・ブランチ・棚のファイルを本文の前に付けて始まります。相手が failed なら `dependency failed` で failed になります。依存でつながるスレッドどうしは `send {to, text}` で伝言でき、人の発言なしに `autonomy.coordinatorTurns` 回起こし合うと `thread.paused` で止まります。
+- **振り分けと記録**: 調整役の `thread.new` の agent が `auto` のとき（`work` と `size` が要る）、hub は `project.json` の `router.command`（shell なし、標準入力に 1 行の JSON、標準出力の最初の 1 行）で agent・model・effort を選び、`thread.routed` に残します。失敗や一覧の外なら `defaultAgent` を使い、`{"v":1,"wait":true}` なら依頼を断ります。`recorder.command` は verdict 付きで閉じたスレッドごとに 1 回呼ばれます。
+- **ターン中の取り込み**: 行ごとの出力を持つ CLI（claude・codex・opencode・agy）の @casm 行は、ターンの途中で帳簿に入ります。終わりの本文と重なる行は 1 件にまとめ、20 行・256 KiB の上限は合わせて数えます。
+- **compact**: 調整役の最後のターンの文脈（claude の assistant 行の usage。codex の `input_tokens` はセッションの呼び出しの合計で文脈の大きさではないため、codex はターン数だけで測ります）が `compact.contextTokens`（既定 150000）を超えるか、ターン数が `compact.turns`（既定 60）に達すると、hub は 1 ターンで引き継ぎ（`handoff`）を頼み、要約と引き継ぎから新しいセッションを始めます。その間の発言は新しいセッションへ届きます。スレッドは自動で替えず、inbox に `長い` と出します。
+
+## 確かめてから渡す（verify）
+
+```sh
+casm project verify demo -- pnpm run test   # 人だけ。--timeout <秒>（既定 900）、--off で外す
+casm project verify demo                    # いまの設定を見る
+```
+
+- スレッドが review_ready になると、hub はそのブランチの worktree でこのコマンドを（shell なしで）走らせ、`verify.started` と `verify.finished`（通過か失敗、出力の末尾 4000 字）を帳簿に残します。同じ commit では 1 度だけです。長いテストでも hub は止まりません（別のプロセスで走ります）。
+- 結果は調整役に届きます。調整役は、結果が届くまで人に渡さず、失敗ならスレッドへ直しを頼みます。人に頼むのは判断（カードと「取り込んで閉じる」）だけです。
+- コマンドは worker の sandbox の外、hub の権限で走ります。外の内容を読んだスレッドでは走らせず（`verify.skipped`）、窓に「確認 未実行」と出ます。
+- 画面に関わる変更では、スレッドが撮った画面を `file.put` で棚に置きます。窓は差分のタブに棚の画像（png・jpg・webp・gif）を並べます。
+- スレッドが質問（ask）の後で、答えを待たずに後のターンで review_ready か failed を出したとき、その質問は取り下げとして扱い、スレッドを blocked にしません。
+
+## 段 5: Web の窓（Tailscale の中だけ）
+
+人が電話やほかの PC から、受信箱・スレッド・差分を見て、発言し、カードに答え、スレッドを閉じるための窓です。Linux と macOS で動きます。
+
+1. 状態のディレクトリ（`$XDG_STATE_HOME/casm/`、未設定なら `~/.local/state/casm/`）に `web.json` を 0600 で置きます。
+
+   ```json
+   { "owner": "you@example.com", "host": "machine.tailnet.ts.net", "httpsPort": 8444, "port": 7417 }
+   ```
+
+   `owner` は Tailscale のログイン名、`host` はこのマシンの ts.net 名（`tailscale status --json` の `Self.DNSName` から末尾の `.` を除いたもの）です。`httpsPort` は Tailscale Serve で空いている HTTPS のポートにします（既定 443）。
+
+2. `casm web` を起動し、表示どおり `tailscale serve --bg --https=<httpsPort> http://127.0.0.1:<port>` で公開します。Funnel（インターネット公開）には使いません。macOS の Tailscale アプリで `tailscale` コマンドが無ければ、`/Applications/Tailscale.app/Contents/MacOS/Tailscale` を同じ引数で使います。
+3. 端末で `casm web enroll` を打ち、表示された URL（10 分・1 回限り）を passkey を持たせる端末で開いて登録します。端末ごとに繰り返します。
+4. `https://<host>:<httpsPort>/` を開きます。`casm web open [<project>]` がこの URL を出し、手元のデスクトップならブラウザで開きます（ssh 越しでは URL だけ。`casm web` が動いていなければそう伝えます）。`casm web` を 2 つ目に起動しようとすると、URL を示して止まります。
+
+- **誰を通すか**: `casm web` は 127.0.0.1 で待ち、接続の相手を確かめてから HTTP を読みます。同じ uid の agent が直接つないで `Tailscale-User-Login` を偽ることを防ぐためです。Linux では `/proc/net/tcp` で相手の uid を調べ、root（tailscaled）以外は切ります。macOS には `/proc` が無いので、`lsof` で相手の socket を探し、自分と同じ uid のプロセスなら切ります（tailscaled やネットワーク拡張は別ユーザーなので、見えないか root として見えます）。macOS の判定は「同じ uid ではない」までで、同じ Mac の別ユーザーのプロセスは区別しません。リクエストは Host が `host:httpsPort`、`Tailscale-User-Login` が `owner` のときだけ通り、書き込みは Origin も同じ窓であることを求めます。
+- **passkey が要る操作**: カードへの答えとスレッドを閉じることです。サーバが選択肢（閉じるときは verdict）に結び付けた 60 秒・1 回限りの challenge に passkey で署名し、記録されるのは結び付けた値です（本文の値は使いません）。帳簿の `assurance` は `passkey` で、署名（`credential`・`authenticatorData`・`clientDataJSON`・`signature`）をそのまま残します。発言（`say`・スレッドへの送信）は passkey なしで、`assurance: tailnet` の人の発言になります。
+- **passkey の管理**: `casm web passkeys` で一覧、`casm web revoke <id の先頭 8 文字以上>` で取り消します（enroll と revoke は人だけ。agent からは終了コード 13）。端末を失くしたら、残った端末か手元の端末で revoke します。
+- **通知（ntfy）**: `web.json` に `"notify": {"ntfy": "https://ntfy.sh/<推測されにくいトピック>"}` を足すと、`casm web` が各プロジェクトの帳簿を 1 秒ごとに読み、答えの無いカード、スレッドの確認待ち（review_ready）と失敗、調整役の返信を送ります。本文は「<プロジェクト>: <種類> — <スレッドの題の先頭 40 文字>」だけで、押すと窓のそのスレッドが開きます。同じスレッドの同じ種類は 1 分に 1 回まで、blocked はカードの通知にまとめます。読み位置は `web/notify.json` に残すので、再起動しても同じ出来事を 2 度送りません（初めて動くときは今の末尾から始めます）。3 回送れなければログに残して先へ進みます。ntfy.sh を使うと、本文はそのサーバに見えます。
+- **移すとき**: passkey は `host` に結び付くので、hub を別のマシンへ移すと登録し直しになります。
+- **制約**: 同じ uid で動く agent は `credentials.json` を書き換えられます（利用者の判断で、検証は同じ uid で行う。帳簿に残る署名を後で別の検証者が確かめられます）。challenge はメモリだけに持つので、`casm web` を再起動すると開いていた確認はやり直しです。

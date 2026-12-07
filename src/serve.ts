@@ -613,7 +613,7 @@ async function executeAuthorizedRequest(
     };
   }
   // claude-cloud creation needs a terminal and a claude.ai sign-in checked only on the caller's
-  // machine (README, claude-cloud); it is not served to other devices.
+  // machine (docs/usage.md, claude-cloud); it is not served to other devices.
   if (req.agent === "claude-cloud")
     return {
       protocol: 1,

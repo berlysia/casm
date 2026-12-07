@@ -8,7 +8,7 @@ export const claude: Adapter = {
     enabled: { live: false, mailbox: true },
     // macOS 2.1.332 verified with --restricted + sandbox (--setting-sources user / --safe-mode
     // inherited user workspace allowlists and leaked writes). Linux 2.1.332 verified with the same
-    // argv under bubblewrap (Ubuntu 24.04, 2026-11-30): see README.
+    // argv under bubblewrap (Ubuntu 24.04, 2026-11-30): see docs/workers.md.
     writeConfined: {
       linux: { verifiedVersion: "2.1.332 (Claude Code)" },
       darwin: { verifiedVersion: "2.1.332 (Claude Code)" },
