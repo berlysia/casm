@@ -2471,6 +2471,13 @@
   }
 }
 @media (max-width: 440px) {
+  .ws-tab-list {
+    flex-grow: 1.25;
+  }
+  .ws-tab {
+    gap: 0.2rem;
+    padding-inline: 0.25rem;
+  }
   .system-actions {
     inset: 3.25rem 0.65rem auto auto;
   }
@@ -2555,13 +2562,13 @@
   color: var(--fg);
 }
 
-.d2h-host ins.d2h-change,
+.d2h-host .d2h-code-line ins,
 .d2h-host .d2h-ins.d2h-change {
   background-color: color-mix(in srgb, var(--green) 34%, var(--bg-surface));
   color: var(--fg);
 }
 
-.d2h-host del.d2h-change,
+.d2h-host .d2h-code-line del,
 .d2h-host .d2h-del.d2h-change {
   background-color: color-mix(in srgb, var(--red) 30%, var(--bg-surface));
   color: var(--fg);

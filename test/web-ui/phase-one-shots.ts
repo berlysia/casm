@@ -1,5 +1,5 @@
 // Run after build:web with node test/web-ui/phase-one-shots.ts. No listening port is required.
-import { chromium, expect, type Page } from "@playwright/test";
+import { chromium, expect, firefox, type Page } from "@playwright/test";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Event, ThreadView } from "../../src/project/types.ts";
@@ -146,7 +146,11 @@ async function serve(page: Page) {
   });
 }
 
-const browser = await chromium.launch({ channel: "chromium" });
+const browser = process.argv.includes("--firefox")
+  ? await firefox.launch({
+      ...(process.env.FIREFOX_BIN && { executablePath: process.env.FIREFOX_BIN }),
+    })
+  : await chromium.launch({ channel: "chromium" });
 try {
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 },
