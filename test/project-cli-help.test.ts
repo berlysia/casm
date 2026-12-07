@@ -12,6 +12,7 @@ const COMMANDS = [
   "answer",
   "inbox",
   "watch",
+  "follow",
   "hub",
   "web",
   "coordinator",

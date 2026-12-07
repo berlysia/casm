@@ -1,10 +1,12 @@
 // casm project: CLI commands (project init, thread, answer, say, inbox, hub, coordinator).
 import { readFileSync } from "node:fs";
+import { milliseconds } from "../proc.ts";
 import { failure, ensureState } from "../state.ts";
 import type { WorkerMode } from "../worktree.ts";
 import { renew } from "./coordinator.ts";
 import { answer, close, originOf, requireHuman, say, send } from "./human.ts";
 import type { Tty } from "./human.ts";
+import { follow } from "./follow.ts";
 import { runHub } from "./hub.ts";
 import { watch } from "./watch.ts";
 import { loadWebConfig, publicOrigin } from "./web/config.ts";
@@ -119,6 +121,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   answer <project> <card> <number>   (person only)
   inbox <project> [--json]
   watch <project>   (keeps the inbox on screen; the person answers cards there)
+  follow <project> [--after <seq>] [--once] [--timeout <s>]   (one JSON line per reply, card or thread report, for the agent that asked)
   web   (the web window on 127.0.0.1 for Tailscale Serve; needs web.json)
   web open [<project>] [--print]   (the running window's URL; opens it in this desktop's browser)
   web enroll | web passkeys | web revoke <id>   (enroll and revoke: person only)
@@ -170,6 +173,7 @@ ${START}
   casm say <project> -- "..."        調整役に話しかける
   casm inbox <project>               受信箱（質問カードと各スレッドの様子）を一度表示
   casm watch <project>               受信箱を表示し続け、その場でカードに答える
+  casm follow <project>              返信・カード・スレッドの報告が届くたびに JSON を 1 行出す（頼んだエージェント向け）
   casm answer <project> <card> <n>   カードに番号で答える（本人のみ）
   casm thread list|read|send|new|close ...   スレッドを見る・話す・作る・閉じる
   casm hub run [--project <p>]       調整役とスレッドを動かす常駐プロセス
@@ -207,6 +211,7 @@ ${START}
 
   本文は -- の後ろに 1 つの引数で渡す（空白を含むなら引用符で囲む）。
   -- - なら標準入力から読む。調整役は casm hub run が動いていれば次の巡回で読む。
+  出力の seq を casm follow <project> --after <seq> に渡すと、この発言の後の返信を待てる。
 
 例:
   casm say my-app -- "ログイン画面のバグを直して、テストも足して"
@@ -236,6 +241,22 @@ ${START}
 例:
   casm inbox my-app
   casm answer my-app c-12 1
+`,
+  follow: `casm follow — 返信・カード・スレッドの報告を、頼んだエージェントへ届ける
+
+使い方:
+  casm follow <project> [--after <seq>] [--once] [--timeout <s>]
+
+  調整役の返信、答えを待つカード、スレッドの確認待ち・失敗・一時停止・ブロック、調整役の停止を、
+  届くたびに JSON で 1 行ずつ出す。各行の seq を次の --after に渡すと続きから待てる。
+  --after を省くと今の末尾から（これから届くものだけ）。say や thread send の出力の seq を渡すと取りこぼさない。
+  --once は最初の 1 回分を出して終わる（終了コード 0）。--timeout を過ぎると {"kind":"timeout"} を出して終了コード 10。
+  hub が動いていないと何も届かないので、標準エラーに知らせる。
+
+例:
+  casm say my-app -- "README の誤字を直して"      # {"seq":42,...}
+  casm follow my-app --after 42 --once --timeout 3600
+  casm follow my-app --after 42                    # 出し続ける（行ごとに知らせる道具向け）
 `,
   watch: `casm watch — 受信箱を表示し続け、その場で質問カードに答える
 
@@ -630,6 +651,32 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       2,
       `usage: casm web [open|enroll|passkeys|revoke <id>] (unknown subcommand: ${sub})`,
     );
+  },
+  follow: async (args) => {
+    if (wantsHelp(args)) return help("follow");
+    const parsed = parse(args, ["--after", "--timeout"], ["--once"]);
+    const [project] = positionals(
+      parsed,
+      1,
+      "casm follow <project> [--after <seq>] [--once] [--timeout <s>]",
+    );
+    checkName(project!);
+    const after = value(parsed, "--after");
+    if (after !== undefined && !/^(0|[1-9][0-9]*)$/.test(after))
+      throw failure(
+        2,
+        "--after takes a seq (a whole number from say, thread send or a follow line)",
+      );
+    const timeout = value(parsed, "--timeout");
+    const timeoutSec = timeout === undefined ? undefined : Number(timeout);
+    if (timeoutSec !== undefined && !(Number.isFinite(timeoutSec) && timeoutSec > 0))
+      throw failure(2, "--timeout must be positive seconds, e.g. --timeout 3600");
+    return await follow(ensureState(), project!, {
+      once: parsed.flags.has("--once"),
+      pollMs: milliseconds(process.env, "CASM_FOLLOW_POLL_MS", 1000),
+      ...(after === undefined ? {} : { after: Number(after) }),
+      ...(timeoutSec === undefined ? {} : { timeoutSec }),
+    });
   },
   watch: async (args) => {
     if (wantsHelp(args)) return help("watch");

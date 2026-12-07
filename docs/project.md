@@ -28,6 +28,8 @@ Linux と macOS で同じ手順です。macOS で書き込むスレッドに使�
    casm say demo -- "README の誤字を直して、直した箇所を一覧にして"
    ```
 
+   agent のセッションから頼んだときは、`say` の出力の `seq` を `casm follow demo --after <seq> --once` に渡して待ちます。調整役の返信、カード、スレッドの確認待ち・失敗・一時停止・ブロック、調整役の停止が届くと、1 件 1 行の JSON を出して終わります。Claude Code ならバックグラウンドの Bash で走らせると、終わったときに知らせが届きます。`--once` を外すと出し続けるので、出力の行ごとに知らせる道具（Claude Code の Monitor など）に向きます。各行の `seq` を次の `--after` に渡すと、取りこぼさずに続きを待てます。
+
 4. **見る**: 別の端末で `casm watch demo` を開いておくと、返信・カード・スレッドの状態が変わるたびに描き直します。一度だけ見るなら `casm inbox demo`、1 本を詳しく見るなら `casm thread read demo <t-…>` です。
 5. **答える**: カードが出たら、watch の画面で `c-12 1` のように打つか、`casm answer demo c-12 1` を打ちます。答えは人の端末からだけ通ります（agent から打つと終了コード 13）。
 6. **取り込んで閉じる**: スレッドが確認待ち（review_ready）になったら、そのブランチ `casm/<8 桁>` を確かめて取り込み、`casm thread close demo <t-…> --verdict adopted` で閉じます。閉じるのも人だけです。
@@ -48,6 +50,7 @@ casm thread new demo codex --title 調査 -- "..."   # スレッドを直接立�
 casm hub run --project demo                        # 出来事を届けて起こす（--once で 1 巡）
 casm inbox demo                                     # 返信、自分待ちのカード、スレッドの状態
 casm watch demo                                     # inbox を常に表示し、帳簿が変わると描き直す。カードに `c-12 1` で答える
+casm follow demo --after 42 [--once] [--timeout 3600]   # 頼んだ agent 向け。返信・カード・報告を 1 件 1 行の JSON で出す（期限切れは終了コード 10）
 casm answer demo c-12 1                            # カードに答える（人だけ）
 casm thread list demo [--json]                      # スレッドを 1 行ずつ（閉じたものも）
 casm thread send demo t-0123abcd -- "追加で..."
