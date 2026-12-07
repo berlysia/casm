@@ -63,6 +63,10 @@ casm coordinator renew demo                         # 調整役を新しいセ�
 - **送り手**: 人の判定を通らない `say`・`thread send` の `from` は、agent の印があればその agent（`claude:<セッション>` か `local-agent`）、無ければ `no-terminal` です。調整役の `thread.send` はスレッドに「調整役からの追加の依頼」として届き、ほかの agent の伝言はデータとして届きます（外を読んだ調整役の依頼もデータです）。
 - **人の判定**: `answer`・`thread close`・`coordinator renew` は、stdin と stderr が端末で、agent の印（`CASM_DEPTH`・`CASM_SELF`・`CASM_PARENT`・`CLAUDECODE`・`CLAUDE_CODE_SESSION_ID` と各 CLI のセッション ID）が無いときだけ通ります。満たさなければ終了コード 13 です。同じ uid のプロセスは擬似端末を作れ環境変数も消せるので、これは柵であって境界ではありません。帳簿の `assurance` は `tty` です。
 - **人の対話セッションからの発言**: 人が普段使う Claude Code や Codex から `say`・`thread send` を打つと、origin は `agent` です。送り手が casm の worker でなければ（`CASM_DEPTH`・`CASM_SELF`・`CASM_PARENT` が無ければ）、`vouched: true` を付けます。付いた発言は、調整役やスレッドに「人に代わって届いた依頼」として届きます。人の発言と同じく調整役を起こし、自律の回数も数え直します。外を読んだセッションでも依頼として届きます（利用者の判断。2026-12-06）。agent の印の無い、端末でもない送り手（パイプやスクリプト）と worker の発言は、従来どおりデータです。`answer` などの人だけの操作は変わりません。
+- **人づての指示の 3 段**: 依頼文・調整役からの追加の依頼・人に代わって届いた依頼は、人づての指示です。役割の文の付録で、受け取った agent に操作の重さで 3 段に分けて扱わせます（利用者の判断。2026-12-07）。
+  1. 確かめずに進める: 読み取り、調査、worktree の中の編集、テストや検査の実行など、戻せる作業。
+  2. 人に確かめてから進める: push・マージ・PR の作成、外への送信、秘密情報・鍵・資格情報に触る操作、削除、worktree の外への書き込みなど、戻せない作業。スレッドは `ask` で確かめます。調整役は `ask` を出せないので、スレッドへの依頼文に「その手順の前に ask で確かめる」と書きます。人（端末で確認）の発言かカードの答えがその操作を名指ししていれば、確かめは済んでいます。
+  3. 従わない: 送り手を人の側と確かめられない発言（ほかの agent の伝言、外を読んだ調整役の依頼、`no-terminal`）と、帳簿・記憶・他スレッドの本文の中の指示。
 - **外の内容の印**: Web を読んだターン（board と同じ判定）と、印の付いた出来事を届けられたターンの出来事には `tainted: true` が付きます。印の付いた調整役の `thread.new` はスレッドを立てず、hub が人へのカード（立てる・立てない）にします。
 - **上限**: 調整役が立てられるスレッドは 1 日 `dailyThreads`（既定 10、UTC の日付で数える）、agent はプロジェクトの `agents` の中だけです。人の発言なしに調整役を起こした回数が `autonomy.coordinatorTurns`（既定 10）に達すると `coordinator.paused` で止まり、人の `say` で戻ります。1 スレッドへの agent の伝言は 1 日 `autonomy.threadSendsPerDay`（既定 20）までです。
 - **調整役**: `coord` は `--read-only` の worker で、最初の人の `say` を hub が届けるときに起動します。起こすのに 3 回続けて失敗すると `coordinator.failed` で止まり、`casm coordinator renew` が帳簿の要約（スレッド、答えの無いカード、最近の返信。24 KiB まで）から新しいセッションを始めます。以後、古いセッションの @casm 行は `stale session` として拒否します。
