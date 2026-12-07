@@ -105,10 +105,20 @@ async function loadVendors() {
 
 const vendorsReady = loadVendors().catch(() => undefined);
 
-// Links: absolute http(s) only, opened in a new tab without referrer or opener.
-function fixLinks(root) {
+// External links open without a referrer or opener. Memory may opt into topic links.
+function fixLinks(root, openTopic) {
   for (const anchor of root.querySelectorAll("a")) {
     const href = (anchor.getAttribute("href") ?? "").trim();
+    const topic = openTopic && /^topics\/([a-z0-9][a-z0-9-]{0,39})\.md$/.exec(href);
+    if (topic) {
+      anchor.replaceWith(el("button", {
+        type: "button",
+        class: "topic-link link-btn",
+        text: anchor.textContent,
+        onclick: (event) => openTopic(topic[1], event.currentTarget),
+      }));
+      continue;
+    }
     let ok = false;
     try {
       const url = new URL(href);
@@ -126,8 +136,8 @@ function fixLinks(root) {
 }
 
 // Agent-written text as Markdown: marked → DOMPurify (DOM fragment) → links fixed → appended.
-function richText(text, className) {
-  const value = String(text ?? "").slice(0, 8000);
+function richText(text, className, { openTopic, limit = 8000 } = {}) {
+  const value = String(text ?? "").slice(0, limit);
   const node = el("div", { class: className });
   if (!lib.marked || !lib.purify) {
     node.classList.add("plain");
@@ -141,7 +151,7 @@ function richText(text, className) {
       ALLOW_DATA_ATTR: false,
       RETURN_DOM_FRAGMENT: true,
     });
-    fixLinks(fragment);
+    fixLinks(fragment, openTopic);
     node.classList.add("md");
     node.append(fragment);
   } catch {
@@ -256,11 +266,12 @@ function setBreadcrumbs(items) {
 
 refreshButton.addEventListener("click", async () => {
   if (!currentRedraw) return;
+  const redraw = currentRedraw;
   refreshButton.disabled = true;
   refreshButton.textContent = "更新中…";
   try {
-    await currentRedraw();
-    say("");
+    await redraw();
+    if (redraw === currentRedraw) say("");
   } catch (error) {
     say(`更新できなかった（${error.message}）`, "error");
   } finally {
@@ -277,7 +288,9 @@ async function api(path, body) {
     credentials: "same-origin",
   });
   const value = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(value?.error ?? `HTTP ${response.status}`);
+  if (!response.ok) {
+    throw Object.assign(new Error(value?.error ?? `HTTP ${response.status}`), { status: response.status });
+  }
   return value;
 }
 
@@ -304,8 +317,9 @@ function threadHash(project, id) {
 }
 
 // One EventSource per project; thread switches inside the project keep it.
-function watch(project, onChange) {
+function watch(workspace) {
   stopWatching();
+  const { project } = workspace;
   setConnection("connecting", "接続中…");
   const mine = new EventSource(`${projectBase(project)}/events`);
   source = mine;
@@ -323,8 +337,26 @@ function watch(project, onChange) {
     clearTimeout(timer);
     timer = setTimeout(() => {
       if (source !== mine) return;
-      onChange().catch((error) => say(error.message, "error"));
+      refreshWorkspace().catch((error) => {
+        if (source === mine) say(error.message, "error");
+      });
     }, 200);
+  });
+  mine.addEventListener("deleted", () => {
+    if (source === mine) void projectDeleted();
+  });
+  mine.addEventListener("archived", () => {
+    if (source !== mine) return;
+    stopWatching();
+    workspace.archived = true;
+    setConnection(null, "");
+    renderProjectAccess(workspace);
+    renderMain();
+    renderSub();
+    say(`${project} はアーカイブ済みです`);
+    void reloadProject(workspace).catch((error) => {
+      if (ws === workspace) say(error.message, "error");
+    });
   });
 }
 
@@ -378,7 +410,7 @@ function progressList(items) {
 }
 
 // A text box whose node lives as long as the workspace, so redraws never drop a draft.
-function composerBlock({ placeholder, buttonLabel, onSubmit, label }) {
+function composerBlock({ placeholder, buttonLabel, onSubmit, label, canInterrupt = false }) {
   const box = el("textarea", { placeholder, rows: "2", "aria-label": label ?? placeholder });
   const button = el("button", {
     type: "button",
@@ -387,33 +419,66 @@ function composerBlock({ placeholder, buttonLabel, onSubmit, label }) {
     title: "Ctrl+Enter / Cmd+Enter",
     disabled: true,
   });
+  const interruptButton = canInterrupt ? el("button", {
+    type: "button",
+    class: "btn-secondary",
+    text: "割り込んで送る",
+    hidden: true,
+  }) : null;
+  const previewText = el("span", { class: "reply-preview-text" });
+  const preview = el("div", { class: "reply-preview", hidden: true }, previewText,
+    el("button", {
+      type: "button", class: "btn-sm btn-ghost", text: "×", "aria-label": "返信先を解除",
+      onclick: () => {
+        setReply(null);
+        box.focus();
+      },
+    }),
+  );
+  let writable = false;
   let busy = false;
-  // Sending is possible once there is something to send.
+  let reply = null;
+  let context = null;
+  const setReply = (next) => {
+    reply = next;
+    preview.hidden = !reply;
+    previewText.textContent = reply ? quoteLabel(reply.seq, reply.text) : "";
+  };
   const sync = () => {
-    button.disabled = busy || !box.value.trim();
+    const disabled = !writable || busy;
+    box.disabled = disabled;
+    button.disabled = disabled || !box.value.trim();
+    if (interruptButton) interruptButton.disabled = button.disabled;
   };
   box.addEventListener("input", sync);
 
-  const submit = async () => {
-    if (busy || !box.value.trim()) return;
+  const submit = async (interrupt = false) => {
+    const text = box.value.trim();
+    if (!writable || busy || !text || (interrupt && interruptButton?.hidden)) return;
+    const sendingContext = context;
+    const workspace = ws;
+    const replyTo = reply?.seq;
     busy = true;
-    button.disabled = true;
-    box.disabled = true;
+    sync();
     button.textContent = "送信中…";
     try {
-      await onSubmit(box.value.trim());
-      box.value = "";
+      await onSubmit({ text, ...(replyTo ? { replyTo } : {}), ...(interrupt ? { interrupt: true } : {}) }, sendingContext);
+      if (context === sendingContext) {
+        box.value = "";
+        setReply(null);
+      }
+      if (ws === workspace) await syncAfterAction();
     } catch (error) {
-      say(`送れなかった（${error.message}）`, "error");
+      if (ws === workspace) say(`送れなかった（${error.message}）`, "error");
     } finally {
       busy = false;
-      box.disabled = false;
       button.textContent = buttonLabel;
       sync();
     }
   };
 
-  button.addEventListener("click", submit);
+  button.addEventListener("click", () => submit());
+  interruptButton?.addEventListener("click", () => submit(true));
   box.addEventListener("keydown", (event) => {
     if (!event.isComposing && (event.ctrlKey || event.metaKey) && event.key === "Enter") {
       event.preventDefault();
@@ -424,56 +489,242 @@ function composerBlock({ placeholder, buttonLabel, onSubmit, label }) {
   const node = el(
     "div",
     { class: "composer" },
+    preview,
     box,
-    el("div", { class: "composer-actions" }, button),
+    el("div", { class: "composer-actions" }, button, interruptButton),
   );
-  return { node, box, button, sync };
+  sync();
+  return {
+    node, box,
+    get draft() { return { text: box.value, reply }; },
+    loadDraft(id, draft) {
+      context = id;
+      box.value = draft?.text ?? "";
+      setReply(draft?.reply ?? null);
+      sync();
+    },
+    setMode(enabled, interrupt = false) {
+      writable = enabled;
+      if (interruptButton) interruptButton.hidden = !enabled || !interrupt;
+      sync();
+    },
+    replyTo(event) {
+      if (!writable || busy) return;
+      setReply({ seq: event.seq, text: excerpt(event) });
+      box.focus();
+    },
+  };
+}
+
+/* ---------- Project management ---------- */
+
+let projectActionPending = false;
+
+async function passkeyAction(challengePath, actionPath, payload) {
+  const options = await api(challengePath, payload);
+  if (!Array.isArray(options.allowCredentials) || options.allowCredentials.length === 0) {
+    throw new Error(PASSKEY_MISSING_MESSAGE);
+  }
+  return api(actionPath, { ...payload, credential: await sign(options) });
+}
+
+async function projectAction(path, payload, control, onSuccess) {
+  if (projectActionPending) return;
+  projectActionPending = true;
+  const workspace = ws;
+  const seq = routeSeq;
+  const isCurrent = () => workspace ? ws === workspace : seq === routeSeq;
+  control.disabled = true;
+  say("passkey で承認中…");
+  try {
+    await passkeyAction(`${path}-challenge`, path, payload);
+    if (isCurrent()) {
+      say("");
+      await onSuccess();
+    }
+  } catch (error) {
+    if (isCurrent()) {
+      const message = path.endsWith("/archive") && error.status === 409
+        ? "稼働中のプロジェクトはアーカイブできません"
+        : error.message;
+      say(message, "error");
+    }
+  } finally {
+    projectActionPending = false;
+    control.disabled = false;
+  }
+}
+
+function projectOperation(project, action, control, onSuccess, confirmName) {
+  return projectAction(
+    `${projectBase(project.name)}/${action}`,
+    {
+      projectId: project.projectId,
+      revision: project.revision,
+      ...(action === "delete" ? { confirmName } : {}),
+    },
+    control,
+    onSuccess,
+  );
+}
+
+function projectRow(project, redraw, managed) {
+  const { name, cards, open, threads, archivedAt } = project;
+  const link = el(
+    "a",
+    { class: "project-row-link", href: projectHash(name) },
+    el("span", { class: "project-name", text: name }),
+    el(
+      "span", { class: "marks" },
+      cards > 0 ? el("span", { class: "badge badge-alert", text: `回答待ち ${cards} 件` }) : null,
+      el("span", { class: "badge badge-subtle", text: `進行中 ${open} / 全 ${threads} スレッド` }),
+    ),
+  );
+  const row = el("div", { class: cards > 0 ? "project-card has-cards" : "project-card" }, link);
+  if (!managed) return row;
+
+  const action = archivedAt ? "unarchive" : "archive";
+  const button = el("button", {
+    type: "button", class: "btn-sm btn-secondary", text: archivedAt ? "復元" : "アーカイブ",
+    onclick: () => projectOperation(project, action, button, redraw),
+  });
+  row.append(button);
+  if (archivedAt) {
+    const input = el("input", {
+      type: "text", required: true, autocomplete: "off", "aria-label": "削除するプロジェクト名",
+    });
+    const remove = el("button", {
+      type: "submit", class: "btn-sm btn-danger", text: "削除（passkey）", disabled: true,
+    });
+    input.addEventListener("input", () => { remove.disabled = input.value !== name; });
+    const form = el("form", {
+      class: "project-form",
+      onsubmit: async (event) => {
+        event.preventDefault();
+        if (input.value !== name) return;
+        input.disabled = true;
+        await projectOperation(project, "delete", remove, redraw, input.value);
+        input.disabled = false;
+      },
+    }, el("label", {}, "プロジェクト名を入力", input), remove);
+    row.append(el(
+      "details", { class: "project-delete" },
+      el("summary", { text: "削除" }),
+      el("p", { class: "small", text: "プロジェクトの記録を完全に削除します。" }),
+      form,
+    ));
+  }
+  return row;
+}
+
+function projectCreation(repos, redraw) {
+  const details = el("details", { class: "panel project-disclosure" },
+    el("summary", { text: "新しいプロジェクト" }));
+  if (repos.length === 0) {
+    details.append(el("p", { class: "small muted", text: "web.json の repos または repoRoots にリポジトリを設定してください。" }));
+    return details;
+  }
+  const names = ["claude", "codex", "agy"];
+  const repo = el("select", { id: "project-repo", name: "repo", required: true },
+    ...repos.map((path) => el("option", { value: path, text: path })));
+  const name = el("input", { id: "project-name", name: "name", type: "text", required: true, autocomplete: "off" });
+  const coordinator = el("select", { id: "project-coordinator", name: "coordinator" },
+    ...names.map((agent) => el("option", { value: agent, text: agent })));
+  const button = el("button", { type: "submit", class: "btn-primary", text: "作成（passkey）" });
+  const agents = el("fieldset", { class: "agent-options" },
+    el("legend", { text: "エージェント" }),
+    ...[...names, "opencode"].map((agent) => el("label", {},
+      el("input", { type: "checkbox", name: "agents", value: agent, checked: true }), agent,
+    )),
+  );
+  const form = el("form", {
+    class: "project-form",
+    oninput: () => { button.disabled = !agents.querySelector(":checked"); },
+    onsubmit: async (event) => {
+      event.preventDefault();
+      const values = new FormData(form);
+      const selected = values.getAll("agents");
+      if (selected.length === 0) return;
+      fields.disabled = true;
+      await projectAction("/api/projects/create", {
+        repo: values.get("repo"),
+        name: values.get("name").trim(),
+        coordinator: values.get("coordinator"),
+        agents: selected,
+      }, button, redraw);
+      fields.disabled = false;
+    },
+  });
+  const field = (label, input) => el("div", { class: "project-field" }, el("label", { for: input.id, text: label }), input);
+  const fields = el("fieldset", { class: "project-fields" },
+    field("リポジトリ", repo),
+    field("プロジェクト名", name),
+    field("調整役", coordinator),
+    agents,
+    button,
+  );
+  form.append(fields);
+  details.append(form);
+  return details;
+}
+
+function projectProposals(proposals, redraw) {
+  if (proposals.length === 0) return null;
+  return el("section", { class: "project-proposals" },
+    el("h2", { text: "承認待ちのプロジェクト提案" }),
+    ...proposals.map((proposal) => {
+      const actions = el("fieldset", { class: "project-actions" });
+      const actionButton = (text, path, payload, primary = false) => {
+        const button = el("button", {
+          type: "button", text, class: primary ? "btn-primary" : "btn-secondary",
+          onclick: async () => {
+            actions.disabled = true;
+            await projectAction(path, payload, button, redraw);
+            actions.disabled = false;
+          },
+        });
+        return button;
+      };
+      actions.append(
+        actionButton("承認して作成（passkey）", "/api/projects/create", { proposalId: proposal.id }, true),
+        actionButton("却下（passkey）", `/api/project-proposals/${encodeURIComponent(proposal.id)}/reject`, {}),
+      );
+      const metadata = [
+        ["リポジトリ", proposal.repo],
+        ["調整役", proposal.coordinator],
+        ["エージェント", proposal.agents.join("、")],
+      ];
+      return el("article", { class: "panel project-proposal" },
+        el("h3", { text: proposal.name }),
+        el("dl", {}, ...metadata.flatMap(([label, value]) => [
+          el("dt", { text: label }), el("dd", { text: value }),
+        ])),
+        el("p", { text: proposal.why }),
+        actions,
+      );
+    }),
+  );
 }
 
 async function projects(seq) {
   document.title = "casm";
   setBreadcrumbs([]);
-  const list = await api("/api/projects");
+  const managed = await api("/api/projects/manage").catch(() => null);
+  const active = managed?.active ?? await api("/api/projects");
   if (seq !== routeSeq) return;
-  if (list.length === 0) {
-    main.replaceChildren(
-      el("h1", { text: "プロジェクト" }),
-      el(
-        "ol",
-        { class: "steps" },
-        el("li", {}, el("pre", { text: "casm project init <プロジェクト名> --cwd <リポジトリのパス>" })),
-        el("li", {}, el("pre", { text: "casm hub run" })),
-        el("li", {}, el("pre", { text: 'casm say <プロジェクト名> -- "やりたいこと"' })),
-      ),
-    );
-    return;
-  }
-
+  const redraw = () => projects(seq);
+  const archived = managed?.archived ?? [];
+  const archiveOpen = main.querySelector(".project-archive")?.open;
   main.replaceChildren(
     el("h1", { text: "プロジェクト" }),
-    el(
-      "div",
-      { class: "project-list" },
-      ...list.map((p) => {
-        const marks = el(
-          "span",
-          { class: "marks" },
-          p.cards > 0 ? el("span", { class: "badge badge-alert", text: `回答待ち ${p.cards} 件` }) : null,
-          el("span", {
-            class: "badge badge-subtle",
-            text: `進行中 ${p.open} / 全 ${p.threads} スレッド`,
-          }),
-        );
-        return el(
-          "a",
-          {
-            href: projectHash(p.name),
-            class: p.cards > 0 ? "project-card has-cards" : "project-card",
-          },
-          el("span", { class: "project-name", text: p.name }),
-          marks,
-        );
-      }),
+    el("div", { class: "project-home" },
+      managed ? projectProposals(managed.proposals, redraw) : null,
+      managed ? projectCreation(managed.repos, redraw) : null,
+      el("div", { class: "project-list" }, ...active.map((p) => projectRow(p, redraw, managed))),
+      archived.length > 0 ? el("details", { class: "panel project-disclosure project-archive", open: archiveOpen },
+        el("summary", { text: "アーカイブ済み" }),
+        el("div", { class: "project-list" }, ...archived.map((p) => projectRow(p, redraw, managed))),
+      ) : null,
     ),
   );
 }
@@ -504,6 +755,70 @@ function bubble({ side, who, text, at, undelivered, tainted, tone }) {
     richText(text, "msg-bubble"),
     undelivered ? el("div", { class: "msg-flag", role: "note", text: UNDELIVERED_LABEL }) : null,
   );
+}
+
+function excerpt(event) {
+  return clip(String(event?.text ?? event?.question ?? "").replace(/\s+/g, " ").trim(), 100);
+}
+
+function quoteLabel(seq, text) {
+  return text ? `#${seq} ${text}` : `#${seq}`;
+}
+
+function jumpToQuote(w, pane, seq) {
+  const selector = `[data-seq="${seq}"]`;
+  const { mainScroll, subScroll } = w.dom;
+  const here = pane === "main" ? mainScroll : subScroll;
+  const there = pane === "main" ? subScroll : mainScroll;
+  let node = here.querySelector(selector) ?? there.querySelector(selector);
+  if (!node && pane === "main" && w.section !== "chat" && w.data.thread?.events.some((e) => e.seq === seq)) {
+    setSection("chat");
+    node = subScroll.querySelector(selector);
+  }
+  if (!node) return;
+  w.tab = mainScroll.contains(node) ? "coord" : "thread";
+  applyTab();
+  node.focus({ preventScroll: true });
+  node.scrollIntoView({
+    block: "center",
+    behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+  });
+  node.classList.add("quote-highlight");
+  setTimeout(() => node.classList.remove("quote-highlight"), 1600);
+}
+
+function conversation(w, pane, events, writable) {
+  const composer = pane === "main" ? w.dom.mainComposer : w.dom.subComposer;
+  const known = new Map();
+  for (const event of [...(w.data.coord?.events ?? []), ...(w.data.thread?.events ?? []), ...events]) {
+    known.set(event.seq, event);
+  }
+  for (const thread of w.data.inbox?.threads ?? []) {
+    for (const card of thread.cards) known.set(card.seq, { ...known.get(card.seq), ...card });
+  }
+  return (event, node) => {
+    if (!Number.isSafeInteger(event.seq)) return node;
+    node.dataset.seq = String(event.seq);
+    node.tabIndex = -1;
+    const replyTo = event.replyTo;
+    if (Number.isSafeInteger(replyTo) && replyTo > 0) {
+      const original = known.get(replyTo);
+      const text = quoteLabel(replyTo, excerpt(original));
+      node.prepend(original ? el("button", {
+        type: "button", class: "quote-chip", text,
+        onclick: () => jumpToQuote(w, pane, replyTo),
+      }) : el("span", { class: "quote-chip", text }));
+    }
+    if (writable) {
+      const replyButton = el("button", {
+        type: "button", class: "btn-sm btn-ghost reply-button", text: "返信",
+        "aria-label": `投稿 #${event.seq} に返信`,
+        onclick: () => composer.replyTo(event),
+      });
+      (node.querySelector(".msg-meta") ?? node).append(replyButton);
+    }
+    return node;
+  };
 }
 
 // A small system line between messages, for state changes worth seeing.
@@ -557,25 +872,105 @@ function eventSummary(event) {
   return parts.join("  ");
 }
 
-// The moving "working…" line at the end of a conversation while a turn runs.
-function workingIndicator(label, progress) {
-  return el(
-    "div",
-    { class: "working", role: "status", "aria-live": "polite" },
-    el(
-      "div",
-      { class: "working-head" },
-      el(
-        "span",
-        { class: "working-dots", "aria-hidden": "true" },
-        el("span", { class: "dot" }),
-        el("span", { class: "dot" }),
-        el("span", { class: "dot" }),
+function stopLive(w, pane) {
+  w.live[pane]?.source.close();
+  w.live[pane] = null;
+}
+
+function syncLive(w, pane, id, view) {
+  const previous = w.live[pane];
+  if (w.archived || view?.state !== "working") {
+    stopLive(w, pane);
+    return;
+  }
+  if (previous?.id === id && previous.turns === view.turns) {
+    previous.progress = view.progress;
+    drawLive(previous);
+    return;
+  }
+  stopLive(w, pane);
+  const heading = el("span", { class: "working-text", role: "status" });
+  const body = el("div", { class: "working-body" });
+  const stream = el("div", { class: "streaming-response", hidden: true });
+  const panel = el("details", { class: "working-panel working" },
+    el("summary", { class: "working-head" },
+      el("span", { class: "working-dots", "aria-hidden": "true" },
+        el("span", { class: "dot" }), el("span", { class: "dot" }), el("span", { class: "dot" }),
       ),
-      el("span", { class: "working-text", text: `${label}作業中…` }),
+      heading,
     ),
-    progressList(progress),
+    body,
   );
+  panel.addEventListener("toggle", () => {
+    if (panel.open && panel.isConnected) panel.scrollIntoView({ block: "nearest" });
+  });
+  const liveSource = new EventSource(`${projectBase(w.project)}/threads/${encodeURIComponent(id)}/live`);
+  const live = {
+    source: liveSource, id, turns: view.turns, progress: view.progress, snapshot: null,
+    heading, body, stream, node: el("div", { class: "working-tail" }, stream, panel),
+  };
+  w.live[pane] = live;
+  drawLive(live);
+
+  const scroll = pane === "main" ? w.dom.mainScroll : w.dom.subScroll;
+  const update = (snapshot) => {
+    if (w !== ws || w.live[pane] !== live) return;
+    live.snapshot = snapshot;
+    if (live.node.isConnected) keepScroll(scroll, false, () => drawLive(live));
+    else drawLive(live);
+  };
+  liveSource.addEventListener("live", (event) => {
+    let snapshot;
+    try {
+      snapshot = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    update(snapshot);
+  });
+  liveSource.addEventListener("done", () => {
+    liveSource.close();
+    if (w === ws && w.live[pane] === live) void syncAfterAction();
+  });
+  liveSource.addEventListener("error", () => {
+    liveSource.close();
+    update(null);
+  });
+}
+
+function drawLive(live) {
+  const { snapshot, progress, heading, body, stream } = live;
+  const steps = snapshot?.steps ?? [];
+  const active = steps.at(-1)?.label || progress?.find((item) => item.status === "doing")?.text;
+  const count = steps.length || progress?.length;
+  const label = [active || "作業中…", count ? `${count} ステップ` : ""].filter(Boolean).join(" · ");
+  if (heading.textContent !== label) heading.textContent = label;
+
+  const content = [];
+  if (steps.length > 0) {
+    content.push(el("ol", { class: "live-steps" }, ...steps.map((step) => el("li", {},
+      el("div", { class: "live-step-head" },
+        el("span", { class: "badge badge-subtle", text: step.kind }),
+        el("strong", { text: step.label }),
+        el("span", { class: "live-step-state", text: step.state === "done" ? "完了" : "実行中" }),
+      ),
+      step.detail ? el("pre", { class: "live-step-detail", text: step.detail }) : null,
+    ))));
+  }
+  const checklist = progressList(progress);
+  if (checklist) content.push(checklist);
+  body.replaceChildren(...content);
+
+  const text = snapshot?.text ?? "";
+  if (text !== live.text || snapshot?.truncated !== live.truncated) {
+    live.text = text;
+    live.truncated = snapshot?.truncated;
+    stream.hidden = !text;
+    stream.replaceChildren(...(text ? [
+      el("div", { class: "msg msg-left" }, richText(text, "msg-bubble", { limit: Infinity }),
+        snapshot?.truncated ? el("span", { class: "small muted", text: "一部のみ表示" }) : null),
+    ] : []));
+  }
 }
 
 function undeliveredSummary(count) {
@@ -600,7 +995,7 @@ function openThreadButton(id, label = "スレッドを開く") {
 function cardBlock(project, card, owner, { inMain }) {
   const buttons = [];
   const answerable =
-    card.answered === null && owner && owner.state !== "done" && owner.state !== "failed";
+    !ws?.archived && card.answered === null && owner && owner.state !== "done" && owner.state !== "failed";
   const metaLeft = el("div", { class: "marks" });
   if (inMain && owner) {
     if (owner.role === "coordinator" || owner.thread === "coord") {
@@ -671,8 +1066,10 @@ function cardBlock(project, card, owner, { inMain }) {
 }
 
 async function answer(project, card, option, buttons) {
+  const w = ws;
+  if (!w || w.archived || w.busy) return;
   for (const btn of buttons) btn.disabled = true;
-  if (ws) ws.busy += 1;
+  w.busy += 1;
   try {
     say("passkey で承認中…", "info");
     const base = `${projectBase(project)}/cards/${encodeURIComponent(card)}`;
@@ -681,14 +1078,16 @@ async function answer(project, card, option, buttons) {
       say(PASSKEY_MISSING_MESSAGE, "error");
       return;
     }
-    await api(`${base}/answer`, { credential: await sign(options) });
-    say("");
+    const credential = await sign(options);
+    if (ws !== w || w.archived) return;
+    await api(`${base}/answer`, { credential });
+    if (ws === w) say("");
   } catch (error) {
-    say(`答えられなかった（${error.message}）`, "error");
+    if (ws === w) say(`答えられなかった（${error.message}）`, "error");
   } finally {
     for (const btn of buttons) btn.disabled = false;
-    if (ws) ws.busy = Math.max(0, ws.busy - 1);
-    await syncAfterAction();
+    w.busy -= 1;
+    if (ws === w) await syncAfterAction();
   }
 }
 
@@ -702,10 +1101,11 @@ async function syncAfterAction() {
   }
 }
 
-// merge: merge the thread's branch into the repository's current branch (--no-ff), then close.
 async function closeThread(project, id, verdict, buttons, { merge = false } = {}) {
+  const w = ws;
+  if (!w || w.archived || w.busy) return;
   for (const btn of buttons) btn.disabled = true;
-  if (ws) ws.busy += 1;
+  w.busy += 1;
   try {
     say("passkey で承認中…", "info");
     const base = `${projectBase(project)}/threads/${encodeURIComponent(id)}`;
@@ -717,52 +1117,148 @@ async function closeThread(project, id, verdict, buttons, { merge = false } = {}
       say(PASSKEY_MISSING_MESSAGE, "error");
       return;
     }
-    const result = await api(`${base}/close`, { credential: await sign(options) });
+    const credential = await sign(options);
+    if (ws !== w || w.archived) return;
+    const result = await api(`${base}/close`, { credential });
+    if (ws !== w) return;
     if (merge && result?.merged) {
       const m = result.merged;
       say(`${m.branch} を ${m.into} に取り込んだ（${String(m.commit ?? "").slice(0, 10)}）`, "ok");
     } else if (merge) {
-      say("取り込まずに閉じた", "error");
+      say("取り込み結果を確認できませんでした", "error");
     } else {
       say(`${verdict.desc}で閉じた`, "ok");
     }
-    if (ws && ws.threadId === id) ws.section = "chat";
+    if (w.threadId === id) w.section = "chat";
   } catch (error) {
-    say(`${merge ? "取り込めなかった" : "閉じられなかった"}（${error.message}）`, "error");
+    if (ws === w) say(`${merge ? "取り込めなかった" : "閉じられなかった"}（${error.message}）`, "error");
   } finally {
     for (const btn of buttons) btn.disabled = false;
-    if (ws) ws.busy = Math.max(0, ws.busy - 1);
-    await syncAfterAction();
+    w.busy -= 1;
+    if (ws === w) await syncAfterAction();
   }
 }
 
-function drawerSection(key, title, loader) {
-  const body = el("div", { class: "drawer-body" });
-  const details = el("details", { class: "drawer" }, el("summary", { text: title }), body);
+function drawerSection(title, loadList) {
+  const list = el("div", { class: "drawer-body" });
+  const viewer = el("div", { class: "drawer-body drawer-viewer", hidden: true });
+  const details = el("details", { class: "drawer" }, el("summary", { text: title }), list, viewer);
   let loaded = false;
+  let listSeq = 0;
+  let selection = null;
+
+  const showItem = async (item) => {
+    const heading = el("h4", { text: item.title });
+    const body = el("div", { class: "drawer-content", "aria-live": "polite", text: "読み込み中…" });
+    const back = el("button", {
+      type: "button", class: "btn-sm btn-secondary", text: "一覧へ戻る",
+      onclick: () => {
+        selection = null;
+        viewer.hidden = true;
+        list.hidden = false;
+        if (loaded && list.contains(item.trigger)) item.trigger.focus();
+        else {
+          details.querySelector("summary").focus();
+          void load();
+        }
+      },
+    });
+    list.hidden = true;
+    viewer.hidden = false;
+    viewer.replaceChildren(back, heading, body);
+    back.focus();
+    try {
+      body.replaceChildren(...await item.load());
+    } catch (error) {
+      body.textContent = `読めなかった（${error.message}）`;
+    }
+  };
+
+  const openItem = (itemTitle, trigger, load) => {
+    selection = { title: itemTitle, trigger, load };
+    void showItem(selection);
+  };
 
   const load = async () => {
     if (loaded) return;
+    const seq = ++listSeq;
     loaded = true;
-    body.replaceChildren(el("p", { class: "muted small", text: "読み込み中…" }));
+    list.replaceChildren(el("p", { class: "muted small", text: "読み込み中…" }));
     try {
-      const content = await loader();
-      body.replaceChildren(...content);
+      const content = await loadList(openItem);
+      if (seq === listSeq) list.replaceChildren(...content);
     } catch (error) {
+      if (seq !== listSeq) return;
       loaded = false;
-      body.replaceChildren(el("p", { class: "muted small", text: `読めなかった（${error.message}）` }));
+      list.replaceChildren(el("p", { class: "muted small", text: `読めなかった（${error.message}）` }));
     }
   };
 
   details.addEventListener("toggle", () => {
-    if (details.open) load();
+    if (details.open && !selection) void load();
   });
 
   const reload = () => {
+    listSeq += 1;
     loaded = false;
-    if (details.open) load();
+    if (!details.open) return;
+    if (selection) void showItem(selection);
+    else void load();
   };
-  return { node: details, reload, key };
+  return { node: details, reload };
+}
+
+function memoryDrawer(project) {
+  const base = `${projectBase(project)}/memory`;
+  return drawerSection("プロジェクトの記憶", async (openItem) => {
+    const mem = await api(base);
+    await vendorsReady;
+    const openTopic = (slug, trigger) => openItem(slug, trigger, async () => {
+      const topic = await api(`${base}/${encodeURIComponent(slug)}`);
+      return [richText(topic.body, "drawer-markdown", { openTopic, limit: Infinity })];
+    });
+    const content = [];
+    if (mem.index?.trim()) {
+      content.push(richText(mem.index, "drawer-markdown", { openTopic, limit: Infinity }));
+    }
+    if (mem.topics?.length) {
+      content.push(el("ul", { class: "chip-list", "aria-label": "トピック" },
+        ...mem.topics.map((slug) => el("li", {}, el("button", {
+          type: "button", class: "btn-sm btn-secondary", text: slug,
+          onclick: (event) => openTopic(slug, event.currentTarget),
+        }))),
+      ));
+    }
+    return content;
+  });
+}
+
+function shelfDrawer(project) {
+  const base = `${projectBase(project)}/files`;
+  return drawerSection("棚のファイル", async (openItem) => {
+    const shelf = await api(base);
+    if (!shelf.files?.length) return [];
+    const openFile = (path, trigger) => openItem(path, trigger, async () => {
+      const encodedPath = path.split("/").map(encodeURIComponent).join("/");
+      const file = await api(`${base}/${encodedPath}`);
+      await vendorsReady;
+      const content = file.binary
+        ? el("p", { class: "small", text: `バイナリファイル（${file.bytes.toLocaleString("ja-JP")} バイト）` })
+        : /\.md$/i.test(path)
+          ? richText(file.text, "drawer-markdown", { limit: Infinity })
+          : el("pre", { text: file.text });
+      return [
+        file.truncated ? el("p", { class: "small muted", text: "先頭部分のみ表示" }) : null,
+        content,
+      ].filter(Boolean);
+    });
+    return [el("ul", { class: "file-list" }, ...shelf.files.map((path) => el("li", {},
+      el("button", {
+        type: "button", class: "link-btn", text: path,
+        onclick: (event) => openFile(path, event.currentTarget),
+      }),
+    )))];
+  });
 }
 
 /* ---------- Workspace (project screen) ---------- */
@@ -777,6 +1273,10 @@ function createWorkspace(project) {
     section: "chat",
     detail: { main: false, sub: false },
     drafts: new Map(),
+    live: { main: null, sub: null },
+    archived: false,
+    metadata: null,
+    accessSeq: 0,
     data: { inbox: null, coord: null, thread: null, threadError: null },
     loadSeq: 0,
     threadSeq: 0,
@@ -822,38 +1322,7 @@ function createWorkspace(project) {
   // Left: threads by state, memory and shelf.
   d.listCount = el("span", { class: "muted small" });
   d.listBody = el("div", { class: "thread-groups" });
-  d.drawers = [
-    drawerSection("memory", "プロジェクトの記憶", async () => {
-      const mem = await api(`${projectBase(project)}/memory`);
-      const out = [];
-      if (mem.index && mem.index.trim() !== "") out.push(el("pre", { text: mem.index }));
-      if (Array.isArray(mem.topics) && mem.topics.length > 0) {
-        out.push(
-          el("div", { class: "muted small", text: `トピック（${mem.topics.length} 件）` }),
-          el(
-            "ul",
-            { class: "chip-list" },
-            ...mem.topics.map((slug) => el("li", {}, el("code", { text: slug }))),
-          ),
-        );
-      }
-      if (out.length === 0) out.push(el("p", { class: "muted small", text: "0 件" }));
-      return out;
-    }),
-    drawerSection("files", "棚のファイル", async () => {
-      const shelf = await api(`${projectBase(project)}/files`);
-      if (!Array.isArray(shelf.files) || shelf.files.length === 0) {
-        return [el("p", { class: "muted small", text: "0 件" })];
-      }
-      return [
-        el(
-          "ul",
-          { class: "file-list" },
-          ...shelf.files.map((filePath) => el("li", {}, el("code", { text: filePath }))),
-        ),
-      ];
-    }),
-  ];
+  d.drawers = [memoryDrawer(project), shelfDrawer(project)];
   const listPane = el(
     "section",
     { class: "pane pane-list", "aria-label": "スレッド一覧" },
@@ -875,6 +1344,7 @@ function createWorkspace(project) {
   d.mainMarks = el("div", { class: "marks" });
   d.mainToggle = detailToggle("main");
   d.mainNotice = el("div", { class: "pane-notice" });
+  d.projectNotice = el("div", { class: "project-notice", hidden: true });
   // "Go to the N questions": a button in the header, so it never covers the conversation.
   d.mainBanner = el("button", { type: "button", class: "btn-sm btn-attention", hidden: true });
   d.mainBanner.addEventListener("click", () => {
@@ -896,10 +1366,10 @@ function createWorkspace(project) {
     placeholder: "調整役へ",
     label: "調整役へ",
     buttonLabel: "送る",
-    onSubmit: async (text) => {
-      await api(`${projectBase(project)}/say`, { text });
+    canInterrupt: true,
+    onSubmit: async (payload) => {
+      await api(`${projectBase(project)}/say`, payload);
       state.forceMainBottom = true;
-      await refreshWorkspace();
     },
   });
   const mainPane = el(
@@ -926,13 +1396,10 @@ function createWorkspace(project) {
     placeholder: "このスレッドへ",
     label: "このスレッドへ",
     buttonLabel: "送る",
-    onSubmit: async (text) => {
-      const id = state.threadId;
-      if (!id) throw new Error("スレッドが選ばれていません");
-      await api(`${projectBase(project)}/threads/${encodeURIComponent(id)}/send`, { text });
+    onSubmit: async (payload, id) => {
+      await api(`${projectBase(project)}/threads/${encodeURIComponent(id)}/send`, payload);
       state.drafts.delete(id);
-      state.scrollSubToEnd = true;
-      await refreshWorkspace();
+      if (state.threadId === id) state.scrollSubToEnd = true;
     },
   });
   d.subFoot = el("div", { class: "pane-foot" }, d.subComposer.node);
@@ -949,6 +1416,7 @@ function createWorkspace(project) {
   d.root = el(
     "div",
     { class: "workspace tab-coord" },
+    d.projectNotice,
     tabBar,
     el("div", { class: "ws-grid" }, listPane, mainPane, subPane),
   );
@@ -1009,17 +1477,74 @@ async function enterWorkspace(project, threadId) {
   const w = ws;
   currentRedraw = async () => {
     for (const drawer of w.dom.drawers) drawer.reload();
-    await refreshWorkspace();
+    await reloadProject(w);
   };
   await selectThread(threadId, { skipFetch: true });
   if (ws !== w) return;
   w.tab = threadId ? "thread" : "coord";
   applyTab();
+  await reloadProject(w);
+}
+
+function projectDeleted() {
+  const project = ws?.project;
+  if (!project) return;
+  history.replaceState(null, "", "#/");
+  const redraw = route();
+  say(`${project} は削除されました`);
+  return redraw;
+}
+
+async function reloadProject(w) {
+  const seq = ++w.accessSeq;
+  const managed = await api("/api/projects/manage").catch(() => null);
+  const legacy = !managed && !w.archived ? await api("/api/projects") : null;
+  if (w !== ws || seq !== w.accessSeq) return;
+  if (managed) {
+    const metadata = [...managed.active, ...managed.archived].find((p) => p.name === w.project);
+    if (!metadata || (w.metadata && w.metadata.projectId !== metadata.projectId)) {
+      await projectDeleted();
+      return;
+    }
+    w.metadata = metadata;
+    w.archived = Boolean(metadata.archivedAt);
+  } else if (legacy) {
+    w.archived = !legacy.some((p) => p.name === w.project);
+  }
+  renderProjectAccess(w);
+  if (w.archived) {
+    stopWatching();
+    stopLive(w, "main");
+    stopLive(w, "sub");
+    setConnection(null, "");
+    renderMain();
+    renderSub();
+  } else if (!source) {
+    watch(w);
+  }
   await refreshWorkspace();
-  if (ws === w) watch(project, () => refreshWorkspace());
+}
+
+function renderProjectAccess(w) {
+  const notice = w.dom.projectNotice;
+  notice.hidden = !w.archived;
+  if (!w.archived) {
+    notice.replaceChildren();
+    return;
+  }
+  const restore = w.metadata?.archivedAt ? el("button", {
+    type: "button", class: "btn-sm btn-secondary", text: "復元",
+    onclick: () => projectOperation(w.metadata, "unarchive", restore, () => reloadProject(w)),
+  }) : null;
+  notice.replaceChildren(el("span", { class: "badge badge-subtle", text: "アーカイブ済み" }));
+  if (restore) notice.append(restore);
 }
 
 function leaveWorkspace() {
+  if (ws) {
+    stopLive(ws, "main");
+    stopLive(ws, "sub");
+  }
   ws = null;
   document.body.classList.remove("workspace-mode");
 }
@@ -1038,9 +1563,10 @@ async function selectThread(id, { skipFetch = false } = {}) {
     return;
   }
   // Keep what was being typed for the thread we are leaving.
-  const box = w.dom.subComposer.box;
+  const composer = w.dom.subComposer;
   if (w.threadId) {
-    if (box.value) w.drafts.set(w.threadId, box.value);
+    const draft = composer.draft;
+    if (draft.text || draft.reply) w.drafts.set(w.threadId, draft);
     else w.drafts.delete(w.threadId);
   }
   w.threadId = next;
@@ -1049,8 +1575,8 @@ async function selectThread(id, { skipFetch = false } = {}) {
   w.data.thread = null;
   w.data.threadError = null;
   w.scrollSubToEnd = true;
-  box.value = next ? (w.drafts.get(next) ?? "") : "";
-  w.dom.subComposer.sync();
+  composer.setMode(false);
+  composer.loadDraft(next, w.drafts.get(next));
   if (next) w.tab = "thread";
   else if (w.tab === "thread") w.tab = "list";
   applyTab();
@@ -1092,7 +1618,7 @@ async function refreshWorkspace() {
         )
       : Promise.resolve(null),
   ]);
-  if (w !== ws || seq !== w.loadSeq) return;
+  if (w !== ws || seq !== w.loadSeq || w.busy > 0) return;
   w.data.inbox = inbox;
   w.data.coord = coord;
   if (id && id === w.threadId && threadResult) {
@@ -1277,14 +1803,18 @@ function renderMain() {
   const owners = new Map(inbox.threads.map((t) => [t.thread, t]));
   const coordOwner = owners.get("coord") ?? view;
   const undelivered = new Set((view.undelivered ?? []).map((e) => e.seq));
+  const writable = !w.archived;
+  d.mainComposer.setMode(writable, view.state === "working");
+  syncLive(w, "main", "coord", view);
+  const decorate = conversation(w, "main", events, writable);
   const started = view.casmId !== null && view.casmId !== undefined;
 
   // Header.
-  d.mainMarks.replaceChildren(
+  d.mainMarks.replaceChildren(...[
     started ? stateBadge(view.state) : el("span", { class: "badge state-idle", text: "未起動" }),
     view.agent ? el("span", { class: "badge badge-subtle", text: view.agent }) : null,
     view.tainted ? el("span", { class: "badge badge-tainted", text: "外を読んだ" }) : null,
-  );
+  ].filter(Boolean));
   d.mainToggle.input.checked = w.detail.main;
   let notice = null;
   if (started && view.state === "paused") {
@@ -1304,15 +1834,16 @@ function renderMain() {
   // Conversation items in ledger order.
   const items = [];
   const push = (seq, node, internal = false) => items.push({ seq, node, internal });
+  const pushMessage = (event, props) => push(event.seq, decorate(event, bubble({ ...event, ...props })));
   for (const e of events) {
     if (e.kind === "message") {
       if (isPerson(e)) {
-        push(e.seq, bubble({ side: "right", who: personLabel(e), text: e.text, at: e.at, undelivered: undelivered.has(e.seq), tainted: e.tainted }));
+        pushMessage(e, { side: "right", who: personLabel(e), undelivered: undelivered.has(e.seq) });
       } else {
-        push(e.seq, bubble({ side: "left", who: `${e.from || "エージェント"} からの伝言`, text: e.text, at: e.at, undelivered: undelivered.has(e.seq), tainted: e.tainted, tone: "relay" }));
+        pushMessage(e, { side: "left", who: `${e.from || "エージェント"} からの伝言`, undelivered: undelivered.has(e.seq), tone: "relay" });
       }
     } else if (e.kind === "reply") {
-      push(e.seq, bubble({ side: "left", who: "調整役", text: e.text, at: e.at, tainted: e.tainted }));
+      pushMessage(e, { side: "left", who: "調整役" });
     } else if (e.kind === "report") {
       const owner = owners.get(e.about);
       const name = owner?.title || e.about || "スレッド";
@@ -1347,7 +1878,7 @@ function renderMain() {
       // Cards come from the inbox below, with their owner's state.
       continue;
     } else if (e.kind === "post" || e.kind === "handoff") {
-      push(e.seq, bubble({ side: "left", who: "調整役", text: e.text, at: e.at, tainted: e.tainted }));
+      pushMessage(e, { side: "left", who: "調整役" });
     } else if (INTERNAL_EVENTS.has(e.kind)) {
       push(e.seq, logLine(e), true);
     } else {
@@ -1371,16 +1902,16 @@ function renderMain() {
     for (const card of t.cards) {
       const node = el("div", { class: "msg msg-left msg-card" }, cardBlock(project, card, t, { inMain: true }));
       w.cardNodes.set(card.card, node);
-      push(card.seq, node);
-      if (card.answered === null && t.state !== "done" && t.state !== "failed") answerable.push(card);
+      push(card.seq, decorate(card, node));
+      if (writable && card.answered === null && t.state !== "done" && t.state !== "failed") answerable.push(card);
     }
   }
   if (!owners.has("coord")) {
     for (const card of view.cards ?? []) {
       const node = el("div", { class: "msg msg-left msg-card" }, cardBlock(project, card, coordOwner, { inMain: true }));
       w.cardNodes.set(card.card, node);
-      push(card.seq, node);
-      if (card.answered === null) answerable.push(card);
+      push(card.seq, decorate(card, node));
+      if (writable && card.answered === null) answerable.push(card);
     }
   }
   const ordered = items.toSorted((a, b) => a.seq - b.seq);
@@ -1395,7 +1926,7 @@ function renderMain() {
 
   const visible = ordered.filter((item) => w.detail.main || !item.internal).map((item) => item.node);
   const tail = [];
-  if (view.state === "working") tail.push(workingIndicator("調整役が", view.progress));
+  if (w.live.main) tail.push(w.live.main.node);
   const undeliveredCount = (view.undelivered ?? []).length;
   const summary = undeliveredSummary(undeliveredCount);
   if (summary) tail.push(summary);
@@ -1414,6 +1945,7 @@ function renderSub() {
   const d = w.dom;
   const project = w.project;
   d.subToggle.input.checked = w.detail.sub;
+  syncLive(w, "sub", w.threadId, w.data.thread?.view);
 
   if (!w.threadId) {
     renderSubEmpty();
@@ -1488,7 +2020,7 @@ function renderSub() {
   d.subGuide.replaceChildren(...(guide ? [guide] : []));
 
   // Section switcher: conversation / diff / close.
-  const canClose = view.state !== "done";
+  const canClose = !w.archived && view.state !== "done";
   if (!canClose && w.section === "close") w.section = "chat";
   const fileCount = data.diff ? diffFiles(data.diff.files).length : 0;
   const sections = [
@@ -1510,8 +2042,10 @@ function renderSub() {
   );
   d.subToggle.node.hidden = w.section !== "chat";
 
-  const writable = view.state !== "done" && view.state !== "failed";
-  d.subFoot.hidden = !(w.section === "chat" && writable);
+  const canSend = id !== "coord" && view.state !== "done" && view.state !== "failed";
+  const writable = canSend && !w.archived;
+  d.subComposer.setMode(writable);
+  d.subFoot.hidden = !(w.section === "chat" && canSend);
 
   if (w.section === "diff") {
     d.subScroll.replaceChildren(...diffSection(view, data));
@@ -1523,7 +2057,7 @@ function renderSub() {
   }
   const toEnd = w.scrollSubToEnd;
   keepScroll(d.subScroll, toEnd, () => {
-    d.subScroll.replaceChildren(el("div", { class: "chat" }, ...threadChat(project, view, data)));
+    d.subScroll.replaceChildren(el("div", { class: "chat" }, ...threadChat(project, view, data, writable)));
   });
   w.scrollSubToEnd = false;
 }
@@ -1575,7 +2109,7 @@ function threadGuide(view, data) {
       onclick: () => setSection(section),
     });
 
-  if (view.state === "blocked") {
+  if (view.state === "blocked" && !ws.archived) {
     actions.push(
       el("button", {
         type: "button",
@@ -1589,15 +2123,19 @@ function threadGuide(view, data) {
         },
       }),
     );
-  } else if (view.state === "review_ready") {
-    if (data.diff) {
-      actions.push(sectionButton("diff", "差分を見る"), mergeCloseButton(ws.project, ws.threadId, data, "取り込んで閉じる"));
+  } else if (view.state === "review_ready" && !ws.archived && ws.section !== "close") {
+    if (canMerge(view, data)) {
+      if (ws.section !== "diff") actions.push(sectionButton("diff", "差分を見る"));
+      actions.push(
+        mergeCloseButton(ws.project, ws.threadId, view, data),
+        verdictButton(ws.project, ws.threadId, VERDICT_MAP.discarded, "btn-sm btn-secondary"),
+      );
     } else {
       actions.push(sectionButton("close", "閉じる", true));
     }
   } else if (view.state === "failed") {
     if (view.reason) lines.push(el("div", { class: "line-icon icon-warn", text: view.reason }));
-    actions.push(
+    if (!ws.archived) actions.push(
       el("button", {
         type: "button",
         class: "btn-sm",
@@ -1635,7 +2173,7 @@ function doneLabel(data) {
   return info ? `${info.desc}で完了` : closed?.verdict ? `${closed.verdict}で完了` : "完了";
 }
 
-function threadChat(project, view, data) {
+function threadChat(project, view, data, writable) {
   const events = Array.isArray(data.events) ? data.events : [];
   const undelivered = new Set((view.undelivered ?? []).map((e) => e.seq));
   const cards = new Map((view.cards ?? []).map((c) => [c.card, c]));
@@ -1645,6 +2183,8 @@ function threadChat(project, view, data) {
     if (internal && !showAll) return;
     nodes.push(node);
   };
+  const decorate = conversation(ws, "sub", events, writable);
+  const addMessage = (event, props) => add(decorate(event, bubble({ ...event, ...props })));
   const agentName = view.agent ? `スレッド（${view.agent}）` : "スレッド";
 
   for (const e of events) {
@@ -1662,17 +2202,17 @@ function threadChat(project, view, data) {
       }
     } else if (e.kind === "message") {
       if (isPerson(e)) {
-        add(bubble({ side: "right", who: personLabel(e), text: e.text, at: e.at, undelivered: undelivered.has(e.seq), tainted: e.tainted }));
+        addMessage(e, { side: "right", who: personLabel(e), undelivered: undelivered.has(e.seq) });
       } else {
-        add(bubble({ side: "left", who: `${e.from || "エージェント"} からの伝言`, text: e.text, at: e.at, undelivered: undelivered.has(e.seq), tainted: e.tainted, tone: "relay" }));
+        addMessage(e, { side: "left", who: `${e.from || "エージェント"} からの伝言`, undelivered: undelivered.has(e.seq), tone: "relay" });
       }
-    } else if (e.kind === "post") {
-      add(bubble({ side: "left", who: agentName, text: e.text, at: e.at, tainted: e.tainted }));
+    } else if (e.kind === "post" || e.kind === "reply") {
+      addMessage(e, { side: "left", who: agentName });
     } else if (e.kind === "handoff") {
-      add(bubble({ side: "left", who: `${agentName}・引き継ぎ`, text: e.text, at: e.at, tainted: e.tainted, tone: "relay" }));
+      addMessage(e, { side: "left", who: `${agentName}・引き継ぎ`, tone: "relay" });
     } else if (e.kind === "ask") {
       const card = cards.get(`c-${e.seq}`);
-      if (card) add(el("div", { class: "msg msg-left msg-card" }, cardBlock(project, card, view, { inMain: false })));
+      if (card) add(decorate({ ...e, ...card }, el("div", { class: "msg msg-left msg-card" }, cardBlock(project, card, view, { inMain: false }))));
       else add(logLine(e), true);
     } else if (e.kind === "card.answered") {
       if (undelivered.has(e.seq)) {
@@ -1714,7 +2254,7 @@ function threadChat(project, view, data) {
       add(divider({ text: `${e.kind}（${eventSummary(e)}）`, at: e.at }));
     }
   }
-  if (view.state === "working") nodes.push(workingIndicator("", view.progress));
+  if (ws.live.sub) nodes.push(ws.live.sub.node);
   const summary = undeliveredSummary((view.undelivered ?? []).length);
   if (summary) nodes.push(summary);
   return nodes;
@@ -1820,36 +2360,81 @@ function diffSummary(file) {
   );
 }
 
-function canMerge(view, data) {
-  return Boolean(data.diff) && view.state !== "done" && view.state !== "working";
+function hasDiff(diff) {
+  return Boolean(diff?.patch?.trim() || diff?.files?.trim());
 }
 
-// "Merge and close": the branch goes into the repository's current branch, then adopted.
-function mergeCloseButton(project, id, data, label) {
-  const buttons = [];
+function canMerge(view, data) {
+  return !ws.archived && hasDiff(data.diff) && view.state !== "done" && view.state !== "working";
+}
+
+function mergeCloseButton(project, id, view, data) {
   const btn = el("button", {
     type: "button",
     class: "btn-primary btn-merge",
-    text: label ?? `${data.diff.branch} を取り込んで閉じる`,
+    text: `${data.diff.branch} を取り込む（passkey）`,
+    title: `${data.diff.branch} を取り込んで閉じる`,
+    // Older servers accept close challenges but ignore merge.
+    disabled: !Object.hasOwn(view, "targetRef"),
+    onclick: () => closeThread(project, id, VERDICT_MAP.adopted, [btn], { merge: true }),
   });
-  btn.addEventListener("click", () =>
-    closeThread(project, id, VERDICT_MAP.adopted, buttons, { merge: true }),
-  );
-  buttons.push(btn);
   return btn;
 }
 
-function mergeCloseBlock(project, id, view, data) {
-  if (!canMerge(view, data)) return null;
-  return el("div", { class: "merge-box" }, mergeCloseButton(project, id, data));
+function targetSection(view) {
+  const w = ws;
+  const id = w.threadId;
+  const editable = !w.archived && view.state !== "done";
+  const target = view.targetRef ?? "";
+  if (!editable) {
+    return target ? el("div", { class: "target-ref" }, "取り込み先", el("code", { text: target })) : null;
+  }
+  if (w.targetEditor?.id === id && w.targetEditor.ref === target) return w.targetEditor.node;
+
+  const input = el("input", { type: "text", value: target, required: true, autocomplete: "off", spellcheck: "false" });
+  const save = el("button", { type: "submit", class: "btn-sm btn-secondary", text: "保存" });
+  const node = el("details", { class: "target-editor", open: w.targetEditor?.id === id && w.targetEditor.node.open },
+    el("summary", {},
+      target ? "取り込み先 " : "取り込み先を設定",
+      target ? el("code", { text: target }) : null,
+    ),
+    el("form", {
+      class: "target-form",
+      onsubmit: async (event) => {
+        event.preventDefault();
+        const targetRef = input.value.trim();
+        if (!targetRef || w !== ws || w.archived || w.busy || w.threadId !== id) return;
+        input.disabled = true;
+        save.disabled = true;
+        w.busy += 1;
+        try {
+          await api(`${projectBase(w.project)}/threads/${encodeURIComponent(id)}/target`, { targetRef });
+          if (ws === w) {
+            node.open = false;
+            say("");
+          }
+        } catch (error) {
+          if (ws === w) say(`取り込み先を保存できませんでした（${error.message}）`, "error");
+        } finally {
+          w.busy -= 1;
+          input.disabled = false;
+          save.disabled = false;
+          if (ws === w) await syncAfterAction();
+        }
+      },
+    }, el("label", {}, "取り込み先 ref", input), save),
+  );
+  w.targetEditor = { id, ref: target, node };
+  return node;
 }
 
 function diffSection(view, data) {
   const diff = data.diff;
-  if (!diff) {
+  if (!hasDiff(diff)) {
     return [
+      targetSection(view),
       el("p", { class: "line-icon icon-empty", text: "変更なし" }),
-      view.state !== "done" ? closeCta() : null,
+      !ws.archived && view.state !== "done" ? closeCta() : null,
     ].filter(Boolean);
   }
   const files = diffFiles(diff.files);
@@ -1871,6 +2456,7 @@ function diffSection(view, data) {
       "div",
       { class: "panel diff-summary" },
       el("div", { class: "diff-branch" }, el("code", { text: diff.branch })),
+      targetSection(view),
       files.length > 0
         ? el(
             "ul",
@@ -1898,16 +2484,16 @@ function diffSection(view, data) {
           )
         : el("pre", { text: diff.files }),
     ),
-    mergeCloseBlock(ws.project, ws.threadId, view, data),
+    view.state !== "review_ready" && canMerge(view, data)
+      ? mergeCloseButton(ws.project, ws.threadId, view, data)
+      : null,
   ].filter(Boolean);
   if (diff.truncated) {
     const shown = String(diff.patch ?? "").split("\n").length;
     out.push(el("p", { class: "line-icon icon-warn small", text: `先頭 ${shown} 行まで表示` }));
   }
   out.push(...patchNodes);
-  const mergeAgain = mergeCloseBlock(ws.project, ws.threadId, view, data);
-  if (mergeAgain) out.push(mergeAgain);
-  if (view.state !== "done") out.push(closeCta());
+  if (!ws.archived && view.state !== "done") out.push(closeCta());
   return out;
 }
 
@@ -1924,30 +2510,31 @@ function closeCta() {
   );
 }
 
+function verdictButton(project, id, verdict, className = "btn-secondary") {
+  const button = el("button", {
+    type: "button", class: className, text: verdict.label, title: "passkey",
+    onclick: () => closeThread(project, id, verdict, [button]),
+  });
+  return button;
+}
+
 function closeSection(project, id, view, data) {
-  if (view.state === "done") {
-    return [el("p", { class: "line-icon icon-done", text: doneLabel(data) })];
-  }
-  const closeButtons = [];
-  const grid = el("div", { class: "verdict-grid" });
-  for (const verdict of VERDICTS) {
-    const btn = el(
-      "button",
-      { type: "button", class: "verdict-btn" },
-      el("span", { class: "verdict-label", text: verdict.desc }),
-      el("span", { class: "verdict-desc", text: verdict.id }),
-    );
-    btn.addEventListener("click", () => closeThread(project, id, verdict, closeButtons));
-    closeButtons.push(btn);
-    grid.append(btn);
-  }
+  const otherVerdicts = VERDICTS.filter((verdict) => verdict.id !== "discarded");
   return [
-    mergeCloseBlock(project, id, view, data),
+    targetSection(view),
     el(
       "div",
-      { class: "panel" },
-      el("h3", { class: "panel-title", text: "取り込まずに閉じる" }),
-      grid,
+      { class: "close-actions" },
+      canMerge(view, data) ? mergeCloseButton(project, id, view, data) : null,
+      verdictButton(project, id, VERDICT_MAP.discarded),
+    ),
+    el(
+      "details",
+      { class: "panel close-verdicts" },
+      el("summary", { text: "その他の結果で閉じる" }),
+      el("div", { class: "close-actions" }, ...otherVerdicts.map((verdict) =>
+        verdictButton(project, id, verdict),
+      )),
     ),
   ].filter(Boolean);
 }

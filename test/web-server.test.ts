@@ -483,6 +483,7 @@ test("static UI assets satisfy CSP and hook invariants", async () => {
   assert.doesNotMatch(html, /\son[a-z]+\s*=/i);
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
   assert.equal(scripts.length, 1);
+  assert.match(scripts[0]![1]!, /\btype="module"/);
   assert.match(scripts[0]![1]!, /\bsrc="\/app\.js"/);
   assert.equal(scripts[0]![2]!.trim(), "");
   // Every getElementById target in app.js must exist in index.html.
@@ -697,4 +698,59 @@ test("diff line numbers share the row with their code and the thread title keeps
   assert.match(numbers, /width: var\(--ln-col\)/);
   assert.match(rule(".d2h-host .d2h-code-line"), /display: block/);
   assert.match(rule(".sub-head .pane-head-row"), /flex-wrap: nowrap/);
+});
+
+test("memory and shelf drawers use scoped topic links and read file content by segment", () => {
+  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
+  assert.match(app, /richText\(mem\.index, "drawer-markdown", \{ openTopic/);
+  assert.match(app, /fixLinks\(fragment, openTopic\)/);
+  assert.match(app, /\^topics\\\/\(/);
+  assert.match(app, /\/memory`[\s\S]*?encodeURIComponent\(slug\)/);
+  assert.match(app, /richText\(topic\.body, "drawer-markdown"/);
+  assert.match(app, /\/files`[\s\S]*?path\.split\("\/"\)\.map\(encodeURIComponent\)\.join\("\/"\)/);
+  assert.match(app, /file\.binary[\s\S]*?file\.bytes[\s\S]*?richText\(file\.text[\s\S]*?el\("pre", \{ text: file\.text/);
+  assert.match(app, /file\.truncated[\s\S]*?先頭部分のみ表示/);
+});
+
+test("project actions bind passkeys to the project version or proposal and archive events lock the workspace", () => {
+  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
+  assert.match(app, /api\("\/api\/projects\/manage"\)[\s\S]*?managed\?\.active \?\? await api\("\/api\/projects"\)/);
+  assert.match(app, /"\/api\/projects\/create", \{ proposalId: proposal\.id \}/);
+  assert.match(app, /\/api\/project-proposals\/\$\{encodeURIComponent\(proposal\.id\)\}\/reject/);
+  assert.match(app, /passkeyAction\(`\$\{path\}-challenge`, path, payload\)/);
+  assert.match(app, /projectId: project\.projectId,\s*revision: project\.revision,[\s\S]*?\{ confirmName \}/);
+  assert.match(app, /input\.value !== name/);
+  assert.match(app, /path\.endsWith\("\/archive"\) && error\.status === 409/);
+  assert.match(app, /addEventListener\("deleted",/);
+  assert.match(app, /addEventListener\("archived",[\s\S]*?workspace\.archived = true/);
+  assert.match(app, /const writable = !w\.archived/);
+  assert.match(app, /const writable = canSend && !w\.archived/);
+});
+
+test("working conversations stream into a disclosure and provide interruption and scoped replies", () => {
+  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/project/web/static/style.css", import.meta.url), "utf8");
+  assert.match(app, /view\?\.state !== "working"[\s\S]*?new EventSource\(`[^\n]*\/live`\)/);
+  for (const event of ["live", "done", "error"])
+    assert.ok(app.includes(`liveSource.addEventListener("${event}"`), event);
+  assert.match(app, /el\("details", \{ class: "working-panel working" \}/);
+  assert.match(app, /richText\(text, "msg-bubble", \{ limit: Infinity \}\)/);
+  assert.match(app, /syncLive\(w, "main", "coord", view\)/);
+  assert.match(app, /syncLive\(w, "sub", w\.threadId, w\.data\.thread\?\.view\)/);
+  assert.match(app, /割り込んで送る/);
+  assert.match(app, /\.\.\.\(replyTo \? \{ replyTo \} : \{\}\), \.\.\.\(interrupt \? \{ interrupt: true \} : \{\}\)/);
+  assert.match(app, /node\.dataset\.seq = String\(event\.seq\)/);
+  assert.match(app, /classList\.add\("quote-highlight"\)/);
+  assert.match(css, /\.quote-highlight\b/);
+});
+
+test("thread review exposes its target ref and separates discard from the other closing verdicts", () => {
+  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
+  assert.match(app, /view\.targetRef/);
+  assert.match(app, /\/threads\/\$\{encodeURIComponent\(id\)\}\/target`, \{ targetRef \}/);
+  assert.match(app, /\$\{data\.diff\.branch\} を取り込む（passkey）/);
+  assert.match(app, /disabled: !Object\.hasOwn\(view, "targetRef"\)/);
+  assert.match(app, /verdictButton\(project, id, VERDICT_MAP\.discarded\)/);
+  assert.match(app, /その他の結果で閉じる/);
+  assert.match(app, /VERDICTS\.filter\(\(verdict\) => verdict\.id !== "discarded"\)/);
 });
