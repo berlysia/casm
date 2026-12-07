@@ -273,6 +273,8 @@ export function deriveThread(
     role: created?.role === "coordinator" || thread === COORD ? "coordinator" : "thread",
     title: (created?.title as string) ?? (thread === COORD ? "調整役" : thread),
     agent: (session?.agent as string) ?? (created?.agent as string) ?? "",
+    model: record?.model ?? null,
+    effort: record?.effort ?? null,
     casmId,
     targetRef:
       ((mine.findLast((e) => e.kind === "thread.target") ?? created)?.targetRef as

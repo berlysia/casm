@@ -151,6 +151,8 @@ export function threadListJson(list: ThreadView[]): object[] {
       thread: view.thread,
       state: view.state,
       agent: view.agent,
+      model: view.model,
+      effort: view.effort,
       title: view.title,
       createdAt: view.createdAt,
       tainted: view.tainted,

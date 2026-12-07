@@ -43,6 +43,9 @@ export type ThreadView = {
   role: "thread" | "coordinator";
   title: string;
   agent: string;
+  // What the current session was started with; null means the CLI's own default (see models.ts).
+  model: string | null;
+  effort: string | null;
   casmId: string | null;
   branch: string | null;
   targetRef: string | null;
