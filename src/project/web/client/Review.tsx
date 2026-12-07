@@ -91,8 +91,11 @@ function Patch({
           <pre>{diff.files}</pre>
         )}
       </div>
-      {/** Merge controls bracket the rendered patch on long reviews. */}
-      <MergeBox data={data} />
+      {/** On a long patch the merge controls also sit above it, so they are reachable without
+       * scrolling past the whole diff; a short one keeps a single set below. */}
+      {patches.reduce((n, file) => n + file.lines.length, 0) > LONG_PATCH_LINES && (
+        <MergeBox data={data} />
+      )}
       {diff.truncated && (
         <p className="notice notice-warn small">差分が大きいため途中まで表示しています</p>
       )}
@@ -124,6 +127,8 @@ function Patch({
     </>
   );
 }
+
+const LONG_PATCH_LINES = 80;
 
 function Shots({ data }: { data: ThreadResponse }) {
   const { project } = useWorkspace();

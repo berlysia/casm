@@ -165,6 +165,9 @@ test("Markdown keeps safe links and text, and the diff shows the verified change
   await expect(pane.getByText(/確認 通過\s+pnpm test/)).toBeVisible();
   await pane.getByRole("tab", { name: /^差分/ }).click();
   await expect(pane.locator(".d2h-code-line-ctn").filter({ hasText: "ocean blue" })).toBeVisible();
+  // The diff tab has one way to finish: the merge box, not the chat tab's guide as well.
+  await expect(pane.getByRole("button", { name: "変更差分を見る" })).toHaveCount(0);
+  await expect(pane.getByRole("button", { name: "取り込んで閉じる" })).toHaveCount(1);
   const shot = pane.getByRole("img", { name: "palette.png" });
   await shot.scrollIntoViewIfNeeded();
   await expect(shot).toBeVisible();

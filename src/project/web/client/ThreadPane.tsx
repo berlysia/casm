@@ -204,7 +204,8 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
           {view.tainted && <span className="badge badge-tainted">外を読んだ</span>}
         </div>
       </div>
-      <Guide data={data} />
+      {/* The diff and close tabs carry their own merge and close actions. */}
+      {section === "chat" && <Guide data={data} />}
       <div className="sub-toolbar">
         <div className="segmented" role="tablist" aria-label="スレッドの表示">
           {sections.map((s) => (
