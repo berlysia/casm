@@ -236,6 +236,7 @@ test("reads match the CLI views and the page ships a CSP", async () => {
         JSON.stringify(inboxJson(allThreads(w.box.dir, "demo"), readEvents(w.box.dir, "demo"))),
       ),
       hub: { running: false },
+      coordinator: { agent: "claude", model: null, effort: null },
     });
     // A live `casm hub run` holds the casm-hub lock; the window reports it.
     const release = acquireKeyedLock(w.box.dir, "casm-hub", { attempts: 1 });

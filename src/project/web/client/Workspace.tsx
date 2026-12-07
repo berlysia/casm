@@ -9,6 +9,7 @@ import { hubPolling, inboxQuery, projectKey, threadQuery, useProjectEvents } fro
 import { ATTENTION_STATES, workerThreads } from "./model/status.ts";
 import { clip } from "./model/text.ts";
 import { coordinatorTimeline } from "./model/timeline.ts";
+import { CoordinatorModel } from "./Models.tsx";
 import { Shell } from "./Shell.tsx";
 import { ThreadList } from "./ThreadList.tsx";
 import { WorkspaceContext, type Pane, type Section } from "./workspace-context.ts";
@@ -173,7 +174,14 @@ export function Workspace({
                       ) : (
                         <span className="badge state-idle">未起動</span>
                       )}
-                      {view.agent && <span className="badge badge-subtle">{view.agent}</span>}
+                      <CoordinatorModel
+                        running={
+                          view.casmId == null
+                            ? null
+                            : { agent: view.agent, model: view.model, effort: view.effort }
+                        }
+                        configured={inbox.coordinator}
+                      />
                       {view.tainted && <span className="badge badge-tainted">外を読んだ</span>}
                     </div>
                   </div>
