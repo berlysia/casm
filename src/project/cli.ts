@@ -154,7 +154,9 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   web   (the web window on 127.0.0.1 for Tailscale Serve; needs web.json)
   web open [<project>] [--print]   (the running window's URL; opens it in this desktop's browser)
   web enroll | web passkeys | web revoke <id>   (enroll and revoke: person only)
+  web status [--json] | web restart   (restart: person only)
   hub run [--project <p>] [--once] [--max-concurrent <n>]
+  hub status [--json] | hub restart   (restart: person only)
   upgrade [--no-pull]   (person only; pull, install, build, then restart a running web and hub on the new code)
   coordinator renew <project>   (person only)
   memory read <project> [<topic>]
