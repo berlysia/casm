@@ -10,9 +10,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { failure } from "../../state.ts";
 import type { Failure } from "../../state.ts";
-import { listShelf } from "../files.ts";
+import { listShelf, readShelfFile } from "../files.ts";
 import { checkClose, findCard, recordAnswer, recordClose, recordMessage } from "../human.ts";
-import { indexText, topics } from "../memory.ts";
+import { indexText, topicBody, topics } from "../memory.ts";
 import { inboxJson, threadEvents, threadListJson } from "../render.ts";
 import {
   checkCard,
@@ -57,6 +57,7 @@ type Context = { login: string; body: Json };
 type Route = {
   method: "GET" | "POST";
   pattern: RegExp;
+  rawPath?: boolean;
   run: (match: string[], context: Context) => unknown;
 };
 
@@ -180,8 +181,40 @@ export function createWebHandler(
     },
     {
       method: "GET",
+      pattern: /^\/api\/p\/([^/]+)\/memory\/([^/]+)$/,
+      rawPath: true,
+      run: ([name, slug]) => {
+        const p = project(decode(name!));
+        const topic = decode(slug!);
+        const body = topicBody(dir, p, topic);
+        if (body === null) throw new NotFound(topic);
+        return { topic, body };
+      },
+    },
+    {
+      method: "GET",
       pattern: /^\/api\/p\/([^/]+)\/files$/,
       run: ([name]) => ({ files: listShelf(dir, project(name!)) }),
+    },
+    {
+      method: "GET",
+      pattern: /^\/api\/p\/([^/]+)\/files\/(.+)$/,
+      rawPath: true,
+      run: ([name, path]) => {
+        const p = project(decode(name!));
+        const relativePath = path!
+          .split("/")
+          .map((part) => {
+            const segment = decode(part);
+            if (segment.includes("/") || segment.includes("\\") || segment.includes(".."))
+              throw failure(2, "Invalid shelf path");
+            return segment;
+          })
+          .join("/");
+        const file = readShelfFile(dir, p, relativePath);
+        if (file === null) throw new NotFound(relativePath);
+        return file;
+      },
     },
     {
       method: "POST",
@@ -355,18 +388,25 @@ export function createWebHandler(
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const method = req.method ?? "GET";
     const login = checkRequest(method, req.headers, config);
-    const path = new URL(req.url ?? "/", "http://casm.invalid").pathname;
+    const target = req.url ?? "/";
+    const rawPath = target.split(/[?#]/, 1)[0]!;
+    // URL parsing collapses dot segments and treats backslashes as separators.
+    const contentPath = method === "GET" && /^\/api\/p\/[^/]+\/(?:memory|files)\//.test(rawPath);
+    const path = contentPath ? rawPath : new URL(target, "http://casm.invalid").pathname;
     if (method === "GET" && !path.startsWith("/api/")) return serveStatic(path, res);
     const events = /^\/api\/p\/([^/]+)\/events$/.exec(path);
     if (method === "GET" && events !== null) return stream(project(decode(events[1]!)), res);
     for (const route of routes) {
-      if (route.method !== method) continue;
+      if (route.method !== method || (route.rawPath && !contentPath)) continue;
       const match = route.pattern.exec(path);
       if (match === null) continue;
       const body = method === "POST" ? await readBody(req) : {};
-      const result = route.run(match.slice(1).map(decode), { login, body });
+      const parts = match.slice(1);
+      const result = route.run(route.rawPath ? parts : parts.map(decode), { login, body });
       return reply(res, 200, result);
     }
+    if (contentPath && /^\/api\/p\/[^/]+\/memory\/[^/]*\//.test(path))
+      throw failure(2, "Invalid topic");
     throw new NotFound(path);
   }
 
