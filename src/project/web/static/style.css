@@ -96,8 +96,79 @@ body {
 .header-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 0.5rem;
-  flex-shrink: 0;
+  min-width: 0;
+}
+
+.header-actions > button {
+  white-space: nowrap;
+}
+
+.sys-menu {
+  position: relative;
+}
+
+.sys-menu > summary {
+  min-height: 2rem;
+  padding: 0.25rem 0.65rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sys-menu > summary:hover {
+  background: var(--surface-hover);
+}
+
+.sys-services {
+  position: absolute;
+  inset-block-start: calc(100% + 0.35rem);
+  inset-inline-end: 0;
+  width: min(19rem, calc(100vw - 1.5rem));
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.65rem;
+  background: Canvas;
+  box-shadow: 0 0.4rem 1.25rem color-mix(in srgb, CanvasText 14%, transparent);
+}
+
+.sys-service {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+  padding-block: 0.5rem;
+}
+
+.sys-service + .sys-service {
+  border-block-start: 1px solid var(--border);
+}
+
+.sys-service-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.15rem 0.45rem;
+}
+
+.sys-running,
+.sys-update {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.sys-running-active {
+  color: CanvasText;
+}
+
+.sys-service button {
+  white-space: nowrap;
 }
 
 .conn {

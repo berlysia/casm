@@ -4,6 +4,10 @@ const where = document.getElementById("where");
 const homeLink = document.getElementById("home");
 const connectionBadge = document.getElementById("connection");
 const refreshButton = document.getElementById("refresh");
+const reloadAssetsButton = document.getElementById("reload-assets");
+const systemMenu = document.getElementById("system-menu");
+const systemUpdate = document.getElementById("system-update");
+const systemServices = document.getElementById("system-services");
 const statusBar = document.getElementById("status");
 const statusText = document.getElementById("status-text");
 const statusClose = document.getElementById("status-close");
@@ -166,6 +170,8 @@ let currentRedraw = null;
 let routeSeq = 0;
 // The project workspace (three panes). Kept across thread switches inside one project.
 let ws = null;
+let pendingPosts = 0;
+let passkeyChecks = 0;
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -280,18 +286,31 @@ refreshButton.addEventListener("click", async () => {
   }
 });
 
-async function api(path, body) {
-  const response = await fetch(path, {
-    method: body === undefined ? "GET" : "POST",
-    headers: body === undefined ? {} : { "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    credentials: "same-origin",
-  });
-  const value = await response.json().catch(() => null);
-  if (!response.ok) {
-    throw Object.assign(new Error(value?.error ?? `HTTP ${response.status}`), { status: response.status });
+async function api(path, body, options) {
+  const post = body !== undefined;
+  if (post) {
+    pendingPosts += 1;
+    scheduleUpdateCheck();
   }
-  return value;
+  try {
+    const response = await fetch(path, {
+      ...options,
+      method: post ? "POST" : "GET",
+      headers: post ? { "content-type": "application/json" } : {},
+      body: post ? JSON.stringify(body) : undefined,
+      credentials: "same-origin",
+    });
+    const value = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw Object.assign(new Error(value?.error ?? `HTTP ${response.status}`), { status: response.status });
+    }
+    return value;
+  } finally {
+    if (post) {
+      pendingPosts -= 1;
+      scheduleUpdateCheck();
+    }
+  }
 }
 
 const b64 = {
@@ -370,26 +389,291 @@ async function sign(options) {
   if (!navigator.credentials) {
     throw new Error("このブラウザは passkey 非対応");
   }
-  const credential = await navigator.credentials.get({
-    publicKey: {
-      challenge: b64.toBuffer(options.challenge),
-      rpId: options.rpId,
-      allowCredentials: options.allowCredentials.map((c) => ({
-        type: c.type,
-        id: b64.toBuffer(c.id),
-      })),
-      userVerification: "required",
-      timeout: 60000,
-    },
+  passkeyChecks += 1;
+  scheduleUpdateCheck();
+  try {
+    const credential = await navigator.credentials.get({
+      publicKey: {
+        challenge: b64.toBuffer(options.challenge),
+        rpId: options.rpId,
+        allowCredentials: options.allowCredentials.map((c) => ({
+          type: c.type,
+          id: b64.toBuffer(c.id),
+        })),
+        userVerification: "required",
+        timeout: 60000,
+      },
+    });
+    return {
+      id: credential.id,
+      response: {
+        clientDataJSON: b64.fromBuffer(credential.response.clientDataJSON),
+        authenticatorData: b64.fromBuffer(credential.response.authenticatorData),
+        signature: b64.fromBuffer(credential.response.signature),
+      },
+    };
+  } finally {
+    passkeyChecks -= 1;
+    scheduleUpdateCheck();
+  }
+}
+
+/* ---------- System updates ---------- */
+
+const RELOAD_DRAFT_KEY = "casm.reloadDraft";
+let systemSource = null;
+let systemState = null;
+let systemRevision = 0;
+let initialStaticHash = null;
+let staticUpdateAvailable = false;
+let restartPending = false;
+let webRefreshPending = false;
+let updateCheckTimer = null;
+let composingInput = null;
+
+const systemControls = Object.fromEntries([["web", "Web"], ["hub", "Hub"]].map(([target, label]) => {
+  const running = el("span", { class: "sys-running" });
+  const version = el("code");
+  const update = el("span", { class: "sys-update" });
+  const button = el("button", {
+    type: "button", class: "btn-secondary btn-sm", text: `${label} 再起動`,
+    onclick: () => restartSystem(target),
   });
-  return {
-    id: credential.id,
-    response: {
-      clientDataJSON: b64.fromBuffer(credential.response.clientDataJSON),
-      authenticatorData: b64.fromBuffer(credential.response.authenticatorData),
-      signature: b64.fromBuffer(credential.response.signature),
-    },
-  };
+  systemServices.append(el("div", { class: "sys-service" },
+    el("div", { class: "sys-service-info" }, el("strong", { text: label }), running, version, update),
+    button,
+  ));
+  return [target, { running, version, update, button }];
+}));
+
+function renderSystem() {
+  if (!systemState) return;
+  systemMenu.hidden = false;
+  systemUpdate.hidden = !(systemState.web.updateAvailable || systemState.hub.updateAvailable);
+  for (const [target, { running, version, update, button }] of Object.entries(systemControls)) {
+    const service = systemState[target];
+    running.textContent = service.running ? "稼働中" : "停止中";
+    running.classList.toggle("sys-running-active", service.running);
+    version.hidden = !service.gitHead;
+    version.textContent = clip(service.gitHead, 12);
+    version.title = service.gitHead ?? "";
+    update.textContent = service.updateAvailable ? "更新あり" : "更新なし";
+    button.classList.toggle("btn-primary", service.updateAvailable === true);
+    button.classList.toggle("btn-secondary", service.updateAvailable !== true);
+    button.disabled = restartPending;
+  }
+}
+
+function acceptSystem(snapshot) {
+  if (typeof snapshot?.staticHash === "string" && snapshot.staticHash) {
+    initialStaticHash ??= snapshot.staticHash;
+    staticUpdateAvailable = snapshot.staticHash !== initialStaticHash;
+    scheduleUpdateCheck();
+  }
+  if (typeof snapshot?.web?.running === "boolean" && typeof snapshot?.hub?.running === "boolean") {
+    systemRevision += 1;
+    systemState = snapshot;
+    renderSystem();
+  }
+}
+
+function readSystem(signal = AbortSignal.timeout(5000)) {
+  return api("/api/system", undefined, { cache: "no-store", signal }).catch(() => null);
+}
+
+async function refreshSystem() {
+  const revision = systemRevision;
+  const snapshot = await readSystem();
+  if (revision === systemRevision) acceptSystem(snapshot);
+}
+
+function watchSystem() {
+  if (location.pathname === "/enroll" || systemSource) return;
+  systemSource = new EventSource("/api/events");
+  systemSource.addEventListener("system", (event) => {
+    let snapshot;
+    try {
+      snapshot = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    acceptSystem(snapshot);
+  });
+  void refreshSystem();
+}
+
+function actionPending() {
+  return pendingPosts > 0 || passkeyChecks > 0 || projectActionPending || ws?.busy > 0
+    || ws?.dom.mainComposer.busy || ws?.dom.subComposer.busy || composingInput?.isConnected;
+}
+
+function reloadBlocked() {
+  return restartPending || actionPending() || (ws && Object.values(ws.live).some(
+    (live) => live && live.source.readyState !== EventSource.CLOSED,
+  ));
+}
+
+function hasDraft(draft) {
+  return Boolean(draft?.text || draft?.reply);
+}
+
+function collectReloadDraft(w) {
+  if (!w) return null;
+  const mainDraft = w.dom.mainComposer.draft;
+  const drafts = new Map(w.drafts);
+  if (w.threadId) {
+    const subDraft = w.dom.subComposer.draft;
+    if (hasDraft(subDraft)) drafts.set(w.threadId, subDraft);
+    else drafts.delete(w.threadId);
+  }
+  const threads = [...drafts].filter(([, draft]) => hasDraft(draft));
+  if (hasDraft(mainDraft) || threads.length > 0) return { project: w.project, main: mainDraft, threads };
+  return null;
+}
+
+function restoreReloadDraft(w) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(RELOAD_DRAFT_KEY));
+    if (saved?.project !== w.project) return;
+    w.drafts = new Map(saved.threads);
+    w.dom.mainComposer.loadDraft(null, saved.main);
+    if (w.threadId) w.dom.subComposer.loadDraft(w.threadId, w.drafts.get(w.threadId));
+    sessionStorage.removeItem(RELOAD_DRAFT_KEY);
+  } catch {
+    // Storage may be blocked or a draft from another UI version may be unreadable.
+  }
+}
+
+function hasFormDraft() {
+  return [...main.querySelectorAll("form input, form textarea, form select")].some((field) => {
+    if (field instanceof HTMLSelectElement) {
+      const options = [...field.options];
+      const defaults = options.filter((option) => option.defaultSelected);
+      if (!field.multiple && defaults.length === 0) return field.selectedIndex !== 0;
+      return options.some((option) => option.selected !== option.defaultSelected);
+    }
+    if (field.type === "checkbox" || field.type === "radio") return field.checked !== field.defaultChecked;
+    return field.value !== field.defaultValue;
+  });
+}
+
+function reloadWithDraft(draft = collectReloadDraft(ws)) {
+  try {
+    if (draft) sessionStorage.setItem(RELOAD_DRAFT_KEY, JSON.stringify(draft));
+  } catch {
+    say("下書きを退避できませんでした", "error");
+    return;
+  }
+  location.reload();
+}
+
+function scheduleUpdateCheck(delay = 0) {
+  if (updateCheckTimer !== null || !(staticUpdateAvailable || webRefreshPending || !reloadAssetsButton.hidden)) return;
+  updateCheckTimer = setTimeout(checkForUpdate, delay);
+}
+
+function checkForUpdate() {
+  updateCheckTimer = null;
+  const blocked = reloadBlocked();
+  if (document.hidden || !staticUpdateAvailable) reloadAssetsButton.hidden = true;
+  else if (!blocked) reloadAssetsButton.hidden = false;
+  reloadAssetsButton.disabled = Boolean(blocked);
+  if (!(staticUpdateAvailable || webRefreshPending)) return;
+  if (blocked) {
+    scheduleUpdateCheck(250);
+    return;
+  }
+  if (hasFormDraft()) return;
+  const draft = collectReloadDraft(ws);
+  if (staticUpdateAvailable) {
+    if (document.hidden ? !draft : webRefreshPending) {
+      webRefreshPending = false;
+      reloadWithDraft(draft);
+    }
+  } else if (webRefreshPending) {
+    webRefreshPending = false;
+    const w = ws;
+    if (w) {
+      for (const pane of ["main", "sub"]) {
+        if (w.live[pane]?.source.readyState === EventSource.CLOSED) stopLive(w, pane);
+      }
+    }
+    const refresh = w ? currentRedraw?.() : projects(routeSeq, { preserveForm: true });
+    refresh?.catch((error) => say(error.message, "error"));
+  }
+}
+
+reloadAssetsButton.addEventListener("click", () => {
+  if (staticUpdateAvailable && !reloadBlocked()) reloadWithDraft();
+});
+document.addEventListener("compositionstart", (event) => {
+  composingInput = event.target;
+  scheduleUpdateCheck();
+});
+document.addEventListener("compositionend", () => {
+  composingInput = null;
+  scheduleUpdateCheck();
+});
+for (const event of ["visibilitychange", "input", "change", "click"]) {
+  document.addEventListener(event, () => scheduleUpdateCheck());
+}
+
+async function waitForWebRestart(generation) {
+  const signal = AbortSignal.timeout(20_000);
+  while (!signal.aborted) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (signal.aborted) break;
+    const snapshot = await readSystem(signal);
+    const web = snapshot?.web;
+    if (web?.running && typeof web.generation === "string" && web.generation && web.generation !== generation) {
+      acceptSystem(snapshot);
+      return true;
+    }
+  }
+  return false;
+}
+
+async function restartSystem(target) {
+  if (!systemState || restartPending || actionPending()) return;
+  const generation = systemState[target].generation ?? null;
+  restartPending = true;
+  renderSystem();
+  say("passkey で承認中…");
+  try {
+    const options = await api("/api/system/restart-challenge", { target, generation });
+    if (!Array.isArray(options?.allowCredentials) || options.allowCredentials.length === 0) {
+      throw new Error(PASSKEY_MISSING_MESSAGE);
+    }
+    if (typeof options.opId !== "string" || !options.opId) throw new Error("再起動を開始できませんでした");
+    const credential = await sign(options);
+    const result = await api("/api/system/restart", { credential, opId: options.opId });
+    if (result?.ok !== true || result.opId !== options.opId || result.target !== target) {
+      throw new Error("再起動を確認できませんでした");
+    }
+    if (target === "hub") {
+      say("Hub を再起動しました", "ok");
+      await refreshSystem();
+    } else {
+      say("Web を再起動中…");
+      if (await waitForWebRestart(generation)) {
+        say("Web を再起動しました", "ok");
+        if (systemSource?.readyState === EventSource.CLOSED) {
+          systemSource = null;
+          watchSystem();
+        }
+        webRefreshPending = true;
+      } else {
+        say("Web の再起動を確認できませんでした", "error");
+      }
+    }
+  } catch (error) {
+    if ([404, 405, 501].includes(error.status)) say("");
+    else say(error.message, "error");
+  } finally {
+    restartPending = false;
+    renderSystem();
+    scheduleUpdateCheck();
+  }
 }
 
 function progressList(items) {
@@ -496,6 +780,7 @@ function composerBlock({ placeholder, buttonLabel, onSubmit, label, canInterrupt
   sync();
   return {
     node, box,
+    get busy() { return busy; },
     get draft() { return { text: box.value, reply }; },
     loadDraft(id, draft) {
       context = id;
@@ -706,12 +991,16 @@ function projectProposals(proposals, redraw) {
   );
 }
 
-async function projects(seq) {
+async function projects(seq, { preserveForm = false } = {}) {
   document.title = "casm";
   setBreadcrumbs([]);
   const managed = await api("/api/projects/manage").catch(() => null);
   const active = managed?.active ?? await api("/api/projects");
   if (seq !== routeSeq) return;
+  if (preserveForm && hasFormDraft()) {
+    webRefreshPending = true;
+    return;
+  }
   const redraw = () => projects(seq);
   const archived = managed?.archived ?? [];
   const archiveOpen = main.querySelector(".project-archive")?.open;
@@ -1484,6 +1773,7 @@ async function enterWorkspace(project, threadId) {
   w.tab = threadId ? "thread" : "coord";
   applyTab();
   await reloadProject(w);
+  if (ws === w) restoreReloadDraft(w);
 }
 
 function projectDeleted() {
@@ -1519,7 +1809,7 @@ async function reloadProject(w) {
     setConnection(null, "");
     renderMain();
     renderSub();
-  } else if (!source) {
+  } else if (!source || source.readyState === EventSource.CLOSED) {
     watch(w);
   }
   await refreshWorkspace();
@@ -1566,7 +1856,7 @@ async function selectThread(id, { skipFetch = false } = {}) {
   const composer = w.dom.subComposer;
   if (w.threadId) {
     const draft = composer.draft;
-    if (draft.text || draft.reply) w.drafts.set(w.threadId, draft);
+    if (hasDraft(draft)) w.drafts.set(w.threadId, draft);
     else w.drafts.delete(w.threadId);
   }
   w.threadId = next;
@@ -2638,6 +2928,8 @@ function parseHash() {
 async function route() {
   const seq = ++routeSeq;
   const target = location.pathname === "/enroll" ? { project: null, threadId: null } : parseHash();
+  watchSystem();
+  scheduleUpdateCheck();
 
   // Inside the same project: switch the thread pane only, keep SSE, drafts and toggles.
   if (location.pathname !== "/enroll" && target.project && ws && ws.project === target.project) {

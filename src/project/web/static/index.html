@@ -18,6 +18,11 @@
       <div class="header-actions">
         <span id="connection" class="conn" aria-live="polite" hidden></span>
         <button type="button" id="refresh" class="btn-secondary btn-sm">更新</button>
+        <button type="button" id="reload-assets" class="btn-secondary btn-sm" hidden>画面を更新</button>
+        <details id="system-menu" class="sys-menu" hidden>
+          <summary>システム <span id="system-update" class="badge badge-alert" hidden>更新あり</span></summary>
+          <div id="system-services" class="sys-services"></div>
+        </details>
       </div>
     </header>
     <main id="main"><p class="muted">読み込み中…</p></main>

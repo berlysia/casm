@@ -503,10 +503,59 @@ test("static UI assets satisfy CSP and hook invariants", async () => {
       assert.equal(res.status, 200, path);
       assert.equal(res.headers["content-type"], type);
       assert.match(String(res.headers["content-security-policy"]), /style-src 'self'/);
+      assert.match(String(res.headers["content-security-policy"]), /connect-src 'self'/);
+      assert.doesNotMatch(String(res.headers["content-security-policy"]), /'unsafe-(?:inline|eval)'/);
     }
   } finally {
     await w.close();
   }
+});
+
+test("one system stream spans routes and static updates wait for a safe reload", () => {
+  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../src/project/web/static/index.html", import.meta.url), "utf8");
+  assert.equal([...app.matchAll(/new EventSource\("\/api\/events"\)/g)].length, 1);
+  assert.match(app, /if \(location\.pathname === "\/enroll" \|\| systemSource\) return;/);
+  assert.match(app, /systemSource\.addEventListener\("system",[\s\S]*?acceptSystem\(snapshot\)/);
+  assert.match(app, /initialStaticHash \?\?= snapshot\.staticHash/);
+  assert.match(app, /staticUpdateAvailable = snapshot\.staticHash !== initialStaticHash/);
+  assert.match(app, /pendingPosts > 0 \|\| passkeyChecks > 0[\s\S]*?ws\?\.busy > 0/);
+  assert.match(app, /composingInput\?\.isConnected/);
+  assert.match(app, /live\.source\.readyState !== EventSource\.CLOSED/);
+  assert.match(app, /else if \(!blocked\) reloadAssetsButton\.hidden = false/);
+  assert.match(app, /if \(hasFormDraft\(\)\) return;[\s\S]*?if \(document\.hidden \? !draft : webRefreshPending\)/);
+  assert.match(app, /staticUpdateAvailable && !reloadBlocked\(\)\) reloadWithDraft\(\)/);
+  assert.match(html, /id="reload-assets"[^>]*\bhidden>画面を更新<\/button>/);
+});
+
+test("reload drafts carry both composers and reply targets and are consumed on workspace entry", () => {
+  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
+  assert.match(app, /RELOAD_DRAFT_KEY = "casm\.reloadDraft"/);
+  assert.match(app, /get draft\(\) \{ return \{ text: box\.value, reply \}; \}/);
+  assert.match(app, /setReply\(draft\?\.reply \?\? null\)/);
+  assert.match(app, /w\.dom\.mainComposer\.draft[\s\S]*?new Map\(w\.drafts\)[\s\S]*?w\.dom\.subComposer\.draft/);
+  assert.match(app, /sessionStorage\.setItem\(RELOAD_DRAFT_KEY, JSON\.stringify\(draft\)\)[\s\S]*?location\.reload\(\)/);
+  assert.match(app, /saved\?\.project !== w\.project[\s\S]*?new Map\(saved\.threads\)[\s\S]*?w\.dom\.mainComposer\.loadDraft[\s\S]*?w\.dom\.subComposer\.loadDraft[\s\S]*?sessionStorage\.removeItem\(RELOAD_DRAFT_KEY\)/);
+  assert.match(app, /await reloadProject\(w\);\s*if \(ws === w\) restoreReloadDraft\(w\)/);
+  assert.match(app, /composer\.loadDraft\(next, w\.drafts\.get\(next\)\)/);
+});
+
+test("system restarts require an operation-bound passkey and Web waits for a new generation", () => {
+  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
+  const html = readFileSync(new URL("../src/project/web/static/index.html", import.meta.url), "utf8");
+  assert.match(html, /<details id="system-menu"[^>]*\bhidden>/);
+  assert.match(html, /id="system-update"[^>]*>更新あり<\/span>/);
+  assert.match(app, /\["web", "Web"\], \["hub", "Hub"\][\s\S]*?text: `\$\{label\} 再起動`/);
+  assert.match(app, /api\("\/api\/system", undefined, \{ cache: "no-store", signal \}\)/);
+  assert.match(app, /systemUpdate\.hidden = !\(systemState\.web\.updateAvailable \|\| systemState\.hub\.updateAvailable\)/);
+  assert.match(app, /btn-primary", service\.updateAvailable === true/);
+  const restart = app.slice(app.indexOf("async function restartSystem("), app.indexOf("function progressList("));
+  assert.match(restart, /api\("\/api\/system\/restart-challenge", \{ target, generation \}\)/);
+  assert.match(restart, /options\.allowCredentials\.length === 0[\s\S]*?throw new Error\(PASSKEY_MISSING_MESSAGE\)[\s\S]*?const credential = await sign\(options\);\s*const result = await api\("\/api\/system\/restart", \{ credential, opId: options\.opId \}\)/);
+  assert.match(restart, /Hub を再起動しました[\s\S]*?await refreshSystem\(\)/);
+  assert.match(restart, /Web を再起動中…[\s\S]*?await waitForWebRestart\(generation\)[\s\S]*?webRefreshPending = true/);
+  assert.match(app, /AbortSignal\.timeout\(20_000\)[\s\S]*?setTimeout\(resolve, 1000\)[\s\S]*?web\.generation !== generation/);
+  assert.match(app, /userVerification: "required"/);
 });
 
 test("app.js defines unified Japanese state labels, verdicts, and passkey enroll guard", () => {
