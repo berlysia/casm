@@ -53,6 +53,8 @@ function cloudBox(extra: NodeJS.ProcessEnv = {}) {
   initGitRepo(repo, box.env);
   git(repo, ["remote", "add", "origin", "https://github.com/example/demo.git"]);
   git(repo, ["push", "--quiet", remote, "HEAD:refs/heads/main"]);
+  git(repo, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+  git(repo, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
   const pusher = join(box.root, "pusher");
   git(box.root, ["clone", "--quiet", remote, pusher]);
   box.env.CASM_CLOUD_FETCH_URL = remote;

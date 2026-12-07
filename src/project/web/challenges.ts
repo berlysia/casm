@@ -2,17 +2,14 @@
 // it approves; the answer uses the bound value, never what the request body says.
 import { createHash, randomBytes } from "node:crypto";
 
-import type { MergeSnapshot } from "../adopt.ts";
+import type { DeliveryPlan } from "../types.ts";
 
 export type Bound =
   | { kind: "hub.start" }
   | { kind: "coordinator.renew"; project: string; casmId: string }
   | { kind: "system.restart"; target: "web" | "hub"; generation: string | null; opId: string }
   | { kind: "card"; project: string; card: string; option: number; cardSha256: string }
-  | ({ kind: "close"; project: string; thread: string; verdict: string | null } & (
-      | { merge?: false }
-      | (MergeSnapshot & { explicitTarget?: boolean })
-    ))
+  | { kind: "close"; project: string; thread: string; verdict: string | null; plan?: DeliveryPlan }
   | { kind: "enroll"; token: string }
   | {
       kind: "project.create";
@@ -52,11 +49,17 @@ export class Challenges {
   issue(bound: Bound): string {
     this.sweep();
     const nonce = randomBytes(32).toString("base64url");
-    const challenge = createHash("sha256")
-      .update(JSON.stringify(bound))
-      .update(nonce)
-      .digest()
-      .toString("base64url");
+    const challenge =
+      bound.kind === "close" && bound.plan
+        ? Buffer.concat([
+            Buffer.from(bound.plan.id, "hex"),
+            Buffer.from(nonce, "base64url"),
+          ]).toString("base64url")
+        : createHash("sha256")
+            .update(JSON.stringify(bound))
+            .update(nonce)
+            .digest()
+            .toString("base64url");
     this.live.set(challenge, { bound, expiresAt: this.now() + CHALLENGE_TTL_MS });
     return challenge;
   }

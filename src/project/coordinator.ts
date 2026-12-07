@@ -15,8 +15,15 @@ import type { Event } from "./store.ts";
 import type { ProjectConfig } from "./store.ts";
 import { memoryHead } from "./memory.ts";
 import { route } from "./route.ts";
-import { newThread, recordLookup } from "./thread.ts";
+import { outstandingLines } from "./delivery-state.ts";
+import { allThreads, newThread, recordLookup } from "./thread.ts";
 
+export function deliverySummary(dir: string, project: string): string {
+  return [
+    "[casm hub] 未納品の残作業（案件・次の一手・担当）",
+    ...outstandingLines(allThreads(dir, project)).map((line) => quote(clip(line, 700))),
+  ].join("\n");
+}
 const DIGEST_LIMIT = 24 * 1024;
 export function digest(
   dir: string,
@@ -50,6 +57,7 @@ export function digest(
   const extras = memory === null ? [] : [memory];
   const build = (kept: string[]): string =>
     [
+      deliverySummary(dir, project),
       head,
       `## スレッド（${threads.length} 件）`,
       threads.join("\n") || "（なし）",

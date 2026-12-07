@@ -166,6 +166,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
       >
         <div className="thread-row-head">
           <span className="thread-row-title">{t.title || t.thread}</span>
+          {t.delivery && <span>{t.delivery.label}</span>}
           {cards > 0 && <span className="badge badge-alert">質問 {cards}</span>}
         </div>
         <div className="thread-row-meta">

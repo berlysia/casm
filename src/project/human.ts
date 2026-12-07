@@ -1,7 +1,9 @@
+import { approvedDelivery } from "./delivery-state.ts";
 // casm project: entry points that record the person's own word (answer, close, human send/say).
 // The check is a fence, not a boundary: a process with the user's uid can allocate a terminal and
 // clear these variables. Stage 5 adds presence-bound approval; until then assurance is "tty".
-import { adopt } from "./adopt.ts";
+import { approveDelivery, prepareDelivery } from "./delivery.ts";
+import { describePlan } from "./types.ts";
 
 import { AGENT_HINTS, localAgentName } from "../envelope.ts";
 import { failure } from "../state.ts";
@@ -283,7 +285,11 @@ export function recordTarget(
     const repo =
       record?.worktree?.repo ??
       (typeof created.cwd === "string" ? created.cwd : requireActiveProject(dir, project).repo);
-    const targetRef = branchRef(repo, ref);
+    if (approvedDelivery(events, thread)) throw failure(4, "納品中です");
+    const isDefault =
+      typeof created.defaultBranch === "string" &&
+      (ref === created.targetRef || ref === created.defaultBranch);
+    const targetRef = isDefault ? String(created.targetRef) : branchRef(repo, ref);
     if (targetRef === "refs/heads/" + view.branch)
       throw failure(2, "Target must differ from the worker branch");
     return [{ ...proof, kind: "thread.target", origin: "human", thread, targetRef }];
@@ -297,15 +303,25 @@ export function close(
   verdict: string | undefined,
   env: NodeJS.ProcessEnv,
   tty: Tty,
-  options: { merge?: boolean } = {},
+  options: { merge?: boolean; planId?: string | undefined } = {},
 ): Event {
   requireActiveProject(dir, project);
   checkClose(thread, verdict, options.merge === true);
   requireHuman(env, tty, "thread close");
-  return recordClose(dir, project, thread, verdict, () => ({
-    assurance: "tty",
-    ...(options.merge && { merged: adopt(dir, threadView(dir, project, thread)) }),
-  }));
+  if (
+    options.merge ||
+    ((verdict === undefined || verdict === "adopted") && threadView(dir, project, thread).branch)
+  ) {
+    if (!options.planId) {
+      const plan = prepareDelivery(dir, project, thread, env);
+      throw failure(
+        2,
+        describePlan(plan) + "\n承認するには --plan " + plan.id + " を付けてください",
+      );
+    }
+    return approveDelivery(dir, project, thread, options.planId, { assurance: "tty" }, env);
+  }
+  return recordClose(dir, project, thread, verdict, { assurance: "tty" });
 }
 export function checkClose(thread: string, verdict: string | undefined, merge = false): void {
   checkThread(thread);
@@ -340,6 +356,12 @@ export function recordClose(
         2,
         `Thread already closed: ${thread} — 様子は casm thread read <project> ${thread}`,
       );
+    if (approvedDelivery(events, thread)) throw failure(4, "納品中です");
+    if (
+      (verdict === undefined || verdict === "adopted") &&
+      deriveThread(events, thread, recordLookup(dir)).branch
+    )
+      throw failure(4, "納品案の承認が必要です");
     check?.();
     return [
       {

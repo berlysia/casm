@@ -16,6 +16,7 @@ const MAX_TURN_FILE_BYTES = 64 * 1024;
 export type CloudState = {
   // The origin URL the cloud session clones (always a github.com URL).
   remote: string;
+  head?: string;
   // The branch the first turn file was found on; later turns look only there.
   branch: string | null;
   sessionUrl: string | null;
@@ -45,7 +46,14 @@ export type CloudLine =
   | { type: "heads"; remote: string; heads: Record<string, string> }
   | { type: "session"; id: string; url: string | null; startedFrom: string | null }
   | { type: "sent" }
-  | { type: "turn"; turn: number; branch: string; status: "done" | "failed"; result: string }
+  | {
+      type: "turn";
+      head: string;
+      turn: number;
+      branch: string;
+      status: "done" | "failed";
+      result: string;
+    }
   | { type: "failed"; reason: string };
 
 export function turnPath(casmId: string, turn: number): string {
@@ -339,7 +347,9 @@ async function poll(job: CloudJob, remote: string, seen: Record<string, string>)
         checked.set(branch, sha);
         const found = readTurn(bare, remote, branch, job.casmId, job.turn);
         if (found !== null) {
-          emit({ type: "turn", turn: job.turn, branch, ...found });
+          const head = git(["rev-parse", "refs/casm/" + branch], undefined, bare);
+          if (head.status !== 0) continue;
+          emit({ type: "turn", head: head.stdout.trim(), turn: job.turn, branch, ...found });
           return;
         }
       }

@@ -1,3 +1,4 @@
+import { approvedDelivery } from "./delivery-state.ts";
 // casm project: the per-project event ledger (append-only events.jsonl) and project.json.
 // Every writer appends under the project's keyed lock; readers ignore a half-written last line.
 import { createHash, randomUUID } from "node:crypto";
@@ -61,6 +62,7 @@ export type ProjectConfig = {
   router?: { command: string[]; timeoutSec?: number };
   recorder?: { command: string[] };
   defaultAgent?: string;
+  defaultBranch?: string;
   compact?: { contextTokens?: number; turns?: number };
   // The person's check command, run by the hub in a review_ready thread's worktree (verify.ts).
   verify?: { command: string[]; timeoutSec?: number };
@@ -449,6 +451,9 @@ function requireIdle(dir: string, name: string): void {
   );
   if (
     verifying ||
+    events.some(
+      (e) => e.kind === "delivery.approved" && e.thread && approvedDelivery(events, e.thread),
+    ) ||
     sessions(dir).some((record) => record.project?.name === name && record.status === "running") ||
     allThreads(dir, name).some((thread) => thread.state === "working")
   )

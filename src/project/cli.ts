@@ -1,4 +1,7 @@
 // casm project: CLI commands (project init, thread, answer, say, inbox, hub, coordinator).
+import { createInterface } from "node:readline/promises";
+import { describePlan } from "./types.ts";
+import { prepareDelivery } from "./delivery.ts";
 import { resolve as resolvePath } from "node:path";
 import { localAgentName } from "../envelope.ts";
 import { proposeProject } from "./web/proposals.ts";
@@ -147,7 +150,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   thread list <project> [--json]
   thread read <project> <thread> [--json]
   thread target <project> <thread> <ref>
-  thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--merge]   (person only; --merge merges the branch first)
+  thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--plan <id>]   (person only; review the delivery plan, then approve its ID)
   say <project> [--interrupt] [--reply-to <seq>] -- <message|->
   answer <project> <card> <number>   (person only)
   inbox <project> [--json]
@@ -233,8 +236,8 @@ ${START}
   casm thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place]
                   [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
   casm thread target <project> <thread> <ref>
-  casm thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--merge]   （本人のみ）
-      --merge はブランチをリポジトリの今のブランチへ --no-ff で取り込んでから閉じる（--verdict adopted のときだけ）
+  casm thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--plan <id>]   （本人のみ）
+      adopted は納品案を表示。--plan <id> で承認すると hub が既定の枝へ納品し、枝と worktree を削除する
 
   <thread> は t- と 16 進 8 桁（例: t-0123abcd）。casm thread list <project> で確かめる。
   ふだんスレッドは調整役が作る。人は list / read で様子を見て、send で伝え、close で閉じる。
@@ -694,16 +697,35 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       return 0;
     }
     if (sub === "close") {
-      const parsed = parse(rest, ["--verdict"], ["--merge"]);
+      const parsed = parse(rest, ["--verdict", "--plan"], ["--merge"]);
       const [project, thread] = positionals(parsed, 2, "casm thread close <project> <thread>");
       checkName(project!);
-      const event = close(dir, project!, thread!, value(parsed, "--verdict"), process.env, tty(), {
+      const verdict = value(parsed, "--verdict");
+      let planId = value(parsed, "--plan");
+      if ((verdict === undefined || verdict === "adopted") && !planId) {
+        requireHuman(process.env, tty(), "thread close");
+        if (threadView(dir, project!, thread!).branch) {
+          const plan = prepareDelivery(dir, project!, thread!);
+          const terminal = createInterface({ input: process.stdin, output: process.stderr });
+          try {
+            const response = await terminal.question(
+              describePlan(plan) + "\nこの計画を承認しますか [y/N] ",
+            );
+            if (response.trim().toLowerCase() !== "y") return 0;
+            planId = plan.id;
+          } finally {
+            terminal.close();
+          }
+        }
+      }
+      const event = close(dir, project!, thread!, verdict, process.env, tty(), {
         merge: parsed.flags.has("--merge"),
+        planId,
       });
       json({
         seq: event.seq,
         thread,
-        ...(event.merged === undefined ? {} : { merged: event.merged }),
+        ...(event.plan ? { approved: event.plan } : {}),
       });
       return 0;
     }

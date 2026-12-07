@@ -253,6 +253,16 @@ export function Workspace({
                   <DetailToggle checked={mainDetail} change={setMainDetail} />
                 </div>
                 <div className="pane-notice">
+                  {inbox.threads.find((v) => v.role === "coordinator")?.cloneOutstanding}
+                  {threads
+                    .filter((t) => t.delivery)
+                    .map((t) => (
+                      <div key={t.thread}>
+                        <button onClick={() => openThread(t.thread)}>{t.title}</button>{" "}
+                        {t.delivery!.label}　{t.delivery!.owner}が{t.delivery!.next}{" "}
+                        {t.delivery!.reason}
+                      </div>
+                    ))}
                   <RecoveryNotices failedSession={view.state === "failed" ? view.casmId : null} />
                   {view.casmId && view.state === "paused" && (
                     <div className="notice notice-paused small">

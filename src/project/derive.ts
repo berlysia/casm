@@ -1,5 +1,6 @@
 // casm project: thread and card state, derived from the ledger and each thread's casm record.
 // Nothing here writes; the hub and the CLI act on what this returns.
+import { deliveryState } from "./delivery-state.ts";
 import { createHash } from "node:crypto";
 import type { SessionRecord } from "../state.ts";
 import { COORD, LEDGER_VERSION } from "./store.ts";
@@ -19,6 +20,9 @@ export const KNOWN = new Set([
   "thread.created",
   "thread.failed",
   "thread.closed",
+  "delivery.approved",
+  "delivery.audit",
+  "delivery.progress",
   "thread.target",
   "coord.interrupt",
   "thread.paused",
@@ -159,6 +163,11 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
   // The hub's check of a thread's branch goes to the coordinator, which hands work on.
   if (event.kind === "verify.finished" || event.kind === "verify.skipped")
     return thread === COORD && event.thread === COORD;
+  if (event.kind === "delivery.progress")
+    return (
+      thread === COORD &&
+      ["stopped", "review", "integrated", "cleanup"].includes(String(event.stage))
+    );
   if (event.kind === "card.answered") return cards.get(event.card as string)?.thread === thread;
   return false;
 }
@@ -269,18 +278,21 @@ export function deriveThread(
   }
   const posts = mine.filter((e) => e.kind === "post");
   const progress = mine.findLast((e) => e.kind === "progress");
+  const selection = mine.findLast(
+    (e) =>
+      e.kind === "thread.target" || (e.kind === "delivery.progress" && e.stage === "integrated"),
+  );
+  const target = selection?.kind === "thread.target" ? selection : created;
   return {
     thread,
+    delivery: deliveryState(mine, record, state),
     role: created?.role === "coordinator" || thread === COORD ? "coordinator" : "thread",
     title: (created?.title as string) ?? (thread === COORD ? "調整役" : thread),
     agent: (session?.agent as string) ?? (created?.agent as string) ?? "",
     model: record?.model ?? null,
     effort: record?.effort ?? null,
     casmId,
-    targetRef:
-      ((mine.findLast((e) => e.kind === "thread.target") ?? created)?.targetRef as
-        | string
-        | undefined) ?? null,
+    targetRef: typeof target?.targetRef === "string" ? target.targetRef : null,
     branch: record?.worktree?.branch ?? record?.cloud?.branch ?? null,
     handle: (session?.handle as string) ?? null,
     createdAt: (created?.at as string) ?? null,

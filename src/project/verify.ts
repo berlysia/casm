@@ -97,7 +97,17 @@ export function startVerifies(
     );
   }
   for (const view of list) {
-    if (view.thread === COORD || view.state !== "review_ready" || view.casmId === null) continue;
+    if (
+      view.thread === COORD ||
+      view.casmId === null ||
+      ["working", "waiting", "done", "failed"].includes(view.state)
+    )
+      continue;
+    const updated =
+      events.findLast((e) => e.thread === view.thread && e.kind === "delivery.progress")?.stage ===
+      "review";
+    if (view.state !== "review_ready" && !updated) continue;
+    if (view.delivery?.stage === "conflict") continue;
     let worktree;
     try {
       worktree = readRecord(dir, view.casmId).worktree;
