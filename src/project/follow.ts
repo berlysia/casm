@@ -152,6 +152,11 @@ export async function follow(
     options.timeoutSec === undefined ? Infinity : Date.now() + options.timeoutSec * 1000;
   let cursor = options.after ?? readEvents(dir, project).at(-1)?.seq ?? 0;
   let hub = isHubRunning(dir);
+  warn(
+    `casm follow: ${project} の seq ${cursor} より後の返信・カード・報告を${
+      options.timeoutSec === undefined ? "" : `最大 ${options.timeoutSec} 秒`
+    }待つ（届くたびに標準出力へ JSON を 1 行${options.once ? "、最初の 1 回で終わる" : "。Ctrl-C で止まる"}）\n`,
+  );
   if (!hub)
     warn(
       `casm follow: hub が動いていない。返信や報告は casm hub run --project ${project} が動くまで届かない\n`,
@@ -172,6 +177,7 @@ export async function follow(
     if (beat % 10 === 9) {
       const running = isHubRunning(dir);
       if (hub && !running) warn(`casm follow: hub が止まった（${project}）\n`);
+      if (!hub && running) warn(`casm follow: hub が動き出した（${project}）\n`);
       hub = running;
     }
     if (Date.now() >= deadline) {

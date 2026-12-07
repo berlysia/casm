@@ -4,6 +4,7 @@ import { localAgentName } from "../envelope.ts";
 import { proposeProject } from "./web/proposals.ts";
 import { readFileSync } from "node:fs";
 import { milliseconds } from "../proc.ts";
+import { progress } from "../progress.ts";
 import { failure, ensureState } from "../state.ts";
 import type { WorkerMode } from "../worktree.ts";
 import { renew } from "./coordinator.ts";
@@ -154,7 +155,9 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   web   (the web window on 127.0.0.1 for Tailscale Serve; needs web.json)
   web open [<project>] [--print]   (the running window's URL; opens it in this desktop's browser)
   web enroll | web passkeys | web revoke <id>   (enroll and revoke: person only)
+  web status [--json] | web restart   (restart: person only)
   hub run [--project <p>] [--once] [--max-concurrent <n>]
+  hub status [--json] | hub restart   (restart: person only)
   upgrade [--no-pull]   (person only; pull, install, build, then restart a running web and hub on the new code)
   coordinator renew <project>   (person only)
   memory read <project> [<topic>]
@@ -412,7 +415,13 @@ async function serviceCommand(target: Target, sub: "status" | "restart", args: s
   positionals(parsed, 0, `casm ${target} ${sub}`);
   if (sub === "restart") {
     requireHuman(process.env, tty(), target + " restart");
-    json(await restart(ensureState(), target));
+    progress(
+      `${target} restart`,
+      `${target} の再起動を頼んだ。新しい ${target} が動き出すまで待つ`,
+    );
+    const done = await restart(ensureState(), target);
+    progress(`${target} restart`, "再起動した");
+    json(done);
   } else {
     const status = systemStatus(ensureState())[target];
     if (parsed.flags.has("--json")) json(status);
@@ -767,6 +776,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         const stop = (): void => {
           if (closing) return;
           closing = true;
+          progress("web", "止める");
           stopNotify();
           void server.close().then(() => {
             process.off("SIGINT", stop);
@@ -777,7 +787,12 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         process.on("SIGINT", stop);
         process.on("SIGTERM", stop);
       });
-      return stopped() ? RELAUNCH_EXIT : 0;
+      const relaunch = stopped();
+      progress(
+        "web",
+        relaunch ? "止まった。新しいコードで起き直す（サービス管理が起こし直す）" : "止まった",
+      );
+      return relaunch ? RELAUNCH_EXIT : 0;
     }
     if (sub === "open") {
       const parsed = parse(rest, [], ["--print"]);
