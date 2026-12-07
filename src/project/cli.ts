@@ -54,6 +54,7 @@ import {
   initProject,
   listProjects,
   readConfig,
+  setCoordinator,
   setVerify,
   readEvents,
 } from "./store.ts";
@@ -163,6 +164,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   hub status [--json] | hub restart   (restart: person only)
   upgrade [--no-pull]   (person only; pull, install, build, then restart a running web and hub on the new code)
   coordinator renew <project>   (person only)
+  coordinator set <project> --agent claude|codex|agy [--model <m>] [--effort <e>]   (person only)
   memory read <project> [<topic>]
   memory write <project> <topic> [--append] [--description <d>] -- <text|->   (person only)
   files list <project>
@@ -197,8 +199,7 @@ ${START}
   エージェント（既定 claude,codex,opencode,agy）。
   エージェントセッションから作成するときは propose で提案し、Web で本人が承認する。
   --coordinator-model・--coordinator-effort は調整役の CLI に渡すモデルと effort（既定は各 CLI の既定）。
-  作った後で変えるときは project.json の coordinatorModel・coordinatorEffort を書き換え、
-  casm coordinator renew <project> で調整役を替える。
+  作った後で変えるときは Web の調整役の欄か casm coordinator set を使う。
 
   verify は、スレッドが review_ready になったとき hub がそのブランチで走らせる確認のコマンド。
   結果は調整役に届き、調整役は通過したものだけを人に渡す。
@@ -218,6 +219,7 @@ ${START}
   casm thread list|read|send|new|close ...   スレッドを見る・話す・作る・閉じる
   casm hub run [--project <p>]       調整役とスレッドを動かす常駐プロセス
   casm coordinator renew <project>   調整役のセッションを新しくする（本人のみ）
+  casm coordinator set <project> --agent <a> [--model <m>] [--effort <e>]   調整役のエージェント・モデルを替える（本人のみ）
   casm memory read|write ...         プロジェクトの記憶
   casm files list|add ...            プロジェクトの棚（共有ファイル）
   casm web ...                       Tailscale 越しの Web の窓（passkey で本人確認）
@@ -375,11 +377,16 @@ ${START}
 
 使い方:
   casm coordinator renew <project>   （本人のみ）
+  casm coordinator set <project> --agent claude|codex|agy [--model <m>] [--effort <e>]   （本人のみ）
 
-  調整役のセッションを新しく始め直す。文脈が長くなりすぎたときや、やり直したいときに使う。
+  renew は調整役のセッションを新しく始め直す。文脈が長くなりすぎたときや、やり直したいときに使う。
+  set は調整役のエージェント・モデル・effort を替える（省いた --model・--effort は CLI の既定）。
+  動いているセッションはそのまま続き、hub が次に調整役を起こすときに、帳簿の要約を渡して
+  新しい組み合わせのセッションを始める。Web の調整役の欄からも替えられる。
 
 例:
   casm coordinator renew my-app
+  casm coordinator set my-app --agent agy --model gemini-4-neon-medium
 `,
   memory: `casm memory — プロジェクトの記憶（エージェントに渡る覚え書き）
 
@@ -936,8 +943,36 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     if (wantsHelp(args)) return help("coordinator");
     const [sub, ...rest] = args;
     if (sub === undefined) return help("coordinator", 2);
+    if (sub === "set") {
+      const parsed = parse(rest, ["--agent", "--model", "--effort"], []);
+      const usage =
+        "casm coordinator set <project> --agent claude|codex|agy [--model <m>] [--effort <e>]";
+      const [project] = positionals(parsed, 1, usage);
+      const agent = value(parsed, "--agent");
+      if (agent === undefined) throw failure(2, `usage: ${usage}`);
+      const model = value(parsed, "--model");
+      const effort = value(parsed, "--effort");
+      requireHuman(process.env, tty(), "coordinator set");
+      const next = setCoordinator(
+        ensureState(),
+        checkName(project!),
+        {
+          agent,
+          ...(model === undefined ? {} : { model }),
+          ...(effort === undefined ? {} : { effort }),
+        },
+        "human",
+      );
+      json({
+        project,
+        coordinator: next.coordinator,
+        model: next.coordinatorModel ?? null,
+        effort: next.coordinatorEffort ?? null,
+      });
+      return 0;
+    }
     if (sub !== "renew")
-      throw failure(2, `usage: casm coordinator renew <project> (unknown subcommand: ${sub})`);
+      throw failure(2, `usage: casm coordinator renew|set <project> (unknown subcommand: ${sub})`);
     const parsed = parse(rest, [], []);
     const [project] = positionals(parsed, 1, "casm coordinator renew <project>");
     checkName(project!);

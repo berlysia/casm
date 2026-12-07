@@ -19,7 +19,8 @@ import {
   writeSync,
 } from "node:fs";
 import { join, resolve, sep } from "node:path";
-import { sessions } from "../run.ts";
+import { sessions, validateEffort } from "../run.ts";
+import { getAdapter } from "../adapters/index.ts";
 import { allThreads } from "./thread.ts";
 import { removeNotifyProject } from "./web/notify.ts";
 import type { Proof } from "./human.ts";
@@ -225,6 +226,59 @@ export function initProject(
       throw error;
     }
     return { project: options.name, dir: path };
+  } finally {
+    release();
+  }
+}
+// Model ids as the CLIs list them (agy models, codex debug models, claude aliases or ids).
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/#@-]{0,99}$/;
+export type CoordinatorChoice = { agent: string; model?: string; effort?: string };
+export function checkCoordinatorChoice(choice: CoordinatorChoice): ProjectConfig["coordinator"] {
+  const { coordinator } = projectSettings(choice.agent, [choice.agent]);
+  if (choice.model !== undefined && (typeof choice.model !== "string" || !MODEL.test(choice.model)))
+    throw failure(
+      2,
+      `Invalid model: ${JSON.stringify(choice.model)} — CLI が一覧に出す id を渡す。例: gemini-4-neon-medium`,
+    );
+  validateEffort(getAdapter(coordinator), choice.effort);
+  return coordinator;
+}
+// Which agent, model and effort the coordinator runs. The session already running keeps its own
+// until the hub next wakes the coordinator; the hub then starts a new session on these (hub.ts).
+export function setCoordinator(
+  dir: string,
+  name: string,
+  choice: CoordinatorChoice,
+  origin: Origin,
+): ProjectConfig {
+  const coordinator = checkCoordinatorChoice(choice);
+  const release = acquireKeyedLock(dir, `project:${checkName(name)}`);
+  try {
+    const config = requireActiveProject(dir, name);
+    const next: ProjectConfig = { ...config, coordinator };
+    delete next.coordinatorModel;
+    delete next.coordinatorEffort;
+    if (choice.model !== undefined) next.coordinatorModel = choice.model;
+    if (choice.effort !== undefined) next.coordinatorEffort = choice.effort;
+    appendLocked(
+      projectPath(dir, name),
+      () => [
+        {
+          kind: "coordinator.configured",
+          origin,
+          thread: COORD,
+          agent: coordinator,
+          model: choice.model ?? null,
+          effort: choice.effort ?? null,
+        },
+      ],
+      () =>
+        atomicWrite(
+          join(projectPath(dir, name), "project.json"),
+          `${JSON.stringify(next, null, 2)}\n`,
+        ),
+    );
+    return next;
   } finally {
     release();
   }

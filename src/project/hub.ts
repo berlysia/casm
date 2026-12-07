@@ -15,7 +15,13 @@ import { acquireKeyedLock, errorMessage, listRecords, processMatches } from "../
 import type { Failure, SessionRecord } from "../state.ts";
 import { wakeBody } from "./body.ts";
 import { compactStep, compacting } from "./compact.ts";
-import { deliverySummary, digest, processRequests, renewCoordinator } from "./coordinator.ts";
+import {
+  deliverySummary,
+  digest,
+  processRequests,
+  renewCoordinator,
+  runsAsConfigured,
+} from "./coordinator.ts";
 import {
   cardsOf,
   currentSession,
@@ -372,6 +378,10 @@ async function wake(
     const interrupted = previous?.reason === "interrupted" && !recovering;
     // A replacement session also needs the complete previous prompt, including handoff or a direct brief.
     const renewing = interrupted && previous.nativeId === null;
+    // The person switched the coordinator's agent, model or effort (setCoordinator): this wake
+    // starts a session on the new choice with the ledger digest instead of resuming the old one.
+    const switching =
+      previous !== null && !renewing && !recovering && !runsAsConfigured(previous, config);
     const replayed = renewing
       ? new Set(
           events
@@ -402,13 +412,18 @@ async function wake(
       body.tainted || (interrupted && view.tainted) ? { ...env, CASM_PROJECT_TAINTED: "1" } : env;
     const seqs = pending.map((event) => event.seq);
     try {
-      if (recovering || renewing) {
+      if (recovering || renewing || switching) {
+        const prompt = renewing
+          ? previous.prompt + "\n\n" + body.text
+          : switching
+            ? digest(dir, project, "調整役の切り替え") + "\n\n" + body.text
+            : body.text;
         const casmId = await renewCoordinator(
           dir,
           workerEnv,
           project,
-          renewing ? "interrupted" : "failed",
-          renewing ? previous.prompt + "\n\n" + body.text : body.text,
+          renewing ? "interrupted" : recovering ? "failed" : "switch",
+          prompt,
           "hub",
           {},
           recovering ? view.casmId! : undefined,

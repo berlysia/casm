@@ -27,12 +27,16 @@ import { verifyConfig, verifyOf } from "../verify.ts";
 import { recordRenew } from "../coordinator.ts";
 import { isOpen } from "../derive.ts";
 import { inboxJson, threadEvents, threadListJson } from "../render.ts";
+import { cliDefault, listModels } from "../../models.ts";
+import { getAdapter } from "../../adapters/index.ts";
+import type { CliDefault, ModelChoice } from "../../models.ts";
 import {
   archiveProject,
   unarchiveProject,
   deleteProject,
   initProject,
   checkCard,
+  checkCoordinatorChoice,
   checkName,
   checkThread,
   COORD,
@@ -41,6 +45,7 @@ import {
   readConfig,
   requireActiveProject,
   readEvents,
+  setCoordinator,
 } from "../store.ts";
 import { allThreads, threadView } from "../thread.ts";
 import { checkRequest, Forbidden } from "./auth.ts";
@@ -75,6 +80,7 @@ import type {
   CredentialDescriptor,
   EnrollOptionsResponse,
   InboxResponse,
+  ModelsResponse,
   RegistrationCredential,
   ThreadResponse,
 } from "./types.ts";
@@ -89,6 +95,7 @@ export type {
 } from "./types.ts";
 
 const BODY_LIMIT = 64 * 1024;
+const MODELS_TTL_MS = 10 * 60 * 1000;
 
 class NotFound extends Error {}
 type Json = Record<string, unknown>;
@@ -110,6 +117,8 @@ export type WebOptions = {
   sourceRoot?: string;
   env?: NodeJS.ProcessEnv;
   outdir?: string;
+  // Replaces the CLIs' model lists (tests); their defaults are read from env.
+  listModels?: typeof listModels;
 };
 
 function messageOptions(body: Json, coord = false) {
@@ -225,6 +234,37 @@ export async function createWebHandler(
     };
   }
 
+  // Each CLI's model list, fetched on first use and kept for MODELS_TTL_MS; a CLI that is missing
+  // or fails gives an empty list (the window still takes a typed id).
+  const modelEnv = options.env ?? process.env;
+  const lister = options.listModels ?? listModels;
+  const modelLists = new Map<string, { at: number; list: Promise<ModelChoice[]> }>();
+  const clock = options.now ?? Date.now;
+  const modelsOf = (agent: string): Promise<ModelChoice[]> => {
+    const cached = modelLists.get(agent);
+    if (cached && clock() - cached.at < MODELS_TTL_MS) return cached.list;
+    const list = lister(agent, modelEnv).catch(() => []);
+    modelLists.set(agent, { at: clock(), list });
+    return list;
+  };
+  const models = async (): Promise<ModelsResponse> => {
+    const agents = ["claude", "codex", "agy"] as const;
+    const lists = await Promise.all(agents.map(modelsOf));
+    return {
+      agents: agents.map((agent, i) => {
+        const list = lists[i]!;
+        const fallback: CliDefault = cliDefault(agent, modelEnv);
+        // agy settings name the model by its display name; show the id when the list has it.
+        const id = list.find((m) => m.label === fallback.model || m.id === fallback.model)?.id;
+        return {
+          agent,
+          models: list,
+          efforts: [...getAdapter(agent).capabilities.efforts],
+          default: { ...fallback, model: id ?? fallback.model },
+        };
+      }),
+    };
+  };
   const system = () => systemStatus(dir, options.sourceRoot);
   const routes: Route[] = [
     { method: "GET", pattern: /^\/api\/system$/, run: system },
@@ -321,6 +361,52 @@ export async function createWebHandler(
         return { ok: true, opId, target, mode: request.mode };
       },
     },
+    { method: "GET", pattern: /^\/api\/models$/, run: models },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/coordinator-challenge$/,
+      run: ([name], { body }) => {
+        const p = project(name!);
+        const choice = {
+          agent: body.agent as string,
+          ...(body.model == null || body.model === "" ? {} : { model: body.model as string }),
+          ...(body.effort == null || body.effort === "" ? {} : { effort: body.effort as string }),
+        };
+        const agent = checkCoordinatorChoice(choice);
+        return issue({
+          kind: "coordinator.switch",
+          project: p,
+          agent,
+          model: choice.model ?? null,
+          effort: choice.effort ?? null,
+        });
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/coordinator$/,
+      run: ([name], { body }) => {
+        const { bound, challenge } = approve(body, "coordinator.switch");
+        if (bound.project !== name)
+          throw new WebAuthnError("challenge was issued for another project");
+        consume(challenge);
+        const next = setCoordinator(
+          dir,
+          bound.project,
+          {
+            agent: bound.agent,
+            ...(bound.model === null ? {} : { model: bound.model }),
+            ...(bound.effort === null ? {} : { effort: bound.effort }),
+          },
+          "human",
+        );
+        return {
+          agent: next.coordinator,
+          model: next.coordinatorModel ?? null,
+          effort: next.coordinatorEffort ?? null,
+        };
+      },
+    },
     {
       method: "GET",
       pattern: /^\/api\/projects$/,
@@ -342,6 +428,11 @@ export async function createWebHandler(
           }),
           ...inboxJson(allThreads(dir, p), readEvents(dir, p)),
           hub: { running: keyedLockHeld(dir, "casm-hub") },
+          coordinator: {
+            agent: metadata.coordinator,
+            model: metadata.coordinatorModel ?? null,
+            effort: metadata.coordinatorEffort ?? null,
+          },
         };
       },
     },

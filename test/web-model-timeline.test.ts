@@ -20,6 +20,8 @@ function view(fields: Partial<ThreadView> = {}): ThreadView {
     role: "thread",
     title: "調査",
     agent: "codex",
+    model: null,
+    effort: null,
     casmId: null,
     branch: null,
     targetRef: null,

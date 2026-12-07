@@ -45,6 +45,7 @@ export const KNOWN = new Set([
   "coordinator.failed",
   "coordinator.paused",
   "coordinator.renewed",
+  "coordinator.configured",
   "wake.failed",
   // Stage 2.
   "thread.linked",
@@ -288,6 +289,8 @@ export function deriveThread(
     role: created?.role === "coordinator" || thread === COORD ? "coordinator" : "thread",
     title: (created?.title as string) ?? (thread === COORD ? "調整役" : thread),
     agent: (session?.agent as string) ?? (created?.agent as string) ?? "",
+    model: record?.model ?? null,
+    effort: record?.effort ?? null,
     casmId,
     targetRef: typeof target?.targetRef === "string" ? target.targetRef : null,
     branch: record?.worktree?.branch ?? record?.cloud?.branch ?? null,
