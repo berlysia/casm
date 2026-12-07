@@ -218,15 +218,17 @@ export async function createWebHandler(
   function summary(name: string) {
     const views = allThreads(dir, name);
     const threads = views.filter((v) => v.role === "thread");
+    const outstanding = [
+      ...new Set(
+        views.flatMap((v) =>
+          v.delivery ? [v.delivery.label] : v.cloneOutstanding ? [v.cloneOutstanding] : [],
+        ),
+      ),
+    ];
     return {
       name,
-      outstanding: [
-        ...new Set(
-          views.flatMap((v) =>
-            v.delivery ? [v.delivery.label] : v.cloneOutstanding ? [v.cloneOutstanding] : [],
-          ),
-        ),
-      ],
+      // Only when there is something: the project rows keep their earlier shape otherwise.
+      ...(outstanding.length > 0 && { outstanding }),
       threads: threads.length,
       open: threads.filter((v) => v.state !== "done").length,
       cards: views.reduce((n, v) => n + v.cards.filter(isOpen).length, 0),
@@ -413,7 +415,7 @@ export async function createWebHandler(
       run: () =>
         listProjects(dir).map((name) => {
           const { threads, open, cards, outstanding } = summary(name);
-          return { name, threads, open, cards, ...(outstanding.length && { outstanding }) };
+          return { name, threads, open, cards, ...(outstanding && { outstanding }) };
         }),
     },
     {

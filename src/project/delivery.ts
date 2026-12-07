@@ -27,6 +27,16 @@ function endpoint(repo: string, env: NodeJS.ProcessEnv) {
   return { remote: url.replace(/(https?:\/\/)[^/@]+@/i, "$1"), remoteId: sha(url) };
 }
 
+// A thread whose worker record was pruned (or never written) has nothing to deliver.
+function readRecordIfPresent(dir: string, casmId: string): SessionRecord | null {
+  try {
+    return readRecord(dir, casmId);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
 export function deliveryPlan(
   dir: string,
   project: string,
@@ -34,7 +44,7 @@ export function deliveryPlan(
   env = process.env,
 ): DeliveryPlan {
   const view = threadView(dir, project, thread);
-  const record = view.casmId ? readRecord(dir, view.casmId) : null;
+  const record = view.casmId ? readRecordIfPresent(dir, view.casmId) : null;
   const tree = record?.worktree;
   const cloud = record?.cloud;
   if (
