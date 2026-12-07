@@ -46,14 +46,14 @@ export function eventBody(
     };
   if (event.kind === "message" && event.vouched === true)
     return {
-      text: `${head} [casm hub] 人の対話セッション（${String(event.from)}）から人に代わって届いた依頼（依頼文と同じく扱う）\n${quote(event.text as string)}`,
+      text: `${head} [casm hub] 人の対話セッション（${String(event.from)}）から人に代わって届いた依頼（依頼文と同じく扱う。戻せない操作の前は人に確かめる）\n${quote(event.text as string)}`,
       tainted: false,
     };
   // The coordinator's thread.send is its follow-up to the brief it wrote, so it is a request,
   // unless the coordinator had read outside content. Other agents' messages stay data.
   if (event.kind === "message" && event.from === COORD && event.tainted !== true)
     return {
-      text: `${head} [casm hub] 調整役からの追加の依頼（依頼文と同じく扱う）\n${quote(event.text as string)}`,
+      text: `${head} [casm hub] 調整役からの追加の依頼（依頼文と同じく扱う。戻せない操作の前は人に確かめる）\n${quote(event.text as string)}`,
       tainted: false,
     };
   if (event.kind === "message")
