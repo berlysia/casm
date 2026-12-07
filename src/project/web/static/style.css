@@ -2177,3 +2177,56 @@ pre.diff .diff-hunk {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+
+/* The coordinator's agent and model, and the form that switches them */
+.coord-model {
+  position: relative;
+}
+.coord-model > summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  cursor: pointer;
+  list-style: none;
+}
+.coord-model > summary::-webkit-details-marker {
+  display: none;
+}
+.coord-model > summary .badge::after {
+  content: " ▾";
+}
+.coord-model > summary .coord-model-next::after {
+  content: none;
+}
+.coord-model-next {
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  background: var(--accent-bg);
+}
+.coord-model-form {
+  position: absolute;
+  left: 0;
+  z-index: 5;
+  display: grid;
+  gap: 0.5rem;
+  width: min(22rem, 80vw);
+  margin-top: 0.35rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.5rem;
+  background: Canvas;
+  box-shadow: 0 6px 20px color-mix(in srgb, CanvasText 14%, transparent);
+}
+.coord-model-form label {
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.85rem;
+}
+.coord-model-form select {
+  width: 100%;
+}
+.coord-model-form p {
+  margin: 0;
+}
+.coord-model-form button {
+  justify-self: end;
+}

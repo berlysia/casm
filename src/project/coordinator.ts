@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Agent } from "../handle.ts";
 import { start } from "../run.ts";
 import { errorMessage, failure } from "../state.ts";
+import type { SessionRecord } from "../state.ts";
 import { clip, quote } from "./body.ts";
 import { cardsOf, deriveAll, deriveThread, visible } from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
@@ -70,6 +71,14 @@ export function digest(
   return text;
 }
 
+// Whether a coordinator session runs on the agent, model and effort project.json now names.
+export function runsAsConfigured(record: SessionRecord, config: ProjectConfig): boolean {
+  return (
+    record.agent === config.coordinator &&
+    record.model === (config.coordinatorModel ?? null) &&
+    record.effort === (config.coordinatorEffort ?? null)
+  );
+}
 // Starts a fresh coordinator session; the ledger names it before it runs, so ingest from the old
 // session is rejected as stale from then on.
 export async function renewCoordinator(
@@ -100,6 +109,8 @@ export async function renewCoordinator(
         casmId,
         handle,
         agent: config.coordinator,
+        model: config.coordinatorModel ?? null,
+        effort: config.coordinatorEffort ?? null,
         reason,
       },
     ];

@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { STATE_LABELS } from "../../thread-state.ts";
 import type { ThreadView } from "../../types.ts";
 import { StateBadge } from "./Chat.tsx";
+import { AgentModel } from "./Models.tsx";
 import { SanitizedContent } from "./SanitizedContent.tsx";
 import { api, projectKey, errorText, hubPolling, memoryQuery, shelfQuery } from "./data.ts";
 import { openCardsOf } from "./model/cards.ts";
@@ -169,7 +170,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
         </div>
         <div className="thread-row-meta">
           <span>{t.thread}</span>
-          {t.agent && <span>{t.agent}</span>}
+          <AgentModel agent={t.agent} model={t.model} effort={t.effort} className="" />
           {t.tainted && <span className="badge badge-tainted">外を読んだ</span>}
           {t.undelivered.length > 0 && (
             <span className="badge badge-subtle">未配達 {t.undelivered.length}</span>

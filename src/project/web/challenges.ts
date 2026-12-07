@@ -31,7 +31,14 @@ export type Bound =
       revision: number;
       confirmName: string;
     }
-  | { kind: "proposal.reject"; proposalId: string };
+  | { kind: "proposal.reject"; proposalId: string }
+  | {
+      kind: "coordinator.switch";
+      project: string;
+      agent: "claude" | "codex" | "agy";
+      model: string | null;
+      effort: string | null;
+    };
 
 export const CHALLENGE_TTL_MS = 60 * 1000;
 

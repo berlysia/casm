@@ -6,7 +6,13 @@ import { read } from "../src/project/protocol.ts";
 import { close, say } from "../src/project/human.ts";
 import { runHub } from "../src/project/hub.ts";
 import { route } from "../src/project/route.ts";
-import { append, projectPath, readConfig, readEvents } from "../src/project/store.ts";
+import {
+  append,
+  projectPath,
+  readConfig,
+  readEvents,
+  setCoordinator,
+} from "../src/project/store.ts";
 import { newThread } from "../src/project/thread.ts";
 import { sessions } from "../src/run.ts";
 import { human, hubOnce, projectBox, settle } from "./project-helpers.ts";
@@ -176,6 +182,67 @@ test("the coordinator may name a thread's model and effort; project.json names i
     const coord = sessions(box.dir).find((r) => r.project?.role === "coordinator")!;
     assert.equal(coord.model, "coord-model");
     assert.equal(coord.effort, "high");
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("switching the coordinator takes effect at its next wake, with the ledger digest", async () => {
+  const box = projectBox({}, { agents: ["claude", "codex"] });
+  try {
+    box.setResult("ok");
+    say(box.dir, "demo", "はじめて", {}, human, false);
+    await runHub(box.dir, box.env, hubOnce);
+    await settle(box.dir);
+    const first = sessions(box.dir).filter((r) => r.project?.role === "coordinator");
+    assert.equal(first.length, 1);
+    assert.equal(first[0]!.agent, "claude");
+    assert.equal(first[0]!.model, null);
+
+    setCoordinator(box.dir, "demo", { agent: "codex", model: "gpt-x", effort: "low" }, "human");
+    assert.equal(readConfig(box.dir, "demo").coordinator, "codex");
+    assert.equal(kinds(box, "coordinator.configured").at(-1)?.model, "gpt-x");
+    // Nothing starts until the hub has something to deliver.
+    await runHub(box.dir, box.env, hubOnce);
+    await settle(box.dir);
+    assert.equal(sessions(box.dir).filter((r) => r.project?.role === "coordinator").length, 1);
+
+    say(box.dir, "demo", "続けて", {}, human, false);
+    await runHub(box.dir, box.env, hubOnce);
+    await settle(box.dir);
+    const coords = sessions(box.dir).filter((r) => r.project?.role === "coordinator");
+    assert.equal(coords.length, 2);
+    const next = coords.find((r) => r.casmId !== first[0]!.casmId)!;
+    assert.deepEqual([next.agent, next.model, next.effort], ["codex", "gpt-x", "low"]);
+    assert.match(next.prompt, /調整役の切り替え/);
+    assert.match(next.prompt, /続けて/);
+    const renewed = kinds(box, "coordinator.renewed").at(-1)!;
+    assert.equal(renewed.reason, "switch");
+    assert.equal(renewed.model, "gpt-x");
+
+    // The same choice again does not start another session.
+    say(box.dir, "demo", "もう一度", {}, human, false);
+    await runHub(box.dir, box.env, hubOnce);
+    await settle(box.dir);
+    assert.equal(sessions(box.dir).filter((r) => r.project?.role === "coordinator").length, 2);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("setCoordinator refuses an unknown agent, a malformed model and an unknown effort", () => {
+  const box = projectBox();
+  try {
+    for (const choice of [
+      { agent: "opencode" },
+      { agent: "agy", model: "bad model; rm" },
+      { agent: "codex", effort: "ultra-max" },
+    ])
+      assert.throws(() => setCoordinator(box.dir, "demo", choice, "human"), { exitCode: 2 });
+    assert.equal(readConfig(box.dir, "demo").coordinator, "claude");
+    setCoordinator(box.dir, "demo", { agent: "agy", model: "gemini-4-neon-medium" }, "human");
+    setCoordinator(box.dir, "demo", { agent: "agy" }, "human");
+    assert.equal(readConfig(box.dir, "demo").coordinatorModel, undefined);
   } finally {
     box.cleanup();
   }
