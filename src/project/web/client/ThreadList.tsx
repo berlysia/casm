@@ -1,0 +1,178 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { STATE_LABELS } from "../../thread-state.ts";
+import type { ThreadView } from "../../types.ts";
+import { StateBadge } from "./Chat.tsx";
+import { errorText, hubPolling, memoryQuery, shelfQuery } from "./data.ts";
+import { openCardsOf } from "./model/cards.ts";
+import { threadHash } from "./model/routes.ts";
+import { ATTENTION_STATES } from "./model/status.ts";
+import { clip } from "./model/text.ts";
+import { useWorkspace } from "./workspace-context.ts";
+
+const loading = (error: unknown) => (
+  <p className="muted small">{error ? "読めなかった　" + errorText(error) : "読み込み中…"}</p>
+);
+
+function Drawers() {
+  const { project, hubDown } = useWorkspace();
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [shelfOpen, setShelfOpen] = useState(false);
+  const polling = hubPolling(hubDown);
+  const memory = useQuery({ ...memoryQuery(project), enabled: memoryOpen, ...polling });
+  const shelf = useQuery({ ...shelfQuery(project), enabled: shelfOpen, ...polling });
+
+  return (
+    <div className="list-extras">
+      <h3 className="list-extras-title">記憶と棚</h3>
+      <details className="drawer" onToggle={(e) => setMemoryOpen(e.currentTarget.open)}>
+        <summary>プロジェクトの記憶</summary>
+        <div className="drawer-body">
+          {memoryOpen &&
+            (memory.data ? (
+              <>
+                {memory.data.index?.trim() && <pre>{memory.data.index}</pre>}
+                {memory.data.topics.length > 0 && (
+                  <>
+                    <div className="muted small">トピック（{memory.data.topics.length} 件）</div>
+                    <ul className="chip-list">
+                      {memory.data.topics.map((t) => (
+                        <li key={t}>
+                          <code>{t}</code>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </>
+            ) : (
+              loading(memory.error)
+            ))}
+        </div>
+      </details>
+      <details className="drawer" onToggle={(e) => setShelfOpen(e.currentTarget.open)}>
+        <summary>棚のファイル</summary>
+        <div className="drawer-body">
+          {shelfOpen &&
+            (shelf.data
+              ? shelf.data.files.length > 0 && (
+                  <ul className="file-list">
+                    {shelf.data.files.map((path) => (
+                      <li key={path}>
+                        <code>{path}</code>
+                      </li>
+                    ))}
+                  </ul>
+                )
+              : loading(shelf.error))}
+        </div>
+      </details>
+    </div>
+  );
+}
+
+function ThreadRow({ t }: { t: ThreadView }) {
+  const { project, requestedThread, openThread } = useWorkspace();
+  const cards = openCardsOf(t).length;
+  const selected = requestedThread === t.thread;
+  return (
+    <li>
+      <a
+        href={threadHash(project, t.thread)}
+        onClick={(event) => {
+          if (
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.shiftKey
+          )
+            return;
+          event.preventDefault();
+          openThread(t.thread);
+        }}
+        aria-current={selected || undefined}
+        className={`thread-row${selected ? " is-selected" : ""}${ATTENTION_STATES.has(t.state) ? " needs-you" : ""}`}
+      >
+        <div className="thread-row-head">
+          <span className="thread-row-title">{t.title || t.thread}</span>
+          {cards > 0 && <span className="badge badge-alert">質問 {cards}</span>}
+        </div>
+        <div className="thread-row-meta">
+          <span>{t.thread}</span>
+          {t.agent && <span>{t.agent}</span>}
+          {t.tainted && <span className="badge badge-tainted">外を読んだ</span>}
+          {t.undelivered.length > 0 && (
+            <span className="badge badge-subtle">未配達 {t.undelivered.length}</span>
+          )}
+        </div>
+        {(t.state === "failed" || t.state === "paused") && t.reason && (
+          <div className="thread-row-reason">理由　{clip(t.reason, 90)}</div>
+        )}
+        {t.state === "waiting" && t.after.length > 0 && (
+          <div className="thread-row-preview">依存待ち　{t.after.join(", ")}</div>
+        )}
+        {t.lastPost && (
+          <div className="thread-row-preview">{clip(t.lastPost.replace(/\s+/g, " "), 90)}</div>
+        )}
+      </a>
+    </li>
+  );
+}
+
+export function ThreadList({ threads }: { threads: ThreadView[] }) {
+  const groups = new Map<string, ThreadView[]>();
+  for (const t of threads) {
+    const key = Object.hasOwn(STATE_LABELS, t.state) ? t.state : "other";
+    const group = groups.get(key);
+    if (group) group.push(t);
+    else groups.set(key, [t]);
+  }
+  const active = threads.some((t) => t.state !== "done");
+  return (
+    <section className="pane pane-list" aria-label="スレッド一覧">
+      <div className="pane-head">
+        <h2 className="pane-title">スレッド</h2>
+        <span className="muted small">{threads.length} 件</span>
+      </div>
+      <div className="pane-scroll">
+        <div className="thread-groups">
+          {Array.from(groups, ([state, group]) => {
+            const heading = (
+              <div className="group-head">
+                {state === "other" ? (
+                  <span className="badge">その他</span>
+                ) : (
+                  <StateBadge state={state} />
+                )}
+                <span className="group-count">{group.length} 件</span>
+              </div>
+            );
+            const list = (
+              <ul className="thread-list">
+                {group.map((t) => (
+                  <ThreadRow key={t.thread} t={t} />
+                ))}
+              </ul>
+            );
+            return active && state === "done" ? (
+              <details key={state} className="group group-done">
+                <summary>{heading}</summary>
+                {list}
+              </details>
+            ) : (
+              <div
+                key={state}
+                className={ATTENTION_STATES.has(state) ? "group group-attention" : "group"}
+              >
+                {heading}
+                {list}
+              </div>
+            );
+          })}
+        </div>
+        <Drawers />
+      </div>
+    </section>
+  );
+}

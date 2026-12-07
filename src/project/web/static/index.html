@@ -5,25 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <title>casm</title>
-    <link rel="stylesheet" href="/vendor/diff2html.min.css" />
-    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/style.css" data-diff-css="/diff.css" />
     <script type="module" src="/app.js"></script>
   </head>
   <body>
-    <header class="topbar">
-      <nav class="breadcrumb" aria-label="現在位置">
-        <a href="#/" id="home" class="brand">casm</a>
-        <span id="where" class="where"></span>
-      </nav>
-      <div class="header-actions">
-        <span id="connection" class="conn" aria-live="polite" hidden></span>
-        <button type="button" id="refresh" class="btn-secondary btn-sm">更新</button>
-      </div>
-    </header>
-    <main id="main"><p class="muted">読み込み中…</p></main>
-    <div id="status" class="status" role="status" aria-live="polite" hidden>
-      <span id="status-text" class="status-text"></span>
-      <button type="button" id="status-close" class="status-close" aria-label="閉じる">×</button>
-    </div>
+    <div id="root"><p class="muted">読み込み中…</p></div>
   </body>
 </html>

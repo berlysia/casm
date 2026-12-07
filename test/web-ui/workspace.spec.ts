@@ -1,0 +1,215 @@
+import type { Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { readEvents } from "../../src/project/store.ts";
+import { expect, test } from "./fixtures.ts";
+import { questions, review } from "./seed.ts";
+
+const project = "/#/p/demo";
+const threadPath = (id: string) => `${project}/t/${id}`;
+
+async function holdPost(page: Page, path: string) {
+  const release = Promise.withResolvers<void>();
+  await page.route(path, async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  return release.resolve;
+}
+
+test("a direct link to the project list shows demo", async ({ page }) => {
+  await page.goto("/#/");
+  await expect(page.getByRole("heading", { name: "プロジェクト" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /demo/ })).toContainText("回答待ち 1 件");
+});
+
+test("a direct project link opens the coordinator with no thread selected", async ({ page }) => {
+  await page.goto(project);
+  await expect(page.getByRole("textbox", { name: "調整役への発言" })).toBeVisible();
+  await expect(page.getByText("スレッドを選ぶ", { exact: true })).toBeVisible();
+});
+
+test("a direct thread link opens the named thread and its conversation", async ({ page }) => {
+  await page.goto(threadPath(questions));
+  const pane = page.getByRole("region", { name: "スレッドの会話" });
+  await expect(pane.getByRole("heading", { name: "配色の相談" })).toBeVisible();
+  await expect(pane.getByText("見出しの色は？", { exact: true })).toBeVisible();
+});
+
+test("each thread keeps its own draft when switching back and forth", async ({ page }) => {
+  await page.goto(threadPath(questions));
+  const composer = page.getByRole("textbox", { name: "スレッドへの発言" });
+  const list = page.getByRole("region", { name: "スレッド一覧" });
+  await composer.fill("相談の下書き");
+  await list.getByRole("link", { name: /配色の変更/ }).click();
+  await expect(composer).toHaveValue("");
+  await composer.fill("変更の下書き");
+  await list.getByRole("link", { name: /配色の相談/ }).click();
+  await expect(composer).toHaveValue("相談の下書き");
+  await list.getByRole("link", { name: /配色の変更/ }).click();
+  await expect(composer).toHaveValue("変更の下書き");
+});
+
+test("both sends are recorded and appear in their respective conversations", async ({
+  page,
+  windowServer,
+}) => {
+  await page.goto(threadPath(questions));
+  for (const [paneName, recipient, id, text] of [
+    ["調整役との会話", "調整役", "coord", "全体を確認してください"],
+    ["スレッドの会話", "スレッド", questions, "青で進めてください"],
+  ] as const) {
+    const pane = page.getByRole("region", { name: paneName });
+    await pane.getByRole("textbox").fill(text);
+    await pane.getByRole("button", { name: `${recipient}に送る` }).click();
+    await expect
+      .poll(() =>
+        readEvents(windowServer.dir, "demo").some(
+          (e) => e.kind === "message" && e.thread === id && e.origin === "human" && e.text === text,
+        ),
+      )
+      .toBe(true);
+    await expect(pane.getByText(text, { exact: true })).toBeVisible();
+  }
+  await page.reload();
+  await expect(
+    page.getByRole("region", { name: "調整役との会話" }).getByText("全体を確認してください"),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "スレッドの会話" }).getByText("青で進めてください"),
+  ).toBeVisible();
+});
+
+test("a registered passkey answers the recommended choice after the POST returns", async ({
+  enrolledPage: page,
+  windowServer,
+}) => {
+  const answer = "**/cards/*/answer";
+  const release = await holdPost(page, answer);
+  await page.goto(project);
+  const main = page.getByRole("region", { name: "調整役との会話" });
+  const card = main.locator(".card").filter({ hasText: "見出しの色は？" });
+  const choice = card.getByRole("button", { name: "1. 青（推奨）" });
+  try {
+    await expect(card.getByRole("button", { name: "2. 白" })).toBeVisible();
+    await Promise.all([page.waitForRequest(answer), choice.click()]);
+    await expect(choice).toBeDisabled();
+    await expect(card.getByText(/回答済み/)).toHaveCount(0);
+  } finally {
+    release();
+  }
+  await expect(card.getByText(/回答済み\s+1\. 青/)).toBeVisible();
+  await expect(main.locator(".msg-answer").filter({ hasText: "見出しの色は？" })).toContainText(
+    "1. 青",
+  );
+  expect(
+    readEvents(windowServer.dir, "demo").findLast((e) => e.kind === "card.answered"),
+  ).toMatchObject({
+    thread: questions,
+    label: "青",
+    assurance: "passkey",
+  });
+});
+
+test("a registered passkey merges and closes the reviewed branch after the POST returns", async ({
+  enrolledPage: page,
+  windowServer,
+}) => {
+  const close = `**/api/p/demo/threads/${review}/close`;
+  const release = await holdPost(page, close);
+  await page.goto(threadPath(review));
+  const pane = page.getByRole("region", { name: "スレッドの会話" });
+  const pending = pane.getByText("確認待ち", { exact: true });
+  const merge = pane.getByRole("button", { name: "取り込んで閉じる" });
+  try {
+    await expect(pending).toBeVisible();
+    await pane.getByRole("tab", { name: "閉じる", exact: true }).click();
+    await Promise.all([page.waitForRequest(close), merge.click()]);
+    await expect(merge).toBeDisabled();
+    await expect(pending).toBeVisible();
+    await expect(pane.getByText("完了", { exact: true })).toHaveCount(0);
+    await expect(pane.getByText(/「採用（adopted）」で閉じました/)).toHaveCount(0);
+  } finally {
+    release();
+  }
+  await expect(pane.getByText(/「採用（adopted）」で閉じました/)).toBeVisible();
+  await expect(pane.getByText("完了", { exact: true })).toBeVisible();
+  const head = execFileSync("git", ["-C", windowServer.repo, "rev-parse", "HEAD"], {
+    encoding: "utf8",
+  }).trim();
+  expect(
+    readEvents(windowServer.dir, "demo").findLast((e) => e.kind === "thread.closed"),
+  ).toMatchObject({
+    thread: review,
+    verdict: "adopted",
+    assurance: "passkey",
+    merged: { commit: head },
+  });
+  expect(readFileSync(join(windowServer.repo, "palette.txt"), "utf8")).toBe("ocean blue\n");
+});
+
+test("Markdown keeps safe links and text, and the diff shows the verified change and screenshot", async ({
+  page,
+}) => {
+  await page.goto(threadPath(review));
+  const main = page.getByRole("region", { name: "調整役との会話" });
+  await expect(main.locator("strong").filter({ hasText: "配色案" })).toBeVisible();
+  await expect(main.getByRole("link", { name: "仕様書" })).toHaveAttribute(
+    "href",
+    "https://example.org/spec",
+  );
+  await expect(main.getByText("無効なリンク", { exact: true })).toBeVisible();
+  await expect(main.getByRole("link", { name: "無効なリンク" })).toHaveCount(0);
+  const pane = page.getByRole("region", { name: "スレッドの会話" });
+  await expect(pane.getByText(/確認 通過\s+pnpm test/)).toBeVisible();
+  await pane.getByRole("tab", { name: /^差分/ }).click();
+  await expect(pane.locator(".d2h-code-line-ctn").filter({ hasText: "ocean blue" })).toBeVisible();
+  // The diff tab has one way to finish: the merge box, not the chat tab's guide as well.
+  await expect(pane.getByRole("button", { name: "変更差分を見る" })).toHaveCount(0);
+  await expect(pane.getByRole("button", { name: "取り込んで閉じる" })).toHaveCount(1);
+  const shot = pane.getByRole("img", { name: "palette.png" });
+  await shot.scrollIntoViewIfNeeded();
+  await expect(shot).toBeVisible();
+  await expect
+    .poll(() => shot.evaluate((img) => (img as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0);
+  const list = page.getByRole("region", { name: "スレッド一覧" });
+  await list.getByText("棚のファイル", { exact: true }).click();
+  for (const path of ["notes.txt", "shots/palette.png"]) {
+    await expect(list.getByText(`${review}/${path}`, { exact: true })).toBeVisible();
+  }
+});
+
+test("the conversation distinguishes a withdrawn question, an earlier answer and a proxy message", async ({
+  page,
+}) => {
+  await page.goto(project);
+  const main = page.getByRole("region", { name: "調整役との会話" });
+  const withdrawn = main.locator(".card").filter({ hasText: "試作の色は？" });
+  await expect(withdrawn.getByText("スレッドが先に進んだため取り下げ")).toBeVisible();
+  await expect(withdrawn.getByRole("button", { name: /推奨/ })).toHaveCount(0);
+  await expect(main.locator(".msg-answer").filter({ hasText: "背景の色は？" })).toContainText(
+    "2. 白",
+  );
+  await expect(main.locator(".msg").filter({ hasText: "手元で確認しました" })).toContainText(
+    "代理送信（codex のセッション）",
+  );
+});
+
+test("the stopped hub notice gives the command and the question button scrolls to the open card", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 680 });
+  await page.goto(project);
+  const main = page.getByRole("region", { name: "調整役との会話" });
+  await expect(main.getByText("hub が止まっています")).toBeVisible();
+  await expect(main.getByText("casm hub run", { exact: true })).toBeVisible();
+  await main
+    .getByText("スレッド作成　配色の相談（codex）", { exact: true })
+    .scrollIntoViewIfNeeded();
+  const question = main.getByText("見出しの色は？", { exact: true });
+  await expect(question).not.toBeInViewport();
+  await main.getByRole("button", { name: "未回答の質問 1 件へ移動" }).click();
+  await expect(question).toBeInViewport();
+});

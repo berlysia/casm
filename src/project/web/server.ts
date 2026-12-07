@@ -37,6 +37,7 @@ import {
 } from "../store.ts";
 import { allThreads, threadView } from "../thread.ts";
 import { checkRequest, Forbidden } from "./auth.ts";
+import { ensureWebBuild } from "./build.ts";
 import { Challenges, signedChallenge } from "./challenges.ts";
 import type { Bound } from "./challenges.ts";
 import { publicOrigin } from "./config.ts";
@@ -49,18 +50,30 @@ import {
   updateSignCount,
 } from "./credentials.ts";
 import { threadDiff } from "./diff.ts";
-import { vendorFile } from "./vendor.ts";
 import { macPeerOwner, peerUid } from "./peer.ts";
 import type { Runner } from "./peer.ts";
 import { verifyAssertion, verifyRegistration, WebAuthnError } from "./webauthn.ts";
 import type { Expected } from "./webauthn.ts";
+import type {
+  AssertionCredential,
+  ChallengeResponse,
+  CredentialDescriptor,
+  EnrollOptionsResponse,
+  InboxResponse,
+  RegistrationCredential,
+  ThreadResponse,
+} from "./types.ts";
+
+export type {
+  AssertionCredential,
+  ChallengeResponse,
+  EnrollOptionsResponse,
+  InboxResponse,
+  RegistrationCredential,
+  ThreadResponse,
+} from "./types.ts";
 
 const BODY_LIMIT = 64 * 1024;
-const STATIC: Record<string, string> = {
-  "/app.js": "text/javascript; charset=utf-8",
-  "/style.css": "text/css; charset=utf-8",
-};
-const staticDir = new URL("./static/", import.meta.url);
 
 class NotFound extends Error {}
 type Json = Record<string, unknown>;
@@ -78,13 +91,23 @@ export type WebOptions = {
   // Replaces the platform check (tests).
   allowPeer?: PeerCheck;
   now?: () => number;
+  outdir?: string;
 };
 
-export function createWebHandler(
+export async function createWebHandler(
   dir: string,
   config: WebConfig,
   options: WebOptions = {},
-): (req: IncomingMessage, res: ServerResponse) => void {
+): Promise<(req: IncomingMessage, res: ServerResponse) => void> {
+  const { dir: buildDir, assets: manifest } = await ensureWebBuild(options);
+  // Later builds can remove this generation while the handler is still serving it.
+  const indexHtml = readFileSync(join(buildDir, "index.html"));
+  const assets = new Map(
+    Object.entries(manifest).map(([path, type]) => [
+      path,
+      { type, body: readFileSync(join(buildDir, path.slice(1))) },
+    ]),
+  );
   const challenges = new Challenges(options.now);
   const expected = (challenge: string): Expected => ({
     challenge,
@@ -96,7 +119,7 @@ export function createWebHandler(
     readConfig(dir, name);
     return name;
   };
-  const allowCredentials = (): { type: string; id: string }[] =>
+  const allowCredentials = (): CredentialDescriptor[] =>
     listCredentials(dir).map((c) => ({ type: "public-key", id: c.id }));
 
   // Verifies an assertion against a live challenge of the expected kind; returns its bound value.
@@ -105,7 +128,7 @@ export function createWebHandler(
     kind: K,
   ): { bound: Extract<Bound, { kind: K }>; challenge: string; proof: Json } => {
     const credential = body.credential as
-      | { id?: unknown; response?: Record<string, unknown> }
+      | { id?: unknown; response?: Partial<Record<keyof AssertionCredential["response"], unknown>> }
       | undefined;
     const response = credential?.response ?? {};
     const fields = ["clientDataJSON", "authenticatorData", "signature"] as const;
@@ -154,7 +177,7 @@ export function createWebHandler(
     {
       method: "GET",
       pattern: /^\/api\/p\/([^/]+)\/inbox$/,
-      run: ([name]) => {
+      run: ([name]): InboxResponse => {
         const p = project(name!);
         return {
           ...inboxJson(allThreads(dir, p), readEvents(dir, p)),
@@ -170,7 +193,7 @@ export function createWebHandler(
     {
       method: "GET",
       pattern: /^\/api\/p\/([^/]+)\/threads\/([^/]+)$/,
-      run: ([name, thread]) => {
+      run: ([name, thread]): ThreadResponse => {
         const p = project(name!);
         checkThread(thread!);
         const view = threadView(dir, p, thread!);
@@ -229,7 +252,7 @@ export function createWebHandler(
     {
       method: "POST",
       pattern: /^\/api\/p\/([^/]+)\/cards\/([^/]+)\/challenge$/,
-      run: ([name, cardId], { body }) => {
+      run: ([name, cardId], { body }): ChallengeResponse => {
         const p = project(name!);
         checkCard(cardId!);
         const card = findCard(readEvents(dir, p), cardId!);
@@ -273,7 +296,7 @@ export function createWebHandler(
     {
       method: "POST",
       pattern: /^\/api\/p\/([^/]+)\/threads\/([^/]+)\/close-challenge$/,
-      run: ([name, thread], { body }) => {
+      run: ([name, thread], { body }): ChallengeResponse => {
         const p = project(name!);
         const verdict = body.verdict === undefined || body.verdict === null ? null : body.verdict;
         if (verdict !== null && typeof verdict !== "string") throw failure(2, "Bad verdict");
@@ -329,7 +352,7 @@ export function createWebHandler(
     {
       method: "POST",
       pattern: /^\/api\/enroll\/options$/,
-      run: (_match, { body }) => {
+      run: (_match, { body }): EnrollOptionsResponse => {
         const token = typeof body.token === "string" ? body.token : "";
         if (!enrollTokenLive(dir, token)) throw new Forbidden("enroll token");
         const challenge = challenges.issue({ kind: "enroll", token });
@@ -354,7 +377,10 @@ export function createWebHandler(
       run: (_match, { body }) => {
         const token = typeof body.token === "string" ? body.token : "";
         const credential = body.credential as
-          | { id?: unknown; response?: Record<string, unknown> }
+          | {
+              id?: unknown;
+              response?: Partial<Record<keyof RegistrationCredential["response"], unknown>>;
+            }
           | undefined;
         const response = credential?.response ?? {};
         if (
@@ -394,8 +420,16 @@ export function createWebHandler(
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const method = req.method ?? "GET";
     const login = checkRequest(method, req.headers, config);
-    const path = new URL(req.url ?? "/", "http://casm.invalid").pathname;
-    if (method === "GET" && !path.startsWith("/api/")) return serveStatic(path, res);
+    const target = req.url ?? "/";
+    const path = new URL(target, "http://casm.invalid").pathname;
+    if (target.startsWith("/assets/") && target.split("?", 1)[0] !== path) throw new NotFound(path);
+    if (method === "GET" && !path.startsWith("/api/")) {
+      if (path === "/" || path === "/enroll")
+        return sendStatic(res, "text/html; charset=utf-8", indexHtml);
+      const asset = assets.get(path);
+      if (asset === undefined) throw new NotFound(path);
+      return sendStatic(res, asset.type, asset.body, "private, max-age=31536000, immutable");
+    }
     const shelf = /^\/api\/p\/([^/]+)\/shelf\/(.+)$/.exec(path);
     if (method === "GET" && shelf !== null)
       return serveShelfImage(dir, project(decode(shelf[1]!)), decode(shelf[2]!), res);
@@ -466,16 +500,6 @@ async function readBody(req: IncomingMessage): Promise<Json> {
     throw failure(2, "Body must be a JSON object");
   return value as Json;
 }
-function serveStatic(path: string, res: ServerResponse): void {
-  if (path.startsWith("/vendor/")) {
-    const vendor = vendorFile(path);
-    if (vendor === null) throw new NotFound(path);
-    return sendStatic(res, vendor.type, vendor.body);
-  }
-  const type = STATIC[path];
-  const file = type === undefined ? "index.html" : path.slice(1);
-  sendStatic(res, type ?? "text/html; charset=utf-8", readFileSync(new URL(file, staticDir)));
-}
 // Pictures on the shelf (screenshots a thread put there), raster formats only: no SVG, which can
 // carry script.
 const IMAGE = /\.(png|jpe?g|webp|gif)$/i;
@@ -497,10 +521,15 @@ function serveShelfImage(dir: string, name: string, path: string, res: ServerRes
   }
   sendStatic(res, IMAGE_TYPES[safe.split(".").pop()!.toLowerCase()]!, body);
 }
-function sendStatic(res: ServerResponse, type: string, body: Buffer): void {
+function sendStatic(
+  res: ServerResponse,
+  type: string,
+  body: Buffer,
+  cacheControl = "no-store",
+): void {
   res.writeHead(200, {
     "content-type": type,
-    "cache-control": "no-store",
+    "cache-control": cacheControl,
     "content-security-policy":
       "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     "x-content-type-options": "nosniff",
@@ -537,7 +566,7 @@ export async function startWeb(
   options: WebOptions = {},
 ): Promise<WebServer> {
   const allow = options.allowPeer ?? platformPeerCheck(options.peerUid ?? 0);
-  const http = createServer(createWebHandler(dir, config, options));
+  const http = createServer(await createWebHandler(dir, config, options));
   const server = createNetServer({ pauseOnConnect: true }, (socket) => {
     const { remotePort, localPort } = socket;
     void (async () => {

@@ -9,18 +9,11 @@ import { errorMessage, processMatches, processStart, readRecord } from "../state
 import type { ThreadView } from "./derive.ts";
 import { appendEvents, COORD, readConfig, readEvents } from "./store.ts";
 import type { Event, ProjectConfig } from "./store.ts";
+import type { VerifyView } from "./types.ts";
+
+export type { VerifyView } from "./types.ts";
 
 export type VerifyConfig = { command: string[]; timeoutSec?: number };
-export type VerifyView = {
-  state: "running" | "passed" | "failed" | "skipped";
-  commit: string | null;
-  command: string;
-  exitCode: number | null;
-  reason: string | null;
-  tail: string | null;
-  at: string;
-  seq: number;
-};
 
 const TAIL = 4000;
 const DEFAULT_TIMEOUT_SEC = 900;

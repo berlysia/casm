@@ -2,14 +2,16 @@ import { acquireKeyedLock } from "../src/state.ts";
 import assert from "node:assert/strict";
 import { createServer, request } from "node:http";
 import type { Server } from "node:http";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after as afterAll, before as beforeAll, test } from "node:test";
 import { appendEvents, readEvents } from "../src/project/store.ts";
 import { inboxJson } from "../src/project/render.ts";
 import { shelfRoot } from "../src/project/files.ts";
 import { allThreads } from "../src/project/thread.ts";
 import { checkRequest, Forbidden } from "../src/project/web/auth.ts";
+import { buildWeb } from "../src/project/web/build.ts";
 import type { WebConfig } from "../src/project/web/config.ts";
 import {
   consumeEnrollToken,
@@ -36,6 +38,12 @@ const config: WebConfig = {
 const ORIGIN = `https://${HOST}:8444`;
 const T = "t-0123abcd";
 const good = { host: `${HOST}:8444`, "tailscale-user-login": OWNER, origin: ORIGIN };
+
+const outdir = mkdtempSync(join(tmpdir(), "casm-web-server-"));
+beforeAll(async () => {
+  await buildWeb({ outdir });
+});
+afterAll(() => rmSync(outdir, { recursive: true, force: true }));
 
 test("checkRequest lets the owner in through Serve and refuses everything else", () => {
   assert.equal(
@@ -106,7 +114,7 @@ test("enroll tokens: only the hash is kept, 0600, single use, and they expire", 
 // A running window on an ephemeral port plus a soft passkey enrolled through it.
 async function windowBox() {
   const box = projectBox();
-  const server: Server = createServer(createWebHandler(box.dir, config));
+  const server: Server = createServer(await createWebHandler(box.dir, config, { outdir }));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as { port: number }).port;
   const call = (
@@ -406,11 +414,6 @@ test("the events stream says when the ledger changed", async () => {
   }
 });
 
-test("the page script never writes HTML", () => {
-  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
-  assert.doesNotMatch(app, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
-});
-
 const run =
   (stdout: string, status = 0) =>
   async () => ({ status, stdout });
@@ -464,7 +467,7 @@ test("startWeb serves only connections the peer check lets in", async () => {
       const server = await startWeb(
         box.dir,
         { ...config, port: 0 },
-        { allowPeer: async () => allow },
+        { outdir, allowPeer: async () => allow },
       );
       try {
         assert.equal(await getProjects(server.port), expected);
@@ -475,77 +478,6 @@ test("startWeb serves only connections the peer check lets in", async () => {
   } finally {
     box.cleanup();
   }
-});
-
-test("the page marks the recommended option by its 0-based index, as the ledger stores it", () => {
-  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
-  assert.doesNotMatch(app, /number === card\.recommended/);
-  assert.match(app, /index === card\.recommended/);
-});
-
-test("static UI assets satisfy CSP and hook invariants", async () => {
-  const html = readFileSync(
-    new URL("../src/project/web/static/index.html", import.meta.url),
-    "utf8",
-  );
-  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
-  // No inline script body, no <style>, no inline style= or on*= attributes.
-  assert.doesNotMatch(html, /<style[\s>]/i);
-  assert.doesNotMatch(html, /\sstyle\s*=/i);
-  assert.doesNotMatch(html, /\son[a-z]+\s*=/i);
-  const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-  assert.equal(scripts.length, 1);
-  assert.match(scripts[0]![1]!, /\bsrc="\/app\.js"/);
-  assert.equal(scripts[0]![2]!.trim(), "");
-  // Every getElementById target in app.js must exist in index.html.
-  const ids = [...app.matchAll(/getElementById\("([^"]+)"\)/g)].map((m) => m[1]!);
-  assert.ok(ids.length > 0);
-  for (const id of ids) {
-    assert.match(html, new RegExp(`id="${id}"`), `index.html is missing #${id}`);
-  }
-  const w = await windowBox();
-  try {
-    for (const [path, type] of [
-      ["/", "text/html; charset=utf-8"],
-      ["/app.js", "text/javascript; charset=utf-8"],
-      ["/style.css", "text/css; charset=utf-8"],
-    ] as const) {
-      const res = await w.call("GET", path);
-      assert.equal(res.status, 200, path);
-      assert.equal(res.headers["content-type"], type);
-      assert.match(String(res.headers["content-security-policy"]), /style-src 'self'/);
-    }
-  } finally {
-    await w.close();
-  }
-});
-
-test("app.js defines unified Japanese state labels, verdicts, and passkey enroll guard", () => {
-  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
-  for (const [state, label] of [
-    ["blocked", "回答待ち"],
-    ["review_ready", "確認待ち"],
-    ["failed", "失敗"],
-    ["paused", "一時停止"],
-    ["working", "作業中"],
-    ["waiting", "依存待ち"],
-    ["idle", "待機中"],
-    ["done", "完了"],
-  ] as const) {
-    assert.match(app, new RegExp(`${state}:\\s*"${label}"`));
-  }
-  for (const [verdict, label] of [
-    ["adopted", "採用"],
-    ["patched", "修正して採用"],
-    ["redone", "やり直し"],
-    ["discarded", "破棄"],
-  ] as const) {
-    assert.match(app, new RegExp(`id:\\s*"${verdict}"[^}]*label:\\s*"${label}"`));
-  }
-  assert.match(app, /options\.allowCredentials\.length === 0/);
-  assert.match(app, /casm web enroll/);
-  assert.match(app, /view\.state !== "done" && view\.state !== "failed"/);
-  assert.doesNotMatch(app, /\.style\.|setAttribute\(\s*["']style["']/);
 });
 
 test("memory and files endpoints return the shapes the inbox drawers read", async () => {
@@ -584,92 +516,6 @@ test("the coordinator conversation is readable before and after the person speak
   } finally {
     await w.close();
   }
-});
-
-test("the workspace page has panes, chat bubbles, a working line, undelivered marks and open-thread links", () => {
-  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
-  const css = readFileSync(new URL("../src/project/web/static/style.css", import.meta.url), "utf8");
-  // Three panes, the coordinator conversation and its endpoint.
-  for (const needle of ["pane-list", "pane-main", "pane-sub", "workspace-mode", "/threads/coord"])
-    assert.ok(app.includes(needle), needle);
-  // Chat bubbles: the person on the right, agents on the left, with a time.
-  assert.match(app, /event\.origin === "human" \|\| event\.vouched === true/);
-  assert.match(app, /msg-right/);
-  assert.match(app, /msg-left/);
-  assert.match(app, /el\("time"/);
-  // Moving "working…" while a turn runs, and the undelivered label.
-  assert.match(app, /view\.state === "working"/);
-  assert.match(app, /作業中…/);
-  assert.match(app, /UNDELIVERED_LABEL = "未配達"/);
-  assert.match(app, /view\.undelivered/);
-  // Cards in the main conversation lead to their thread; diff and close sit in the thread pane.
-  assert.match(app, /スレッドを開く/);
-  assert.match(app, /取り込んで閉じる/);
-  assert.match(app, /スレッドを閉じる/);
-  assert.match(app, /変更差分/);
-  assert.match(app, /詳細ログを表示/);
-  // Layouts: three columns when wide, two in the middle, tabs on phones; motion respects the user.
-  assert.match(css, /\.workspace-mode/);
-  assert.match(css, /@media \(min-width: 1100px\)/);
-  assert.match(css, /@media \(min-width: 760px\) and \(max-width: 1099px\)/);
-  assert.match(css, /@media \(max-width: 759px\)/);
-  assert.match(css, /\.msg-right/);
-  assert.match(css, /@keyframes working-/);
-  assert.match(css, /prefers-reduced-motion: reduce/);
-  assert.match(css, /\.thread-row\.is-selected/);
-});
-
-test("the window serves the allow-listed library files under /vendor/ and nothing else there", async () => {
-  const w = await windowBox();
-  try {
-    for (const [path, type] of [
-      ["/vendor/marked.esm.js", "text/javascript; charset=utf-8"],
-      ["/vendor/marked-cjk-friendly.js", "text/javascript; charset=utf-8"],
-      ["/vendor/purify.es.mjs", "text/javascript; charset=utf-8"],
-      ["/vendor/diff2html.min.js", "text/javascript; charset=utf-8"],
-      ["/vendor/diff2html.min.css", "text/css; charset=utf-8"],
-    ] as const) {
-      const res = await w.call("GET", path);
-      assert.equal(res.status, 200, `${path} (is the package installed?)`);
-      assert.equal(res.headers["content-type"], type);
-      assert.match(String(res.headers["content-security-policy"]), /script-src 'self'/);
-      assert.ok(res.text.length > 0);
-    }
-    for (const path of [
-      "/vendor/",
-      "/vendor/marked/package.json",
-      "/vendor/%2e%2e%2fpackage.json",
-      "/vendor/..%2f..%2fpackage.json",
-      "/vendor/constructor",
-    ])
-      assert.equal((await w.call("GET", path)).status, 404, path);
-  } finally {
-    await w.close();
-  }
-});
-
-test("Markdown and diffs go through the vendored libraries and DOMPurify; merge-and-close is offered", () => {
-  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
-  const html = readFileSync(
-    new URL("../src/project/web/static/index.html", import.meta.url),
-    "utf8",
-  );
-  // Loaded from casm web itself, never from another origin.
-  assert.match(app, /import\("\/vendor\/marked\.esm\.js"\)/);
-  assert.match(app, /import\("\/vendor\/purify\.es\.mjs"\)/);
-  assert.match(app, /"\/vendor\/diff2html\.min\.js"/);
-  assert.match(html, /href="\/vendor\/diff2html\.min\.css"/);
-  assert.doesNotMatch(app + html, /https?:\/\/(?!127\.0\.0\.1)[a-z0-9.-]+\.[a-z]{2,}\//i);
-  // Sanitized into a DOM fragment; links limited to http(s), new tab, no opener or referrer.
-  assert.match(app, /RETURN_DOM_FRAGMENT: true/);
-  assert.match(app, /url\.protocol === "http:" \|\| url\.protocol === "https:"/);
-  assert.match(app, /"noopener noreferrer"/);
-  assert.match(app, /"_blank"/);
-  for (const tag of ["h1", "ul", "ol", "strong", "em", "code", "pre", "a", "table", "blockquote"])
-    assert.match(app, new RegExp(`"${tag}"`), tag);
-  // Merge-and-close sends the merge flag with the adopted verdict.
-  assert.match(app, /merge: true/);
-  assert.match(app, /取り込んで閉じる/);
 });
 
 test("a merge close is refused before signing when there is no branch, and binds merge", async () => {

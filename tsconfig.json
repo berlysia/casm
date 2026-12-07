@@ -14,5 +14,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "test/**/*.ts"]
+  "include": ["playwright.config.ts", "src/**/*.ts", "test/**/*.ts"],
+  "exclude": ["src/project/web/client"]
 }
