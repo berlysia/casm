@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { agy, AGY_READONLY_DENY_RULES, AGY_WRITE_ALLOW_RULES } from "../src/adapters/agy.ts";
+import {
+  agy,
+  AGY_READONLY_ALLOW_RULES,
+  AGY_READONLY_DENY_RULES,
+  AGY_WRITE_ALLOW_RULES,
+} from "../src/adapters/agy.ts";
 import { alwaysTainted, taints } from "../src/board.ts";
 import { agyEnv, prepareAgyStateDir } from "../src/profile.ts";
 import { cancel, sessionOutput, start } from "../src/run.ts";
@@ -63,7 +68,10 @@ test("agy argv covers 11 read-only deny rules, 3 write allow rules, flags, and i
   const roSettings = JSON.parse(roArgs[roArgs.indexOf("--settings") + 1]!) as {
     permissions: { deny: string[]; allow?: string[] };
   };
-  assert.deepEqual(roSettings, { permissions: { deny: [...AGY_READONLY_DENY_RULES] } });
+  assert.deepEqual(roSettings, {
+    permissions: { allow: [...AGY_READONLY_ALLOW_RULES], deny: [...AGY_READONLY_DENY_RULES] },
+  });
+  assert.deepEqual(AGY_READONLY_ALLOW_RULES, ["read_file(*)"]);
   assert.equal(roArgs.at(-1), "-p=worker role\n\n-help");
   assert(!roArgs.some((arg) => /--dangerously-/.test(arg)));
 
@@ -170,6 +178,7 @@ const step = (tool: string, parameters: object) =>
 test("agy taints only on tools that reach outside, a network command, or an unknown tool", () => {
   const judge = (line: string) => taints(agy.events(line));
   assert.equal(judge(step("view_file", { AbsolutePath: "/r/a.ts" })), false);
+  assert.equal(judge(step("read_file", { Path: "/r/a.ts", StartLine: 1 })), false);
   assert.equal(judge(step("grep_search", { Query: "x" })), false);
   assert.equal(judge(step("run_command", { CommandLine: "ls -la /r" })), false);
   assert.equal(judge(step("search_web", { query: "node 24 lts" })), true);
