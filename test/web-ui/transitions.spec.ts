@@ -102,7 +102,7 @@ test("a late thread refetch cannot replace the newly selected conversation", asy
     append(windowServer.dir, "demo", { kind: "post", origin: "agent", thread: questions, text });
     await Promise.all([
       held.promise,
-      page.getByRole("button", { name: "更新", exact: true }).click(),
+      page.getByRole("button", { name: "最新状態を再取得", exact: true }).click(),
     ]);
 
     await page.getByRole("link", { name: /配色の変更/ }).click();

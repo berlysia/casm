@@ -1,3 +1,5 @@
+import { BookOpen, FolderOpen, ListTree } from "lucide-react";
+import { Button } from "./ui/index.tsx";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { STATE_LABELS } from "../../thread-state.ts";
@@ -49,7 +51,13 @@ function Drawers() {
     <div className="list-extras">
       <h3 className="list-extras-title">記憶と棚</h3>
       <details className="drawer" onToggle={(e) => setMemoryOpen(e.currentTarget.open)}>
-        <summary>プロジェクトの記憶</summary>
+        <summary>
+          <BookOpen
+            className="size-3.5 inline mr-1.5 align-text-bottom text-[var(--muted)]"
+            aria-hidden="true"
+          />
+          <span>プロジェクトの記憶</span>
+        </summary>
         <div className="drawer-body">
           {memoryOpen &&
             (memory.data ? (
@@ -64,8 +72,8 @@ function Drawers() {
                 )}
                 {slug &&
                   (topic.data ? (
-                    <section>
-                      <h4>{slug}</h4>
+                    <section className="mt-2 pt-2 border-t border-[var(--border)]">
+                      <h4 className="text-xs font-bold mb-1">{slug}</h4>
                       <SanitizedContent
                         className="drawer-markdown"
                         text={topic.data.body}
@@ -77,18 +85,25 @@ function Drawers() {
                     loading(topic.error)
                   ))}
                 {memory.data.topics.length > 0 && (
-                  <>
+                  <div className="mt-2 pt-2 border-t border-[var(--border)]">
                     <div className="muted small">トピック（{memory.data.topics.length} 件）</div>
                     <ul className="chip-list">
                       {memory.data.topics.map((t) => (
                         <li key={t}>
-                          <button type="button" onClick={() => setSlug(t)}>
+                          <Button
+                            variant={slug === t ? "primary" : "secondary"}
+                            size="xs"
+                            onClick={() => setSlug(t)}
+                          >
                             {t}
-                          </button>
+                          </Button>
                         </li>
                       ))}
                     </ul>
-                  </>
+                  </div>
+                )}
+                {!memory.data.index?.trim() && memory.data.topics.length === 0 && (
+                  <p className="muted small m-0">まだ記録された記憶はありません。</p>
                 )}
               </>
             ) : (
@@ -97,29 +112,44 @@ function Drawers() {
         </div>
       </details>
       <details className="drawer" onToggle={(e) => setShelfOpen(e.currentTarget.open)}>
-        <summary>棚のファイル</summary>
+        <summary>
+          <FolderOpen
+            className="size-3.5 inline mr-1.5 align-text-bottom text-[var(--muted)]"
+            aria-hidden="true"
+          />
+          <span>棚のファイル</span>
+        </summary>
         <div className="drawer-body">
           {shelfOpen &&
-            (shelf.data
-              ? shelf.data.files.length > 0 && (
-                  <ul className="file-list">
-                    {shelf.data.files.map((filePath) => (
-                      <li key={filePath}>
-                        <button type="button" onClick={() => setPath(filePath)}>
-                          {filePath}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )
-              : loading(shelf.error))}
+            (shelf.data ? (
+              shelf.data.files.length > 0 ? (
+                <ul className="file-list">
+                  {shelf.data.files.map((filePath) => (
+                    <li key={filePath}>
+                      <Button
+                        variant={path === filePath ? "primary" : "secondary"}
+                        size="xs"
+                        className="w-full justify-start text-left font-mono break-all"
+                        onClick={() => setPath(filePath)}
+                      >
+                        {filePath}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted small m-0">棚にファイルはありません。</p>
+              )
+            ) : (
+              loading(shelf.error)
+            ))}
           {shelfOpen &&
             path &&
             (file.data ? (
-              <section>
-                <h4>{path}</h4>
+              <section className="mt-2.5 pt-2 border-t border-[var(--border)]">
+                <h4 className="text-xs font-mono font-bold mb-1 break-all">{path}</h4>
                 {file.data.binary ? (
-                  <p>バイナリファイル（{file.data.bytes} bytes）</p>
+                  <p className="muted small m-0">バイナリファイル（{file.data.bytes} bytes）</p>
                 ) : /\.md$/i.test(path) ? (
                   <SanitizedContent
                     text={file.data.text ?? ""}
@@ -129,7 +159,7 @@ function Drawers() {
                 ) : (
                   <pre>{file.data.text}</pre>
                 )}
-                {file.data.truncated && <p>先頭部分のみ表示</p>}
+                {file.data.truncated && <p className="muted small">先頭部分のみ表示</p>}
               </section>
             ) : (
               loading(file.error)
@@ -201,7 +231,10 @@ export function ThreadList({ threads }: { threads: ThreadView[] }) {
   return (
     <section className="pane pane-list" aria-label="スレッド一覧">
       <div className="pane-head">
-        <h2 className="pane-title">スレッド</h2>
+        <h2 className="pane-title">
+          <ListTree aria-hidden="true" className="size-4" />
+          スレッド
+        </h2>
         <span className="muted small">{threads.length} 件</span>
       </div>
       <div className="pane-scroll">

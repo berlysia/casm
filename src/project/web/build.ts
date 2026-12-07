@@ -12,7 +12,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { basename, extname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { acquireKeyedLock, ensureState, isMissing } from "../../state.ts";
 
@@ -43,7 +43,13 @@ export type WebBuild = { dir: string; assets: Readonly<Record<string, string>> }
 
 export async function buildWeb({ outdir = defaultOutdir }: BuildOptions = {}): Promise<WebBuild> {
   outdir = resolve(outdir);
-  const { build } = await import("esbuild");
+  const [{ build }, { default: postcss }, { default: tailwindcss }] = await Promise.all([
+    import("esbuild"),
+    import("postcss"),
+    import("@tailwindcss/postcss"),
+  ]);
+  const appStyle = join(staticDir, "style.css");
+  const cssProcessor = postcss([tailwindcss({ base: import.meta.dirname })]);
   mkdirSync(outdir, { recursive: true });
   const staging = mkdtempSync(join(outdir, ".build-"));
   const output = join(staging, "site");
@@ -63,6 +69,23 @@ export async function buildWeb({ outdir = defaultOutdir }: BuildOptions = {}): P
       chunkNames: "assets/[name]-[hash]",
       assetNames: "assets/[name]-[hash]",
       outdir: output,
+      plugins: [
+        {
+          name: "tailwind-postcss",
+          setup(builder) {
+            builder.onLoad({ filter: /\.css$/ }, async (args) => {
+              if (resolve(args.path) !== appStyle) return null;
+              const source = readFileSync(args.path, "utf8");
+              const processed = await cssProcessor.process(source, { from: args.path });
+              return {
+                contents: processed.css,
+                loader: "css",
+                resolveDir: dirname(args.path),
+              };
+            });
+          },
+        },
+      ],
     });
     const assets: Record<string, string> = {};
     const entries = new Map<string, string>();

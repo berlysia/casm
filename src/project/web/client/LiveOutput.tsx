@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { Check, Loader2, Terminal } from "lucide-react";
+import { useEffect, useState } from "react";
 import type { LiveSnapshot } from "../types.ts";
-import { projectKey, threadBase } from "./data.ts";
 import { SanitizedContent } from "./SanitizedContent.tsx";
+import { projectKey, threadBase } from "./data.ts";
+import { Badge } from "./ui/index.tsx";
 import { useWorkspace } from "./workspace-context.ts";
 
 export function LiveOutput({ thread }: { thread: string }) {
@@ -32,23 +34,40 @@ export function LiveOutput({ thread }: { thread: string }) {
   return (
     <>
       {snapshot?.text && (
-        <SanitizedContent className="msg-bubble" text={snapshot.text} limit={Infinity} />
+        <SanitizedContent className="msg-bubble mt-2" text={snapshot.text} limit={Infinity} />
       )}
-      <details className="working-panel" data-streaming={!closed && (snapshot?.running ?? true)}>
-        <summary>作業ログ</summary>
-        {status && <p>{status}</p>}
-        <ol>
+      <details
+        className="working-panel mt-2"
+        data-streaming={!closed && (snapshot?.running ?? true)}
+      >
+        <summary className="cursor-pointer text-xs font-semibold text-[var(--fg-secondary)] inline-flex items-center gap-1.5">
+          <Terminal className="size-3.5 text-[var(--teal-fg)]" aria-hidden="true" />
+          <span>作業ログ</span>
+          {snapshot?.steps.length ? <Badge tone="subtle">{snapshot.steps.length}</Badge> : null}
+        </summary>
+        {status && <p className="muted small my-1.5">{status}</p>}
+        <ol className="mt-2 space-y-1.5 pl-4 text-xs">
           {snapshot?.steps.map((step) => (
-            <li key={step.id}>
-              <span>{step.label}</span>{" "}
-              <small>
-                {step.kind} · {step.state === "done" ? "完了" : "実行中"}
-              </small>
-              {step.detail && <pre>{step.detail}</pre>}
+            <li key={step.id} className="space-y-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {step.state === "done" ? (
+                  <Check className="size-3 text-[var(--green-fg)] shrink-0" aria-hidden="true" />
+                ) : (
+                  <Loader2
+                    className="size-3 animate-spin text-[var(--teal-fg)] shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="font-medium text-[var(--fg)]">{step.label}</span>
+                <small className="text-[11px] text-[var(--muted)]">
+                  {step.kind} · {step.state === "done" ? "完了" : "実行中"}
+                </small>
+              </div>
+              {step.detail && <pre className="m-0 text-[11px]">{step.detail}</pre>}
             </li>
           ))}
         </ol>
-        {snapshot?.truncated && <p>出力の一部を表示</p>}
+        {snapshot?.truncated && <p className="muted small mt-1.5 mb-0">出力の一部を表示</p>}
       </details>
     </>
   );

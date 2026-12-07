@@ -1,3 +1,5 @@
+import { MessagesSquare, ListTree, MessageSquare } from "lucide-react";
+import { Icon, Notice } from "./ui/index.tsx";
 import { RestoreProject } from "./ProjectManagement.tsx";
 import { Composer, DraftProvider } from "./Composer.tsx";
 import { flushSync } from "react-dom";
@@ -58,20 +60,20 @@ function RecoveryNotices({ failedSession }: { failedSession: string | null }) {
   return (
     <>
       {hubDown && (
-        <div className="notice notice-error small">
+        <Notice tone="error" className="small">
           <div>hub が止まっています。起動すると、保留中の発言を届けます。</div>
           <button type="button" disabled={signing} onClick={() => recover("start")}>
             hub を起動する
           </button>
-        </div>
+        </Notice>
       )}
       {failedSession && !archived && (
-        <div className="notice notice-error small">
+        <Notice tone="error" className="small">
           <div>調整役が停止しました。新しいセッションで会話を続けられます。</div>
           <button type="button" disabled={signing} onClick={() => recover("renew")}>
             調整役を立て直す
           </button>
-        </div>
+        </Notice>
       )}
     </>
   );
@@ -158,9 +160,13 @@ export function Workspace({
     }
   };
   const tabs = [
-    { id: "coord", label: "調整役", count: waiting.length },
-    { id: "list", label: "スレッド一覧", count: attention.length },
-    { id: "thread", label: title ? "スレッド　" + clip(title, 14) : "スレッド" },
+    { id: "coord", glyph: MessagesSquare, label: "調整役", count: waiting.length },
+    { id: "list", glyph: ListTree, label: "スレッド一覧", count: attention.length },
+    {
+      id: "thread",
+      glyph: MessageSquare,
+      label: title ? "スレッド　" + clip(title, 14) : "スレッド",
+    },
   ] as const;
   const view = coord.view;
   return (
@@ -211,6 +217,7 @@ export function Workspace({
                   aria-selected={tab === t.id}
                   onClick={() => startPaneTransition(() => setTab(t.id))}
                 >
+                  <Icon glyph={t.glyph} />
                   <span>{t.label}</span>
                   {"count" in t && (
                     <span className="tab-badge" hidden={!t.count}>
@@ -230,7 +237,10 @@ export function Workspace({
               >
                 <div className="pane-head">
                   <div className="pane-head-row">
-                    <h2 className="pane-title">調整役</h2>
+                    <h2 className="pane-title">
+                      <Icon glyph={MessagesSquare} />
+                      調整役
+                    </h2>
                     <div className="marks">
                       {view.casmId != null ? (
                         <StateBadge state={view.state} />
