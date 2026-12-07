@@ -49,6 +49,7 @@ import {
   updateSignCount,
 } from "./credentials.ts";
 import { threadDiff } from "./diff.ts";
+import { streamLive } from "./live.ts";
 import { vendorFile } from "./vendor.ts";
 import { macPeerOwner, peerUid } from "./peer.ts";
 import type { Runner } from "./peer.ts";
@@ -552,6 +553,9 @@ export function createWebHandler(
     if (method === "GET" && !path.startsWith("/api/")) return serveStatic(path, res);
     const events = /^\/api\/p\/([^/]+)\/events$/.exec(path);
     if (method === "GET" && events !== null) return stream(project(decode(events[1]!)), res);
+    const live = /^\/api\/p\/([^/]+)\/threads\/([^/]+)\/live$/.exec(path);
+    if (method === "GET" && live !== null)
+      return streamLive(dir, project(decode(live[1]!)), checkThread(decode(live[2]!)), res);
     for (const route of routes) {
       if (route.method !== method || (route.rawPath && !contentPath)) continue;
       const match = route.pattern.exec(path);
