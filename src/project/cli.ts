@@ -4,6 +4,7 @@ import { localAgentName } from "../envelope.ts";
 import { proposeProject } from "./web/proposals.ts";
 import { readFileSync } from "node:fs";
 import { milliseconds } from "../proc.ts";
+import { progress } from "../progress.ts";
 import { failure, ensureState } from "../state.ts";
 import type { WorkerMode } from "../worktree.ts";
 import { renew } from "./coordinator.ts";
@@ -18,10 +19,11 @@ import {
   send,
 } from "./human.ts";
 import type { Tty } from "./human.ts";
-import { registerRuntime, restart, systemStatus } from "./runtime.ts";
+import { RELAUNCH_EXIT, registerRuntime, restart, systemStatus } from "./runtime.ts";
 import type { Target } from "./runtime.ts";
 import { follow } from "./follow.ts";
 import { runHub } from "./hub.ts";
+import { upgrade } from "./upgrade.ts";
 import { watch } from "./watch.ts";
 import { loadWebConfig, publicOrigin } from "./web/config.ts";
 import { createEnrollToken, listCredentials, revokeCredential } from "./web/credentials.ts";
@@ -153,7 +155,10 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   web   (the web window on 127.0.0.1 for Tailscale Serve; needs web.json)
   web open [<project>] [--print]   (the running window's URL; opens it in this desktop's browser)
   web enroll | web passkeys | web revoke <id>   (enroll and revoke: person only)
+  web status [--json] | web restart   (restart: person only)
   hub run [--project <p>] [--once] [--max-concurrent <n>]
+  hub status [--json] | hub restart   (restart: person only)
+  upgrade [--no-pull]   (person only; pull, install, build, then restart a running web and hub on the new code)
   coordinator renew <project>   (person only)
   memory read <project> [<topic>]
   memory write <project> <topic> [--append] [--description <d>] -- <text|->   (person only)
@@ -213,6 +218,7 @@ ${START}
   casm memory read|write ...         プロジェクトの記憶
   casm files list|add ...            プロジェクトの棚（共有ファイル）
   casm web ...                       Tailscale 越しの Web の窓（passkey で本人確認）
+  casm upgrade                       casm を更新し、web と hub を新しいコードで再起動する（本人のみ）
 
 「本人のみ」のコマンドは、自分の端末から直接実行する（エージェントのセッションからは拒まれる）。
 `,
@@ -304,6 +310,27 @@ ${START}
   casm watch my-app
   > c-12 1
 `,
+  upgrade: `casm upgrade — casm を更新し、動いている web と hub を新しいコードで再起動する（本人のみ）
+
+使い方:
+  casm upgrade [--no-pull]
+
+  casm を動かしている clone で次を順に実行する。途中で失敗したらそこで止まり、再起動はしない。
+    1. git pull --ff-only（--no-pull で省く。chezmoi apply が clone を更新した後など）
+    2. pnpm install --frozen-lockfile
+    3. pnpm run build:web
+    4. 動いている web と hub のうち、古いコードで動いているものを再起動する
+  systemd（casm-web.service・casm-hub.service）や launchd で動いているものはそのサービスごと
+  再起動し、端末で起動したものは自分の後継を起動して引き継ぐ。止まっているものは起動しない。
+  hub を再起動しても動いているターンは切れない（エージェントは hub と別に動き、hub は起こしかけの
+  ターンを渡し終えてから止まる）。
+  結果は標準出力に JSON で出す（web・hub それぞれ restarted / current / stopped / failed）。
+  再起動に失敗したものがあると終了コード 4。
+
+例:
+  casm upgrade
+  casm upgrade --no-pull
+`,
   hub: `casm hub — 調整役とスレッドを動かす常駐プロセス
 
 使い方:
@@ -314,6 +341,7 @@ ${START}
   新しい依頼や答えを見つけて、調整役とスレッドのエージェントを起こす。別の端末で起動したままにする。
   --project を省くと全プロジェクトを巡回する。--once は一巡して終わる。
   --max-concurrent は同時に動かすエージェントの数（1〜16、既定 3）。
+  casm を更新したときは casm upgrade で pull から再起動までまとめて行う。
 
 例:
   casm hub run --project my-app
@@ -387,7 +415,13 @@ async function serviceCommand(target: Target, sub: "status" | "restart", args: s
   positionals(parsed, 0, `casm ${target} ${sub}`);
   if (sub === "restart") {
     requireHuman(process.env, tty(), target + " restart");
-    json(await restart(ensureState(), target));
+    progress(
+      `${target} restart`,
+      `${target} の再起動を頼んだ。新しい ${target} が動き出すまで待つ`,
+    );
+    const done = await restart(ensureState(), target);
+    progress(`${target} restart`, "再起動した");
+    json(done);
   } else {
     const status = systemStatus(ensureState())[target];
     if (parsed.flags.has("--json")) json(status);
@@ -742,6 +776,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         const stop = (): void => {
           if (closing) return;
           closing = true;
+          progress("web", "止める");
           stopNotify();
           void server.close().then(() => {
             process.off("SIGINT", stop);
@@ -752,8 +787,12 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         process.on("SIGINT", stop);
         process.on("SIGTERM", stop);
       });
-      stopped();
-      return 0;
+      const relaunch = stopped();
+      progress(
+        "web",
+        relaunch ? "止まった。新しいコードで起き直す（サービス管理が起こし直す）" : "止まった",
+      );
+      return relaunch ? RELAUNCH_EXIT : 0;
     }
     if (sub === "open") {
       const parsed = parse(rest, [], ["--print"]);
@@ -840,6 +879,15 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       Number.isFinite(ms) && ms > 0 ? ms : 1000,
     );
   },
+  upgrade: async (args) => {
+    if (wantsHelp(args)) return help("upgrade");
+    const parsed = parse(args, [], ["--no-pull"]);
+    positionals(parsed, 0, "casm upgrade [--no-pull]");
+    requireHuman(process.env, tty(), "upgrade");
+    const result = await upgrade(ensureState(), { pull: !parsed.flags.has("--no-pull") });
+    json(result);
+    return result.web.state === "failed" || result.hub.state === "failed" ? 4 : 0;
+  },
   hub: async (args) => {
     if (wantsHelp(args)) return help("hub");
     const [sub, ...rest] = args;
@@ -860,7 +908,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       maxConcurrent: Number(raw),
     });
     json(result);
-    return 0;
+    return result.relaunch ? RELAUNCH_EXIT : 0;
   },
   coordinator: async (args) => {
     if (wantsHelp(args)) return help("coordinator");

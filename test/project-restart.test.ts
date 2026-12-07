@@ -18,6 +18,8 @@ import { refreshRecord } from "../src/run.ts";
 import { cliPath } from "../src/proc.ts";
 import { runHub } from "../src/project/hub.ts";
 import {
+  prepareRestart,
+  RELAUNCH_EXIT,
   registerRuntime,
   restart,
   startHub,
@@ -391,6 +393,23 @@ test("competing processes reclaim a dead keyed lock without removing a successor
     });
     for (const [code] of await Promise.all(contenders)) assert.equal(code, 0);
   } finally {
+    b.cleanup();
+  }
+});
+
+test("a service-managed hub asked to restart exits so its manager starts it again", async () => {
+  const b = projectBox({ INVOCATION_ID: "test", CASM_NO_SYSTEMD_SCOPE: "1" });
+  const path = join(b.dir, "runtime/hub.json");
+  const hub = spawn(process.execPath, [cliPath, "hub", "run"], { env: b.env, stdio: "ignore" });
+  const exited = once(hub, "exit");
+  try {
+    await until(() => existsSync(path), 5000);
+    const record = JSON.parse(readFileSync(path, "utf8"));
+    assert.equal(record.managed, true);
+    prepareRestart(b.dir, "hub", record.generation, randomUUID()).dispatch();
+    assert.deepEqual(await exited, [RELAUNCH_EXIT, null]);
+  } finally {
+    if (hub.exitCode === null && hub.signalCode === null) hub.kill();
     b.cleanup();
   }
 });
