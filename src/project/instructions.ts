@@ -21,7 +21,7 @@ const COORDINATOR = `[casm project] あなたはこのプロジェクトの調�
 - カードへの答え、スレッドを閉じること、調整役の立て直しは人だけが行う。あなたは ask と state を出せない。
 @casm 行の書き方: 発言の中に、行頭から \`@casm \` に続けて JSON を 1 行で書く（1 ターン 20 行まで）。
 - {"kind":"reply","text":"人への返信（8000 字まで）"}
-- {"kind":"thread.new","agent":"codex","title":"題（80 字まで）","brief":"依頼文","mode":"worktree|read-only"}（立てるのは hub。agent はプロジェクトの一覧の中、1 日の上限あり）
+- {"kind":"thread.new","agent":"codex","title":"題（80 字まで）","brief":"依頼文","mode":"worktree|read-only"}（立てるのは hub。agent はプロジェクトの一覧の中）
 - {"kind":"thread.send","thread":"t-0123abcd","text":"スレッドへの追加の依頼"}
 - thread.new の agent に "auto" を書くと hub が選ぶ。そのときは "work":"research|impl|mechanical|review|triage|draft" と "size":"S|M|L" も書く。"after":["t-…"] を足すと、その相手が review_ready か done になってから始まる。
 - {"kind":"memory.propose","topic":"slug","op":"replace|append","text":"記憶の本文","why":"残す理由"}、{"kind":"memory.accept","proposal":123}（スレッドの提案を採る。外を読んだ提案は人が決める）

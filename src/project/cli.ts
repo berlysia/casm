@@ -17,6 +17,8 @@ import {
   send,
 } from "./human.ts";
 import type { Tty } from "./human.ts";
+import { registerRuntime, restart, systemStatus } from "./runtime.ts";
+import type { Target } from "./runtime.ts";
 import { runHub } from "./hub.ts";
 import { watch } from "./watch.ts";
 import { loadWebConfig, publicOrigin } from "./web/config.ts";
@@ -271,6 +273,8 @@ ${START}
 
 使い方:
   casm hub run [--project <p>] [--once] [--max-concurrent <n>]
+  casm hub status [--json]
+  casm hub restart               （本人のみ）
 
   新しい依頼や答えを見つけて、調整役とスレッドのエージェントを起こす。別の端末で起動したままにする。
   --project を省くと全プロジェクトを巡回する。--once は一巡して終わる。
@@ -284,6 +288,8 @@ ${START}
 
 使い方:
   casm web                       127.0.0.1 で待ち受ける（Tailscale Serve で公開する）
+  casm web status [--json]
+  casm web restart               （本人のみ）
   casm web enroll                passkey を登録する URL を出す（本人のみ）
   casm web passkeys              登録済みの passkey を一覧
   casm web revoke <id>           passkey を取り消す（本人のみ）
@@ -337,6 +343,23 @@ function nextSteps(name: string): string {
   2. casm say ${name} -- "依頼内容"       （調整役に頼む）
   3. casm watch ${name}                  （受信箱を見て質問カードに答える。一度だけなら casm inbox ${name}）
 `;
+}
+
+async function serviceCommand(target: Target, sub: "status" | "restart", args: string[]) {
+  const parsed = parse(args, [], sub === "status" ? ["--json"] : []);
+  positionals(parsed, 0, `casm ${target} ${sub}`);
+  if (sub === "restart") {
+    requireHuman(process.env, tty(), target + " restart");
+    json(await restart(ensureState(), target));
+  } else {
+    const status = systemStatus(ensureState())[target];
+    if (parsed.flags.has("--json")) json(status);
+    else
+      process.stdout.write(
+        `${target}: ${status.running ? "running " + status.generation : "stopped"}${status.updateAvailable ? " (update available)" : ""}\n`,
+      );
+  }
+  return 0;
 }
 
 export const projectCommands: Record<string, (args: string[]) => Promise<number>> = {
@@ -605,22 +628,38 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
   web: async (args) => {
     if (wantsHelp(args)) return help("web");
     const [sub, ...rest] = args;
+    if (sub === "restart" || sub === "status") return serviceCommand("web", sub, rest);
     const dir = ensureState();
     if (sub === undefined) {
       const config = loadWebConfig(dir);
       const server = await startWeb(dir, config);
+      let stopped;
+      try {
+        stopped = registerRuntime(dir, "web");
+      } catch (error) {
+        await server.close();
+        throw error;
+      }
       const stopNotify = config.notify.ntfy === null ? () => {} : startNotify(dir, config);
       process.stderr.write(
         `casm web: listening on 127.0.0.1:${config.port}; publish it with\n  tailscale serve --bg --https=${config.httpsPort} http://127.0.0.1:${config.port}\nthen open ${publicOrigin(config)}/\n`,
       );
       await new Promise<void>((resolve) => {
+        let closing = false;
         const stop = (): void => {
+          if (closing) return;
+          closing = true;
           stopNotify();
-          void server.close().then(resolve);
+          void server.close().then(() => {
+            process.off("SIGINT", stop);
+            process.off("SIGTERM", stop);
+            resolve();
+          });
         };
-        process.once("SIGINT", stop);
-        process.once("SIGTERM", stop);
+        process.on("SIGINT", stop);
+        process.on("SIGTERM", stop);
       });
+      stopped();
       return 0;
     }
     if (sub === "enroll") {
@@ -663,6 +702,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
   hub: async (args) => {
     if (wantsHelp(args)) return help("hub");
     const [sub, ...rest] = args;
+    if (sub === "restart" || sub === "status") return serviceCommand("hub", sub, rest);
     if (sub === undefined) return help("hub", 2);
     if (sub !== "run")
       throw failure(2, `usage: casm hub run [--project <p>] [--once] (unknown subcommand: ${sub})`);

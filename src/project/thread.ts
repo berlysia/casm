@@ -220,6 +220,7 @@ export async function startWaiting(
   dir: string,
   env: NodeJS.ProcessEnv,
   project: string,
+  canStart = () => true,
 ): Promise<void> {
   const events = readEvents(dir, project);
   const lookup = recordLookup(dir);
@@ -249,6 +250,7 @@ export async function startWaiting(
       continue;
     }
     if (!deps.every((dep) => dep.state === "review_ready" || dep.state === "done")) continue;
+    if (!canStart()) break;
     let tainted = created.tainted === true;
     const parts: string[] = [];
     for (const dep of deps) {

@@ -1,3 +1,4 @@
+import { createInterface } from "node:readline";
 import { spawn, spawnSync } from "node:child_process";
 import {
   closeSync,
@@ -5,8 +6,10 @@ import {
   existsSync,
   fchmodSync,
   openSync,
+  readFileSync,
   realpathSync,
   rmSync,
+  writeFileSync,
   writeSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -122,6 +125,70 @@ export async function launchWorker(
   env: NodeJS.ProcessEnv,
   release: () => void,
 ): Promise<SessionRecord> {
+  if (
+    process.platform === "linux" &&
+    (env.INVOCATION_ID || env.NOTIFY_SOCKET) &&
+    env.CASM_NO_SYSTEMD_SCOPE !== "1"
+  ) {
+    // Only send the record after entering the scope. A missing binary, user bus or
+    // permission can therefore fall back without ever launching the worker twice.
+    const scope = spawn(
+      "systemd-run",
+      [
+        "--user",
+        "--scope",
+        "--quiet",
+        "--collect",
+        "--",
+        process.execPath,
+        fileURLToPath(import.meta.url),
+        dir,
+      ],
+      {
+        cwd: record.cwd,
+        env,
+        detached: true,
+        stdio: ["pipe", "pipe", "ignore"],
+        timeout: 12_000,
+        killSignal: "SIGKILL",
+      },
+    );
+    let assigned = false;
+    const exited = new Promise<void>((resolve) => {
+      scope.once("error", () => resolve());
+      scope.once("close", () => resolve());
+    });
+    scope.stdin.on("error", () => {
+      /* An early exit is handled on stdout close. */
+    });
+    try {
+      for await (const line of createInterface({ input: scope.stdout })) {
+        if (!assigned && line === "scope-ready") {
+          assigned = true;
+          scope.stdin.end(JSON.stringify(record));
+        } else if (assigned && line === "worker-spawned") {
+          release();
+        } else if (assigned) {
+          const result = JSON.parse(line) as { record?: SessionRecord; error?: string };
+          if (result.record) return result.record;
+          throw failure(1, result.error ?? "Worker startup failed");
+        }
+      }
+      await exited;
+      if (assigned) throw failure(1, "Scoped worker launcher exited before ready");
+    } finally {
+      if (assigned) release();
+    }
+  }
+  return launchDetached(dir, record, env, release);
+}
+
+async function launchDetached(
+  dir: string,
+  record: SessionRecord,
+  env: NodeJS.ProcessEnv,
+  release: () => void,
+): Promise<SessionRecord> {
   const child = spawn(process.execPath, [cliPath, "_worker", dir, record.casmId], {
     shell: false,
     detached: true,
@@ -158,6 +225,14 @@ export async function launchWorker(
           else reject(failure(message.exitCode ?? 1, message.error ?? "Worker startup failed"));
         },
       );
+      if (child.pid === undefined) return; // spawn error arrives on the listener above
+      const token = processStart(child.pid);
+      if (!token) {
+        clearTimeout(startup);
+        reject(failure(1, "Cannot identify worker process"));
+        return;
+      }
+      saveRecord(dir, { ...record, pid: child.pid, processStart: token });
       release();
       child.send({ go: true });
     });
@@ -557,4 +632,20 @@ function cloudPrompt(record: SessionRecord, job: CloudJob): string {
   ]
     .filter((part) => part !== null)
     .join("\n\n");
+}
+
+// systemd-run --scope preserves ordinary pipes. The actual supervisor gets its own
+// process group and the usual private Node IPC channel inside that scope.
+if (import.meta.main) {
+  writeSync(1, "scope-ready\n");
+  try {
+    const record = JSON.parse(readFileSync(0, "utf8")) as SessionRecord;
+    const ready = await launchDetached(process.argv[2]!, record, process.env, () =>
+      writeSync(1, "worker-spawned\n"),
+    );
+    writeFileSync(1, JSON.stringify({ record: ready }) + "\n");
+  } catch (error) {
+    writeFileSync(1, JSON.stringify({ error: errorMessage(error as Error) }) + "\n");
+    process.exitCode = 1;
+  }
 }

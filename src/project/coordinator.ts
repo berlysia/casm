@@ -140,9 +140,6 @@ export async function renew(
   return { casmId };
 }
 
-function utcDay(at: string): string {
-  return at.slice(0, 10);
-}
 // Requests the coordinator made with thread.new. A request is handled once: by a thread.created
 // that names it (requestSeq) or a thread.refused about it, so a hub restart cannot double it.
 export async function processRequests(
@@ -150,6 +147,7 @@ export async function processRequests(
   env: NodeJS.ProcessEnv,
   project: string,
   config: ProjectConfig,
+  canStart = () => true,
 ): Promise<number> {
   let opened = 0;
   const events = visible(readEvents(dir, project));
@@ -163,6 +161,7 @@ export async function processRequests(
   const cards = cardsOf(events);
   for (const request of events.filter((e) => e.kind === "thread.requested")) {
     if (handled.has(request.seq)) continue;
+    if (!canStart()) break;
     if (request.tainted === true) {
       const card = [...cards.values()].find((c) => c.about === request.seq && c.origin === "hub");
       if (card === undefined) {
@@ -195,15 +194,6 @@ export async function processRequests(
         refuse(dir, project, request.seq, "declined");
         continue;
       }
-    }
-    const today = utcDay(new Date().toISOString());
-    const count = visible(readEvents(dir, project)).filter(
-      (e) =>
-        e.kind === "thread.created" && typeof e.requestSeq === "number" && utcDay(e.at) === today,
-    ).length;
-    if (count >= config.dailyThreads) {
-      refuse(dir, project, request.seq, `daily limit ${config.dailyThreads}`);
-      continue;
     }
     let agent = String(request.agent);
     let model: string | undefined;

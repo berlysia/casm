@@ -4,6 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 
 export type MergeSnapshot = { merge: true; head: string; targetRef: string; branch: string };
 export type Bound =
+  | { kind: "system.restart"; target: "web" | "hub"; generation: string | null; opId: string }
   | { kind: "card"; project: string; card: string; option: number; cardSha256: string }
   | ({ kind: "close"; project: string; thread: string; verdict: string | null } & (
       | { merge?: false }

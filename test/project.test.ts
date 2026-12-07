@@ -38,7 +38,7 @@ test("init creates a private project directory", async () => {
     assert.equal(config.schemaVersion, 1);
     assert.equal(config.coordinator, "claude");
     assert.deepEqual(config.agents, ["claude", "codex", "opencode", "agy"]);
-    assert.equal(config.dailyThreads, 10);
+    assert.equal(Object.hasOwn(config, "dailyThreads"), false);
     assert.deepEqual(config.autonomy, { coordinatorTurns: 10, threadSendsPerDay: 20 });
     assert.equal(config.repo, repo);
   } finally {
