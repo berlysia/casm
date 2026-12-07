@@ -57,7 +57,7 @@ export type ProjectConfig = {
   repo: string;
   coordinator: "claude" | "codex" | "agy";
   agents: Agent[];
-  dailyThreads: number;
+  dailyThreads?: number;
   autonomy: { coordinatorTurns: number; threadSendsPerDay: number };
   // Stage 2, all optional: route for `auto` requests, outcome recording, compact thresholds.
   router?: { command: string[]; timeoutSec?: number };
@@ -208,7 +208,6 @@ export function initProject(
       projectId: randomUUID(),
       revision: 0,
       ...settings,
-      dailyThreads: 10,
       autonomy: { coordinatorTurns: 10, threadSendsPerDay: 20 },
     };
     const staging = mkdtempSync(join(root, ".create-"));

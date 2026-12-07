@@ -2,10 +2,12 @@
 // Tailscale Serve. Reads go through the same functions as inbox and thread read; the person's
 // word goes through recordMessage/recordAnswer/recordClose, with a passkey for answers and closes.
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { prepareRestart, restartStatus, systemStatus } from "../runtime.ts";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { failure } from "../../state.ts";
@@ -72,7 +74,7 @@ const staticDir = new URL("./static/", import.meta.url);
 
 class NotFound extends Error {}
 type Json = Record<string, unknown>;
-type Context = { login: string; body: Json };
+type Context = { login: string; body: Json; res: ServerResponse };
 type Route = {
   method: "GET" | "POST";
   pattern: RegExp;
@@ -87,6 +89,7 @@ export type WebOptions = {
   // Replaces the platform check (tests).
   allowPeer?: PeerCheck;
   now?: () => number;
+  sourceRoot?: string;
 };
 
 function mergeSnapshot(
@@ -266,7 +269,53 @@ export function createWebHandler(
     };
   }
 
+  const system = () => systemStatus(dir, options.sourceRoot);
   const routes: Route[] = [
+    { method: "GET", pattern: /^\/api\/system$/, run: system },
+    {
+      method: "GET",
+      pattern: /^\/api\/system\/restart\/([^/]+)$/,
+      run: ([id]) => {
+        const op = restartStatus(dir, id!);
+        if (!op) throw new NotFound("operation");
+        return op;
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/system\/restart-challenge$/,
+      run: (_, { body }) => {
+        const target = body.target;
+        if (target !== "hub" && target !== "web") throw failure(2, "Expected hub or web");
+        const { generation } = system()[target];
+        if (body.generation !== undefined && generation !== body.generation)
+          throw failure(4, "Runtime generation changed");
+        if (!generation) throw failure(4, target + " is stopped");
+        const opId = randomUUID();
+        return { ...issue({ kind: "system.restart", target, generation, opId }), opId };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/system\/restart$/,
+      run: (_, { body, res }) => {
+        const { bound, challenge } = approve(body, "system.restart", (candidate) => {
+          if (
+            body.opId !== candidate.opId ||
+            (body.target !== undefined && body.target !== candidate.target)
+          )
+            throw new WebAuthnError("challenge was issued for another restart");
+        });
+        consume(challenge);
+        const { opId, target, generation } = bound;
+        const request = prepareRestart(dir, target, generation, opId);
+        res.once("finish", () => request.dispatch());
+        res.once("close", () => {
+          if (!res.writableFinished) request.dispatch(true);
+        });
+        return { ok: true, opId, target, mode: request.mode };
+      },
+    },
     {
       method: "GET",
       pattern: /^\/api\/projects$/,
@@ -720,6 +769,7 @@ export function createWebHandler(
     const contentPath = method === "GET" && /^\/api\/p\/[^/]+\/(?:memory|files)\//.test(rawPath);
     const path = contentPath ? rawPath : new URL(target, "http://casm.invalid").pathname;
     if (method === "GET" && !path.startsWith("/api/")) return serveStatic(path, res);
+    if (method === "GET" && path === "/api/events") return streamSystem(res);
     const events = /^\/api\/p\/([^/]+)\/events$/.exec(path);
     if (method === "GET" && events !== null) return stream(project(decode(events[1]!)), res);
     const live = /^\/api\/p\/([^/]+)\/threads\/([^/]+)\/live$/.exec(path);
@@ -731,12 +781,38 @@ export function createWebHandler(
       if (match === null) continue;
       const body = method === "POST" ? await readBody(req) : {};
       const parts = match.slice(1);
-      const result = route.run(route.rawPath ? parts : parts.map(decode), { login, body });
+      const result = route.run(route.rawPath ? parts : parts.map(decode), { login, body, res });
       return reply(res, 200, result);
     }
     if (contentPath && /^\/api\/p\/[^/]+\/memory\/[^/]*\//.test(path))
       throw failure(2, "Invalid topic");
     throw new NotFound(path);
+  }
+
+  function streamSystem(res: ServerResponse): void {
+    let last = JSON.stringify(system());
+    res.writeHead(200, {
+      "content-type": "text/event-stream",
+      "cache-control": "no-store",
+      connection: "keep-alive",
+    });
+    res.write(`event: system\ndata: ${last}\n\n`);
+    const changes = setInterval(() => {
+      try {
+        const next = JSON.stringify(system());
+        if (next !== last) {
+          last = next;
+          res.write(`event: system\ndata: ${last}\n\n`);
+        }
+      } catch {
+        res.end();
+      }
+    }, 2000);
+    const heartbeat = setInterval(() => res.write(": keepalive\n\n"), 15000);
+    res.once("close", () => {
+      clearInterval(changes);
+      clearInterval(heartbeat);
+    });
   }
 
   function stream(name: string, res: ServerResponse): void {
@@ -858,7 +934,12 @@ export async function startWeb(
 ): Promise<WebServer> {
   const allow = options.allowPeer ?? platformPeerCheck(options.peerUid ?? 0);
   const http = createServer(createWebHandler(dir, config, options));
+  // The net server owns the listening socket. Track even peers still being checked
+  // so an open SSE stream or a slow peer lookup cannot hold the port during handoff.
+  const connections = new Set<Socket>();
   const server = createNetServer({ pauseOnConnect: true }, (socket) => {
+    connections.add(socket);
+    socket.once("close", () => connections.delete(socket));
     const { remotePort, localPort } = socket;
     void (async () => {
       let ok = false;
@@ -886,8 +967,8 @@ export async function startWeb(
     port: (server.address() as AddressInfo).port,
     close: () =>
       new Promise<void>((resolve) => {
-        http.closeAllConnections();
         server.close(() => resolve());
+        for (const socket of connections) socket.destroy();
       }),
   };
 }

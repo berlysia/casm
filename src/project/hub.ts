@@ -2,9 +2,11 @@
 // finished turns to the coordinator, and wakes threads that have undelivered events with one
 // resume each. Delivery is at least once: a crash between the resume and its "delivered" record
 // delivers the same seqs again, which the body's [seq N] markers let the reader see.
-import { milliseconds, sleep } from "../proc.ts";
+import { setTimeout as delay } from "node:timers/promises";
+import { registerRuntime } from "./runtime.ts";
+import { milliseconds } from "../proc.ts";
 import { cancel, resume } from "../run.ts";
-import { acquireKeyedLock, errorMessage } from "../state.ts";
+import { acquireKeyedLock, errorMessage, listRecords, processMatches } from "../state.ts";
 import type { Failure, SessionRecord } from "../state.ts";
 import { wakeBody } from "./body.ts";
 import { compactStep, compacting } from "./compact.ts";
@@ -251,12 +253,11 @@ async function wake(
   env: NodeJS.ProcessEnv,
   project: string,
   config: ProjectConfig,
-  options: HubOptions,
+  canStart: () => boolean,
 ): Promise<number> {
   const { events, list } = views(dir, project);
   const cards = cardsOf(visible(events));
   const byThread = new Map(list.map((view) => [view.thread, view]));
-  let running = list.filter((view) => view.state === "working").length;
   let woke = 0;
   const candidates = list
     .filter((view) => view.undelivered.length > 0)
@@ -270,7 +271,7 @@ async function wake(
   const head = memoryHead(dir, project);
   const compactInProgress = compacting(events) !== null;
   for (const view of candidates) {
-    if (running >= options.maxConcurrent) break;
+    if (!canStart()) break;
     const pending = view.undelivered;
     const applyWakeLimit = !pending.some(isHumanInput) && !hasCompletion(view);
     if (
@@ -390,7 +391,6 @@ async function wake(
           turn: record.turns.length + 1,
         });
       }
-      running += 1;
       woke += 1;
     } catch (error) {
       const failed = error as Failure;
@@ -421,6 +421,8 @@ async function wake(
             ? []
             : [{ kind: "thread.failed", origin: "hub", thread: view.thread, reason }],
         );
+      else
+        append(dir, project, { kind: "wake.failed", origin: "hub", thread: view.thread, reason });
     }
   }
   return woke;
@@ -482,6 +484,7 @@ export async function sweep(
   env: NodeJS.ProcessEnv,
   project: string,
   options: HubOptions,
+  stopping = () => false,
 ): Promise<number> {
   const release = acquireKeyedLock(dir, `sweep:${project}`);
   try {
@@ -489,8 +492,18 @@ export async function sweep(
     const graceMs = milliseconds(env, "CASM_HUB_GRACE_MS", 60_000);
     failOrphans(dir, project, views(dir, project).list, graceMs);
     processProposals(dir, project);
-    await startWaiting(dir, env, project);
-    await processRequests(dir, env, project, config);
+    const canStart = () =>
+      !stopping() &&
+      listRecords(dir).filter(
+        (record) =>
+          record.project &&
+          record.status === "running" &&
+          processMatches(record.pid, record.processStart),
+      ).length < options.maxConcurrent;
+    await startWaiting(dir, env, project, canStart);
+    if (stopping()) return 0;
+    await processRequests(dir, env, project, config, canStart);
+    if (stopping()) return 0;
     limitSends(dir, project, config, readEvents(dir, project));
     reportAndClose(dir, project);
     await interruptCoordinator(dir, project, env);
@@ -499,8 +512,9 @@ export async function sweep(
     const interrupted =
       latest.events.findLast((e) => e.kind === "turn.finished" && e.thread === COORD)?.status ===
       "interrupted";
-    const compacted = !interrupted && (await compactStep(dir, env, project, config, latest.list));
-    return (compacted ? 1 : 0) + (await wake(dir, env, project, config, options));
+    const compacted =
+      !interrupted && canStart() && (await compactStep(dir, env, project, config, latest.list));
+    return (compacted ? 1 : 0) + (await wake(dir, env, project, config, canStart));
   } finally {
     release();
   }
@@ -512,33 +526,43 @@ export async function runHub(
   options: HubOptions,
 ): Promise<{ woke: number }> {
   if (options.project !== undefined) requireActiveProject(dir, options.project);
-  const release = acquireKeyedLock(dir, "casm-hub", { attempts: 1 });
   const pollMs = milliseconds(env, "CASM_HUB_POLL_MS", 2000);
+  const release = acquireKeyedLock(dir, "casm-hub", { attempts: 1 });
+  const controller = new AbortController();
   let stop = false;
   const onSignal = (): void => {
     stop = true;
+    controller.abort();
   };
-  process.once("SIGINT", onSignal);
-  process.once("SIGTERM", onSignal);
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
   let woke = 0;
+  let stopped: (() => void) | undefined;
   try {
+    if (!options.once) stopped = registerRuntime(dir, "hub", env);
     for (;;) {
       const projects = options.project === undefined ? listProjects(dir) : [options.project];
       for (const project of projects) {
+        if (stop) break;
         try {
-          woke += await sweep(dir, env, project, options);
+          woke += await sweep(dir, env, project, options, () => stop);
         } catch (error) {
           if (options.project !== undefined) throw error;
           process.stderr.write(`casm hub: ${project}: ${errorMessage(error as Error)}\n`);
         }
       }
       if (options.once || stop) return { woke };
-      await sleep(pollMs);
+      try {
+        await delay(pollMs, undefined, { signal: controller.signal });
+      } catch (error) {
+        if (!stop) throw error;
+      }
       if (stop) return { woke };
     }
   } finally {
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
     release();
+    stopped?.();
   }
 }
