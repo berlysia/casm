@@ -2,9 +2,13 @@
 // it approves; the answer uses the bound value, never what the request body says.
 import { createHash, randomBytes } from "node:crypto";
 
+export type MergeSnapshot = { merge: true; head: string; targetRef: string; branch: string };
 export type Bound =
   | { kind: "card"; project: string; card: string; option: number; cardSha256: string }
-  | { kind: "close"; project: string; thread: string; verdict: string | null }
+  | ({ kind: "close"; project: string; thread: string; verdict: string | null } & (
+      | { merge?: false }
+      | (MergeSnapshot & { explicitTarget?: boolean })
+    ))
   | { kind: "enroll"; token: string }
   | {
       kind: "project.create";

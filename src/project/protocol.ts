@@ -62,7 +62,10 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
   },
   reply: {
     roles: ["coordinator"],
-    fields: { text: { type: "text", min: 1, max: 8000, newline: true } },
+    fields: {
+      replyTo: { type: "seq", optional: true },
+      text: { type: "text", min: 1, max: 8000, newline: true },
+    },
   },
   "thread.new": {
     roles: ["coordinator"],

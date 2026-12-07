@@ -6,7 +6,16 @@ import { readFileSync } from "node:fs";
 import { failure, ensureState } from "../state.ts";
 import type { WorkerMode } from "../worktree.ts";
 import { renew } from "./coordinator.ts";
-import { agentMarked, answer, close, originOf, requireHuman, say, send } from "./human.ts";
+import {
+  agentMarked,
+  answer,
+  close,
+  originOf,
+  recordTarget,
+  requireHuman,
+  say,
+  send,
+} from "./human.ts";
 import type { Tty } from "./human.ts";
 import { runHub } from "./hub.ts";
 import { watch } from "./watch.ts";
@@ -89,6 +98,12 @@ export function parse(
   if (needsText && result.text === null) throw failure(2, `Expected -- <text|-> — ${rule}`);
   return result;
 }
+function replyOptions(parsed: Parsed): { replyTo?: number } {
+  const seq = value(parsed, "--reply-to");
+  if (seq === undefined) return {};
+  if (!/^[1-9][0-9]*$/.test(seq)) throw failure(2, "Expected a positive seq");
+  return { replyTo: Number(seq) };
+}
 // casm <command> help, or -h / --help before any --.
 function wantsHelp(args: string[]): boolean {
   const end = args.indexOf("--");
@@ -118,11 +133,12 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   project delete <name> --yes
   project propose <name> --cwd <repo> [--coordinator <agent>] [--agents <a,b,...>] [--why <text>]
   thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
-  thread send <project> <thread> -- <message|->
+  thread send <project> <thread> [--reply-to <seq>] -- <message|->
   thread list <project> [--json]
   thread read <project> <thread> [--json]
+  thread target <project> <thread> <ref>
   thread close <project> <thread> [--verdict adopted|patched|redone|discarded]   (person only)
-  say <project> -- <message|->
+  say <project> [--interrupt] [--reply-to <seq>] -- <message|->
   answer <project> <card> <number>   (person only)
   inbox <project> [--json]
   watch <project>   (keeps the inbox on screen; the person answers cards there)
@@ -186,9 +202,10 @@ ${START}
 使い方:
   casm thread list <project> [--json]
   casm thread read <project> <thread> [--json]
-  casm thread send <project> <thread> -- <message|->
+  casm thread send <project> <thread> [--reply-to <seq>] -- <message|->
   casm thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place]
                   [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
+  casm thread target <project> <thread> <ref>
   casm thread close <project> <thread> [--verdict adopted|patched|redone|discarded]   （本人のみ）
 
   <thread> は t- と 16 進 8 桁（例: t-0123abcd）。casm thread list <project> で確かめる。
@@ -203,7 +220,7 @@ ${START}
   say: `casm say — 調整役に話しかける（依頼・追加の指示・質問）
 
 使い方:
-  casm say <project> -- <message|->
+  casm say <project> [--interrupt] [--reply-to <seq>] -- <message|->
 
   本文は -- の後ろに 1 つの引数で渡す（空白を含むなら引用符で囲む）。
   -- - なら標準入力から読む。調整役は casm hub run が動いていれば次の巡回で読む。
@@ -471,10 +488,21 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       json({ thread: created.thread, handle: created.handle, state: created.state });
       return 0;
     }
+    if (sub === "target") {
+      const [project, thread, ref] = positionals(
+        parse(rest, [], []),
+        3,
+        "casm thread target <project> <thread> <ref>",
+      );
+      requireHuman(process.env, tty(), "thread target");
+      const event = recordTarget(dir, project!, thread!, ref!, { assurance: "tty" });
+      json({ seq: event.seq, targetRef: event.targetRef });
+      return 0;
+    }
     if (sub === "send") {
       const parsed = parse(
         rest,
-        [],
+        ["--reply-to"],
         [],
         true,
         'casm thread send my-app t-0123abcd -- "テストも足して"',
@@ -482,7 +510,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       const [project, thread] = positionals(
         parsed,
         2,
-        "casm thread send <project> <thread> -- <message|->",
+        "casm thread send <project> <thread> [--reply-to <seq>] -- <message|->",
       );
       checkName(project!);
       const event = send(
@@ -493,6 +521,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         process.env,
         tty(),
         parsed.stdinBody,
+        replyOptions(parsed).replyTo,
       );
       json({ seq: event.seq, origin: event.origin, vouched: event.vouched === true });
       return 0;
@@ -528,15 +557,28 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     }
     throw failure(
       2,
-      `usage: casm thread new|send|list|read|close ... (unknown subcommand: ${sub})`,
+      `usage: casm thread new|send|list|read|target|close ... (unknown subcommand: ${sub})`,
     );
   },
   say: async (args) => {
     if (wantsHelp(args)) return help("say");
-    const parsed = parse(args, [], [], true, 'casm say my-app -- "ログイン画面のバグを直して"');
-    const [project] = positionals(parsed, 1, "casm say <project> -- <message|->");
+    const parsed = parse(
+      args,
+      ["--reply-to"],
+      ["--interrupt"],
+      true,
+      'casm say my-app -- "ログイン画面のバグを直して"',
+    );
+    const [project] = positionals(
+      parsed,
+      1,
+      "casm say <project> [--interrupt] [--reply-to <seq>] -- <message|->",
+    );
     checkName(project!);
-    const event = say(ensureState(), project!, parsed.text!, process.env, tty(), parsed.stdinBody);
+    const event = say(ensureState(), project!, parsed.text!, process.env, tty(), parsed.stdinBody, {
+      ...replyOptions(parsed),
+      interrupt: parsed.flags.has("--interrupt"),
+    });
     json({ seq: event.seq, origin: event.origin, vouched: event.vouched === true });
     return 0;
   },

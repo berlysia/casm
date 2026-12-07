@@ -1,7 +1,7 @@
 // casm web: the person's window onto the projects on this machine, served on 127.0.0.1 behind
 // Tailscale Serve. Reads go through the same functions as inbox and thread read; the person's
 // word goes through recordMessage/recordAnswer/recordClose, with a passkey for answers and closes.
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
@@ -11,7 +11,14 @@ import { join } from "node:path";
 import { failure } from "../../state.ts";
 import type { Failure } from "../../state.ts";
 import { listShelf, readShelfFile } from "../files.ts";
-import { checkClose, findCard, recordAnswer, recordClose, recordMessage } from "../human.ts";
+import {
+  checkClose,
+  findCard,
+  recordAnswer,
+  recordClose,
+  recordMessage,
+  recordTarget,
+} from "../human.ts";
 import { indexText, topicBody, topics } from "../memory.ts";
 import { inboxJson, threadEvents, threadListJson } from "../render.ts";
 import {
@@ -28,10 +35,10 @@ import {
   readConfig,
   readEvents,
 } from "../store.ts";
-import { allThreads, threadView } from "../thread.ts";
+import { allThreads, branchRef, recordLookup, repoGit, threadView } from "../thread.ts";
 import { checkRequest, Forbidden } from "./auth.ts";
 import { Challenges, signedChallenge } from "./challenges.ts";
-import type { Bound } from "./challenges.ts";
+import type { Bound, MergeSnapshot } from "./challenges.ts";
 import {
   creationOptions,
   listProposals,
@@ -82,6 +89,104 @@ export type WebOptions = {
   now?: () => number;
 };
 
+function mergeSnapshot(
+  dir: string,
+  project: string,
+  thread: string,
+  target: unknown,
+  checkingBound = false,
+) {
+  const view = threadView(dir, project, thread);
+  const record = view.casmId ? recordLookup(dir)(view.casmId) : null;
+  const tree = record?.worktree;
+  if (
+    !tree ||
+    record.mode !== "worktree" ||
+    record.status !== "done" ||
+    tree.error ||
+    view.state === "done" ||
+    tree.commits < 1 ||
+    tree.head === tree.base ||
+    !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree.head)
+  )
+    throw failure(2, "A merge requires an open worktree thread with a finished snapshot");
+  const targetRef = branchRef(tree.repo, target === undefined ? view.targetRef : target);
+  const source = branchRef(tree.repo, tree.branch);
+  if (
+    source === targetRef ||
+    repoGit(tree.repo, ["rev-parse", "--verify", source]).stdout?.trim() !== tree.head
+  )
+    throw failure(
+      checkingBound ? 4 : 2,
+      "The source branch no longer matches the snapshot or is the target",
+    );
+  return { repo: tree.repo, merge: true as const, targetRef, head: tree.head, branch: tree.branch };
+}
+
+function checkMerge(repo: string, bound: MergeSnapshot): void {
+  const status = repoGit(repo, [
+    "status",
+    "--porcelain",
+    "--untracked-files=all",
+    "--ignore-submodules=none",
+  ]);
+  if (
+    status.status !== 0 ||
+    status.stdout ||
+    repoGit(repo, ["symbolic-ref", "-q", "HEAD"]).stdout?.trim() !== bound.targetRef
+  )
+    throw failure(4, "Check out the target branch with a clean working tree before merging");
+  if (repoGit(repo, ["merge-base", "--is-ancestor", bound.head, bound.targetRef]).status === 0)
+    throw failure(4, "The target already contains this snapshot");
+  for (const name of [
+    "MERGE_HEAD",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    "rebase-merge",
+    "rebase-apply",
+    "sequencer",
+  ]) {
+    const path = repoGit(repo, ["rev-parse", "--path-format=absolute", "--git-path", name]);
+    if (path.status !== 0 || existsSync(path.stdout.trim()))
+      throw failure(4, "Another Git operation is in progress");
+  }
+}
+
+function mergeApproved(repo: string, bound: MergeSnapshot) {
+  // Merge the verified object so a concurrent branch move cannot substitute another commit.
+  const result = repoGit(repo, [
+    "merge",
+    "--no-ff",
+    "--no-edit",
+    "--no-autostash",
+    "--no-overwrite-ignore",
+    "--commit",
+    "--no-squash",
+    "-m",
+    "Merge " + bound.branch,
+    bound.head,
+  ]);
+  if (result.status !== 0) {
+    repoGit(repo, ["merge", "--abort"]);
+    checkMerge(repo, bound);
+    throw failure(4, "Merge failed: " + result.stderr.trim() + " " + result.stdout.trim());
+  }
+  const commit = repoGit(repo, ["rev-parse", "--verify", "HEAD"]);
+  if (commit.status !== 0) throw failure(4, "Cannot read merge commit");
+  return { branch: bound.branch, into: bound.targetRef, commit: commit.stdout.trim() };
+}
+
+function messageOptions(body: Json, coord = false) {
+  if (body.replyTo !== undefined && typeof body.replyTo !== "number")
+    throw failure(2, "Expected a numeric replyTo");
+  if (coord && body.interrupt !== undefined && typeof body.interrupt !== "boolean")
+    throw failure(2, "Expected a boolean interrupt");
+  return {
+    ...(body.replyTo === undefined ? {} : { replyTo: body.replyTo }),
+    interrupt: coord && body.interrupt === true,
+  };
+}
+
 export function createWebHandler(
   dir: string,
   config: WebConfig,
@@ -105,6 +210,7 @@ export function createWebHandler(
   const approve = <K extends Bound["kind"]>(
     body: Json,
     kind: K,
+    beforeVerify?: (bound: Extract<Bound, { kind: K }>) => void,
   ): { bound: Extract<Bound, { kind: K }>; challenge: string; proof: Json } => {
     const credential = body.credential as
       | { id?: unknown; response?: Record<string, unknown> }
@@ -122,6 +228,7 @@ export function createWebHandler(
     const challenge = signedChallenge(assertion.clientDataJSON);
     const bound = challenge === null ? null : challenges.peek(challenge);
     if (bound === null || bound.kind !== kind) throw new WebAuthnError("challenge is not live");
+    beforeVerify?.(bound as Extract<Bound, { kind: K }>);
     const stored = listCredentials(dir).find((c) => c.id === assertion.id);
     if (stored === undefined) throw new WebAuthnError("7.2.7: credential is not registered");
     const signCount = verifyAssertion(assertion, expected(challenge!), stored);
@@ -245,10 +352,17 @@ export function createWebHandler(
       method: "POST",
       pattern: /^\/api\/p\/([^/]+)\/say$/,
       run: ([name], { login, body }) => {
-        const event = recordMessage(dir, project(name!), COORD, text(body), {
-          assurance: "tailnet",
-          by: login,
-        });
+        const event = recordMessage(
+          dir,
+          project(name!),
+          COORD,
+          text(body),
+          {
+            assurance: "tailnet",
+            by: login,
+          },
+          messageOptions(body, true),
+        );
         return { seq: event.seq };
       },
     },
@@ -259,11 +373,29 @@ export function createWebHandler(
         const p = project(name!);
         checkThread(thread!);
         if (thread === COORD) throw failure(2, "Use say to talk to the coordinator");
-        const event = recordMessage(dir, p, thread!, text(body), {
+        const event = recordMessage(
+          dir,
+          p,
+          thread!,
+          text(body),
+          {
+            assurance: "tailnet",
+            by: login,
+          },
+          messageOptions(body),
+        );
+        return { seq: event.seq };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/threads\/([^/]+)\/target$/,
+      run: ([name, thread], { login, body }) => {
+        const event = recordTarget(dir, project(name!), thread!, body.targetRef, {
           assurance: "tailnet",
           by: login,
         });
-        return { seq: event.seq };
+        return { seq: event.seq, targetRef: event.targetRef };
       },
     },
     {
@@ -318,9 +450,26 @@ export function createWebHandler(
         const verdict = body.verdict === undefined || body.verdict === null ? null : body.verdict;
         if (verdict !== null && typeof verdict !== "string") throw failure(2, "Bad verdict");
         checkClose(thread!, verdict ?? undefined);
-        threadView(dir, p, thread!);
-        const challenge = challenges.issue({ kind: "close", project: p, thread: thread!, verdict });
-        return { challenge, rpId: config.host, allowCredentials: allowCredentials() };
+        if (body.merge !== undefined && typeof body.merge !== "boolean")
+          throw failure(2, "Expected boolean merge");
+        if (body.merge === true) {
+          if (verdict !== null && verdict !== "adopted")
+            throw failure(2, "A merge requires the adopted verdict");
+          const { branch, head, targetRef } = mergeSnapshot(dir, p, thread!, body.targetRef);
+          return issue({
+            kind: "close",
+            project: p,
+            thread: thread!,
+            verdict: "adopted",
+            merge: true,
+            ...(body.targetRef === undefined ? {} : { explicitTarget: true }),
+            branch,
+            head,
+            targetRef,
+          });
+        }
+        if (threadView(dir, p, thread!).state === "done") throw failure(2, "Thread already closed");
+        return issue({ kind: "close", project: p, thread: thread!, verdict });
       },
     },
     {
@@ -329,20 +478,40 @@ export function createWebHandler(
       run: ([name, thread], { login, body }) => {
         const p = project(name!);
         checkThread(thread!);
-        const { bound, challenge, proof } = approve(body, "close");
-        if (bound.project !== p || bound.thread !== thread)
-          throw new WebAuthnError("challenge was issued for another thread");
-        const event = recordClose(
-          dir,
-          p,
-          thread!,
-          bound.verdict ?? undefined,
-          { assurance: "passkey", by: login, ...proof },
-          () => {
-            if (!challenges.consume(challenge)) throw failure(2, "The challenge was already used");
-          },
-        );
-        return { seq: event.seq };
+        const event = recordClose(dir, p, thread!, undefined, () => {
+          let repo = "";
+          const { bound, challenge, proof } = approve(body, "close", (candidate) => {
+            if (candidate.project !== p || candidate.thread !== thread)
+              throw new WebAuthnError("challenge was issued for another thread");
+            if (candidate.merge) {
+              const snapshot = mergeSnapshot(
+                dir,
+                p,
+                thread!,
+                candidate.explicitTarget ? candidate.targetRef : undefined,
+                true,
+              );
+              if (
+                candidate.branch !== snapshot.branch ||
+                candidate.head !== snapshot.head ||
+                candidate.targetRef !== snapshot.targetRef
+              )
+                throw failure(4, "The snapshot changed after confirmation");
+              repo = snapshot.repo;
+              checkMerge(repo, candidate);
+            }
+          });
+          consume(challenge);
+          const merged = bound.merge ? mergeApproved(repo, bound) : undefined;
+          return {
+            assurance: "passkey",
+            by: login,
+            ...proof,
+            ...(bound.verdict === null ? {} : { verdict: bound.verdict }),
+            ...(merged ? { merged } : {}),
+          };
+        });
+        return { seq: event.seq, merged: event.merged };
       },
     },
     {

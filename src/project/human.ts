@@ -3,19 +3,12 @@
 // clear these variables. Stage 5 adds presence-bound approval; until then assurance is "tty".
 import { AGENT_HINTS, localAgentName } from "../envelope.ts";
 import { failure } from "../state.ts";
-import { cardsOf, visible } from "./derive.ts";
+import { cardsOf, deriveThread, visible } from "./derive.ts";
 import type { Card } from "./derive.ts";
 import { textProblem } from "./protocol.ts";
-import {
-  appendEvents,
-  checkCard,
-  checkThread,
-  COORD,
-  requireActiveProject,
-  readEvents,
-} from "./store.ts";
-import type { Event, Origin } from "./store.ts";
-import { threadView } from "./thread.ts";
+import { appendEvents, checkCard, checkThread, COORD, requireActiveProject } from "./store.ts";
+import type { Event, NewEvent, Origin } from "./store.ts";
+import { branchRef, recordLookup } from "./thread.ts";
 
 export type Tty = { stdin: boolean; stderr: boolean };
 const AGENT_MARKERS = ["CASM_DEPTH", "CASM_SELF", "CASM_PARENT", ...AGENT_HINTS];
@@ -149,28 +142,90 @@ function closedOrFailed(events: Event[], thread: string): boolean {
 export function originOf(env: NodeJS.ProcessEnv, tty: Tty, bodyOnStdin: boolean): Origin {
   return isHuman(env, tty, bodyOnStdin) ? "human" : "agent";
 }
-// The person's message from the web (stage 5): origin human, confirmed by the tailnet identity.
+export type MessageOptions = { replyTo?: number; interrupt?: boolean };
+
+function writeMessage(
+  dir: string,
+  project: string,
+  thread: string,
+  text: string,
+  author: { origin: Origin; from: string; vouched?: boolean } & Partial<Proof>,
+  options: MessageOptions,
+): Event {
+  checkThread(thread);
+  checkMessage(text);
+  return appendEvents(dir, project, (events) => {
+    const { replyTo, interrupt } = options;
+    if (
+      replyTo !== undefined &&
+      (!Number.isSafeInteger(replyTo) || !events.some((e) => e.seq === replyTo))
+    )
+      throw failure(2, "replyTo must name an existing event in this project");
+    const lookup = recordLookup(dir);
+    const view = deriveThread(events, thread, lookup);
+    if (thread !== COORD && view.createdSeq === null)
+      throw failure(2, "Thread not found: " + thread);
+    if (thread !== COORD && (view.state === "done" || view.state === "failed"))
+      throw failure(2, "Thread is " + view.state + "; start a new thread — 続きは調整役に頼む");
+    const message: NewEvent = {
+      kind: "message",
+      ...author,
+      thread,
+      text,
+      ...(replyTo === undefined ? {} : { replyTo }),
+      ...(interrupt ? { interrupt: true } : {}),
+    };
+    if (!interrupt) return [message];
+    if (thread !== COORD || (author.origin !== "human" && !author.vouched))
+      throw failure(13, "Interrupt needs the person or their interactive session");
+    const previous = events.findLast(
+      (e) => e.kind === "message" && e.thread === COORD && e.interrupt === true,
+    );
+    if (author.assurance === "tailnet" && previous && Date.now() - Date.parse(previous.at) < 3000)
+      throw failure(4, "Wait three seconds between interrupts");
+    const record = view.casmId ? lookup(view.casmId) : null;
+    return record?.status === "running"
+      ? [
+          message,
+          {
+            kind: "coord.interrupt",
+            origin: author.origin,
+            thread,
+            casmId: record.casmId,
+            turn: record.turns.length + 1,
+          },
+        ]
+      : [message];
+  })[0]!;
+}
+
 export function recordMessage(
   dir: string,
   project: string,
   thread: string,
   text: string,
   proof: Proof,
+  options: MessageOptions = {},
 ): Event {
-  requireActiveProject(dir, project);
-  checkThread(thread);
-  checkMessage(text);
-  if (thread !== COORD) {
-    const view = threadView(dir, project, thread);
-    if (view.state === "done" || view.state === "failed")
-      throw failure(2, `Thread is ${view.state}; start a new thread — 続きは調整役に頼む`);
-  } else readEvents(dir, project);
-  return appendEvents(dir, project, (events) => {
-    if (thread !== COORD && closedOrFailed(events, thread))
-      throw failure(2, `Thread is closed: ${thread} — 続きは調整役に頼む`);
-    return [{ ...proof, kind: "message", origin: "human", thread, text, from: "human" }];
-  })[0]!;
+  return writeMessage(
+    dir,
+    project,
+    thread,
+    text,
+    { ...proof, origin: "human", from: "human" },
+    options,
+  );
 }
+
+function messageAuthor(env: NodeJS.ProcessEnv, tty: Tty, bodyOnStdin: boolean) {
+  const origin = originOf(env, tty, bodyOnStdin);
+  return {
+    origin,
+    from: origin === "human" ? "human" : agentFrom(env),
+    ...(origin === "agent" && vouchedBySession(env) ? { vouched: true } : {}),
+  };
+}
+
 export function send(
   dir: string,
   project: string,
@@ -179,35 +234,19 @@ export function send(
   env: NodeJS.ProcessEnv,
   tty: Tty,
   bodyOnStdin: boolean,
+  replyTo?: number,
 ): Event {
-  requireActiveProject(dir, project);
-  checkThread(thread);
-  if (thread === COORD)
-    throw failure(2, `Use casm say to talk to the coordinator — 例: casm say ${project} -- "..."`);
-  checkMessage(text);
-  const view = threadView(dir, project, thread);
-  if (view.state === "done" || view.state === "failed")
-    throw failure(
-      2,
-      `Thread is ${view.state}; start a new thread — 続きは調整役に頼む（casm say ${project} -- "..."）`,
-    );
-  const origin = originOf(env, tty, bodyOnStdin);
-  const vouched = origin === "agent" && vouchedBySession(env);
-  return appendEvents(dir, project, (events) => {
-    if (closedOrFailed(events, thread))
-      throw failure(2, `Thread is closed: ${thread} — 続きは調整役に頼む`);
-    return [
-      {
-        kind: "message",
-        origin,
-        thread,
-        text,
-        from: origin === "human" ? "human" : agentFrom(env),
-        ...(vouched ? { vouched: true } : {}),
-      },
-    ];
-  })[0]!;
+  if (thread === COORD) throw failure(2, "Use casm say to talk to the coordinator");
+  return writeMessage(
+    dir,
+    project,
+    thread,
+    text,
+    messageAuthor(env, tty, bodyOnStdin),
+    replyTo === undefined ? {} : { replyTo },
+  );
 }
+
 export function say(
   dir: string,
   project: string,
@@ -215,21 +254,33 @@ export function say(
   env: NodeJS.ProcessEnv,
   tty: Tty,
   bodyOnStdin: boolean,
+  options: MessageOptions = {},
 ): Event {
-  checkMessage(text);
-  readEvents(dir, project);
-  const origin = originOf(env, tty, bodyOnStdin);
-  const vouched = origin === "agent" && vouchedBySession(env);
-  return appendEvents(dir, project, () => [
-    {
-      kind: "message",
-      origin,
-      thread: COORD,
-      text,
-      from: origin === "human" ? "human" : agentFrom(env),
-      ...(vouched ? { vouched: true } : {}),
-    },
-  ])[0]!;
+  return writeMessage(dir, project, COORD, text, messageAuthor(env, tty, bodyOnStdin), options);
+}
+
+export function recordTarget(
+  dir: string,
+  project: string,
+  thread: string,
+  ref: unknown,
+  proof: Proof,
+): Event {
+  checkThread(thread, false);
+  return appendEvents(dir, project, (events) => {
+    const lookup = recordLookup(dir);
+    const view = deriveThread(events, thread, lookup);
+    if (!view.createdSeq || view.state === "done") throw failure(2, "Expected an open thread");
+    const record = view.casmId ? lookup(view.casmId) : null;
+    const created = events.find((e) => e.seq === view.createdSeq)!;
+    const repo =
+      record?.worktree?.repo ??
+      (typeof created.cwd === "string" ? created.cwd : requireActiveProject(dir, project).repo);
+    const targetRef = branchRef(repo, ref);
+    if (targetRef === "refs/heads/" + view.branch)
+      throw failure(2, "Target must differ from the worker branch");
+    return [{ ...proof, kind: "thread.target", origin: "human", thread, targetRef }];
+  })[0]!;
 }
 export const VERDICTS = ["adopted", "patched", "redone", "discarded"] as const;
 export function close(
@@ -263,13 +314,14 @@ export function recordClose(
   project: string,
   thread: string,
   verdict: string | undefined,
-  proof: Proof,
+  proof: Proof | (() => Proof),
   check?: () => void,
 ): Event {
   requireActiveProject(dir, project);
   checkClose(thread, verdict);
-  threadView(dir, project, thread);
   return appendEvents(dir, project, (events) => {
+    if (!events.some((e) => e.thread === thread && e.kind === "thread.created"))
+      throw failure(2, "Thread not found: " + thread);
     if (events.some((e) => e.thread === thread && e.kind === "thread.closed"))
       throw failure(
         2,
@@ -278,7 +330,7 @@ export function recordClose(
     check?.();
     return [
       {
-        ...proof,
+        ...(typeof proof === "function" ? proof() : proof),
         kind: "thread.closed",
         origin: "human",
         thread,
