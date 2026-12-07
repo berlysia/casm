@@ -1,13 +1,17 @@
+import { acquireKeyedLock } from "../src/state.ts";
 import assert from "node:assert/strict";
 import { createServer, request } from "node:http";
 import type { Server } from "node:http";
-import { readFileSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after as afterAll, before as beforeAll, test } from "node:test";
 import { appendEvents, readEvents } from "../src/project/store.ts";
 import { inboxJson } from "../src/project/render.ts";
+import { shelfRoot } from "../src/project/files.ts";
 import { allThreads } from "../src/project/thread.ts";
 import { checkRequest, Forbidden } from "../src/project/web/auth.ts";
+import { buildWeb } from "../src/project/web/build.ts";
 import type { WebConfig } from "../src/project/web/config.ts";
 import {
   consumeEnrollToken,
@@ -34,6 +38,12 @@ const config: WebConfig = {
 const ORIGIN = `https://${HOST}:8444`;
 const T = "t-0123abcd";
 const good = { host: `${HOST}:8444`, "tailscale-user-login": OWNER, origin: ORIGIN };
+
+const outdir = mkdtempSync(join(tmpdir(), "casm-web-server-"));
+beforeAll(async () => {
+  await buildWeb({ outdir });
+});
+afterAll(() => rmSync(outdir, { recursive: true, force: true }));
 
 test("checkRequest lets the owner in through Serve and refuses everything else", () => {
   assert.equal(
@@ -104,7 +114,7 @@ test("enroll tokens: only the hash is kept, 0600, single use, and they expire", 
 // A running window on an ephemeral port plus a soft passkey enrolled through it.
 async function windowBox() {
   const box = projectBox();
-  const server: Server = createServer(createWebHandler(box.dir, config));
+  const server: Server = createServer(await createWebHandler(box.dir, config, { outdir }));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as { port: number }).port;
   const call = (
@@ -218,12 +228,19 @@ test("reads match the CLI views and the page ships a CSP", async () => {
   try {
     seedCard(w.box.dir);
     const inbox = await w.call("GET", "/api/p/demo/inbox");
-    assert.deepEqual(
-      inbox.json,
-      JSON.parse(
+    assert.deepEqual(inbox.json, {
+      ...JSON.parse(
         JSON.stringify(inboxJson(allThreads(w.box.dir, "demo"), readEvents(w.box.dir, "demo"))),
       ),
-    );
+      hub: { running: false },
+    });
+    // A live `casm hub run` holds the casm-hub lock; the window reports it.
+    const release = acquireKeyedLock(w.box.dir, "casm-hub", { attempts: 1 });
+    try {
+      assert.deepEqual((await w.call("GET", "/api/p/demo/inbox")).json.hub, { running: true });
+    } finally {
+      release();
+    }
     const projects = await w.call("GET", "/api/projects");
     assert.deepEqual(projects.json, [{ name: "demo", threads: 1, open: 1, cards: 1 }]);
     const thread = await w.call("GET", `/api/p/demo/threads/${T}`);
@@ -397,11 +414,6 @@ test("the events stream says when the ledger changed", async () => {
   }
 });
 
-test("the page script never writes HTML", () => {
-  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
-  assert.doesNotMatch(app, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
-});
-
 const run =
   (stdout: string, status = 0) =>
   async () => ({ status, stdout });
@@ -455,7 +467,7 @@ test("startWeb serves only connections the peer check lets in", async () => {
       const server = await startWeb(
         box.dir,
         { ...config, port: 0 },
-        { allowPeer: async () => allow },
+        { outdir, allowPeer: async () => allow },
       );
       try {
         assert.equal(await getProjects(server.port), expected);
@@ -468,8 +480,120 @@ test("startWeb serves only connections the peer check lets in", async () => {
   }
 });
 
-test("the page marks the recommended option by its 0-based index, as the ledger stores it", () => {
-  const app = readFileSync(new URL("../src/project/web/static/app.js", import.meta.url), "utf8");
-  assert.doesNotMatch(app, /number === card\.recommended/);
-  assert.match(app, /index === card\.recommended/);
+test("memory and files endpoints return the shapes the inbox drawers read", async () => {
+  const w = await windowBox();
+  try {
+    seedCard(w.box.dir);
+    const memory = await w.call("GET", "/api/p/demo/memory");
+    assert.equal(memory.status, 200, memory.text);
+    assert.deepEqual(memory.json, { index: null, topics: [] });
+    const files = await w.call("GET", "/api/p/demo/files");
+    assert.equal(files.status, 200, files.text);
+    assert.deepEqual(files.json, { files: [] });
+  } finally {
+    await w.close();
+  }
+});
+
+test("the coordinator conversation is readable before and after the person speaks", async () => {
+  const w = await windowBox();
+  try {
+    const before = await w.call("GET", "/api/p/demo/threads/coord");
+    assert.equal(before.status, 200, before.text);
+    assert.equal(before.json.view.thread, "coord");
+    assert.equal(before.json.view.casmId, null);
+    assert.ok(Array.isArray(before.json.events));
+    const said = await w.call("POST", "/api/p/demo/say", { text: "hello" });
+    assert.equal(said.status, 200, said.text);
+    const after = await w.call("GET", "/api/p/demo/threads/coord");
+    assert.equal(after.status, 200, after.text);
+    const message = after.json.events.find((e: any) => e.seq === said.json.seq);
+    assert.equal(message.kind, "message");
+    assert.equal(message.origin, "human");
+    assert.equal(message.text, "hello");
+    // Not yet delivered by the hub: the page marks it as such.
+    assert.ok(after.json.view.undelivered.some((e: any) => e.seq === said.json.seq));
+  } finally {
+    await w.close();
+  }
+});
+
+test("a merge close is refused before signing when there is no branch, and binds merge", async () => {
+  const w = await windowBox();
+  try {
+    await w.enroll();
+    seedCard(w.box.dir);
+    // T is a seeded thread without a branch to merge.
+    const refused = await w.call("POST", `/api/p/demo/threads/${T}/close-challenge`, {
+      verdict: "adopted",
+      merge: true,
+    });
+    assert.equal(refused.status, 400);
+    assert.match(refused.json.error, /working|no worker|no worktree branch/);
+    assert.equal(refused.json.challenge, undefined);
+    const wrongVerdict = await w.call("POST", `/api/p/demo/threads/${T}/close-challenge`, {
+      verdict: "patched",
+      merge: true,
+    });
+    assert.equal(wrongVerdict.status, 400);
+  } finally {
+    await w.close();
+  }
+});
+
+test("a thread read carries the hub's check and the shelf pictures, which the window serves", async () => {
+  const w = await windowBox();
+  try {
+    seedCard(w.box.dir);
+    const shots = join(shelfRoot(w.box.dir, "demo"), T, "shots");
+    mkdirSync(shots, { recursive: true });
+    const png = Buffer.from("89504e470d0a1a0a", "hex");
+    writeFileSync(join(shots, "main.png"), png);
+    writeFileSync(join(shots, "evil.svg"), "<svg onload='x'/>");
+    appendEvents(w.box.dir, "demo", () => [
+      { kind: "file.put", origin: "agent", thread: T, path: "shots/main.png", from: "a.png" },
+      { kind: "file.put", origin: "agent", thread: T, path: "shots/evil.svg", from: "a.svg" },
+      {
+        kind: "verify.started",
+        origin: "hub",
+        thread: "coord",
+        about: T,
+        commit: "a".repeat(40),
+        command: "pnpm test",
+        pid: null,
+        pidStart: null,
+      },
+    ]);
+    const started = readEvents(w.box.dir, "demo").at(-1)!;
+    appendEvents(w.box.dir, "demo", () => [
+      {
+        kind: "verify.finished",
+        origin: "hub",
+        thread: "coord",
+        about: T,
+        started: started.seq,
+        ok: false,
+        exitCode: 1,
+        tail: "1 failing",
+      },
+    ]);
+    const read = await w.call("GET", `/api/p/demo/threads/${T}`);
+    assert.equal(read.status, 200);
+    assert.deepEqual(read.json.images, [`${T}/shots/main.png`]);
+    assert.equal(read.json.verify.state, "failed");
+    assert.equal(read.json.verify.tail, "1 failing");
+    const image = await w.call("GET", `/api/p/demo/shelf/${T}/shots/main.png`);
+    assert.equal(image.status, 200);
+    assert.equal(image.headers["content-type"], "image/png");
+    assert.match(String(image.headers["content-security-policy"]), /default-src 'self'/);
+    // Raster pictures only, and only inside the shelf.
+    assert.equal((await w.call("GET", `/api/p/demo/shelf/${T}/shots/evil.svg`)).status, 404);
+    assert.equal(
+      (await w.call("GET", `/api/p/demo/shelf/${T}/..%2f..%2fproject.json`)).status,
+      404,
+    );
+    assert.equal((await w.call("GET", `/api/p/demo/shelf/${T}/shots/none.png`)).status, 404);
+  } finally {
+    await w.close();
+  }
 });

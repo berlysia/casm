@@ -27,26 +27,22 @@ import {
   privateRead,
   rethrow,
 } from "../state.ts";
+import type { Event, Origin } from "./types.ts";
+
+export type { Event, Origin } from "./types.ts";
 
 export const LEDGER_VERSION = 1;
 export const COORD = "coord";
-export type Origin = "human" | "agent" | "hub";
-export type Event = {
-  v: number;
-  seq: number;
-  at: string;
-  kind: string;
-  origin: Origin;
-  thread?: string;
-  [key: string]: unknown;
-};
 export type NewEvent = { kind: string; origin: Origin; thread?: string; [key: string]: unknown };
 export type ProjectConfig = {
   schemaVersion: number;
   name: string;
   createdAt: string;
   repo: string;
-  coordinator: "claude" | "codex";
+  coordinator: "claude" | "codex" | "agy";
+  // Optional: passed to the coordinator's CLI when a coordinator session starts (renew included).
+  coordinatorModel?: string;
+  coordinatorEffort?: string;
   agents: Agent[];
   dailyThreads: number;
   autonomy: { coordinatorTurns: number; threadSendsPerDay: number };
@@ -55,21 +51,34 @@ export type ProjectConfig = {
   recorder?: { command: string[] };
   defaultAgent?: string;
   compact?: { contextTokens?: number; turns?: number };
+  // The person's check command, run by the hub in a review_ready thread's worktree (verify.ts).
+  verify?: { command: string[]; timeoutSec?: number };
 };
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const THREAD = /^t-[0-9a-f]{8}$/;
 const CARD = /^c-[1-9][0-9]*$/;
 export function checkName(name: string): string {
-  if (!NAME.test(name)) throw failure(2, `Invalid project name: ${JSON.stringify(name)}`);
+  if (!NAME.test(name))
+    throw failure(
+      2,
+      `Invalid project name: ${JSON.stringify(name)} — 小文字英数字とハイフンで 1〜40 文字（先頭は英数字）。例: my-app`,
+    );
   return name;
 }
 export function checkThread(id: string, allowCoord = true): string {
   if (THREAD.test(id) || (allowCoord && id === COORD)) return id;
-  throw failure(2, `Invalid thread id: ${JSON.stringify(id)}`);
+  throw failure(
+    2,
+    `Invalid thread id: ${JSON.stringify(id)} — t- と 16 進 8 桁（例: t-0123abcd）${allowCoord ? "か coord" : ""}。casm thread list <project> で確かめる`,
+  );
 }
 export function checkCard(id: string): number {
-  if (!CARD.test(id)) throw failure(2, `Invalid card id: ${JSON.stringify(id)}`);
+  if (!CARD.test(id))
+    throw failure(
+      2,
+      `Invalid card id: ${JSON.stringify(id)} — c- と数字（例: c-12）。casm inbox <project> で確かめる`,
+    );
   return Number(id.slice(2));
 }
 
@@ -83,7 +92,11 @@ export function projectPath(dir: string, name: string): string {
   try {
     verifyPrivateDir(path);
   } catch (error) {
-    if (isMissing(error as NodeJS.ErrnoException)) throw failure(2, `Project not found: ${name}`);
+    if (isMissing(error as NodeJS.ErrnoException))
+      throw failure(
+        2,
+        `Project not found: ${name} — 一覧は casm project list、作るなら casm project init ${name} --cwd <repo>`,
+      );
     throw error;
   }
   return path;
@@ -112,32 +125,49 @@ export function overlapsState(dir: string, path: string): boolean {
 
 export function initProject(
   dir: string,
-  options: { name: string; repo: string; coordinator?: string; agents?: string[] },
+  options: {
+    name: string;
+    repo: string;
+    coordinator?: string;
+    coordinatorModel?: string;
+    coordinatorEffort?: string;
+    agents?: string[];
+  },
 ): { project: string; dir: string } {
   checkName(options.name);
   const coordinator = options.coordinator ?? "claude";
-  if (coordinator !== "claude" && coordinator !== "codex")
-    throw failure(2, "--coordinator must be claude or codex");
+  if (coordinator !== "claude" && coordinator !== "codex" && coordinator !== "agy")
+    throw failure(2, `--coordinator must be claude, codex or agy (got ${coordinator})`);
   const list = options.agents ?? ["claude", "codex", "opencode", "agy"];
-  if (list.length === 0) throw failure(2, "--agents is empty");
+  if (list.length === 0)
+    throw failure(2, `--agents is empty — カンマ区切りで渡す。例: --agents claude,codex`);
   for (const agent of list)
     if (!(agents as readonly string[]).includes(agent))
-      throw failure(2, `Unknown agent in --agents: ${agent}`);
+      throw failure(2, `Unknown agent in --agents: ${agent} (choose from: ${agents.join(", ")})`);
   let repo: string;
   try {
     repo = realpathSync(options.repo);
   } catch {
-    throw failure(2, `--cwd does not exist: ${options.repo}`);
+    throw failure(
+      2,
+      `--cwd does not exist: ${options.repo} — エージェントが作業する既存のリポジトリ（ディレクトリ）を渡す`,
+    );
   }
   if (overlapsState(dir, repo))
-    throw failure(2, `--cwd must not contain or lie inside the casm state directory: ${repo}`);
+    throw failure(
+      2,
+      `--cwd must not contain or lie inside the casm state directory: ${repo} — 状態ディレクトリ（${real(dir)}）と重ならないリポジトリを渡す`,
+    );
   const root = ensurePrivateSubdir(dir, "projects");
   const path = join(root, options.name);
   try {
     mkdirSync(path, { mode: 0o700 });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST")
-      throw failure(2, `Project already exists: ${options.name}`);
+      throw failure(
+        2,
+        `Project already exists: ${options.name} — 別の名前にするか、既存のものを使う（casm project list / casm inbox ${options.name}）`,
+      );
     rethrow(error as Error);
   }
   const config: ProjectConfig = {
@@ -146,6 +176,12 @@ export function initProject(
     createdAt: new Date().toISOString(),
     repo,
     coordinator,
+    ...(options.coordinatorModel === undefined
+      ? {}
+      : { coordinatorModel: options.coordinatorModel }),
+    ...(options.coordinatorEffort === undefined
+      ? {}
+      : { coordinatorEffort: options.coordinatorEffort }),
     agents: [...new Set(list)] as Agent[],
     dailyThreads: 10,
     autonomy: { coordinatorTurns: 10, threadSendsPerDay: 20 },
@@ -159,6 +195,19 @@ export function initProject(
   fchmodSync(fd, 0o600);
   closeSync(fd);
   return { project: options.name, dir: path };
+}
+// The person's check command (verify.ts); undefined removes it.
+export function setVerify(
+  dir: string,
+  name: string,
+  verify: { command: string[]; timeoutSec?: number } | undefined,
+): ProjectConfig {
+  const config = readConfig(dir, name);
+  const next: ProjectConfig = { ...config };
+  if (verify === undefined) delete next.verify;
+  else next.verify = verify;
+  atomicWrite(join(projectPath(dir, name), "project.json"), `${JSON.stringify(next, null, 2)}\n`);
+  return next;
 }
 export function readConfig(dir: string, name: string): ProjectConfig {
   const path = projectPath(dir, name);

@@ -4,7 +4,7 @@
 import { filesOf } from "./files.ts";
 import { pendingProposals } from "./memory.ts";
 import { splitLines } from "./protocol.ts";
-import { isHumanInput } from "./derive.ts";
+import { isHumanInput, isOpen } from "./derive.ts";
 import type { Card, ThreadView } from "./derive.ts";
 import { COORD } from "./store.ts";
 import type { Event } from "./store.ts";
@@ -36,6 +36,7 @@ export function eventBody(
   cards: Map<string, Card>,
   views: Map<string, ThreadView>,
   all: Event[] = [],
+  verify: string | null = null,
 ): Rendered {
   const head = `[seq ${event.seq}]`;
   if (event.kind === "message" && event.origin === "human")
@@ -74,8 +75,7 @@ export function eventBody(
     ];
     if (about?.reason) lines.push(quote(`理由: ${about.reason}`));
     if (about?.lastPost) lines.push(quote(`最後の post: ${clip(about.lastPost, 2000)}`));
-    for (const card of about?.cards.filter((c) => c.answered === null) ?? [])
-      lines.push(cardLines(card));
+    for (const card of about?.cards.filter(isOpen) ?? []) lines.push(cardLines(card));
     for (const proposal of pendingProposals(all, event.about as string))
       lines.push(
         quote(
@@ -84,6 +84,28 @@ export function eventBody(
       );
     for (const path of filesOf(all, event.about as string))
       lines.push(quote(`棚のファイル: ${path}`));
+    if (verify !== null && event.state === "review_ready")
+      lines.push(
+        `[casm hub] このあと hub がこのスレッドのブランチで確認（${verify}）を走らせる。結果が届くまで人には渡さない`,
+      );
+    return { text: lines.join("\n"), tainted: about?.tainted === true };
+  }
+  if (event.kind === "verify.finished" || event.kind === "verify.skipped") {
+    const about = views.get(event.about as string);
+    const name = `スレッド ${String(event.about)}（${about === undefined ? "?" : about.title.replace(/\n/g, " ")}）`;
+    const started = all.find((e) => e.seq === event.started);
+    const command = String(started?.command ?? event.command ?? "");
+    if (event.kind === "verify.skipped")
+      return {
+        text: `${head} [casm hub] ${name} の確認（${command}）は走らせなかった\n${quote(`理由: ${String(event.reason)}`)}`,
+        tainted: false,
+      };
+    const lines = [
+      `${head} [casm hub] ${name} の確認（${command}）: ${event.ok === true ? "通過" : `失敗（exit ${String(event.exitCode)}${event.reason ? `、${String(event.reason)}` : ""}）`}`,
+    ];
+    if (event.ok !== true && typeof event.tail === "string" && event.tail !== "")
+      lines.push(quote(`出力の末尾:\n${clip(event.tail.slice(-1500), 1500)}`));
+    // The output is the thread's code running, so it is data like the thread's own words.
     return { text: lines.join("\n"), tainted: about?.tainted === true };
   }
   if (event.kind === "thread.refused")
@@ -101,9 +123,10 @@ export function wakeBody(
   views: Map<string, ThreadView>,
   all: Event[] = [],
   head: string | null = null,
+  verify: string | null = null,
 ): Rendered {
   const ordered = [...events.filter(human), ...events.filter((e) => !human(e))];
-  const parts = ordered.map((event) => eventBody(event, cards, views, all));
+  const parts = ordered.map((event) => eventBody(event, cards, views, all, verify));
   const tainted = parts.some((part) => part.tainted);
   return {
     text: [

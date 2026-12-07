@@ -2,13 +2,13 @@
 
 `casm project` 層の使い方と仕組みの詳細です。概要は [README](../README.md) を参照してください。
 
-`casm project` は、claude.ai の Projects のような協調を、casm の worker で動かす層です。人がプロジェクトの調整役（`coord`、Claude か Codex）に話すと、調整役がスレッド（作業 1 件の worker）を頼み、スレッドは人に 2〜4 択のカードで聞き、人が答えると同じセッションが続きから進みます。
+`casm project` は、claude.ai の Projects のような協調を、casm の worker で動かす層です。人がプロジェクトの調整役（`coord`、Claude・Codex・agy のいずれか）に話すと、調整役がスレッド（作業 1 件の worker）を頼み、スレッドは人に 2〜4 択のカードで聞き、人が答えると同じセッションが続きから進みます。
 
 ## 使い方（はじめから）
 
 Linux と macOS で同じ手順です。macOS で書き込むスレッドに使える agent は、書き込み境界を確かめた claude と codex です（`--agents claude,codex`）。
 
-1. **プロジェクトを作る**: 作業するリポジトリを指定します。調整役は claude か codex、スレッドに使ってよい agent を並べます。
+1. **プロジェクトを作る**: 作業するリポジトリを指定します。調整役は claude・codex・agy のいずれか、スレッドに使ってよい agent を並べます。
 
    ```sh
    casm project init demo --cwd ~/src/repo --coordinator claude --agents claude,codex
@@ -40,7 +40,8 @@ Linux と macOS で同じ手順です。macOS で書き込むスレッドに使�
 - 動いているか分からない: `casm thread list demo` で各スレッドの状態、`casm status <handle>` で worker の記録を見ます。
 
 ```sh
-casm project init demo --cwd ~/src/repo           # --coordinator claude|codex、--agents claude,codex,...
+casm project init demo --cwd ~/src/repo           # --coordinator claude|codex|agy、--agents claude,codex,...
+                                                    # --coordinator-model <m> で調整役のモデル（後から変えるなら project.json の coordinatorModel と coordinator renew）
 casm project list [--json]                          # プロジェクトとスレッドの数
 casm say demo -- "README の誤字を直して"           # 調整役へ
 casm thread new demo codex --title 調査 -- "..."   # スレッドを直接立てる
@@ -85,6 +86,19 @@ casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_read
 - **ターン中の取り込み**: 行ごとの出力を持つ CLI（claude・codex・opencode・agy）の @casm 行は、ターンの途中で帳簿に入ります。終わりの本文と重なる行は 1 件にまとめ、20 行・256 KiB の上限は合わせて数えます。
 - **compact**: 調整役の最後のターンの文脈（claude の assistant 行の usage。codex の `input_tokens` はセッションの呼び出しの合計で文脈の大きさではないため、codex はターン数だけで測ります）が `compact.contextTokens`（既定 150000）を超えるか、ターン数が `compact.turns`（既定 60）に達すると、hub は 1 ターンで引き継ぎ（`handoff`）を頼み、要約と引き継ぎから新しいセッションを始めます。その間の発言は新しいセッションへ届きます。スレッドは自動で替えず、inbox に `長い` と出します。
 
+## 確かめてから渡す（verify）
+
+```sh
+casm project verify demo -- pnpm run test   # 人だけ。--timeout <秒>（既定 900）、--off で外す
+casm project verify demo                    # いまの設定を見る
+```
+
+- スレッドが review_ready になると、hub はそのブランチの worktree でこのコマンドを（shell なしで）走らせ、`verify.started` と `verify.finished`（通過か失敗、出力の末尾 4000 字）を帳簿に残します。同じ commit では 1 度だけです。長いテストでも hub は止まりません（別のプロセスで走ります）。
+- 結果は調整役に届きます。調整役は、結果が届くまで人に渡さず、失敗ならスレッドへ直しを頼みます。人に頼むのは判断（カードと「取り込んで閉じる」）だけです。
+- コマンドは worker の sandbox の外、hub の権限で走ります。外の内容を読んだスレッドでは走らせず（`verify.skipped`）、窓に「確認 未実行」と出ます。
+- 画面に関わる変更では、スレッドが撮った画面を `file.put` で棚に置きます。窓は差分のタブに棚の画像（png・jpg・webp・gif）を並べます。
+- スレッドが質問（ask）の後で、答えを待たずに後のターンで review_ready か failed を出したとき、その質問は取り下げとして扱い、スレッドを blocked にしません。
+
 ## 段 5: Web の窓（Tailscale の中だけ）
 
 人が電話やほかの PC から、受信箱・スレッド・差分を見て、発言し、カードに答え、スレッドを閉じるための窓です。Linux と macOS で動きます。
@@ -99,7 +113,7 @@ casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_read
 
 2. `casm web` を起動し、表示どおり `tailscale serve --bg --https=<httpsPort> http://127.0.0.1:<port>` で公開します。Funnel（インターネット公開）には使いません。macOS の Tailscale アプリで `tailscale` コマンドが無ければ、`/Applications/Tailscale.app/Contents/MacOS/Tailscale` を同じ引数で使います。
 3. 端末で `casm web enroll` を打ち、表示された URL（10 分・1 回限り）を passkey を持たせる端末で開いて登録します。端末ごとに繰り返します。
-4. `https://<host>:<httpsPort>/` を開きます。
+4. `https://<host>:<httpsPort>/` を開きます。`casm web open [<project>]` がこの URL を出し、手元のデスクトップならブラウザで開きます（ssh 越しでは URL だけ。`casm web` が動いていなければそう伝えます）。`casm web` を 2 つ目に起動しようとすると、URL を示して止まります。
 
 - **誰を通すか**: `casm web` は 127.0.0.1 で待ち、接続の相手を確かめてから HTTP を読みます。同じ uid の agent が直接つないで `Tailscale-User-Login` を偽ることを防ぐためです。Linux では `/proc/net/tcp` で相手の uid を調べ、root（tailscaled）以外は切ります。macOS には `/proc` が無いので、`lsof` で相手の socket を探し、自分と同じ uid のプロセスなら切ります（tailscaled やネットワーク拡張は別ユーザーなので、見えないか root として見えます）。macOS の判定は「同じ uid ではない」までで、同じ Mac の別ユーザーのプロセスは区別しません。リクエストは Host が `host:httpsPort`、`Tailscale-User-Login` が `owner` のときだけ通り、書き込みは Origin も同じ窓であることを求めます。
 - **passkey が要る操作**: カードへの答えとスレッドを閉じることです。サーバが選択肢（閉じるときは verdict）に結び付けた 60 秒・1 回限りの challenge に passkey で署名し、記録されるのは結び付けた値です（本文の値は使いません）。帳簿の `assurance` は `passkey` で、署名（`credential`・`authenticatorData`・`clientDataJSON`・`signature`）をそのまま残します。発言（`say`・スレッドへの送信）は passkey なしで、`assurance: tailnet` の人の発言になります。

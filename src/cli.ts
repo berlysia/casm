@@ -24,15 +24,13 @@ import type { OpenOutput } from "./open-state.ts";
 import { send } from "./send.ts";
 import { runServe } from "./serve.ts";
 import { CLOUD_AGENT, cloudTurn } from "./cloud.ts";
+import { runVerify } from "./project/verify.ts";
 import { SCHEMA_VERSION, currentDepth, ensureState, errorMessage, failure } from "./state.ts";
 import { prune } from "./worktree.ts";
 import { PROJECT_USAGE, projectCommands } from "./project/cli.ts";
 import type { WorkerMode } from "./worktree.ts";
 
-const USAGE = `usage: casm <command> [options]
-
-commands:
-  spawn <agent> [--read-only|--in-place] [--board rw|write|none] [--cwd <dir>] [--model <m>] [--effort <e>] [--timeout <s>] [--background] [--device <id>] [--reply-timeout <s>] [--request-id <id>] -- <prompt|->
+const WORKER_USAGE = `  spawn <agent> [--read-only|--in-place] [--board rw|write|none] [--cwd <dir>] [--model <m>] [--effort <e>] [--timeout <s>] [--background] [--device <id>] [--reply-timeout <s>] [--request-id <id>] -- <prompt|->
   resume <handle> [--timeout <s>] [--background] [--reply-timeout <s>] [--request-id <id>] -- <prompt|->
   resume <claude-cloud handle> --collect [--timeout <s>] [--background]
   status <handle> [--reply-timeout <s>]
@@ -44,7 +42,21 @@ commands:
   prune [--days <n>]
   peers [--json]
   serve [--poll-ms <ms>]
-  whoami
+  whoami`;
+
+const USAGE = `usage: casm <command> [options]
+       casm <command> --help    コマンドごとの使い方
+
+worker / session 操作（エージェント CLI を起動し、やりとりする）:
+${WORKER_USAGE}
+
+project（調整役とスレッドで仕事を進める）:
+  はじめ方:
+    1. casm project init <name> --cwd <repo>   プロジェクトを作る
+    2. casm hub run --project <name>           調整役とスレッドを動かす（別の端末で起動したまま）
+    3. casm say <name> -- "依頼内容"            調整役に頼む
+    4. casm watch <name>                       受信箱を見て質問カードに答える
+  説明と例: casm project --help
 ${PROJECT_USAGE}
 
 By default a worker writes in a git worktree and branch of its own (casm/<id>), made from HEAD of
@@ -83,7 +95,12 @@ function argumentsFor(
     const arg = args[index]!;
     if (arg === "--") {
       const rest = args.slice(index + 1);
-      if (!needsText || rest.length !== 1) throw failure(2, "Expected one prompt/message after --");
+      if (!needsText) throw failure(2, "This command takes no text after --");
+      if (rest.length !== 1)
+        throw failure(
+          2,
+          `Expected one prompt/message after -- (got ${rest.length}): quote it as one argument, e.g. -- "fix the README", or pass - to read stdin`,
+        );
       result.text = rest[0] === "-" ? readFileSync(0, "utf8") : rest[0]!;
       break;
     }
@@ -91,12 +108,16 @@ function argumentsFor(
     else if (values.includes(arg)) {
       const value = args[++index];
       if (value === undefined || value.startsWith("--"))
-        throw failure(2, `Missing value for ${arg}`);
+        throw failure(2, `Missing value for ${arg}: write ${arg} <value>`);
       result.values[arg] = value;
     } else if (arg.startsWith("-")) throw failure(2, `Unknown option: ${arg}`);
     else result.positionals.push(arg);
   }
-  if (needsText && result.text === null) throw failure(2, "Expected -- <prompt|->");
+  if (needsText && result.text === null)
+    throw failure(
+      2,
+      `Expected -- <prompt|-> at the end: the prompt goes after -- as one argument, e.g. -- "fix the README", or -- - to read stdin`,
+    );
   return result;
 }
 function seconds(value: string | undefined, fallback: number): number {
@@ -634,16 +655,51 @@ registerCommand("whoami", async (args) => {
 
 for (const [name, run] of Object.entries(projectCommands)) registerCommand(name, run);
 
+// The usage lines of one worker command (spawn, resume, ...), as listed in WORKER_USAGE.
+function workerUsage(name: string): string {
+  return WORKER_USAGE.split("\n")
+    .filter((line) => {
+      const trimmed = line.trimStart();
+      return trimmed === name || trimmed.startsWith(`${name} `);
+    })
+    .map((line) => `  casm ${line.trimStart()}`)
+    .join("\n");
+}
+const isHelp = (arg: string): boolean => arg === "-h" || arg === "--help";
+// What follows an exit-2 error: the command's own usage, not the whole USAGE.
+function usageHint(name: string, message: string): string {
+  if (Object.hasOwn(projectCommands, name))
+    return message.startsWith("usage:")
+      ? `説明と例: casm ${name} --help\n`
+      : `usage: casm ${name} --help（説明と例）\n`;
+  const lines = workerUsage(name);
+  if (lines === "") return "usage: casm --help\n";
+  return `usage:\n${lines}\n全体の使い方: casm --help\n`;
+}
+
 export async function main(argv: string[]): Promise<number> {
   const [name, ...rest] = argv;
-  if (name === undefined || name === "-h" || name === "--help") {
+  if (name === undefined || isHelp(name) || (name === "help" && rest.length === 0)) {
     process.stdout.write(`${USAGE}\n`);
     return name === undefined ? 2 : 0;
   }
+  // casm help <command> is casm <command> --help.
+  if (name === "help") return await main([rest[0]!, "--help"]);
   const run = Object.hasOwn(commands, name) ? commands[name] : undefined;
   if (run === undefined) {
-    process.stderr.write(`casm: unknown command: ${name}\n${USAGE}\n`);
+    process.stderr.write(`casm: unknown command: ${name}\nusage: casm --help\n`);
     return 2;
+  }
+  // Worker commands answer --help here; project commands answer it themselves.
+  if (!Object.hasOwn(projectCommands, name)) {
+    const end = rest.indexOf("--");
+    if ((end === -1 ? rest : rest.slice(0, end)).some(isHelp)) {
+      const lines = workerUsage(name);
+      process.stdout.write(
+        `usage:\n${lines === "" ? `  casm ${name}` : lines}\n全体の使い方: casm --help\n`,
+      );
+      return 0;
+    }
   }
   try {
     return await run(rest);
@@ -652,9 +708,8 @@ export async function main(argv: string[]): Promise<number> {
       error instanceof Error && "exitCode" in error && typeof error.exitCode === "number"
         ? error.exitCode
         : 1;
-    process.stderr.write(
-      `casm: ${errorMessage(error as Error)}\n${code === 2 ? `${USAGE}\n` : ""}`,
-    );
+    const message = errorMessage(error as Error);
+    process.stderr.write(`casm: ${message}\n${code === 2 ? usageHint(name, message) : ""}`);
     return code;
   }
 }
@@ -671,6 +726,13 @@ if (import.meta.main) {
         process.disconnect?.();
       }
     });
+  } else if (process.argv[2] === "__verify") {
+    try {
+      await runVerify(process.argv[3]!, process.argv[4]!, process.argv[5]!);
+    } catch (error) {
+      process.stderr.write(`casm verify: ${errorMessage(error as Error)}\n`);
+      process.exitCode = 1;
+    }
   } else if (process.argv[2] === "__cloud-turn") {
     try {
       await cloudTurn(process.env);
