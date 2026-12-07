@@ -1,7 +1,6 @@
 // casm project: the text the hub hands a thread or the coordinator when it wakes them.
 // Agent-written strings are quoted line by line with "> ", so no agent text can start a line with
 // the hub's own markers ("[casm hub]", "[seq").
-import type { Adoption } from "./adopt.ts";
 import { filesOf } from "./files.ts";
 import { pendingProposals } from "./memory.ts";
 import { splitLines } from "./protocol.ts";
@@ -21,7 +20,7 @@ export function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}…`;
 }
 export function mergedLine(event: Event | undefined): string | null {
-  const merged = event?.merged as Adoption | null | undefined;
+  const merged = event?.merged as { branch: string; into: string; commit: string } | null | undefined;
   return merged ? quote(`取り込み: ${merged.branch} → ${merged.into} (${merged.commit})`) : null;
 }
 function cardLines(card: Card): string {
