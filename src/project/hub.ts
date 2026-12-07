@@ -3,6 +3,10 @@
 // resume each. Delivery is at least once: a crash between the resume and its "delivered" record
 // delivers the same seqs again, which the body's [seq N] markers let the reader see.
 import { setTimeout as delay } from "node:timers/promises";
+import { stamped } from "../progress.ts";
+import { sanitize } from "./protocol.ts";
+import { STATE_LABELS } from "./thread-state.ts";
+import type { ThreadState } from "./types.ts";
 import { registerRuntime } from "./runtime.ts";
 import { milliseconds } from "../proc.ts";
 import { cancel, resume } from "../run.ts";
@@ -35,7 +39,13 @@ import { record as recordOutcome } from "./route.ts";
 import { newThread, recordLookup, repoGit, startWaiting } from "./thread.ts";
 import { startVerifies, verifyConfig, verifyOf } from "./verify.ts";
 
-export type HubOptions = { project?: string; once: boolean; maxConcurrent: number };
+export type HubOptions = {
+  project?: string;
+  once: boolean;
+  maxConcurrent: number;
+  // Lines for the person running the hub; stderr by default.
+  report?: (text: string) => void;
+};
 const COORD_FAILURE_LIMIT = 3;
 const REPORTED: ReadonlySet<string> = new Set([
   "blocked",
@@ -537,6 +547,49 @@ export async function sweep(
   }
 }
 
+// What the person running the hub reads: each project's states when first seen, then each change.
+type Seen = Map<string, Map<string, ThreadState>>;
+function nameOf(view: ThreadView): string {
+  return view.thread === COORD
+    ? "調整役"
+    : `${view.thread}「${sanitize(view.title).slice(0, 60)}」(${sanitize(view.agent)})`;
+}
+function label(state: ThreadState): string {
+  return STATE_LABELS[state];
+}
+export function stateLines(dir: string, project: string, seen: Seen): string[] {
+  const { list } = views(dir, project);
+  const before = seen.get(project);
+  seen.set(project, new Map(list.map((view) => [view.thread, view.state])));
+  if (before === undefined) {
+    const coord = list.find((view) => view.thread === COORD);
+    const threads = list.filter((view) => view.thread !== COORD);
+    const counts = (Object.keys(STATE_LABELS) as ThreadState[])
+      .map((state) => [state, threads.filter((view) => view.state === state).length] as const)
+      .filter(([, count]) => count > 0)
+      .map(([state, count]) => `${label(state)} ${count}`);
+    const waiting = coord?.undelivered.length ?? 0;
+    return [
+      `${project}: 調整役 ${coord === undefined || (coord.casmId === null && coord.state === "idle") ? "未起動" : label(coord.state)}${waiting > 0 ? `（未配送 ${waiting} 件）` : ""}、スレッド ${threads.length} 件${counts.length > 0 ? `（${counts.join("、")}）` : ""}`,
+    ];
+  }
+  const lines: string[] = [];
+  for (const view of list) {
+    const old = before.get(view.thread);
+    if (old === view.state) continue;
+    const reason =
+      view.reason !== null && ["failed", "paused", "blocked"].includes(view.state)
+        ? `（${sanitize(view.reason).slice(0, 200)}）`
+        : "";
+    lines.push(
+      old === undefined
+        ? `${project} ${nameOf(view)}: 新しく増えた、${label(view.state)}${reason}`
+        : `${project} ${nameOf(view)}: ${label(old)} → ${label(view.state)}${reason}`,
+    );
+  }
+  return lines;
+}
+
 export async function runHub(
   dir: string,
   env: NodeJS.ProcessEnv,
@@ -545,9 +598,19 @@ export async function runHub(
   if (options.project !== undefined) requireActiveProject(dir, options.project);
   const pollMs = milliseconds(env, "CASM_HUB_POLL_MS", 2000);
   const release = acquireKeyedLock(dir, "casm-hub", { attempts: 1 });
+  const report = options.report ?? ((text: string) => stamped("hub", text));
+  const seen: Seen = new Map();
+  const tell = (project: string): void => {
+    try {
+      for (const line of stateLines(dir, project, seen)) report(line);
+    } catch (error) {
+      report(`${project}: 状態を読めない（${errorMessage(error as Error)}）`);
+    }
+  };
   const controller = new AbortController();
   let stop = false;
   const onSignal = (): void => {
+    if (!stop) report("止める（動いている巡回が終わるまで待つ。エージェントは止めない）");
     stop = true;
     controller.abort();
   };
@@ -558,6 +621,19 @@ export async function runHub(
   let stopped: (() => boolean) | undefined;
   try {
     if (!options.once) stopped = registerRuntime(dir, "hub", env);
+    const first = options.project === undefined ? listProjects(dir) : [options.project];
+    const scope =
+      options.project === undefined ? `全プロジェクト ${first.length} 件` : options.project;
+    report(
+      options.once
+        ? `一巡する（対象: ${scope}）`
+        : `動き始めた（対象: ${scope}、${pollMs / 1000} 秒ごとに巡回、同時に動かすエージェントは ${options.maxConcurrent} まで）。状態が変わるたびにここへ書く。Ctrl-C で止まる`,
+    );
+    if (first.length === 0)
+      report(
+        "プロジェクトがまだない。casm project init <name> --cwd <repo> で作れば次の巡回で拾う",
+      );
+    for (const project of first) tell(project);
     for (;;) {
       const projects = options.project === undefined ? listProjects(dir) : [options.project];
       for (const project of projects) {
@@ -566,21 +642,31 @@ export async function runHub(
           result.woke += await sweep(dir, env, project, options, () => stop);
         } catch (error) {
           if (options.project !== undefined) throw error;
-          process.stderr.write(`casm hub: ${project}: ${errorMessage(error as Error)}\n`);
+          report(`${project}: ${errorMessage(error as Error)}`);
         }
+        tell(project);
       }
-      if (options.once || stop) return result;
+      if (options.once || stop) {
+        report(`${stop ? "止まった" : "一巡した"}（起こしたエージェント ${result.woke} 回）`);
+        return result;
+      }
       try {
         await delay(pollMs, undefined, { signal: controller.signal });
       } catch (error) {
         if (!stop) throw error;
       }
-      if (stop) return result;
+      if (stop) {
+        report(`止まった（起こしたエージェント ${result.woke} 回）`);
+        return result;
+      }
     }
   } finally {
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
     release();
-    if (stopped?.()) result.relaunch = true;
+    if (stopped?.()) {
+      result.relaunch = true;
+      report("新しいコードで起き直すために終わる（サービス管理が起こし直す）");
+    }
   }
 }

@@ -165,7 +165,10 @@ describe("T2: send, status and ls for an open agy session", { concurrency: true 
       const result = await cli(x.box.env, ["send", HANDLE, "--", "two"]);
       assert.equal(result.code, 7, result.stderr);
       assert.equal(result.stdout, "");
-      assert.equal(result.stderr, "casm: live: agy host is not reachable (ENOENT)\n");
+      assert.equal(
+        result.stderr,
+        `casm send: ${HANDLE} へ送る\ncasm: live: agy host is not reachable (ENOENT)\n`,
+      );
       assert.equal(agyLines(x.box.env).length, 1);
     } finally {
       await x.stop();
