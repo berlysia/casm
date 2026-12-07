@@ -17,7 +17,13 @@ import { test } from "node:test";
 import { refreshRecord } from "../src/run.ts";
 import { cliPath } from "../src/proc.ts";
 import { runHub } from "../src/project/hub.ts";
-import { registerRuntime, restart, systemStatus, versions } from "../src/project/runtime.ts";
+import {
+  registerRuntime,
+  restart,
+  startHub,
+  systemStatus,
+  versions,
+} from "../src/project/runtime.ts";
 import { append, initProject, readEvents } from "../src/project/store.ts";
 import { newThread } from "../src/project/thread.ts";
 import { findRecord, listRecords, processMatches, readRecord } from "../src/state.ts";
@@ -216,6 +222,59 @@ test("SIGTERM drains an in-flight wake, leaving its worker running and the next 
       if (hub.exitCode === null && hub.signalCode === null) hub.kill();
     }
   } finally {
+    b.cleanup();
+  }
+});
+
+test("hub start selects the user unit on Linux and waits for runtime registration", async () => {
+  const b = projectBox();
+  const calls = join(b.root, "service-calls");
+  const runtime = join(b.dir, "runtime/hub.json");
+  let stop: (() => void) | undefined;
+  try {
+    writeFileSync(
+      join(b.bin, "systemctl"),
+      [
+        "#!/bin/sh",
+        'echo "$*" >> "$SERVICE_CALLS"',
+        'case "$2" in',
+        "  show) echo loaded ;;",
+        '  start) exit "$START_EXIT" ;;',
+        "esac",
+      ].join("\n"),
+      { mode: 0o700 },
+    );
+    const env = { ...b.env, SERVICE_CALLS: calls, START_EXIT: "0", INVOCATION_ID: "web" };
+    if (process.platform === "linux") {
+      await assert.rejects(
+        startHub(b.dir, { ...env, START_EXIT: "1" }),
+        /サービスを起動できませんでした/,
+      );
+      assert.equal(existsSync(runtime), false);
+      writeFileSync(calls, "");
+      const starting = startHub(b.dir, env);
+      await until(() => readFileSync(calls, "utf8").includes("--user start casm-hub"), 5000);
+      assert.equal(existsSync(runtime), false);
+      await assert.rejects(startHub(b.dir, env), { exitCode: 4 });
+      stop = registerRuntime(b.dir, "hub", env);
+      await starting;
+      assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n"), [
+        "--user show --property=LoadState --value casm-hub",
+        "--user start casm-hub",
+      ]);
+      assert.equal(systemStatus(b.dir).hub.managed, true);
+    } else {
+      await startHub(b.dir, env);
+      assert.equal(existsSync(calls), false);
+      assert.equal(systemStatus(b.dir).hub.managed, false);
+    }
+  } finally {
+    stop?.();
+    if (existsSync(runtime)) {
+      const owner = JSON.parse(readFileSync(runtime, "utf8"));
+      if (processMatches(owner.pid, owner.processStart)) process.kill(owner.pid, "SIGTERM");
+      await until(() => !existsSync(runtime), 5000);
+    }
     b.cleanup();
   }
 });

@@ -1,8 +1,11 @@
 // Runtime identity, source versions and generation-bound restarts shared by the CLI and Web.
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { promisify } from "node:util";
+import { cliPath } from "../proc.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync, statSync, unlinkSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import {
@@ -11,9 +14,11 @@ import {
   ensurePrivateSubdir,
   failure,
   isMissing,
+  keyedLockHeld,
   privateRead,
   processMatches,
   processStart,
+  stateDirectory,
 } from "../state.ts";
 
 export type Target = "web" | "hub";
@@ -287,5 +292,59 @@ export async function restart(dir: string, target: Target) {
     if (op.state === "failed") throw failure(4, op.error!);
     if (op.state === "done") return op;
     await delay(100);
+  }
+}
+
+const execute = promisify(execFile);
+
+export async function startHub(dir: string, env = process.env): Promise<void> {
+  const release = acquireKeyedLock(dir, "start-hub", { attempts: 1 });
+  try {
+    if (live(dir, "hub") || keyedLockHeld(dir, "casm-hub") || pending(dir, "hub"))
+      throw failure(4, "hub は起動中です");
+
+    // The web process can be managed independently. Ask about the hub unit itself.
+    const load =
+      process.platform === "linux"
+        ? await execute(
+            "systemctl",
+            ["--user", "show", "--property=LoadState", "--value", "casm-hub"],
+            { env, timeout: 3000 },
+          ).then(
+            ({ stdout }) => stdout.trim(),
+            () => "",
+          )
+        : "";
+    let child;
+    if (load && load !== "not-found") {
+      await execute("systemctl", ["--user", "start", "casm-hub"], { env, timeout: 20_000 }).catch(
+        () => {
+          throw failure(4, "hub のサービスを起動できませんでした");
+        },
+      );
+    } else {
+      const detachedEnv: NodeJS.ProcessEnv = { ...env, XDG_STATE_HOME: dirname(resolve(dir)) };
+      if (stateDirectory(detachedEnv) !== resolve(dir))
+        throw failure(4, "hub の起動先を確認できませんでした");
+      delete detachedEnv.INVOCATION_ID;
+      delete detachedEnv.NOTIFY_SOCKET;
+      delete detachedEnv.XPC_SERVICE_NAME;
+      child = spawn(process.execPath, [cliPath, "hub", "run"], {
+        env: detachedEnv,
+        detached: true,
+        stdio: "ignore",
+      });
+      await once(child, "spawn");
+      child.unref();
+    }
+    const deadline = Date.now() + 30_000;
+    while (!live(dir, "hub")) {
+      if (child && (child.exitCode !== null || child.signalCode !== null))
+        throw failure(4, "hub が起動中に停止しました");
+      if (Date.now() >= deadline) throw failure(4, "hub の起動を確認できませんでした");
+      await delay(100);
+    }
+  } finally {
+    release();
   }
 }

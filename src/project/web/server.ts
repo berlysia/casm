@@ -4,7 +4,7 @@
 import { mergeSnapshot, checkMerge, mergeBranch } from "../adopt.ts";
 import { readFileSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { prepareRestart, restartStatus, systemStatus, versions } from "../runtime.ts";
+import { prepareRestart, restartStatus, startHub, systemStatus, versions } from "../runtime.ts";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
@@ -24,6 +24,7 @@ import {
 } from "../human.ts";
 import { indexText, topicBody, topics } from "../memory.ts";
 import { verifyConfig, verifyOf } from "../verify.ts";
+import { recordRenew } from "../coordinator.ts";
 import { isOpen } from "../derive.ts";
 import { inboxJson, threadEvents, threadListJson } from "../render.ts";
 import {
@@ -38,6 +39,7 @@ import {
   listProjects,
   projectPath,
   readConfig,
+  requireActiveProject,
   readEvents,
 } from "../store.ts";
 import { allThreads, threadView } from "../thread.ts";
@@ -106,6 +108,7 @@ export type WebOptions = {
   allowPeer?: PeerCheck;
   now?: () => number;
   sourceRoot?: string;
+  env?: NodeJS.ProcessEnv;
   outdir?: string;
 };
 
@@ -218,6 +221,55 @@ export async function createWebHandler(
   const system = () => systemStatus(dir, options.sourceRoot);
   const routes: Route[] = [
     { method: "GET", pattern: /^\/api\/system$/, run: system },
+    {
+      method: "POST",
+      pattern: /^\/api\/system\/hub\/start-challenge$/,
+      run: () => {
+        if (keyedLockHeld(dir, "casm-hub") || system().hub.running)
+          throw failure(4, "hub は起動中です");
+        return issue({ kind: "hub.start" });
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/system\/hub\/start$/,
+      run: async (_, { body }) => {
+        const { challenge } = approve(body, "hub.start");
+        consume(challenge);
+        await startHub(dir, options.env);
+        return { ok: true };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/coordinator\/renew-challenge$/,
+      run: ([name], { body }) => {
+        const p = name!;
+        requireActiveProject(dir, p);
+        const view = threadView(dir, p, COORD);
+        if (!view.casmId || view.state !== "failed" || body.casmId !== view.casmId)
+          throw failure(4, "調整役の状態が変わりました");
+        return issue({ kind: "coordinator.renew", project: p, casmId: view.casmId });
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/coordinator\/renew$/,
+      run: ([name], { body, login }) => {
+        const { bound, challenge, proof } = approve(body, "coordinator.renew", (candidate) => {
+          if (candidate.project !== name)
+            throw new WebAuthnError("challenge was issued for another project");
+        });
+        consume(challenge);
+        return recordRenew(
+          dir,
+          options.env ?? process.env,
+          bound.project,
+          { ...proof, assurance: "passkey", by: login },
+          bound.casmId,
+        );
+      },
+    },
     {
       method: "GET",
       pattern: /^\/api\/system\/restart\/([^/]+)$/,
@@ -780,7 +832,11 @@ export async function createWebHandler(
       if (match === null) continue;
       const body = method === "POST" ? await readBody(req) : {};
       const parts = match.slice(1);
-      const result = route.run(route.rawPath ? parts : parts.map(decode), { login, body, res });
+      const result = await route.run(route.rawPath ? parts : parts.map(decode), {
+        login,
+        body,
+        res,
+      });
       return reply(res, 200, result);
     }
     if (contentPath && /^\/api\/p\/[^/]+\/memory\/[^/]*\//.test(path))
