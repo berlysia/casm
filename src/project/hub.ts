@@ -10,7 +10,7 @@ import { acquireKeyedLock, errorMessage, listRecords, processMatches } from "../
 import type { Failure, SessionRecord } from "../state.ts";
 import { wakeBody } from "./body.ts";
 import { compactStep, compacting } from "./compact.ts";
-import { processRequests, renewCoordinator } from "./coordinator.ts";
+import { digest, processRequests, renewCoordinator, runsAsConfigured } from "./coordinator.ts";
 import {
   cardsOf,
   deriveAll,
@@ -328,6 +328,9 @@ async function wake(
     const interrupted = previous?.reason === "interrupted";
     // A replacement session also needs the complete previous prompt, including handoff or a direct brief.
     const renewing = interrupted && previous.nativeId === null;
+    // The person switched the coordinator's agent, model or effort (setCoordinator): this wake
+    // starts a session on the new choice with the ledger digest instead of resuming the old one.
+    const switching = previous !== null && !renewing && !runsAsConfigured(previous, config);
     const replayed = renewing
       ? new Set(
           events
@@ -354,13 +357,15 @@ async function wake(
       body.tainted || (interrupted && view.tainted) ? { ...env, CASM_PROJECT_TAINTED: "1" } : env;
     const seqs = pending.map((event) => event.seq);
     try {
-      if (renewing) {
-        const prompt = previous.prompt + "\\n\\n" + body.text;
+      if (renewing || switching) {
+        const prompt = renewing
+          ? previous.prompt + "\\n\\n" + body.text
+          : digest(dir, project, "調整役の切り替え") + "\n\n" + body.text;
         const casmId = await renewCoordinator(
           dir,
           workerEnv,
           project,
-          "interrupted",
+          renewing ? "interrupted" : "switch",
           prompt,
           "hub",
         );

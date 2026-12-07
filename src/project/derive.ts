@@ -41,6 +41,7 @@ export const KNOWN = new Set([
   "coordinator.failed",
   "coordinator.paused",
   "coordinator.renewed",
+  "coordinator.configured",
   "wake.failed",
   // Stage 2.
   "thread.linked",
