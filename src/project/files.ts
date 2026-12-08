@@ -184,16 +184,36 @@ export function putByPerson(dir: string, project: string, path: string, src: str
   const stored = store(dir, project, "human", target, readFileSync(src));
   return { kind: "file.put", origin: "human", thread: "human", path: `human/${target}`, ...stored };
 }
+// A file.put names the shelf path with its owner directory (putFromBranch, putByPerson); older
+// or hand-written events may leave the owner out.
+export function shelfPathOf(event: Event): string {
+  const path = String(event.path);
+  return path.startsWith(`${event.thread}/`) ? path : `${event.thread}/${path}`;
+}
 export function filesOf(events: Event[], thread: string): string[] {
   return [
-    ...new Set(
-      events.filter((e) => e.kind === "file.put" && e.thread === thread).map((e) => String(e.path)),
-    ),
+    ...new Set(events.filter((e) => e.kind === "file.put" && e.thread === thread).map(shelfPathOf)),
   ];
 }
 export function listShelf(dir: string, project: string): string[] {
+  return shelfFiles(dir, project).map((file) => file.path);
+}
+export type ShelfEntry = { path: string; bytes: number; at: string | null; thread: string };
+// The shelf as the window lists it: each file with who put it there and when (from the last
+// file.put for that path; a file without one keeps its owner directory and no time).
+export function shelfEntries(dir: string, project: string, events: Event[]): ShelfEntry[] {
+  const put = new Map<string, Event>();
+  for (const event of events) if (event.kind === "file.put") put.set(shelfPathOf(event), event);
+  return shelfFiles(dir, project).map(({ path, bytes }) => ({
+    path,
+    bytes,
+    at: put.get(path)?.at ?? null,
+    thread: path.split("/", 1)[0]!,
+  }));
+}
+function shelfFiles(dir: string, project: string): { path: string; bytes: number }[] {
   const root = shelfRoot(dir, project);
-  const out: string[] = [];
+  const out: { path: string; bytes: number }[] = [];
   const walk = (current: string, prefix: string): void => {
     let names: string[];
     try {
@@ -205,7 +225,7 @@ export function listShelf(dir: string, project: string): string[] {
     for (const name of names.toSorted()) {
       const stat = lstatSync(join(current, name));
       if (stat.isDirectory()) walk(join(current, name), `${prefix}${name}/`);
-      else if (stat.isFile()) out.push(`${prefix}${name}`);
+      else if (stat.isFile()) out.push({ path: `${prefix}${name}`, bytes: stat.size });
     }
   };
   walk(root, "");

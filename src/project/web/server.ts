@@ -13,7 +13,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { failure, keyedLockHeld } from "../../state.ts";
 import type { Failure } from "../../state.ts";
-import { filesOf, shelfPath, shelfRoot, listShelf, readShelfFile } from "../files.ts";
+import { filesOf, shelfPath, shelfRoot, shelfEntries, readShelfFile } from "../files.ts";
 import {
   checkClose,
   findCard,
@@ -22,7 +22,7 @@ import {
   recordMessage,
   recordTarget,
 } from "../human.ts";
-import { indexText, topicBody, topics } from "../memory.ts";
+import { topicBody, topicEntries } from "../memory.ts";
 import { verifyConfig, verifyOf } from "../verify.ts";
 import { projectDiagnostics } from "../diagnostics.ts";
 import { recordRenew } from "../coordinator.ts";
@@ -464,9 +464,7 @@ export async function createWebHandler(
           // The hub's check of the branch, and the pictures the thread put on the shelf.
           verify: verifyOf(all, thread!),
           verifyCommand: verifyConfig(readConfig(dir, p))?.command.join(" ") ?? null,
-          images: filesOf(all, thread!)
-            .filter((path) => IMAGE.test(path))
-            .map((path) => `${thread}/${path}`),
+          images: filesOf(all, thread!).filter((path) => IMAGE.test(path)),
         };
       },
     },
@@ -475,7 +473,7 @@ export async function createWebHandler(
       pattern: /^\/api\/p\/([^/]+)\/memory$/,
       run: ([name]) => {
         const p = project(name!);
-        return { index: indexText(dir, p), topics: topics(dir, p) };
+        return { topics: topicEntries(dir, p, readEvents(dir, p)) };
       },
     },
     {
@@ -493,7 +491,10 @@ export async function createWebHandler(
     {
       method: "GET",
       pattern: /^\/api\/p\/([^/]+)\/files$/,
-      run: ([name]) => ({ files: listShelf(dir, project(name!)) }),
+      run: ([name]) => {
+        const p = project(name!);
+        return { files: shelfEntries(dir, p, readEvents(dir, p)) };
+      },
     },
     {
       method: "GET",
