@@ -557,13 +557,13 @@ test("the React client defines unified Japanese state labels, verdicts, and pass
   assert.match(client, /登録用の URL/);
 });
 
-test("memory and files endpoints return the shapes the inbox drawers read", async () => {
+test("memory and files endpoints return the shapes the library drawer reads", async () => {
   const w = await windowBox();
   try {
     seedCard(w.box.dir);
     const memory = await w.call("GET", "/api/p/demo/memory");
     assert.equal(memory.status, 200, memory.text);
-    assert.deepEqual(memory.json, { index: null, topics: [] });
+    assert.deepEqual(memory.json, { topics: [] });
     const files = await w.call("GET", "/api/p/demo/files");
     assert.equal(files.status, 200, files.text);
     assert.deepEqual(files.json, { files: [] });

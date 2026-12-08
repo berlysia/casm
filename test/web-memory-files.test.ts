@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { putByPerson, shelfRoot } from "../src/project/files.ts";
+import { appendEvents } from "../src/project/store.ts";
 import { memoryDir, writeByPerson } from "../src/project/memory.ts";
 import type { WebConfig } from "../src/project/web/config.ts";
 import { createWebHandler } from "../src/project/web/server.ts";
@@ -61,13 +62,10 @@ async function fixture(t: TestContext) {
 test("the memory topic endpoint returns the body without the source header", async (t) => {
   const { dir, get } = await fixture(t);
   const body = "# Routing\n\nルートの記憶。\n";
-  writeByPerson(dir, "demo", { topic: "routing", op: "replace", text: body });
+  const applied = writeByPerson(dir, "demo", { topic: "routing", op: "replace", text: body });
   assert.deepEqual(await get("memory"), {
     status: 200,
-    json: {
-      index: "# プロジェクトの記憶\n- [routing](topics/routing.md) — Routing\n",
-      topics: ["routing"],
-    },
+    json: { topics: [{ topic: "routing", description: "Routing", at: applied.at }] },
   });
   const topics = join(memoryDir(dir, "demo"), "topics");
   symlinkSync(join(topics, "routing.md"), join(topics, "linked.md"));
@@ -86,7 +84,10 @@ test("the shelf endpoint returns an authenticated text preview and rejects inval
   const text = "仕様書\n";
   assert.equal((await get(`files/${path}`)).status, 404);
   put("notes/spec.md", text);
-  assert.deepEqual(await get("files"), { status: 200, json: { files: [path] } });
+  assert.deepEqual(await get("files"), {
+    status: 200,
+    json: { files: [{ path, bytes: Buffer.byteLength(text), at: null, thread: "human" }] },
+  });
   const file = {
     status: 200,
     json: { path, text, bytes: Buffer.byteLength(text), truncated: false, binary: false },
@@ -166,5 +167,27 @@ test("the shelf endpoint caps previews at a UTF-8 boundary and marks binary file
   assert.deepEqual(await get("files/human/binary.dat"), {
     status: 200,
     json: { path: "human/binary.dat", text: null, bytes: 3, truncated: false, binary: true },
+  });
+});
+
+test("the shelf list carries the last file.put time and the owner of each file", async (t) => {
+  const { dir, get } = await fixture(t);
+  const source = join(dir, "..", "shelf-source");
+  writeFileSync(source, "一行\n", { mode: 0o600 });
+  const [event] = appendEvents(dir, "demo", () => [
+    putByPerson(dir, "demo", "notes/plan.md", source),
+  ]);
+  assert.deepEqual(await get("files"), {
+    status: 200,
+    json: {
+      files: [
+        {
+          path: "human/notes/plan.md",
+          bytes: Buffer.byteLength("一行\n"),
+          at: event!.at,
+          thread: "human",
+        },
+      ],
+    },
   });
 });

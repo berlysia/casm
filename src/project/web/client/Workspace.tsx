@@ -20,6 +20,7 @@ import { clip } from "./model/text.ts";
 import { coordinatorTimeline } from "./model/timeline.ts";
 import { CoordinatorModel } from "./Models.tsx";
 import { Shell } from "./Shell.tsx";
+import { Library } from "./Library.tsx";
 import { ThreadList } from "./ThreadList.tsx";
 import type { ThreadView } from "../../types.ts";
 import { WorkspaceContext, type Pane, type Section } from "./workspace-context.ts";
@@ -340,6 +341,7 @@ export function Workspace({
               </section>
             </div>
           </div>
+          <Library />
         </DraftProvider>
       </WorkspaceContext.Provider>
     </Shell>
