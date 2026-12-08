@@ -137,6 +137,18 @@ casm project verify demo                    # いまの設定を見る
 - 画面に関わる変更では、スレッドが撮った画面を `file.put` で棚に置きます。窓は差分のタブに棚の画像（png・jpg・webp・gif）を並べます。
 - スレッドが質問（ask）の後で、答えを待たずに後のターンで review_ready か failed を出したとき、その質問は取り下げとして扱い、スレッドを blocked にしません。
 
+## プロジェクトの指示（instructions）
+
+```sh
+casm project instructions demo -- https://example.com/team-rules.md /abs/path/rules.md   # 人だけ。--off で外す
+casm project instructions demo                                                         # いまの設定（共通の読み元も）を見る
+```
+
+- 調整役とスレッドは、毎ターンの起動の前に読み元を読み直し、役割の文の付録の後ろに全文を受け取ります。読み元は https の URL か絶対パスです。
+- 全プロジェクト共通の読み元は `~/.config/casm/project-instructions.txt`（1 行 1 つ、`#` で始まる行と空行は読み飛ばす）に書きます。共通の読み元の後に、プロジェクトの `instructions` を足します。dotfiles は、Claude Projects と共通の指示 `docs/projects-common.md` の raw URL をここに配ります。
+- 読めなかった読み元は、前回読めた写し（プロジェクトの `instructions-cache.json`）を使い、読めなかったことを本文に添えます。合わせて 16384 バイトを超えたときは載せず、その旨だけを伝えます。どちらでもターンは止めません。
+- claude は `--append-system-prompt`、codex は `CODEX_HOME` の `AGENTS.md` で毎ターン受け取るので、compact の後も最新の版が残ります。agy と opencode は役割の文を最初のターンにしか受け取らないため、版が変わったターンだけ依頼文の前に全文を足します。claude-cloud は毎ターンの依頼文の先頭に載せます。
+
 ## 段 5: Web の窓（Tailscale の中だけ）
 
 人が電話やほかの PC から、受信箱・スレッド・差分を見て、発言し、カードに答え、スレッドを閉じるための窓です。Linux と macOS で動きます。

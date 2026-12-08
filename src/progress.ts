@@ -29,6 +29,7 @@ export const LIVENESS: Record<string, Liveness> = {
   "project delete": "instant",
   "project propose": "instant",
   "project verify": "instant",
+  "project instructions": "instant",
   "thread new": "instant",
   "thread send": "instant",
   "thread list": "instant",

@@ -55,6 +55,11 @@ import { ingestLive, ingestTurn } from "./project/ingest.ts";
 import type { LiveLines } from "./project/ingest.ts";
 import { projectReadable } from "./project/store.ts";
 import { projectAppendix, withAppendix } from "./project/instructions.ts";
+import {
+  loadProjectInstructions,
+  takeUnseen,
+  type ProjectInstructions,
+} from "./project/project-instructions.ts";
 import { CLOUD_AGENT, cloudAppendix } from "./cloud.ts";
 import type { CloudJob, CloudLine } from "./cloud.ts";
 
@@ -317,8 +322,20 @@ export async function worker(dir: string, id: string): Promise<void> {
           : "timeout";
   const board = record.board;
   const boardActive = board !== null && board.access !== "none" && board.id !== null;
-  const prompt = composePrompt(record, process.env);
-  const instructions = withAppendix(workerInstructions(process.env), record.project);
+  const projectInstructions = await readProjectInstructions(dir, record);
+  let prompt = composePrompt(record, process.env);
+  if (
+    projectInstructions !== null &&
+    adapter.instructionsOnFirstTurnOnly === true &&
+    takeUnseen(dir, record.project!.name, record.casmId, projectInstructions.hash) &&
+    record.resume
+  )
+    prompt = `${projectInstructions.text}\n\n${prompt}`;
+  const instructions = withAppendix(
+    workerInstructions(process.env),
+    record.project,
+    projectInstructions?.text ?? null,
+  );
   let env = workerEnv(process.env, board);
   let profileNote: string | null = null;
   if (record.workerHome !== null) {
@@ -342,7 +359,7 @@ export async function worker(dir: string, id: string): Promise<void> {
     env = {
       ...env,
       CASM_CLOUD_JOB: JSON.stringify(job),
-      CASM_CLOUD_PROMPT: cloudPrompt(record, job),
+      CASM_CLOUD_PROMPT: cloudPrompt(record, job, projectInstructions?.text ?? null),
     };
     launch = { command: process.execPath, args: [cliPath, "__cloud-turn"] };
   } else if (record.agent === "opencode") {
@@ -622,12 +639,26 @@ function cloudJob(dir: string, record: SessionRecord): CloudJob {
     seenHeads: state?.seenHeads ?? {},
   };
 }
+// A project's instructions for this turn; a broken list or a missing project gives none rather
+// than stopping the turn (the role appendix still applies).
+async function readProjectInstructions(
+  dir: string,
+  record: SessionRecord,
+): Promise<ProjectInstructions | null> {
+  if (record.project === null) return null;
+  try {
+    return await loadProjectInstructions(dir, record.project.name, process.env);
+  } catch {
+    return null;
+  }
+}
 // The cloud session has no place for a role text, so the project appendix leads the prompt; the
 // turn-file instructions close it.
-function cloudPrompt(record: SessionRecord, job: CloudJob): string {
+function cloudPrompt(record: SessionRecord, job: CloudJob, projectText: string | null): string {
   if (job.op === "collect") return "";
   return [
     record.project === null ? null : projectAppendix(record.project),
+    projectText,
     record.prompt,
     cloudAppendix(record.casmId, job.turn),
   ]
