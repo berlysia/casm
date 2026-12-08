@@ -1,5 +1,6 @@
 import { append } from "../../src/project/store.ts";
 import { expect, test } from "./fixtures.ts";
+import { review } from "./seed.ts";
 
 const project = "/#/p/demo";
 
@@ -43,7 +44,7 @@ test("conversation links open working threads with delivery status, times and op
   await main
     .getByRole("separator")
     .filter({ hasText: "スレッド作成　追加の確認" })
-    .getByRole("button", { name: "スレッドを開く" })
+    .getByRole("button", { name: "追加の確認", exact: true })
     .click();
   const pane = page.getByRole("region", { name: "スレッドの会話" });
   await expect(pane.getByRole("heading", { name: "追加の確認" })).toBeVisible();
@@ -66,6 +67,28 @@ test("conversation links open working threads with delivery status, times and op
   await page.getByRole("button", { name: "最新状態を再取得", exact: true }).click();
   await expect(pane.getByText("失敗しました", { exact: true })).toBeVisible();
   await expect(pane.getByRole("textbox")).toHaveCount(0);
+});
+
+test("a post that names a thread offers to open it, and status notices link the thread name", async ({
+  page,
+  windowServer,
+}) => {
+  append(windowServer.dir, "demo", {
+    thread: "coord",
+    origin: "agent",
+    kind: "reply",
+    text: `${review} の「配色の変更」を確認してください`,
+  });
+  await page.goto(project);
+  const main = page.getByRole("region", { name: "調整役との会話" });
+  const post = main.locator(".msg-left").filter({ hasText: "を確認してください" });
+  await expect(post.locator(".open-mention")).toHaveCount(1);
+  const notice = main.getByRole("separator").filter({ hasText: "の確認 通過" });
+  await expect(notice.getByRole("button")).toHaveCount(1);
+  await expect(notice.getByRole("button", { name: "配色の変更", exact: true })).toBeVisible();
+  await post.getByRole("button", { name: "スレッド「配色の変更」を開く" }).click();
+  const pane = page.getByRole("region", { name: "スレッドの会話" });
+  await expect(pane.getByRole("heading", { name: "配色の変更" })).toBeVisible();
 });
 
 test("Markdown keeps document structure and restricts link attributes", async ({

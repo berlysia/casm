@@ -498,7 +498,8 @@
     margin-right: 0.4rem;
     vertical-align: -0.12em;
   }
-  .msg-left .reply-action {
+  .msg-left .reply-action,
+  .msg-left .open-mention {
     order: 1;
   }
   .attention-banner:not([hidden]),
@@ -1535,7 +1536,8 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .reply-action {
+  .reply-action,
+  .open-mention {
     display: inline-flex;
     align-items: center;
     gap: 0.22rem;
@@ -1555,7 +1557,9 @@
   }
 
   .reply-action:hover,
-  .reply-action:focus-visible {
+  .reply-action:focus-visible,
+  .open-mention:hover,
+  .open-mention:focus-visible {
     border-color: var(--border-strong);
     background-color: var(--bg-subtle);
     color: var(--accent-fg);
@@ -1915,6 +1919,31 @@
   }
 
   .btn-open-thread {
+    white-space: nowrap;
+  }
+
+  .thread-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent-fg);
+    font: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.18em;
+    cursor: pointer;
+  }
+
+  .thread-link:hover,
+  .thread-link:focus-visible {
+    text-decoration-thickness: 2px;
+  }
+
+  .open-mention-label {
+    max-width: 12rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
@@ -2514,7 +2543,8 @@
 }
 
 @media (pointer: coarse) {
-  .reply-action {
+  .reply-action,
+  .open-mention {
     min-height: 2.75rem;
     min-width: 2.75rem;
   }
@@ -2564,7 +2594,8 @@
   .thread-row,
   .project-card,
   .option-btn,
-  .reply-action {
+  .reply-action,
+  .open-mention {
     transition: none;
   }
 }
