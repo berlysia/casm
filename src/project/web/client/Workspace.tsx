@@ -127,7 +127,10 @@ export function Workspace({
   );
   const threads = useMemo(() => workerThreads(inbox.threads), [inbox]);
   const attention = threads.filter((t) => ATTENTION_STATES.has(t.state));
-  const waiting = conversation.waitingCards;
+  const waiting = [
+    ...conversation.waitingCards.map((c) => c.card),
+    ...conversation.waitingDeliveries.map((t) => `delivery:${t}`),
+  ];
   const title = thread && (inbox.threads.find((t) => t.thread === thread)?.title || thread);
   const openThread = (id: string, next?: Section) => {
     startPaneTransition(() => setTab("thread"));
@@ -267,9 +270,13 @@ export function Workspace({
                     <button
                       type="button"
                       className="btn-sm btn-primary"
-                      onClick={() => jumpCard(waiting[0]!.card)}
+                      onClick={() => jumpCard(waiting[0]!)}
                     >
-                      未回答の質問 {waiting.length} 件へ移動
+                      {conversation.waitingDeliveries.length
+                        ? conversation.waitingCards.length
+                          ? `未回答の質問と納品の承認 ${waiting.length} 件へ移動`
+                          : `納品の承認 ${waiting.length} 件へ移動`
+                        : `未回答の質問 ${waiting.length} 件へ移動`}
                     </button>
                   )}
                 </div>

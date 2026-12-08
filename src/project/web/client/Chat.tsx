@@ -13,6 +13,7 @@ import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { ThreadResponse } from "../types.ts";
 import { useOutgoingMessages, useReply } from "./Composer.tsx";
+import { DeliveryApproval } from "./DeliveryApproval.tsx";
 import { LiveOutput } from "./LiveOutput.tsx";
 import { SanitizedContent } from "./SanitizedContent.tsx";
 import { useStatus } from "./Shell.tsx";
@@ -343,6 +344,8 @@ function Row({
       );
     case "card":
       return <Question item={item} main={main} />;
+    case "delivery":
+      return <DeliveryApproval owner={item.owner} />;
     case "brief":
       return (
         <details className="brief">
@@ -383,7 +386,12 @@ function Row({
   }
 }
 
-const excerpt = (item: ConversationItem) => (item.kind === "card" ? item.card.question : item.text);
+const excerpt = (item: ConversationItem) =>
+  item.kind === "card"
+    ? item.card.question
+    : item.kind === "delivery"
+      ? `${item.owner.title || item.owner.thread} の納品`
+      : item.text;
 
 export function Chat({
   diagnostic,
