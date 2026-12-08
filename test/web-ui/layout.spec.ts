@@ -68,3 +68,38 @@ for (const width of [1440, 900]) {
     expect(await pre.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
   });
 }
+
+test("a long backlog of undelivered threads stays one line above the coordinator", async ({
+  page,
+}) => {
+  await page.route("**/api/p/demo/inbox", async (route) => {
+    const response = await route.fetch();
+    const inbox = await response.json();
+    const coord = inbox.threads.find((t: { role: string }) => t.role === "coordinator");
+    const worker = inbox.threads.find((t: { role: string }) => t.role !== "coordinator");
+    const backlog = Array.from({ length: 30 }, (_, i) => ({
+      ...worker,
+      thread: `t-backlog${i}`,
+      title: "過去に採用した長い題のスレッド ".repeat(3) + i,
+      state: "done",
+      delivery: {
+        stage: "legacy",
+        label: "未納品（要確認）",
+        next: "過去の採用結果と既定の枝への到達・後始末を確認する",
+        owner: "調整役",
+        reason: "ローカル枝または worktree が残っています",
+      },
+    }));
+    await route.fulfill({ response, json: { ...inbox, threads: [coord, ...backlog] } });
+  });
+  await page.goto("/#/p/demo");
+  const main = page.getByRole("region", { name: "調整役との会話", includeHidden: true });
+  const notice = main.locator(".delivery-notice");
+  await expect(notice.locator("summary")).toContainText("未納品 30 件");
+  await expect(notice.getByRole("button", { name: /過去に採用した/ }).first()).toBeHidden();
+  const scroll = await main.locator(".chat-scroll").boundingBox();
+  expect(scroll!.height).toBeGreaterThan(300);
+  await notice.locator("summary").click();
+  await expect(notice.getByRole("button", { name: /過去に採用した/ }).first()).toBeVisible();
+  expect((await main.locator(".chat-scroll").boundingBox())!.height).toBeGreaterThan(200);
+});

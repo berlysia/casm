@@ -21,7 +21,51 @@ import { coordinatorTimeline } from "./model/timeline.ts";
 import { CoordinatorModel } from "./Models.tsx";
 import { Shell } from "./Shell.tsx";
 import { ThreadList } from "./ThreadList.tsx";
+import type { ThreadView } from "../../types.ts";
 import { WorkspaceContext, type Pane, type Section } from "./workspace-context.ts";
+
+// Undelivered work stays one collapsed line above the conversation, so a long backlog of
+// threads cannot push the coordinator's conversation out of the pane.
+function DeliveryNotice({
+  clone,
+  threads,
+  open,
+}: {
+  clone: string | undefined;
+  threads: ThreadView[];
+  open: (thread: string) => void;
+}) {
+  const pending = threads.filter((t) => t.delivery);
+  if (!clone && pending.length === 0) return null;
+  const byOwner = new Map<string, number>();
+  for (const t of pending)
+    byOwner.set(t.delivery!.owner, (byOwner.get(t.delivery!.owner) ?? 0) + 1);
+  return (
+    <details className="notice notice-warn delivery-notice">
+      <summary>
+        未納品 {pending.length + (clone ? 1 : 0)} 件
+        <span className="muted small">
+          {[...byOwner].map(([owner, n]) => `${owner} ${n}`).join("・")}
+        </span>
+      </summary>
+      <ul className="delivery-list">
+        {clone && <li className="delivery-item">{clone}</li>}
+        {pending.map((t) => (
+          <li key={t.thread} className="delivery-item">
+            <button type="button" className="delivery-title" onClick={() => open(t.thread)}>
+              {t.title || t.thread}
+            </button>
+            <span className="delivery-label">{t.delivery!.label}</span>
+            <span className="muted small">
+              {t.delivery!.owner}が{t.delivery!.next}
+              {t.delivery!.reason && "（" + t.delivery!.reason + "）"}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
 
 export function Workspace({
   project,
@@ -212,16 +256,11 @@ export function Workspace({
                   <DetailToggle checked={mainDetail} change={setMainDetail} />
                 </div>
                 <div className="pane-notice">
-                  {inbox.threads.find((v) => v.role === "coordinator")?.cloneOutstanding}
-                  {threads
-                    .filter((t) => t.delivery)
-                    .map((t) => (
-                      <div key={t.thread}>
-                        <button onClick={() => openThread(t.thread)}>{t.title}</button>{" "}
-                        {t.delivery!.label}　{t.delivery!.owner}が{t.delivery!.next}{" "}
-                        {t.delivery!.reason}
-                      </div>
-                    ))}
+                  <DeliveryNotice
+                    clone={inbox.threads.find((v) => v.role === "coordinator")?.cloneOutstanding}
+                    threads={threads}
+                    open={openThread}
+                  />
                 </div>
                 <div className="attention-banner" hidden={!waiting.length}>
                   {waiting.length > 0 && (
