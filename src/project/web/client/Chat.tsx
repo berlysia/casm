@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight,
+  Check,
   CornerDownRight,
   CornerUpLeft,
   FileDiff,
@@ -17,7 +18,7 @@ import { SanitizedContent } from "./SanitizedContent.tsx";
 import { useStatus } from "./Shell.tsx";
 import { actionError, api, projectKey, sign } from "./data.ts";
 import { cardOptions, isCardAnswerable } from "./model/cards.ts";
-import { UNDELIVERED_LABEL } from "./model/timeline.ts";
+import { needsAction, shortReason, type DeliveryDiagnostic } from "./model/diagnostics.ts";
 import { projectBase } from "./model/routes.ts";
 import { chatTime, clip, formatTime } from "./model/text.ts";
 import type {
@@ -249,10 +250,16 @@ function Question({
 function MessageBubble({
   item: { text, side = "right", who = "あなた", tone, at = null, tainted, undelivered, mentions },
   sending = false,
+  reason,
+  deliveredAt,
+  recorded = false,
   onReply,
 }: {
   item: Partial<Extract<ConversationItem, { kind: "message" }>> & { text: string };
   sending?: boolean;
+  reason?: string;
+  deliveredAt?: string | undefined;
+  recorded?: boolean;
   onReply?: (() => void) | undefined;
 }) {
   return (
@@ -277,9 +284,20 @@ function MessageBubble({
           <Loader2 className="size-3 animate-spin" aria-hidden="true" /> 送信中
         </div>
       )}
-      {undelivered && (
-        <div className="msg-flag" role="note">
-          {UNDELIVERED_LABEL}
+      {(undelivered || recorded) && (
+        <div className="msg-flag msg-flag-pending" role="note">
+          届け待ち（{reason ?? "配達待ち"}）
+        </div>
+      )}
+      {!undelivered && deliveredAt && (
+        <div className="delivery-receipt">
+          <Check className="size-3" aria-hidden="true" /> 配達済み{" "}
+          <time dateTime={deliveredAt} title={formatTime(deliveredAt)}>
+            {new Date(deliveredAt).toLocaleTimeString("ja-JP", {
+              hour: "2-digit",
+              minute: "2-digit",
+            })}
+          </time>
         </div>
       )}
     </div>
@@ -287,10 +305,12 @@ function MessageBubble({
 }
 
 function Row({
+  diagnostic,
   item,
   main,
   onReply,
 }: {
+  diagnostic: DeliveryDiagnostic;
   item: ConversationItem;
   main: boolean;
   onReply?: (() => void) | undefined;
@@ -298,7 +318,16 @@ function Row({
   const { setSection, startThreadTransition } = useWorkspace();
   switch (item.kind) {
     case "message":
-      return <MessageBubble item={item} onReply={onReply} />;
+      return (
+        <MessageBubble
+          item={item}
+          onReply={onReply}
+          reason={shortReason(diagnostic.block)}
+          deliveredAt={
+            item.side === "right" && !item.tone ? diagnostic.deliveredAt[item.seq] : undefined
+          }
+        />
+      );
     case "answer":
       return (
         <div className="msg msg-right msg-answer">
@@ -357,19 +386,21 @@ function Row({
 const excerpt = (item: ConversationItem) => (item.kind === "card" ? item.card.question : item.text);
 
 export function Chat({
+  diagnostic,
   conversation,
   thread,
   main = false,
   writable = true,
   turn,
 }: {
+  diagnostic: DeliveryDiagnostic;
   conversation: Conversation;
   thread?: string;
   main?: boolean;
   writable?: boolean;
   turn: number;
 }) {
-  const { archived, project, setTab, setSection, thread: selected } = useWorkspace();
+  const { archived, project, diagnostics, setTab, setSection, thread: selected } = useWorkspace();
   const cache = useQueryClient();
   const bySeq = useMemo(
     () => new Map(conversation.items.map((item) => [item.seq, item])),
@@ -426,11 +457,16 @@ export function Chat({
   const canReply = writable && !archived;
 
   return (
-    <div className="chat" aria-live={main ? "off" : undefined}>
+    <div
+      className="chat"
+      data-human={!!needsAction(diagnostic.block, diagnostics)}
+      aria-live={main ? "off" : undefined}
+    >
       {conversation.items.map((item) => (
         <div key={`${item.seq}-${item.kind}`} data-seq={item.seq} tabIndex={-1}>
           {item.kind === "message" && item.replyTo && quote(item.replyTo, item.side)}
           <Row
+            diagnostic={diagnostic}
             item={item}
             main={main}
             onReply={
@@ -440,7 +476,13 @@ export function Chat({
         </div>
       ))}
       {outgoing.map((item) => (
-        <MessageBubble key={`sending-${item.attempt}`} item={item} sending />
+        <MessageBubble
+          key={`sending-${item.attempt}`}
+          item={item}
+          reason={shortReason(diagnostic.block)}
+          sending={!("seq" in item)}
+          recorded={"seq" in item}
+        />
       ))}
       {!conversation.items.length &&
         !outgoing.length &&
@@ -474,13 +516,6 @@ export function Chat({
               ))}
             </ul>
           )}
-        </div>
-      )}
-      {conversation.undeliveredCount > 0 && (
-        <div className="undelivered-note" role="note">
-          <strong>
-            {UNDELIVERED_LABEL} {conversation.undeliveredCount} 件
-          </strong>
         </div>
       )}
     </div>
