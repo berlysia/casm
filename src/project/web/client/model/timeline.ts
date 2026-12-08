@@ -1,6 +1,6 @@
 import type { Card, Event, ThreadView } from "../../../types.ts";
 import type { InboxResponse, ThreadResponse } from "../../types.ts";
-import { isCardAnswerable, isCardOpen } from "./cards.ts";
+import { awaitsDeliveryApproval, isCardAnswerable, isCardOpen } from "./cards.ts";
 import { stateLabel, verdictLabel } from "./status.ts";
 import { clip } from "./text.ts";
 import { modelLabel } from "./models.ts";
@@ -23,6 +23,7 @@ const REPORT_DIVIDER_STATES = new Set(["review_ready", "failed", "paused", "done
 export const UNDELIVERED_LABEL = "未配達";
 
 type CardOwner = Pick<ThreadView, "thread" | "role" | "title" | "state">;
+export type DeliveryOwner = CardOwner & Pick<ThreadView, "branch" | "targetRef" | "delivery">;
 export type DividerAction = { kind: "thread"; thread: string; label: string } | { kind: "diff" };
 export type ThreadMention = { thread: string; title: string };
 type Item =
@@ -39,6 +40,7 @@ type Item =
     }
   | { kind: "divider"; text: string; tone: string | null; action: DividerAction | null }
   | { kind: "card"; card: Card; owner: CardOwner }
+  | { kind: "delivery"; owner: DeliveryOwner }
   | { kind: "answer"; question: string; text: string }
   | { kind: "log"; eventKind: string; text: string }
   | { kind: "brief"; text: string };
@@ -282,12 +284,14 @@ export function coordinatorTimeline(
   inbox: Pick<InboxResponse, "threads">,
   { view, events }: Pick<ThreadResponse, "view" | "events">,
   showDetail = false,
-): Conversation & { waitingCards: Card[] } {
+): Conversation & { waitingCards: Card[]; waitingDeliveries: string[] } {
   const owners = new Map(inbox.threads.map((t) => [t.thread, t]));
   const pending = new Set((view.undelivered ?? []).map((e) => e.seq));
   const items: ConversationItem[] = [];
   const waitingCards: Card[] = [];
-  for (const event of Array.isArray(events) ? events : []) {
+  const waitingDeliveries: string[] = [];
+  const list = Array.isArray(events) ? events : [];
+  for (const event of list) {
     const item = coordinatorEvent(event, owners, pending);
     if (item) items.push(item);
   }
@@ -313,6 +317,19 @@ export function coordinatorTimeline(
       if (isCardAnswerable(card, owner)) waitingCards.push(card);
     }
   }
+  // A delivery waiting for approval follows the report that the thread became ready, the way a
+  // thread's card follows its ask; without such a report it sits at the end.
+  const approvals = inbox.threads.filter(awaitsDeliveryApproval);
+  approvals.forEach((owner, index) => {
+    const report = list.findLast((e) => e.kind === "report" && e.about === owner.thread);
+    items.push({
+      kind: "delivery",
+      seq: report ? report.seq + 0.5 : Number.MAX_SAFE_INTEGER - approvals.length + index,
+      at: null,
+      owner,
+    });
+    waitingDeliveries.push(owner.thread);
+  });
   if (!owners.has("coord")) {
     for (const card of view.cards ?? []) {
       items.push(cardItem(card, view));
@@ -322,7 +339,7 @@ export function coordinatorTimeline(
   }
   items.sort((a, b) => a.seq - b.seq);
   waitingCards.sort((a, b) => a.seq - b.seq);
-  return { ...conversation(items, view, showDetail), waitingCards };
+  return { ...conversation(items, view, showDetail), waitingCards, waitingDeliveries };
 }
 
 function threadEvent(

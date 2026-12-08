@@ -383,7 +383,12 @@ function Row({
   }
 }
 
-const excerpt = (item: ConversationItem) => (item.kind === "card" ? item.card.question : item.text);
+const excerpt = (item: ConversationItem) =>
+  item.kind === "card"
+    ? item.card.question
+    : item.kind === "delivery"
+      ? `${item.owner.title || item.owner.thread} の納品`
+      : item.text;
 
 export function Chat({
   diagnostic,

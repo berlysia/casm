@@ -388,3 +388,46 @@ test("the detail log summarizes delivery, reports and progress; unknown events r
     ],
   );
 });
+
+test("a thread waiting for delivery approval shows in the coordinator pane after its report", () => {
+  const review = {
+    stage: "review",
+    label: "未納品（承認待ち）",
+    next: "納品案を確認する",
+    owner: "人",
+    reason: null,
+  };
+  const inbox = {
+    threads: [
+      view({ thread: "coord", role: "coordinator", title: "調整役", createdSeq: null }),
+      view({ thread: "ready", branch: "casm/ready", state: "review_ready", delivery: review }),
+      view({ thread: "later", branch: "casm/later", state: "review_ready", delivery: review }),
+      // Not the person's turn: the hub is delivering, or the thread is still working.
+      view({
+        thread: "pushing",
+        branch: "casm/pushing",
+        state: "review_ready",
+        delivery: { ...review, stage: "pushed", owner: "hub" },
+      }),
+      view({ thread: "busy", branch: "casm/busy", state: "working", delivery: review }),
+      view({ thread: "nobranch", state: "review_ready", delivery: review }),
+    ],
+  };
+  const coord = view({ thread: "coord", role: "coordinator", createdSeq: null });
+  const events = [
+    event(5, "report", { about: "ready", state: "review_ready" }),
+    event(6, "reply", { text: "了解です" }),
+  ];
+  const result = coordinatorTimeline(inbox, { view: coord, events });
+  const deliveries = result.items.filter((item) => item.kind === "delivery");
+  assert.deepEqual(
+    deliveries.map((item) => item.kind === "delivery" && item.owner.thread),
+    ["ready", "later"],
+  );
+  const order = result.items.map((item) =>
+    item.kind === "delivery" ? `delivery:${item.owner.thread}` : item.seq,
+  );
+  assert.ok(order.indexOf("delivery:ready") === order.indexOf(5) + 1);
+  assert.equal(order.at(-1), "delivery:later");
+  assert.deepEqual(result.waitingDeliveries, ["ready", "later"]);
+});
