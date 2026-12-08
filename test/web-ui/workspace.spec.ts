@@ -126,7 +126,9 @@ test("a registered passkey binds delivery to the displayed plan and leaves execu
     await expect(pending).toBeVisible();
     await pane.getByRole("tab", { name: "閉じる", exact: true }).click();
     await pane.getByRole("button", { name: "納品案を確認" }).click();
-    await expect(pane.locator("pre").filter({ hasText: "計画 ID" })).toContainText("merge commit");
+    const plan = pane.getByRole("region", { name: "納品案" });
+    await expect(plan.getByText("計画 ID", { exact: true })).toBeVisible();
+    await expect(plan.getByText(/merge commit/).first()).toBeVisible();
     await Promise.all([page.waitForRequest(close), merge.click()]);
     await expect(merge).toBeDisabled();
     await expect(pending).toBeVisible();

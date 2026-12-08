@@ -12,7 +12,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { Fragment, useRef, useState } from "react";
-import { describePlan, type DeliveryPlan } from "../../types.ts";
+import { describePlan, planGroups, type DeliveryPlan, type PlanRow } from "../../types.ts";
 import type { ChallengeResponse, ThreadResponse } from "../types.ts";
 import { SanitizedDiff } from "./SanitizedContent.tsx";
 import { useStatus } from "./Shell.tsx";
@@ -21,7 +21,7 @@ import { diffCounts, diffFiles, patchFiles } from "./model/diff.ts";
 import { projectBase, threadHash } from "./model/routes.ts";
 import { VERDICTS } from "./model/status.ts";
 import { verifySummary } from "./model/verify.ts";
-import { Button } from "./ui/index.tsx";
+import { Button, CopyIconButton } from "./ui/index.tsx";
 import { useWorkspace } from "./workspace-context.ts";
 
 export function Verify({ data }: { data: ThreadResponse }) {
@@ -310,35 +310,97 @@ function MergeBox({ data }: { data: ThreadResponse }) {
   }
   return (
     <div className="merge-box">
-      <div className="merge-text">
-        <Verify data={data} />
-        <TargetRef data={data} disabled={disabled} />
+      <Verify data={data} />
+      <TargetRef data={data} disabled={disabled} />
+      {ready && <PlanView plan={plan} />}
+      <div className="merge-actions">
         {ready && (
-          <>
-            <pre>{describePlan(plan)}</pre>
-            <Button variant="secondary" size="sm" disabled={disabled} onClick={preview}>
-              納品案を更新
-            </Button>
-          </>
+          <Button variant="secondary" size="sm" disabled={disabled} onClick={preview}>
+            納品案を更新
+          </Button>
         )}
+        <Button
+          variant="merge"
+          size="md"
+          className="btn-merge"
+          disabled={disabled}
+          onClick={ready ? () => close(VERDICTS[0], plan) : preview}
+        >
+          <GitMerge className="size-4 shrink-0" aria-hidden="true" />
+          <span>
+            {ready
+              ? plan.intermediate
+                ? plan.target + " に中間統合する"
+                : plan.defaultBranch + " に納品して枝を消す"
+              : "納品案を確認"}
+          </span>
+        </Button>
       </div>
-      <Button
-        variant="merge"
-        size="md"
-        className="btn-merge shrink-0"
-        disabled={disabled}
-        onClick={ready ? () => close(VERDICTS[0], plan) : preview}
-      >
-        <GitMerge className="size-4" aria-hidden="true" />
-        <span>
-          {ready
-            ? plan.intermediate
-              ? plan.target + " に中間統合する"
-              : plan.defaultBranch + " に納品して枝を消す"
-            : "納品案を確認"}
-        </span>
-      </Button>
     </div>
+  );
+}
+
+/** Home directory as ~, then only the last two segments when still long. */
+export function shortPath(path: string): string {
+  const home = path.replace(/^(?:\/home|\/Users)\/[^/]+(?=\/|$)/, "~");
+  if (home.length <= 36) return home;
+  const parts = home.split("/");
+  return parts.length > 3 ? "…/" + parts.slice(-2).join("/") : home;
+}
+
+function PlanValue({ row }: { row: PlanRow }) {
+  const full = row.value + (row.hash ? " @ " + row.hash : "");
+  const shown =
+    row.kind === "id"
+      ? row.value.slice(0, 12) + "…"
+      : row.kind === "path"
+        ? shortPath(row.value)
+        : row.value;
+  const copyable = row.kind === "id" || row.kind === "path" || row.hash;
+  return (
+    <dd>
+      <span className="plan-value">
+        <code className={row.kind === "path" ? "plan-path" : undefined} title={full}>
+          {shown}
+        </code>
+        {row.hash && (
+          <code className="plan-hash" title={row.hash}>
+            @ {row.hash.slice(0, 8)}
+          </code>
+        )}
+        {copyable && (
+          <CopyIconButton
+            text={row.hash && row.kind !== "path" ? row.hash : row.value}
+            label={row.label}
+          />
+        )}
+      </span>
+      {row.note && <span className="plan-note">{row.note}</span>}
+    </dd>
+  );
+}
+
+function PlanView({ plan }: { plan: DeliveryPlan }) {
+  return (
+    <section className="plan" aria-label="納品案">
+      {planGroups(plan).map((group) => (
+        <div className="plan-group" key={group.title}>
+          <h4 className="plan-group-title">{group.title}</h4>
+          <dl className="plan-rows">
+            {group.rows.map((row) => (
+              <div className="plan-row" key={row.label}>
+                <dt>{row.short ?? row.label}</dt>
+                <PlanValue row={row} />
+              </div>
+            ))}
+          </dl>
+        </div>
+      ))}
+      <details className="plan-raw">
+        <summary>全文をテキストで見る</summary>
+        <pre>{describePlan(plan)}</pre>
+      </details>
+    </section>
   );
 }
 
