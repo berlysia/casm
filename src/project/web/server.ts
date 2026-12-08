@@ -24,6 +24,7 @@ import {
 } from "../human.ts";
 import { indexText, topicBody, topics } from "../memory.ts";
 import { verifyConfig, verifyOf } from "../verify.ts";
+import { projectDiagnostics } from "../diagnostics.ts";
 import { recordRenew } from "../coordinator.ts";
 import { isOpen } from "../derive.ts";
 import { inboxJson, threadEvents, threadListJson } from "../render.ts";
@@ -437,6 +438,11 @@ export async function createWebHandler(
           },
         };
       },
+    },
+    {
+      method: "GET",
+      pattern: /^\/api\/p\/([^/]+)\/diagnostics$/,
+      run: ([name]) => projectDiagnostics(dir, name!),
     },
     {
       method: "GET",

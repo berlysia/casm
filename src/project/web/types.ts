@@ -33,6 +33,81 @@ export type ModelsResponse = {
     default: { model: string | null; effort: string | null };
   }[];
 };
+export type UndeliveredCounts = {
+  total: number;
+  human: number;
+  proxy: number;
+  report: number;
+  cardAnswer: number;
+  verify: number;
+  refused: number;
+  other: number;
+};
+
+export type DiagnosticBlock = {
+  needsHuman: boolean;
+  summary: string;
+  resolution: string;
+} & (
+  | { kind: "hub_stopped"; action: "start_hub"; command: string }
+  | { kind: "project_archived"; action: "unarchive_project" }
+  | { kind: "failed"; action: "renew_coord"; command: string; error: string | null }
+  | { kind: "failed"; action: "close_or_redo"; error: string | null }
+  | { kind: "working"; action: "wait" | "interrupt_coord" }
+  | { kind: "compacting"; action: "interrupt_coord" }
+  | { kind: "blocked_card"; action: "answer_card"; cardId: string }
+  | {
+      kind: "waiting_after";
+      action: "open_dependency";
+      dependencies: Pick<ThreadView, "thread" | "title" | "state">[];
+    }
+  | { kind: "paused" | "coord_unstarted"; action: "send_to_resume" }
+  | { kind: "wake_retrying"; action: "wait"; error: string | null }
+  | {
+      kind: "concurrency_full" | "verify_running" | "pending_request" | "ready_soon";
+      action: "wait";
+    }
+);
+
+export type PendingRequestItem = {
+  seq: number;
+  title: string;
+  agent: string;
+  reason: "approval_card" | "concurrency_full" | "hub_stopped" | "pending_sweep";
+  cardId: string | null;
+};
+export type ThreadDiagnostic = {
+  thread: string;
+  block: DiagnosticBlock | null;
+  undelivered: UndeliveredCounts;
+  verifyState: VerifyView["state"] | null;
+  wakeFailures: number;
+  lastWakeError: string | null;
+  lastDeliveredAt: string | null;
+  deliveredAt: Record<string, string>;
+};
+export type DiagnosticsResponse = {
+  hub: {
+    running: boolean;
+    maxConcurrent: number | null;
+    activeCount: number;
+    activeWorkers: {
+      project: string;
+      thread: string;
+      title: string;
+      agent: string;
+      casmId: string;
+    }[];
+  };
+  coordinator: ThreadDiagnostic & {
+    compacting: boolean;
+    autonomousWakes: number;
+    autonomyLimit: number;
+    pendingRequests: PendingRequestItem[];
+  };
+  threads: Record<string, ThreadDiagnostic>;
+};
+
 export type ThreadResponse = {
   view: ThreadView;
   events: Event[];

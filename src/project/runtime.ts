@@ -97,6 +97,7 @@ export function versions(root = source) {
 
 type Runtime = {
   target: Target;
+  maxConcurrent?: number;
   pid: number;
   processStart: string;
   generation: string;
@@ -129,6 +130,10 @@ function live(dir: string, target: Target) {
   return record?.target === target && processMatches(record.pid, record.processStart)
     ? record
     : null;
+}
+
+export function hubRuntime(dir: string) {
+  return live(dir, "hub");
 }
 
 export function systemStatus(dir: string, root = source) {
@@ -186,11 +191,17 @@ function locked<T>(dir: string, target: Target, fn: () => T): T {
   }
 }
 
-export function registerRuntime(dir: string, target: Target, env = process.env) {
+export function registerRuntime(
+  dir: string,
+  target: Target,
+  env = process.env,
+  extra: { maxConcurrent?: number } = {},
+) {
   const start = processStart(process.pid);
   if (!start) throw failure(3, "Cannot identify runtime process");
   const record: Runtime = {
     target,
+    ...extra,
     pid: process.pid,
     processStart: start,
     generation: randomUUID(),

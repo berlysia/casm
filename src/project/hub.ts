@@ -11,7 +11,7 @@ import type { ThreadState } from "./types.ts";
 import { registerRuntime } from "./runtime.ts";
 import { milliseconds } from "../proc.ts";
 import { cancel, resume } from "../run.ts";
-import { acquireKeyedLock, errorMessage, listRecords, processMatches } from "../state.ts";
+import { acquireKeyedLock, errorMessage } from "../state.ts";
 import type { Failure, SessionRecord } from "../state.ts";
 import { wakeBody } from "./body.ts";
 import { compactStep, compacting } from "./compact.ts";
@@ -23,15 +23,15 @@ import {
   runsAsConfigured,
 } from "./coordinator.ts";
 import {
-  cardsOf,
-  currentSession,
-  deriveAll,
-  deriveThread,
-  isHumanInput,
-  isPersonMessage,
-  isOpen,
-  visible,
-} from "./derive.ts";
+  activeWorkerSlots,
+  slotsFull,
+  unhandledRequests,
+  verifyCandidate,
+  waitingDependencies,
+  wakeDecision,
+  wakeHistory,
+} from "./diagnostics.ts";
+import { cardsOf, deriveAll, deriveThread, isOpen, visible } from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
 import {
   append,
@@ -262,37 +262,8 @@ function permanent(error: Failure): boolean {
   return error.exitCode === 2 || error.exitCode === 5 || /Session not found/.test(error.message);
 }
 
-function hasCompletion(view: ThreadView): boolean {
-  return view.undelivered.some(
-    (e) =>
-      (e.kind === "report" && e.state === "done") ||
-      (e.origin === "hub" && e.deliveryConflict === true),
-  );
-}
-
 function interruptPriority(view: ThreadView): number {
   return Number(view.thread === COORD && view.undelivered.some((e) => e.interrupt === true));
-}
-
-function mayRecover(events: Event[]): boolean {
-  const known = visible(events);
-  const session = currentSession(known, COORD);
-  if (!session) return false;
-  if (
-    session.kind !== "coordinator.renewed" ||
-    session.origin !== "hub" ||
-    session.reason !== "failed"
-  )
-    return true;
-  // A new sweep (including after a hub restart) must not retry a failed first turn.
-  return known.some(
-    (e) =>
-      e.kind === "turn.finished" &&
-      e.thread === COORD &&
-      e.casmId === session.casmId &&
-      e.turn === 1 &&
-      (e.status === "done" || e.status === "interrupted"),
-  );
 }
 
 async function wake(
@@ -306,72 +277,41 @@ async function wake(
   const cards = cardsOf(visible(events));
   const byThread = new Map(list.map((view) => [view.thread, view]));
   let woke = 0;
+  const compact = compacting(events) !== null;
   const candidates = list
-    .filter((view) => view.undelivered.length > 0 && !approvedDelivery(events, view.thread))
-    .filter((view) =>
-      view.state === "failed"
-        ? view.thread === COORD && mayRecover(events)
-        : !["working", "waiting", "done"].includes(view.state),
-    )
-    .filter((view) => view.state !== "paused" || hasCompletion(view))
-    .toSorted((a, b) => {
-      return (
-        interruptPriority(b) - interruptPriority(a) || a.undelivered[0]!.seq - b.undelivered[0]!.seq
-      );
-    });
+    .map((view) => ({
+      view,
+      decision: wakeDecision(view, compact, config.autonomy.coordinatorTurns, events),
+    }))
+    .filter(({ decision }) => decision === "ready" || decision === "pause")
+    .toSorted(
+      ({ view: a }, { view: b }) =>
+        interruptPriority(b) - interruptPriority(a) ||
+        a.undelivered[0]!.seq - b.undelivered[0]!.seq,
+    );
   const head = memoryHead(dir, project);
-  const compactInProgress = compacting(events) !== null;
-  for (const view of candidates) {
+  for (const { view, decision } of candidates) {
     if (!canStart()) break;
     const pending = view.undelivered;
-    const applyWakeLimit = !pending.some(isHumanInput) && !hasCompletion(view);
-    if (
-      view.thread !== COORD &&
-      applyWakeLimit &&
-      view.autonomousWakes >= config.autonomy.coordinatorTurns
-    ) {
-      // Threads waking each other along links without the person (CP16).
+    if (decision === "pause") {
+      const coord = view.thread === COORD;
+      const kind = coord ? "coordinator.paused" : "thread.paused";
       appendEvents(dir, project, (latest) =>
         latest.some(
           (e) =>
-            e.kind === "thread.paused" && e.thread === view.thread && e.seq > view.lastHumanSeq,
+            e.kind === kind && (coord || e.thread === view.thread) && e.seq > view.lastHumanSeq,
         )
           ? []
           : [
               {
-                kind: "thread.paused",
+                kind,
                 origin: "hub",
                 thread: view.thread,
-                reason: `woken ${view.autonomousWakes} times without the person; send something to resume`,
+                reason: `woken ${view.autonomousWakes} times without the person; ${coord ? "say" : "send"} something to resume`,
               },
             ],
       );
       continue;
-    }
-    if (view.thread === COORD) {
-      // During a compact, what arrives waits for the new session.
-      if (
-        view.state !== "failed" &&
-        compactInProgress &&
-        !pending.some((e) => e.interrupt === true)
-      )
-        continue;
-      if (view.casmId === null && !pending.some(isPersonMessage)) continue;
-      if (applyWakeLimit && view.autonomousWakes >= config.autonomy.coordinatorTurns) {
-        appendEvents(dir, project, (latest) =>
-          latest.some((e) => e.kind === "coordinator.paused" && e.seq > view.lastHumanSeq)
-            ? []
-            : [
-                {
-                  kind: "coordinator.paused",
-                  origin: "hub",
-                  thread: COORD,
-                  reason: `woken ${view.autonomousWakes} times without the person; say something to resume`,
-                },
-              ],
-        );
-        continue;
-      }
     }
     const recovering = view.state === "failed";
     const previous = view.thread === COORD && view.casmId ? recordLookup(dir)(view.casmId) : null;
@@ -475,14 +415,7 @@ async function wake(
         // Failed wakes are kept in the ledger so --once runs and restarts count them too.
         if (view.casmId !== null)
           appendEvents(dir, project, (latest) => {
-            const since = Math.max(
-              latest.findLast((e) => e.thread === COORD && e.kind === "delivered")?.seq ?? 0,
-              latest.findLast((e) => e.thread === COORD && e.kind === "coordinator.renewed")?.seq ??
-                0,
-            );
-            const before = latest.filter(
-              (e) => e.kind === "wake.failed" && e.thread === COORD && e.seq > since,
-            ).length;
+            const before = wakeHistory(visible(latest), COORD).wakeFailures;
             return [
               { kind: "wake.failed", origin: "hub", thread: COORD, reason },
               ...(before + 1 >= COORD_FAILURE_LIMIT
@@ -568,16 +501,19 @@ export async function sweep(
     failOrphans(dir, project, views(dir, project).list, graceMs);
     processProposals(dir, project);
     const canStart = () =>
-      !stopping() &&
-      listRecords(dir).filter(
-        (record) =>
-          record.project &&
-          record.status === "running" &&
-          processMatches(record.pid, record.processStart),
-      ).length < options.maxConcurrent;
-    await startWaiting(dir, env, project, canStart);
+      !stopping() && !slotsFull(activeWorkerSlots(dir).length, options.maxConcurrent);
+    const snapshot = views(dir, project);
+    const byThread = new Map(snapshot.list.map((v) => [v.thread, v]));
+    const startable = snapshot.list.some((view) => {
+      if (view.state !== "waiting") return false;
+      const deps = waitingDependencies(view, byThread);
+      return deps.length === 0 || deps.some((dep) => dep.state === "failed");
+    });
+    if (startable) await startWaiting(dir, env, project, canStart);
     if (stopping()) return 0;
-    await processRequests(dir, env, project, config, canStart);
+    const requestEvents = visible(startable ? readEvents(dir, project) : snapshot.events);
+    if (unhandledRequests(requestEvents).some((request) => request.cardId === null))
+      await processRequests(dir, env, project, config, canStart);
     if (stopping()) return 0;
     limitSends(dir, project, config, readEvents(dir, project));
     try {
@@ -587,7 +523,14 @@ export async function sweep(
     }
     resumeDeliveries(dir, project, views(dir, project).list, env);
     reportAndClose(dir, project, config, env);
-    startVerifies(dir, env, project, config, views(dir, project).list);
+    const review = views(dir, project);
+    startVerifies(
+      dir,
+      env,
+      project,
+      config,
+      review.list.filter((view) => verifyCandidate(view, review.events)),
+    );
     await interruptCoordinator(dir, project, env);
     recordClosed(dir, env, project, config);
     const latest = views(dir, project);
@@ -675,7 +618,8 @@ export async function runHub(
   const result: { woke: number; relaunch?: true } = { woke: 0 };
   let stopped: (() => boolean) | undefined;
   try {
-    if (!options.once) stopped = registerRuntime(dir, "hub", env);
+    if (!options.once)
+      stopped = registerRuntime(dir, "hub", env, { maxConcurrent: options.maxConcurrent });
     const first = options.project === undefined ? listProjects(dir) : [options.project];
     const scope =
       options.project === undefined ? `全プロジェクト ${first.length} 件` : options.project;
