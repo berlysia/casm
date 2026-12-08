@@ -75,6 +75,16 @@ export function seed(dir: string, repo: string) {
   });
   append(dir, "demo", {
     ...coord,
+    kind: "reply",
+    text:
+      "長い出力の例\n\n```\n" +
+      "x".repeat(400) +
+      "\n```\n\n| 列 |\n|---|\n| " +
+      "長いセル".repeat(80) +
+      " |",
+  });
+  append(dir, "demo", {
+    ...coord,
     kind: "message",
     vouched: true,
     from: "codex:local",

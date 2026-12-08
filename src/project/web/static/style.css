@@ -1514,10 +1514,12 @@
   }
 
   .msg-bubble {
+    max-width: 100%;
     padding: 0.58rem 0.85rem;
     border-radius: 0.95rem;
     white-space: pre-wrap;
     word-break: break-word;
+    overflow-wrap: anywhere;
     line-height: 1.55;
     font-size: 0.9rem;
   }
