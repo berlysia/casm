@@ -50,6 +50,11 @@ test("first say starts the coordinator", async () => {
     assert.equal(record.mode, "read-only");
     assert.equal(record.agent, "claude");
     assert.match(prompts(box)[0]!, /人（端末で確認）からの発言\nX を調べて/);
+    const { args } = box.logs()[0]!;
+    const instructions = args[args.indexOf("--append-system-prompt") + 1]!;
+    assert.match(instructions, /共通のインターフェース.*相手のスレッド.*担当の境界/);
+    assert.match(instructions, /衝突に気づいたとき.*そのターンのうちに.*thread\.send/);
+    assert.match(instructions, /PR・作業ブランチ・取り込み先・コミット.*具体的な変更内容.*対処/);
     assert.equal(kinds(box, "reply")[0]!.text, "了解");
     assert.match(
       inboxText("demo", allThreads(box.dir, "demo"), readEvents(box.dir, "demo")),

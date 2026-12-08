@@ -156,6 +156,10 @@ test("project threads get the appendix on start and resume", async () => {
     await wait(codex.handle, 10, box.dir);
     const agents = readFileSync(join(box.dir, "codex-home-demo-thread", "AGENTS.md"), "utf8");
     assert.match(agents, /\[casm project\]/);
+    assert.match(agents, /review_ready に先立つ post と連携先への send.*インターフェース/);
+    assert.match(agents, /完了や取り込みの連絡.*依頼文の範囲で追従/);
+    assert.match(agents, /自分の変更を残したまま担当箇所を編集/);
+    assert.match(agents, /git rebase.*worker は実行しない.*ask/);
   } finally {
     box.cleanup();
   }

@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { eventBody } from "../src/project/body.ts";
+import { digest } from "../src/project/coordinator.ts";
 import { deriveThread } from "../src/project/derive.ts";
 import { close, recordTarget, say, send } from "../src/project/human.ts";
 import { prepareDelivery } from "../src/project/delivery.ts";
@@ -82,9 +83,13 @@ test("successful read-only turns auto close while unchanged worktrees await clea
 test("a successful verification leaves cleanup awaiting approval", async () => {
   const box = fixture();
   try {
-    box.setResult('@casm {"kind":"state","state":"review_ready"}');
+    const change = "src/api.ts のレスポンスの status を state に変更";
+    box.setResult(
+      `@casm ${JSON.stringify({ kind: "post", text: change })}\n@casm {"kind":"state","state":"review_ready"}`,
+    );
     const { thread, casmId } = await open(box, "worktree");
-    const commit = readRecord(box.dir, casmId).worktree!.head;
+    const tree = readRecord(box.dir, casmId).worktree!;
+    const commit = tree.head;
     setVerify(box.dir, "demo", { command: ["true"] });
     const started = append(box.dir, "demo", {
       kind: "verify.started",
@@ -97,7 +102,15 @@ test("a successful verification leaves cleanup awaiting approval", async () => {
       pidStart: processStart(process.pid),
     });
     await sweep(box.dir, box.env, "demo", hubOnce);
-    assert.equal(threadView(box.dir, "demo", thread).state, "review_ready");
+    const view = threadView(box.dir, "demo", thread);
+    assert.equal(view.state, "review_ready");
+    const events = readEvents(box.dir, "demo");
+    const report = events.find((e) => e.kind === "report" && e.about === thread)!;
+    const body = eventBody(report, new Map(), new Map([[thread, view]]), events, "true").text;
+    assert.ok(body.includes(`> 作業ブランチ: ${tree.branch}\n`));
+    assert.ok(body.includes(`> 最後の post: ${change}\n`));
+    assert.match(body, /このターンで thread\.send.*重なる箇所.*変更の要点.*頼みたい対処/);
+    assert.match(body, /確認（true）を走らせる。結果が届くまで人には渡さない/);
     assert.throws(() => archiveProject(box.dir, "demo", { assurance: "tty" }), { exitCode: 4 });
     append(box.dir, "demo", {
       kind: "verify.finished",
@@ -119,6 +132,8 @@ test("intermediate ancestry keeps a thread open and a later close notifies coord
   const box = fixture();
   try {
     const initial = git(box.repo, "symbolic-ref", "HEAD");
+    const change = "feature の status を state に変更。呼び出し側の参照を更新してください";
+    box.setResult(`@casm ${JSON.stringify({ kind: "post", text: change })}`);
     const a = await open(box, "worktree", "feature");
     const tree = readRecord(box.dir, a.casmId).worktree!;
     box.setResult('@casm {"kind":"state","state":"blocked","reason":"listening"}');
@@ -159,8 +174,52 @@ test("intermediate ancestry keeps a thread open and a later close notifies coord
       (e) => e.about === a.thread && e.kind === "report" && e.state === "done",
     );
     assert.deepEqual(reports.map((e) => e.thread).toSorted(), ["coord", b.thread].toSorted());
-    assert.equal(reports[1]!.verdict, "patched");
-    assert.match(readRecord(box.dir, b.casmId).prompt, /patched/);
+    assert.ok(reports.every((e) => e.verdict === "patched" && e.merged === null));
+    const linkedBody = readRecord(box.dir, b.casmId).prompt;
+    assert.match(linkedBody, /^> 判定: patched$/m);
+    assert.ok(linkedBody.includes(`> 最後の post: ${change}`));
+    assert.doesNotMatch(linkedBody, /^> 取り込み:/m);
+    assert.doesNotMatch(linkedBody, /このターンで thread\.send/);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("completed delivery keeps the merge details and change summary in the report and digest", async () => {
+  const box = fixture();
+  try {
+    const change = "feature の status を state に変更";
+    box.setResult(`@casm ${JSON.stringify({ kind: "post", text: change })}`);
+    const { thread, casmId } = await open(box, "worktree", "feature");
+    const tree = readRecord(box.dir, casmId).worktree!;
+    const merged = {
+      branch: tree.branch,
+      into: git(box.repo, "symbolic-ref", "HEAD"),
+      commit: tree.head,
+    };
+    append(box.dir, "demo", {
+      kind: "thread.closed",
+      origin: "hub",
+      thread,
+      verdict: "adopted",
+      pushed: true,
+      cleaned: true,
+      merged,
+    });
+    await sweep(box.dir, box.env, "demo", hubOnce);
+    const events = readEvents(box.dir, "demo");
+    const coordReport = events.find(
+      (e) => e.kind === "report" && e.about === thread && e.thread === "coord",
+    )!;
+    const view = threadView(box.dir, "demo", thread);
+    const coordBody = eventBody(coordReport, new Map(), new Map([[thread, view]]), events).text;
+    const handoff = digest(box.dir, "demo", "compact");
+    for (const body of [coordBody, handoff]) {
+      assert.ok(body.includes(`> 取り込み: ${merged.branch} → ${merged.into} (${merged.commit})`));
+      assert.ok(body.includes(`> 最後の post: ${change}`));
+    }
+    assert.match(coordBody, /このターンで thread\.send/);
+    assert.match(handoff, /並行スレッドに未連絡の影響があれば thread\.send/);
   } finally {
     box.cleanup();
   }

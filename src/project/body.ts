@@ -19,6 +19,10 @@ export function quote(text: string): string {
 export function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}…`;
 }
+export function mergedLine(event: Event | undefined): string | null {
+  const merged = event?.merged as { branch: string; into: string; commit: string } | null | undefined;
+  return merged ? quote(`取り込み: ${merged.branch} → ${merged.into} (${merged.commit})`) : null;
+}
 function cardLines(card: Card): string {
   return quote(
     [
@@ -112,13 +116,16 @@ export function eventBody(
       `${head} [casm hub] スレッド ${String(event.about)}（${about === undefined ? "?" : about.title.replace(/\n/g, " ")}）が ${String(event.state)} になった`,
     ];
     if (event.verdict) lines.push(quote("判定: " + String(event.verdict)));
-    const merged = event.merged as { branch: string; into: string; commit: string } | undefined;
-    if (merged)
-      lines.push(
-        quote("取り込み: " + merged.branch + " → " + merged.into + " (" + merged.commit + ")"),
-      );
+    const merged = mergedLine(event);
+    if (merged !== null) lines.push(merged);
+    else if (about?.branch && (event.state === "review_ready" || event.state === "done"))
+      lines.push(quote(`作業ブランチ: ${about.branch}`));
     if (about?.reason) lines.push(quote(`理由: ${about.reason}`));
     if (about?.lastPost) lines.push(quote(`最後の post: ${clip(about.lastPost, 2000)}`));
+    if (event.thread === COORD && (event.state === "review_ready" || event.state === "done"))
+      lines.push(
+        "[casm hub] 並行スレッドに影響する変更があれば、このターンで thread.send を使い、分かっている PR・ブランチ・コミット、重なる箇所、変更の要点、頼みたい対処を伝える。",
+      );
     for (const card of about?.cards.filter(isOpen) ?? []) lines.push(cardLines(card));
     for (const proposal of pendingProposals(all, event.about as string))
       lines.push(
