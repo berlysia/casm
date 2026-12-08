@@ -58,7 +58,7 @@ export function CoordinatorModel({
     const controller = new AbortController();
     passkey.current = controller;
     setSigning(true);
-    say("passkey で確かめています…");
+    say("passkey で確かめています…", "progress");
     const base = projectBase(project);
     try {
       const credential = await sign(

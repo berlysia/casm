@@ -2798,6 +2798,10 @@
     padding: 0 0.65rem 5.5rem;
   }
 
+  body.workspace-mode {
+    padding-bottom: 0;
+  }
+
   .topbar {
     margin: 0 -0.65rem 0.35rem;
     padding: 0 0.65rem;
@@ -2807,15 +2811,33 @@
     max-width: 6rem;
   }
 
+  .workspace-mode #root {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+
+  .workspace-mode .topbar {
+    flex: none;
+  }
+
+  .workspace-mode #main,
+  .workspace {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+  }
+
   .ws-tabs {
-    position: sticky;
-    top: 3.25rem;
-    z-index: 25;
-    background-color: var(--bg-subtle);
+    flex: none;
   }
 
   .ws-grid {
-    display: block;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    flex: 1;
+    min-height: 0;
     padding-top: 0.15rem;
   }
 
@@ -2827,16 +2849,7 @@
 
   .pane {
     border-radius: 0.7rem;
-  }
-
-  .pane-scroll {
-    overflow: visible;
-  }
-
-  .pane-foot {
-    position: sticky;
-    bottom: 0;
-    z-index: 15;
+    overflow: hidden;
   }
 
   .msg {

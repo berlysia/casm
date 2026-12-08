@@ -54,7 +54,7 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
     const controller = new AbortController();
     passkey.current = active.current = controller;
     setSigning(true);
-    say("納品案を passkey で承認します…");
+    say("納品案を passkey で承認します…", "progress");
     try {
       const credential = await sign(
         base + "/close-challenge",

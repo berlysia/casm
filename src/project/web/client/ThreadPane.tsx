@@ -242,7 +242,7 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
       </div>
       <Suspense fallback={<div className="pane-scroll chat-scroll muted small">読み込み中…</div>}>
         {conversation ? (
-          <ChatScroll follow={follow}>
+          <ChatScroll key={id} follow={follow} resetOnMobileShow>
             <Chat
               diagnostic={diagnostic}
               conversation={conversation}
