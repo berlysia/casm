@@ -1,3 +1,5 @@
+import { FileDiff, GitMerge, MessagesSquare, X } from "lucide-react";
+import { Button, Icon } from "./ui/index.tsx";
 import { Composer } from "./Composer.tsx";
 import { Suspense, useMemo, useRef, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -16,9 +18,9 @@ import { useWorkspace, type Section } from "./workspace-context.ts";
 function ClearButton() {
   const { project, setTab } = useWorkspace();
   return (
-    <button
-      type="button"
-      className="btn-sm btn-ghost"
+    <Button
+      variant="ghost"
+      size="xs"
       aria-label="スレッドの選択を解除"
       title="選択を解除"
       onClick={() => {
@@ -26,8 +28,9 @@ function ClearButton() {
         location.hash = projectHash(project);
       }}
     >
-      × 閉じる
-    </button>
+      <Icon glyph={X} />
+      閉じる
+    </Button>
   );
 }
 export function ThreadError({ error }: { error: unknown }) {
@@ -181,9 +184,9 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
     [data, detailShown, section],
   );
   const sections = [
-    { id: "chat", label: "会話" },
-    { id: "diff", label: diff ? `差分 ${diffFiles(diff.files).length}` : "差分" },
-    { id: "close", label: view.state === "done" ? "結果" : "閉じる" },
+    { id: "chat", glyph: MessagesSquare, label: "会話" },
+    { id: "diff", glyph: FileDiff, label: diff ? `差分 ${diffFiles(diff.files).length}` : "差分" },
+    { id: "close", glyph: GitMerge, label: view.state === "done" ? "結果" : "閉じる" },
   ] as const;
   return (
     <>
@@ -222,6 +225,7 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
                 startThreadTransition(() => setSection(s.id));
               }}
             >
+              <Icon glyph={s.glyph} />
               {s.label}
             </button>
           ))}
