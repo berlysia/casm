@@ -173,10 +173,17 @@ test("Markdown keeps safe links and text, and the diff shows the verified change
   await expect
     .poll(() => shot.evaluate((img) => (img as HTMLImageElement).naturalWidth))
     .toBeGreaterThan(0);
-  const list = page.getByRole("region", { name: "スレッド一覧" });
-  await list.getByText("棚のファイル", { exact: true }).click();
+  // The shelf line in the thread's timeline opens the file in the drawer.
+  await pane.getByRole("tab", { name: /^会話/ }).click();
+  await pane
+    .locator(".sys-divider")
+    .filter({ hasText: "shots/palette.png" })
+    .getByRole("button", { name: "開く" })
+    .click();
+  const drawer = page.getByRole("dialog", { name: "記憶と棚" });
+  await expect(drawer.getByRole("img", { name: "shots/palette.png" })).toBeVisible();
   for (const path of ["notes.txt", "shots/palette.png"]) {
-    await expect(list.getByText(`${review}/${path}`, { exact: true })).toBeVisible();
+    await expect(drawer.locator(".library-list").getByText(path, { exact: true })).toBeVisible();
   }
 });
 

@@ -23,6 +23,7 @@ import { coordinatorTimeline } from "./model/timeline.ts";
 import { CoordinatorModel } from "./Models.tsx";
 import { projectBase } from "./model/routes.ts";
 import { Shell, useStatus } from "./Shell.tsx";
+import { Library } from "./Library.tsx";
 import { ThreadList } from "./ThreadList.tsx";
 import type { ThreadView } from "../../types.ts";
 import { useWorkspace, WorkspaceContext, type Pane, type Section } from "./workspace-context.ts";
@@ -381,6 +382,7 @@ export function Workspace({
               </section>
             </div>
           </div>
+          <Library />
         </DraftProvider>
       </WorkspaceContext.Provider>
     </Shell>
