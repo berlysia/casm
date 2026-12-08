@@ -1,50 +1,22 @@
 // Run after build:web with node test/web-ui/phase-one-shots.ts. No listening port is required.
 import { chromium, expect, firefox, type Page } from "@playwright/test";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { Event, ThreadView } from "../../src/project/types.ts";
-import type { ThreadResponse } from "../../src/project/web/types.ts";
-
-const site = new URL("../../.web-dist/current/", import.meta.url);
-const shots = new URL("../../shots/", import.meta.url);
-const origin = "http://casm.local";
-const at = "2026-12-08T10:42:00+09:00";
-const project = "workspace-ui";
-const base = "/api/p/" + project;
-const workspace = origin + "/#/p/" + project;
+import {
+  base,
+  event,
+  origin,
+  project,
+  response,
+  serveWorkspace,
+  shots,
+  thread,
+  workspace,
+} from "./shot-fixture.ts";
 const messages = [
   "一覧で選んだスレッドの変更内容を確認したいです。",
   "差分の追加行と削除行の配色を調整しました。右の「差分」で確認できます。",
 ];
-function thread(id: string, title: string, state: ThreadView["state"]): ThreadView {
-  return {
-    thread: id,
-    title,
-    state,
-    role: id === "coord" ? "coordinator" : "thread",
-    agent: "codex",
-    model: null,
-    effort: null,
-    casmId: id,
-    branch: null,
-    targetRef: null,
-    handle: null,
-    createdAt: at,
-    createdSeq: null,
-    requestSeq: null,
-    reason: null,
-    lastPost: null,
-    progress: null,
-    cards: [],
-    undelivered: [],
-    rejected: 0,
-    tainted: false,
-    turns: 1,
-    lastHumanSeq: 0,
-    autonomousWakes: 0,
-    after: [],
-  };
-}
 const coord = thread("coord", "調整役", "idle");
 const review = thread("t-0000000a", "差分の配色を調整", "review_ready");
 const completed = thread("t-0000000b", "一覧の並び順を確認", "done");
@@ -53,12 +25,6 @@ const projects = [
   { name: project, cards: 0, open: 1, threads: 2, outstanding: ["未納品"] },
   { name: "release-notes", cards: 1, open: 2, threads: 3 },
 ];
-function event(seq: number, kind: string, data: Partial<Event>): Event {
-  return { seq, at, kind, origin: "agent", thread: "coord", v: 1, ...data };
-}
-function response(view: ThreadView, events: Event[]): ThreadResponse {
-  return { view, events, diff: null, images: [], verify: null, verifyCommand: null };
-}
 const diff = {
   branch: "ui/diff-colors",
   files: "theme.css | 4 ++--",
@@ -78,10 +44,6 @@ const diff = {
   ].join("\n"),
 };
 async function serve(page: Page) {
-  const manifest = JSON.parse(await readFile(new URL("manifest.json", site), "utf8")) as Record<
-    string,
-    string
-  >;
   const web = { running: true, generation: "A", gitHead: "426a97b80f5c", updateAvailable: true };
   const system = {
     staticHash: "initial",
@@ -130,30 +92,7 @@ async function serve(page: Page) {
     },
     "/api/system": system,
   };
-  await page.route("**/*", async (route) => {
-    const url = new URL(route.request().url());
-    const path = url.pathname;
-    if (url.origin !== origin) return route.abort();
-    if (path === "/" || Object.hasOwn(manifest, path)) {
-      return route.fulfill({
-        body: await readFile(new URL(path === "/" ? "index.html" : path.slice(1), site)),
-        contentType: manifest[path] ?? "text/html; charset=utf-8",
-        headers: {
-          "content-security-policy":
-            "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'",
-        },
-      });
-    }
-    if (path.endsWith("/events"))
-      return route.fulfill({
-        contentType: "text/event-stream",
-        body:
-          "retry: 600000\n\n" +
-          (path === "/api/events" ? "event: system\ndata: " + JSON.stringify(system) + "\n\n" : ""),
-      });
-    if (Object.hasOwn(responses, path)) return route.fulfill({ json: responses[path] });
-    return route.fulfill({ status: 404, json: { error: "fixture does not define " + path } });
-  });
+  await serveWorkspace(page, responses);
 }
 
 const browser = process.argv.includes("--firefox")

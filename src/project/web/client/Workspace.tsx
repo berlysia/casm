@@ -1,16 +1,14 @@
 import { MessagesSquare, ListTree, MessageSquare } from "lucide-react";
-import { Icon, Notice } from "./ui/index.tsx";
-import { RestoreProject } from "./ProjectManagement.tsx";
+import { Icon } from "./ui/index.tsx";
+import { diagnosticFor } from "./model/diagnostics.ts";
 import { Composer, DraftProvider } from "./Composer.tsx";
 import { flushSync } from "react-dom";
 import { useDeferredValue, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
-import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Outlet, useNavigate } from "@tanstack/react-router";
 import { Chat, ChatScroll, DetailToggle, StateBadge } from "./Chat.tsx";
 import {
-  actionError,
-  api,
-  sign,
+  diagnosticsQuery,
   hubPolling,
   inboxQuery,
   projectKey,
@@ -21,64 +19,9 @@ import { ATTENTION_STATES, workerThreads } from "./model/status.ts";
 import { clip } from "./model/text.ts";
 import { coordinatorTimeline } from "./model/timeline.ts";
 import { CoordinatorModel } from "./Models.tsx";
-import { projectBase } from "./model/routes.ts";
-import { Shell, useStatus } from "./Shell.tsx";
+import { Shell } from "./Shell.tsx";
 import { ThreadList } from "./ThreadList.tsx";
-import { useWorkspace, WorkspaceContext, type Pane, type Section } from "./workspace-context.ts";
-
-function RecoveryNotices({ failedSession }: { failedSession: string | null }) {
-  const { project, hubDown, archived, signing, setSigning, passkey } = useWorkspace();
-  const cache = useQueryClient();
-  const say = useStatus();
-  async function recover(action: "start" | "renew") {
-    if (passkey.current) return;
-    const controller = new AbortController();
-    passkey.current = controller;
-    setSigning(true);
-    say("passkey で確かめています…");
-    try {
-      const start = action === "start";
-      const path = start ? "/api/system/hub/start" : projectBase(project) + "/coordinator/renew";
-      const credential = await sign(
-        path + "-challenge",
-        start ? {} : { casmId: failedSession },
-        controller.signal,
-      );
-      controller.signal.throwIfAborted();
-      say(start ? "hub の起動を待っています…" : "調整役を立て直しています…");
-      await api(path, { credential }, controller.signal);
-      await cache.invalidateQueries({ queryKey: projectKey(project) }, { throwOnError: true });
-      if (start && !cache.getQueryData(inboxQuery(project).queryKey)?.hub.running)
-        throw new Error("hub の稼働を確認できませんでした");
-      say(start ? "hub が起動しました" : "調整役を立て直しました", "ok");
-    } catch (error) {
-      if (!controller.signal.aborted) say(actionError("復旧できませんでした。", error), "error");
-    } finally {
-      passkey.current = null;
-      setSigning(false);
-    }
-  }
-  return (
-    <>
-      {hubDown && (
-        <Notice tone="error" className="small">
-          <div>hub が止まっています。起動すると、保留中の発言を届けます。</div>
-          <button type="button" disabled={signing} onClick={() => recover("start")}>
-            hub を起動する
-          </button>
-        </Notice>
-      )}
-      {failedSession && !archived && (
-        <Notice tone="error" className="small">
-          <div>調整役が停止しました。新しいセッションで会話を続けられます。</div>
-          <button type="button" disabled={signing} onClick={() => recover("renew")}>
-            調整役を立て直す
-          </button>
-        </Notice>
-      )}
-    </>
-  );
-}
+import { WorkspaceContext, type Pane, type Section } from "./workspace-context.ts";
 
 export function Workspace({
   project,
@@ -97,6 +40,9 @@ export function Workspace({
     ...threadQuery(project, "coord"),
     ...hubPolling(hubDown),
   });
+  const diagnosticQuery = useQuery(diagnosticsQuery(project, hubDown));
+  const diagnostics = diagnosticQuery.data;
+  const diagnostic = diagnosticFor(project, inbox, coord.view, diagnostics, coord);
   const { connection, refreshError } = useProjectEvents(project, !!inbox.archived);
   const [mainDetail, setMainDetail] = useState(false);
   const mainDetailShown = useDeferredValue(mainDetail);
@@ -149,12 +95,13 @@ export function Workspace({
       void navigate({ to: "/p/$project/t/$thread", params: { project, thread: id } });
     }
   };
-  const jump = () => {
-    const first = waiting[0];
-    if (!first) return;
-    flushSync(() => setTab("coord"));
-    const node = mainPane.current?.querySelector(`[data-card="${CSS.escape(first.card)}"]`);
+  const jumpCard = (id: string, inThread = false) => {
+    const selector = `[data-card="${CSS.escape(id)}"]`;
+    const localCard = inThread && document.querySelector(".pane-sub " + selector);
+    flushSync(() => setTab(localCard ? "thread" : "coord"));
+    const node = localCard || mainPane.current?.querySelector(selector);
     if (node) {
+      node.querySelector<HTMLElement>("button.option-btn")?.focus({ preventScroll: true });
       node.scrollIntoView({ block: "center" });
       node.classList.add("is-flash");
       window.setTimeout(() => node.classList.remove("is-flash"), 1600);
@@ -175,7 +122,7 @@ export function Workspace({
       project={project}
       thread={title}
       connection={connection}
-      refreshError={refreshError}
+      refreshError={refreshError ?? diagnosticQuery.error}
       refresh={() =>
         cache.invalidateQueries({ queryKey: projectKey(project) }, { throwOnError: true })
       }
@@ -188,6 +135,9 @@ export function Workspace({
           threadSwitching,
           hubDown,
           archived: !!inbox.archived,
+          inbox,
+          diagnostics,
+          jumpCard,
           openThread,
           setTab,
           section,
@@ -259,7 +209,6 @@ export function Workspace({
                       {view.tainted && <span className="badge badge-tainted">外を読んだ</span>}
                     </div>
                   </div>
-                  {inbox.archived && <RestoreProject project={project} version={inbox.archived} />}
                   <DetailToggle checked={mainDetail} change={setMainDetail} />
                 </div>
                 <div className="pane-notice">
@@ -273,24 +222,27 @@ export function Workspace({
                         {t.delivery!.reason}
                       </div>
                     ))}
-                  <RecoveryNotices failedSession={view.state === "failed" ? view.casmId : null} />
-                  {view.casmId && view.state === "paused" && (
-                    <div className="notice notice-paused small">
-                      <div>一時停止{view.reason && "　" + view.reason}</div>
-                    </div>
-                  )}
                 </div>
                 <div className="attention-banner" hidden={!waiting.length}>
                   {waiting.length > 0 && (
-                    <button type="button" className="btn-sm btn-primary" onClick={jump}>
+                    <button
+                      type="button"
+                      className="btn-sm btn-primary"
+                      onClick={() => jumpCard(waiting[0]!.card)}
+                    >
                       未回答の質問 {waiting.length} 件へ移動
                     </button>
                   )}
                 </div>
                 <ChatScroll follow={follow}>
-                  <Chat conversation={conversation} turn={view.turns} main />
+                  <Chat
+                    conversation={conversation}
+                    turn={view.turns}
+                    diagnostic={diagnostic}
+                    main
+                  />
                 </ChatScroll>
-                <Composer working={view.state === "working"} follow={follow} />
+                <Composer view={view} diagnostic={diagnostic} follow={follow} />
               </section>
               <section
                 className={threadPending ? "pane pane-sub is-pending" : "pane pane-sub"}

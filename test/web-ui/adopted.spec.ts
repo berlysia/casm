@@ -125,7 +125,7 @@ test("the workspace page has panes, chat bubbles, a working line, undelivered ma
   await main.locator("textarea").fill("未配達の発言");
   await main.getByRole("button", { name: "調整役に送る" }).click();
   await expect(main.locator(".msg-right").filter({ hasText: "未配達の発言" })).toContainText(
-    "未配達",
+    "届け待ち",
   );
 });
 test("the page names actions instead of explaining them", async ({ page }) => {
@@ -206,6 +206,17 @@ test("working conversations stream into a disclosure and provide interruption an
     const response = await route.fetch();
     const data = await response.json();
     await route.fulfill({ json: { ...data, view: { ...data.view, state: "working" } } });
+  });
+  await page.route("**/diagnostics", async (route) => {
+    const data = await (await route.fetch()).json();
+    data.coordinator.block = {
+      kind: "working",
+      action: "interrupt_coord",
+      needsHuman: false,
+      summary: "ターンを実行中です",
+      resolution: "実行中のターンが終わると配達します。",
+    };
+    await route.fulfill({ json: data });
   });
   await page.route("**/threads/coord/live", (route) =>
     route.fulfill({

@@ -49,7 +49,7 @@ test("conversation links open working threads with delivery status, times and op
   await expect(pane.getByRole("heading", { name: "追加の確認" })).toBeVisible();
   const sent = pane.locator(".msg-right").filter({ hasText: "こちらも確認" });
   await expect(sent.locator("time")).toHaveAttribute("datetime", /\d{4}-/);
-  await expect(sent.getByRole("note")).toHaveText("未配達");
+  await expect(sent.getByRole("note")).toHaveText(/届け待ち（.+）/);
   await expect(pane.locator(".working")).toContainText("作業中…");
   await expect(pane.locator(".progress-doing")).toContainText("確認中");
   await page.emulateMedia({ reducedMotion: "reduce" });

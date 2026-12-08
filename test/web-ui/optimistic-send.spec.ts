@@ -49,9 +49,10 @@ for (const { recipient, paneName, id, endpoint } of cases) {
       holdReads = true;
       post.resolve();
       await expect(
-        page.getByRole("status").filter({ hasText: `${recipient}に送りました` }),
+        page.getByRole("status").filter({ hasText: `記録しました（${recipient}へ配達待ち）` }),
       ).toBeVisible();
-      await expect(sending).toHaveText("送信中");
+      await expect(sending).toHaveCount(0);
+      await expect(messages.last().getByRole("note")).toContainText("届け待ち");
     } finally {
       post.resolve();
       read.resolve();

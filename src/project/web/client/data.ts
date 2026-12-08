@@ -1,6 +1,11 @@
 import { queryOptions, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import type { ChallengeResponse, InboxResponse, ThreadResponse } from "../types.ts";
+import type {
+  ChallengeResponse,
+  DiagnosticsResponse,
+  InboxResponse,
+  ThreadResponse,
+} from "../types.ts";
 import { projectBase } from "./model/routes.ts";
 import { assertionCredential, assertionOptions } from "./model/webauthn.ts";
 
@@ -47,6 +52,21 @@ export function inboxQuery(p: string) {
     queryFn: ({ signal }) => api<InboxResponse>(`${projectBase(p)}/inbox`, undefined, signal),
     ...hubPoll,
     refetchInterval: (query) => hubPolling(query.state.data?.hub.running === false).refetchInterval,
+  });
+}
+export function diagnosticsQuery(project: string, hubDown = false) {
+  return queryOptions({
+    queryKey: [...projectKey(project), "diagnostics"],
+    queryFn: async ({ signal }) => {
+      const response = await fetch(projectBase(project) + "/diagnostics", { signal });
+      if (response.status === 404) return null;
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data: DiagnosticsResponse | null = await response.json().catch(() => null);
+      return data?.coordinator && data.threads && data.hub ? data : null;
+    },
+    ...hubPoll,
+    refetchInterval: (query) =>
+      hubPolling(hubDown || query.state.data?.hub.running === false).refetchInterval,
   });
 }
 export const threadBase = (p: string, id: string) =>

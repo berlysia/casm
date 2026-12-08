@@ -1,3 +1,4 @@
+import { diagnosticFor, needsAction, shortReason } from "./model/diagnostics.ts";
 import { BookOpen, FolderOpen, ListTree } from "lucide-react";
 import { Button } from "./ui/index.tsx";
 import { useState } from "react";
@@ -10,7 +11,7 @@ import { SanitizedContent } from "./SanitizedContent.tsx";
 import { api, projectKey, errorText, hubPolling, memoryQuery, shelfQuery } from "./data.ts";
 import { openCardsOf } from "./model/cards.ts";
 import { projectBase, threadHash } from "./model/routes.ts";
-import { ATTENTION_STATES } from "./model/status.ts";
+import { ATTENTION_STATES, stateLabel } from "./model/status.ts";
 import { clip } from "./model/text.ts";
 import { useWorkspace } from "./workspace-context.ts";
 
@@ -172,8 +173,16 @@ function Drawers() {
 }
 
 function ThreadRow({ t }: { t: ThreadView }) {
-  const { project, requestedThread, openThread } = useWorkspace();
+  const { project, inbox, diagnostics, requestedThread, openThread } = useWorkspace();
   const cards = openCardsOf(t).length;
+  const { block, verifyState, undelivered } = diagnosticFor(project, inbox, t, diagnostics);
+  const hint =
+    block?.kind === "waiting_after"
+      ? "依存待ち　" +
+        block.dependencies.map((d) => `${d.title || d.thread}（${stateLabel(d.state)}）`).join("、")
+      : block
+        ? shortReason(block)
+        : "";
   const selected = requestedThread === t.thread;
   return (
     <li>
@@ -192,7 +201,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
           openThread(t.thread);
         }}
         aria-current={selected || undefined}
-        className={`thread-row${selected ? " is-selected" : ""}${ATTENTION_STATES.has(t.state) ? " needs-you" : ""}`}
+        className={`thread-row${selected ? " is-selected" : ""}${ATTENTION_STATES.has(t.state) || needsAction(block, diagnostics) ? " needs-you" : ""}`}
       >
         <div className="thread-row-head">
           <span className="thread-row-title">{t.title || t.thread}</span>
@@ -203,15 +212,20 @@ function ThreadRow({ t }: { t: ThreadView }) {
           <span>{t.thread}</span>
           <AgentModel agent={t.agent} model={t.model} effort={t.effort} className="" />
           {t.tainted && <span className="badge badge-tainted">外を読んだ</span>}
-          {t.undelivered.length > 0 && (
-            <span className="badge badge-subtle">未配達 {t.undelivered.length}</span>
-          )}
         </div>
         {(t.state === "failed" || t.state === "paused") && t.reason && (
           <div className="thread-row-reason">理由　{clip(t.reason, 90)}</div>
         )}
-        {t.state === "waiting" && t.after.length > 0 && (
-          <div className="thread-row-preview">依存待ち　{t.after.join(", ")}</div>
+        {(hint || undelivered.total > 0 || verifyState === "running") && (
+          <div className="thread-row-hint" data-human={!!needsAction(block, diagnostics)}>
+            {[
+              undelivered.total > 0 && `届け待ち ${undelivered.total} 件`,
+              hint,
+              verifyState === "running" && block?.kind !== "verify_running" && "verify 実行中",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </div>
         )}
         {t.lastPost && (
           <div className="thread-row-preview">{clip(t.lastPost.replace(/\s+/g, " "), 90)}</div>
