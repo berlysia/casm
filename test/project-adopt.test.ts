@@ -352,3 +352,40 @@ test("legacy adopted work is reconciled with origin and remaining refs", async (
   assert.match(w.view().delivery!.reason!, /trunk に採用した head がありません/);
   assert.equal(w.view().delivery!.owner, "調整役");
 });
+
+test("legacy adopted work already on the default branch has its leftover refs removed", async (t) => {
+  const w = await fixture(t);
+  const head = git(w.tree.path, "rev-parse", "HEAD");
+  git(w.repo, "push", "origin", head + ":refs/heads/trunk");
+  git(w.repo, "push", "origin", head + ":refs/heads/" + w.tree.branch);
+  append(w.dir, "demo", {
+    kind: "thread.closed",
+    thread: w.thread,
+    origin: "human",
+    verdict: "adopted",
+  });
+  assert.equal(w.view().delivery?.stage, "legacy");
+  w.run();
+  assert.equal(w.view().delivery, undefined);
+  assert.equal(existsSync(w.tree.path), false);
+  assert.equal(git(w.repo, "branch", "--list", w.tree.branch), "");
+  assert.equal(w.remote(), "");
+  assert.equal(readRecord(w.dir, w.casmId).worktree!.removed, true);
+});
+
+test("legacy adopted work keeps a worktree with changes or commits beyond the default branch", async (t) => {
+  const w = await fixture(t);
+  const head = git(w.tree.path, "rev-parse", "HEAD");
+  git(w.repo, "push", "origin", head + ":refs/heads/trunk");
+  writeFileSync(join(w.tree.path, "note.txt"), "unsaved\n");
+  append(w.dir, "demo", {
+    kind: "thread.closed",
+    thread: w.thread,
+    origin: "human",
+    verdict: "adopted",
+  });
+  w.run();
+  assert.match(w.view().delivery!.reason!, /worktree に未コミットの変更があります/);
+  assert.equal(existsSync(join(w.tree.path, "note.txt")), true);
+  assert.notEqual(git(w.repo, "branch", "--list", w.tree.branch), "");
+});

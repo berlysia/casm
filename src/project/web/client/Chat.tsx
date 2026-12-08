@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight,
+  Check,
   CornerDownRight,
   CornerUpLeft,
   FileDiff,
@@ -13,15 +14,21 @@ import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { ThreadResponse } from "../types.ts";
 import { useOutgoingMessages, useReply } from "./Composer.tsx";
+import { DeliveryApproval } from "./DeliveryApproval.tsx";
 import { LiveOutput } from "./LiveOutput.tsx";
 import { SanitizedContent } from "./SanitizedContent.tsx";
 import { useStatus } from "./Shell.tsx";
 import { actionError, api, projectKey, sign } from "./data.ts";
 import { cardOptions, isCardAnswerable } from "./model/cards.ts";
-import { UNDELIVERED_LABEL } from "./model/timeline.ts";
+import { needsAction, shortReason, type DeliveryDiagnostic } from "./model/diagnostics.ts";
 import { projectBase } from "./model/routes.ts";
 import { chatTime, clip, formatTime } from "./model/text.ts";
-import type { Conversation, ConversationItem } from "./model/timeline.ts";
+import type {
+  Conversation,
+  ConversationItem,
+  DividerAction,
+  ThreadMention,
+} from "./model/timeline.ts";
 import { Badge, Button, Card, StateBadge } from "./ui/index.tsx";
 import { useLibrary } from "./Library.tsx";
 import { useWorkspace } from "./workspace-context.ts";
@@ -79,6 +86,50 @@ function OpenThread({ id }: { id: string }) {
       <ArrowUpRight className="size-3" aria-hidden="true" />
     </Button>
   );
+}
+
+function ThreadLink({ id, label }: { id: string; label: string }) {
+  const { openThread } = useWorkspace();
+  return (
+    <button
+      type="button"
+      className="thread-link"
+      title="スレッドを開く"
+      onClick={() => openThread(id)}
+    >
+      {label}
+    </button>
+  );
+}
+
+// Puts the thread's name inside the notice as the link, so the notice needs no separate button.
+function DividerText({ text, action }: { text: string; action: DividerAction | null }) {
+  const at = action?.kind === "thread" && action.label ? text.indexOf(action.label) : -1;
+  if (action?.kind !== "thread" || at < 0) return <span className="sys-text">{text}</span>;
+  return (
+    <span className="sys-text">
+      {text.slice(0, at)}
+      <ThreadLink id={action.thread} label={action.label} />
+      {text.slice(at + action.label.length)}
+    </span>
+  );
+}
+
+function MentionedThreads({ mentions }: { mentions: readonly ThreadMention[] }) {
+  const { openThread } = useWorkspace();
+  return mentions.map((m) => (
+    <button
+      key={m.thread}
+      type="button"
+      className="open-mention"
+      title={`スレッド「${m.title}」を開く`}
+      aria-label={`スレッド「${m.title}」を開く`}
+      onClick={() => openThread(m.thread)}
+    >
+      <ArrowUpRight className="size-3" aria-hidden="true" />
+      <span className="open-mention-label">{clip(m.title, 18)}</span>
+    </button>
+  ));
 }
 
 function TaintedBadge() {
@@ -210,12 +261,18 @@ function Question({
 }
 
 function MessageBubble({
-  item: { text, side = "right", who = "あなた", tone, at = null, tainted, undelivered },
+  item: { text, side = "right", who = "あなた", tone, at = null, tainted, undelivered, mentions },
   sending = false,
+  reason,
+  deliveredAt,
+  recorded = false,
   onReply,
 }: {
   item: Partial<Extract<ConversationItem, { kind: "message" }>> & { text: string };
   sending?: boolean;
+  reason?: string;
+  deliveredAt?: string | undefined;
+  recorded?: boolean;
   onReply?: (() => void) | undefined;
 }) {
   return (
@@ -229,6 +286,7 @@ function MessageBubble({
             返信
           </button>
         )}
+        {mentions?.length ? <MentionedThreads mentions={mentions} /> : null}
         <span className="msg-who">{who}</span>
         <Time at={at} />
         {tainted && <span className="badge badge-tainted">外を読んだ</span>}
@@ -239,9 +297,20 @@ function MessageBubble({
           <Loader2 className="size-3 animate-spin" aria-hidden="true" /> 送信中
         </div>
       )}
-      {undelivered && (
-        <div className="msg-flag" role="note">
-          {UNDELIVERED_LABEL}
+      {(undelivered || recorded) && (
+        <div className="msg-flag msg-flag-pending" role="note">
+          届け待ち（{reason ?? "配達待ち"}）
+        </div>
+      )}
+      {!undelivered && deliveredAt && (
+        <div className="delivery-receipt">
+          <Check className="size-3" aria-hidden="true" /> 配達済み{" "}
+          <time dateTime={deliveredAt} title={formatTime(deliveredAt)}>
+            {new Date(deliveredAt).toLocaleTimeString("ja-JP", {
+              hour: "2-digit",
+              minute: "2-digit",
+            })}
+          </time>
         </div>
       )}
     </div>
@@ -249,10 +318,12 @@ function MessageBubble({
 }
 
 function Row({
+  diagnostic,
   item,
   main,
   onReply,
 }: {
+  diagnostic: DeliveryDiagnostic;
   item: ConversationItem;
   main: boolean;
   onReply?: (() => void) | undefined;
@@ -260,7 +331,16 @@ function Row({
   const { setSection, startThreadTransition } = useWorkspace();
   switch (item.kind) {
     case "message":
-      return <MessageBubble item={item} onReply={onReply} />;
+      return (
+        <MessageBubble
+          item={item}
+          onReply={onReply}
+          reason={shortReason(diagnostic.block)}
+          deliveredAt={
+            item.side === "right" && !item.tone ? diagnostic.deliveredAt[item.seq] : undefined
+          }
+        />
+      );
     case "answer":
       return (
         <div className="msg msg-right msg-answer">
@@ -276,6 +356,8 @@ function Row({
       );
     case "card":
       return <Question item={item} main={main} />;
+    case "delivery":
+      return <DeliveryApproval owner={item.owner} />;
     case "brief":
       return (
         <details className="brief">
@@ -298,9 +380,8 @@ function Row({
       return (
         <div role="separator" className={`sys-divider${item.tone ? " sys-" + item.tone : ""}`}>
           <div className="sys-body">
-            <span className="sys-text">{item.text}</span>
+            <DividerText text={item.text} action={item.action} />
             <Time at={item.at} />
-            {item.action?.kind === "thread" && <OpenThread id={item.action.thread} />}
             {item.action?.kind === "file" && <OpenShelfFile path={item.action.path} />}
             {item.action?.kind === "diff" && (
               <Button
@@ -318,22 +399,29 @@ function Row({
   }
 }
 
-const excerpt = (item: ConversationItem) => (item.kind === "card" ? item.card.question : item.text);
+const excerpt = (item: ConversationItem) =>
+  item.kind === "card"
+    ? item.card.question
+    : item.kind === "delivery"
+      ? `${item.owner.title || item.owner.thread} の納品`
+      : item.text;
 
 export function Chat({
+  diagnostic,
   conversation,
   thread,
   main = false,
   writable = true,
   turn,
 }: {
+  diagnostic: DeliveryDiagnostic;
   conversation: Conversation;
   thread?: string;
   main?: boolean;
   writable?: boolean;
   turn: number;
 }) {
-  const { archived, project, setTab, setSection, thread: selected } = useWorkspace();
+  const { archived, project, diagnostics, setTab, setSection, thread: selected } = useWorkspace();
   const cache = useQueryClient();
   const bySeq = useMemo(
     () => new Map(conversation.items.map((item) => [item.seq, item])),
@@ -390,11 +478,16 @@ export function Chat({
   const canReply = writable && !archived;
 
   return (
-    <div className="chat" aria-live={main ? "off" : undefined}>
+    <div
+      className="chat"
+      data-human={!!needsAction(diagnostic.block, diagnostics)}
+      aria-live={main ? "off" : undefined}
+    >
       {conversation.items.map((item) => (
         <div key={`${item.seq}-${item.kind}`} data-seq={item.seq} tabIndex={-1}>
           {item.kind === "message" && item.replyTo && quote(item.replyTo, item.side)}
           <Row
+            diagnostic={diagnostic}
             item={item}
             main={main}
             onReply={
@@ -404,7 +497,13 @@ export function Chat({
         </div>
       ))}
       {outgoing.map((item) => (
-        <MessageBubble key={`sending-${item.attempt}`} item={item} sending />
+        <MessageBubble
+          key={`sending-${item.attempt}`}
+          item={item}
+          reason={shortReason(diagnostic.block)}
+          sending={!("seq" in item)}
+          recorded={"seq" in item}
+        />
       ))}
       {!conversation.items.length &&
         !outgoing.length &&
@@ -438,13 +537,6 @@ export function Chat({
               ))}
             </ul>
           )}
-        </div>
-      )}
-      {conversation.undeliveredCount > 0 && (
-        <div className="undelivered-note" role="note">
-          <strong>
-            {UNDELIVERED_LABEL} {conversation.undeliveredCount} 件
-          </strong>
         </div>
       )}
     </div>

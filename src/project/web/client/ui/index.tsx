@@ -166,6 +166,33 @@ export function CopyCommandButton({
   );
 }
 
+export function CopyIconButton({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      className="copy-icon"
+      aria-label={`${label}をコピー`}
+      title={copied ? "コピーしました" : `${text} をコピー`}
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          setCopied(true);
+          window.setTimeout(() => setCopied(false), 1800);
+        } catch {
+          setCopied(false);
+        }
+      }}
+    >
+      {copied ? (
+        <Check className="size-3 text-[var(--green-fg)]" aria-hidden="true" />
+      ) : (
+        <Copy className="size-3" aria-hidden="true" />
+      )}
+    </button>
+  );
+}
+
 export function Card({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return <div className={cn("card", className)} {...props} />;
 }

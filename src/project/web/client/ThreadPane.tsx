@@ -7,6 +7,7 @@ import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import type { ThreadResponse } from "../types.ts";
 import { Chat, ChatScroll, DetailToggle, StateBadge } from "./Chat.tsx";
 import { errorText, hubPolling, threadQuery } from "./data.ts";
+import { diagnosticFor } from "./model/diagnostics.ts";
 import { diffFiles } from "./model/diff.ts";
 import { projectHash } from "./model/routes.ts";
 import { verdictLabel } from "./model/status.ts";
@@ -169,6 +170,9 @@ export function ThreadPane({ id }: { id: string }) {
 
 function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
   const {
+    project,
+    inbox,
+    diagnostics,
     section: requested,
     setSection,
     detail,
@@ -177,6 +181,7 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
     startThreadTransition,
   } = useWorkspace();
   const { view, diff } = data;
+  const diagnostic = diagnosticFor(project, inbox, view, diagnostics, data);
   const follow = useRef(true);
   const section = requested === "close" && view.state === "done" ? "chat" : requested;
   const conversation = useMemo(
@@ -210,7 +215,10 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
         </div>
       </div>
       {/* The diff and close tabs carry their own merge and close actions. */}
-      {section === "chat" && <Guide data={data} />}
+      {section === "chat" &&
+        (["review_ready", "done"].includes(view.state) ||
+          !diagnostic.block ||
+          (view.state === "failed" && diagnostic.block.kind !== "failed")) && <Guide data={data} />}
       <div className="sub-toolbar">
         <div className="segmented" role="tablist" aria-label="スレッドの表示">
           {sections.map((s) => (
@@ -236,6 +244,7 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
         {conversation ? (
           <ChatScroll follow={follow}>
             <Chat
+              diagnostic={diagnostic}
               conversation={conversation}
               thread={id}
               turn={view.turns}
@@ -247,8 +256,8 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
             {section === "diff" ? <DiffSection data={data} /> : <CloseSection data={data} />}
           </div>
         )}
-        {section === "chat" && view.state !== "done" && view.state !== "failed" && (
-          <Composer thread={id} follow={follow} />
+        {section === "chat" && (
+          <Composer key={id} thread={id} view={view} diagnostic={diagnostic} follow={follow} />
         )}
       </Suspense>
     </>

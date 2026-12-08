@@ -1,6 +1,6 @@
 import type { Card, Event, ThreadView } from "../../../types.ts";
 import type { InboxResponse, ThreadResponse } from "../../types.ts";
-import { isCardAnswerable, isCardOpen } from "./cards.ts";
+import { awaitsDeliveryApproval, isCardAnswerable, isCardOpen } from "./cards.ts";
 import { stateLabel, verdictLabel } from "./status.ts";
 import { clip } from "./text.ts";
 import { modelLabel } from "./models.ts";
@@ -23,10 +23,12 @@ const REPORT_DIVIDER_STATES = new Set(["review_ready", "failed", "paused", "done
 export const UNDELIVERED_LABEL = "未配達";
 
 type CardOwner = Pick<ThreadView, "thread" | "role" | "title" | "state">;
-type DividerAction =
-  | { kind: "thread"; thread: string }
+export type DeliveryOwner = CardOwner & Pick<ThreadView, "branch" | "targetRef" | "delivery">;
+export type DividerAction =
+  | { kind: "thread"; thread: string; label: string }
   | { kind: "diff" }
   | { kind: "file"; path: string };
+export type ThreadMention = { thread: string; title: string };
 type Item =
   | {
       kind: "message";
@@ -37,9 +39,11 @@ type Item =
       tainted: boolean;
       undelivered: boolean;
       tone: "relay" | "proxy" | null;
+      mentions?: ThreadMention[];
     }
   | { kind: "divider"; text: string; tone: string | null; action: DividerAction | null }
   | { kind: "card"; card: Card; owner: CardOwner }
+  | { kind: "delivery"; owner: DeliveryOwner }
   | { kind: "answer"; question: string; text: string }
   | { kind: "log"; eventKind: string; text: string }
   | { kind: "brief"; text: string };
@@ -124,6 +128,41 @@ function message(
   };
 }
 
+const MAX_MENTIONS = 3;
+// Shorter titles match ordinary words too often to stand for a thread.
+const MIN_TITLE_MATCH = 4;
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Threads a post names, by id (`t-xxxxxxxx`) or by its whole title, in order of first mention.
+export function mentionedThreads(
+  text: string,
+  owners: ReadonlyMap<string, CardOwner>,
+): ThreadMention[] {
+  const found: { at: number; mention: ThreadMention }[] = [];
+  for (const owner of owners.values()) {
+    if (owner.role !== "thread" || owner.thread === "coord") continue;
+    const byId = new RegExp(`(?<![\\w-])${escapeRegExp(owner.thread)}(?![\\w-])`).exec(text);
+    const title = owner.title?.trim() ?? "";
+    const byTitle = title.length >= MIN_TITLE_MATCH ? text.indexOf(title) : -1;
+    const at = Math.min(byId ? byId.index : Infinity, byTitle >= 0 ? byTitle : Infinity);
+    if (at !== Infinity)
+      found.push({ at, mention: { thread: owner.thread, title: title || owner.thread } });
+  }
+  return found
+    .sort((a, b) => a.at - b.at)
+    .slice(0, MAX_MENTIONS)
+    .map((f) => f.mention);
+}
+
+function withMentions(
+  item: ConversationItem,
+  owners: ReadonlyMap<string, CardOwner>,
+): ConversationItem {
+  if (item.kind !== "message") return item;
+  const mentions = mentionedThreads(item.text, owners);
+  return mentions.length ? { ...item, mentions } : item;
+}
+
 function messageItem(event: Event, pending: ReadonlySet<number>): ConversationItem {
   const undelivered = pending.has(event.seq);
   if (event.origin === "human") return message(event, "あなた", "right", null, undelivered);
@@ -170,11 +209,11 @@ function coordinatorEvent(
 ): ConversationItem | null {
   switch (event.kind) {
     case "message":
-      return messageItem(event, pending);
+      return withMentions(messageItem(event, pending), owners);
     case "reply":
     case "post":
     case "handoff":
-      return message(event, "調整役");
+      return withMentions(message(event, "調整役"), owners);
     case "report": {
       const state = String(event.state ?? "");
       if (!REPORT_DIVIDER_STATES.has(state) && !(state === "blocked" && !event.card))
@@ -185,7 +224,7 @@ function coordinatorEvent(
         event,
         `${name} が「${stateLabel(state)}」になりました`,
         state,
-        about ? { kind: "thread", thread: about } : null,
+        about ? { kind: "thread", thread: about, label: name } : null,
       );
     }
     case "thread.requested":
@@ -217,7 +256,7 @@ function coordinatorEvent(
     case "verify.skipped": {
       const thread = String(event.about);
       const name = owners.get(thread)?.title || thread;
-      const action = { kind: "thread", thread } as const;
+      const action = { kind: "thread", thread, label: name } as const;
       if (event.kind === "verify.skipped")
         return divider(event, `${name} の確認は未実行`, "failed", action);
       if (event.ok === true) return divider(event, `${name} の確認 通過`, "ok", action);
@@ -248,12 +287,14 @@ export function coordinatorTimeline(
   inbox: Pick<InboxResponse, "threads">,
   { view, events }: Pick<ThreadResponse, "view" | "events">,
   showDetail = false,
-): Conversation & { waitingCards: Card[] } {
+): Conversation & { waitingCards: Card[]; waitingDeliveries: string[] } {
   const owners = new Map(inbox.threads.map((t) => [t.thread, t]));
   const pending = new Set((view.undelivered ?? []).map((e) => e.seq));
   const items: ConversationItem[] = [];
   const waitingCards: Card[] = [];
-  for (const event of Array.isArray(events) ? events : []) {
+  const waitingDeliveries: string[] = [];
+  const list = Array.isArray(events) ? events : [];
+  for (const event of list) {
     const item = coordinatorEvent(event, owners, pending);
     if (item) items.push(item);
   }
@@ -269,7 +310,7 @@ export function coordinatorTimeline(
           { seq: owner.createdSeq, at: owner.createdAt },
           `スレッド作成　${owner.title || owner.thread}${owner.agent ? `（${owner.agent}）` : ""}`,
           null,
-          { kind: "thread", thread: owner.thread },
+          { kind: "thread", thread: owner.thread, label: owner.title || owner.thread },
         ),
       );
     }
@@ -279,6 +320,19 @@ export function coordinatorTimeline(
       if (isCardAnswerable(card, owner)) waitingCards.push(card);
     }
   }
+  // A delivery waiting for approval follows the report that the thread became ready, the way a
+  // thread's card follows its ask; without such a report it sits at the end.
+  const approvals = inbox.threads.filter(awaitsDeliveryApproval);
+  approvals.forEach((owner, index) => {
+    const report = list.findLast((e) => e.kind === "report" && e.about === owner.thread);
+    items.push({
+      kind: "delivery",
+      seq: report ? report.seq + 0.5 : Number.MAX_SAFE_INTEGER - approvals.length + index,
+      at: null,
+      owner,
+    });
+    waitingDeliveries.push(owner.thread);
+  });
   if (!owners.has("coord")) {
     for (const card of view.cards ?? []) {
       items.push(cardItem(card, view));
@@ -288,7 +342,7 @@ export function coordinatorTimeline(
   }
   items.sort((a, b) => a.seq - b.seq);
   waitingCards.sort((a, b) => a.seq - b.seq);
-  return { ...conversation(items, view, showDetail), waitingCards };
+  return { ...conversation(items, view, showDetail), waitingCards, waitingDeliveries };
 }
 
 function threadEvent(
