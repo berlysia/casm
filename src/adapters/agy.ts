@@ -117,6 +117,7 @@ export const agy: Adapter = {
     },
     efforts: ["low", "medium", "high", "xhigh", "max"],
   },
+  instructionsOnFirstTurnOnly: true,
   argv: ({ prompt, write, nativeId, model, effort, instructions }) => {
     const settings = JSON.stringify({
       permissions: write
