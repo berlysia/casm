@@ -588,6 +588,50 @@ export function observedDelivery(
   }
 }
 
+// Adopted work whose head already reached the default branch only leaves refs behind. They
+// point at published commits, so removing them loses nothing; a ref or worktree that moved
+// past the default branch, or a worktree with changes, is kept and named as the reason.
+function cleanAdopted(
+  repo: string,
+  branch: string,
+  tip: string,
+  tree: SessionRecord["worktree"],
+  env: NodeJS.ProcessEnv,
+): string {
+  const ref = "refs/heads/" + branch;
+  const published = (commit: string) =>
+    repoGit(repo, ["cat-file", "-e", commit + "^{commit}"], env).status === 0 &&
+    ancestor(repo, commit, tip, env);
+  if (tree && existsSync(tree.path)) {
+    const registered = git(repo, ["worktree", "list", "--porcelain"], env)
+      .split("\n")
+      .includes("worktree " + tree.path);
+    if (!registered) return "登録の無い worktree が残っています";
+    if (git(tree.path, ["status", "--porcelain", "--untracked-files=all"], env))
+      return "worktree に未コミットの変更があります";
+    if (!published(git(tree.path, ["rev-parse", "HEAD"], env)))
+      return "worktree に既定の枝に無いコミットがあります";
+    git(repo, ["worktree", "remove", tree.path], env);
+  }
+  const local = git(repo, ["for-each-ref", "--format=%(objectname)", ref], env);
+  if (local) {
+    if (!published(local)) return "ローカル枝に既定の枝に無いコミットがあります";
+    if (
+      git(repo, ["worktree", "list", "--porcelain"], env)
+        .split("\n")
+        .includes("branch " + ref)
+    )
+      return "別の worktree が作業枝を使用しています";
+    git(repo, ["update-ref", "-d", ref, local], env);
+  }
+  const remote = remoteHead(repo, ref, env);
+  if (remote) {
+    if (!published(remote)) return "リモート枝に既定の枝に無いコミットがあります";
+    pushRef(repo, ref, remote, "", env);
+  }
+  return "";
+}
+
 // Old adopted closes did not record push or cleanup receipts. Observe their refs on the
 // host, without modifying any worktree. The window can then render the observation offline.
 const auditedAt = new Map<string, number>();
@@ -614,14 +658,13 @@ function auditAdoption(
     const tip = latestBase(repo, base, env);
     if (!ancestor(repo, head, tip, env)) reason = base + " に採用した head がありません";
     else if (!hasOrigin(repo, env)) reason = "origin への push を確認できません";
-    else if (
-      tree &&
-      (existsSync(tree.path) ||
-        repoGit(repo, ["show-ref", "--verify", "--quiet", "refs/heads/" + branch], env).status !==
-          1)
-    )
-      reason = "ローカル枝または worktree が残っています";
-    else if (remoteHead(repo, "refs/heads/" + branch, env)) reason = "リモート枝が残っています";
+    else {
+      reason = cleanAdopted(repo, branch, tip, tree, env);
+      if (!reason && tree && !tree.removed) {
+        tree.removed = true;
+        saveRecord(dir, record);
+      }
+    }
   } catch (error) {
     reason = (error as Error).message;
   }
