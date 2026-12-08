@@ -1,8 +1,10 @@
-import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, sign, errorText, projectsQuery, projectKey } from "./data.ts";
-import { projectBase, projectHash } from "./model/routes.ts";
+import { Archive, ArchiveRestore, FolderPlus, Settings2, Trash2 } from "lucide-react";
+import { useRef, useState } from "react";
 import { useStatus } from "./Shell.tsx";
+import { api, errorText, projectKey, projectsQuery, sign } from "./data.ts";
+import { projectBase, projectHash } from "./model/routes.ts";
+import { Badge, Button } from "./ui/index.tsx";
 
 type ManagedProject = {
   name: string;
@@ -25,48 +27,84 @@ type Management = {
   repos: string[];
 };
 type Action = (path: string, payload: Record<string, unknown>) => Promise<boolean>;
+
 async function signedAction(path: string, payload: Record<string, unknown>) {
   const credential = await sign(path + "-challenge", payload);
   await api(path, { credential });
 }
+
 function ProjectActions({ project, act }: { project: ManagedProject; act: Action }) {
   const [confirmation, setConfirmation] = useState("");
   const version = { projectId: project.projectId, revision: project.revision };
   const base = projectBase(project.name);
   return (
-    <div className="panel">
-      <a href={projectHash(project.name)}>{project.name}</a>{" "}
-      <button
-        type="button"
-        onClick={() => act(base + (project.archivedAt ? "/unarchive" : "/archive"), version)}
-      >
-        {project.archivedAt ? "復元" : "アーカイブ"}
-      </button>
+    <div className="panel space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <a
+            href={projectHash(project.name)}
+            className="font-bold text-sm text-[var(--accent-fg)] hover:underline"
+          >
+            {project.name}
+          </a>
+          {project.archivedAt && <Badge tone="purple">アーカイブ済み</Badge>}
+        </div>
+        <Button
+          variant="secondary"
+          size="xs"
+          onClick={() => act(base + (project.archivedAt ? "/unarchive" : "/archive"), version)}
+        >
+          {project.archivedAt ? (
+            <>
+              <ArchiveRestore className="size-3.5" aria-hidden="true" />
+              <span>復元</span>
+            </>
+          ) : (
+            <>
+              <Archive className="size-3.5" aria-hidden="true" />
+              <span>アーカイブ</span>
+            </>
+          )}
+        </Button>
+      </div>
       {project.archivedAt && (
-        <details>
-          <summary>削除</summary>
+        <details className="rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] p-2.5">
+          <summary className="cursor-pointer text-xs font-semibold text-[var(--red-fg)]">
+            削除
+          </summary>
           <form
+            className="mt-2 space-y-2"
             onSubmit={(e) => {
               e.preventDefault();
               if (confirmation === project.name)
                 void act(base + "/delete", { ...version, confirmName: confirmation });
             }}
           >
-            <label>
+            <label className="block text-xs font-medium text-[var(--fg-secondary)]">
               削除するプロジェクト名
               <input
+                className="mt-1"
                 data-dirty={confirmation.length > 0}
                 value={confirmation}
                 onChange={(e) => setConfirmation(e.target.value)}
               />
             </label>
-            <button disabled={confirmation !== project.name}>削除（passkey）</button>
+            <Button
+              type="submit"
+              variant="danger"
+              size="xs"
+              disabled={confirmation !== project.name}
+            >
+              <Trash2 className="size-3.5" aria-hidden="true" />
+              <span>削除（passkey）</span>
+            </Button>
           </form>
         </details>
       )}
     </div>
   );
 }
+
 export function ProjectManagement() {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -101,15 +139,30 @@ export function ProjectManagement() {
   const data = query.data;
   return (
     <details className="panel" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>プロジェクト管理</summary>
-      {query.error && <p role="alert">{errorText(query.error)}</p>}
+      <summary className="cursor-pointer font-semibold text-sm inline-flex items-center gap-1.5">
+        <Settings2 className="size-4 text-[var(--muted)]" aria-hidden="true" />
+        <span>プロジェクト管理</span>
+      </summary>
+      {query.error && (
+        <p role="alert" className="notice notice-error small">
+          {errorText(query.error)}
+        </p>
+      )}
       {data && (
-        <fieldset disabled={busy} data-pending={busy}>
-          <legend>プロジェクト管理</legend>
-          <details>
-            <summary>新しいプロジェクト</summary>
+        <fieldset
+          disabled={busy}
+          data-pending={busy}
+          className="mt-3 border-none p-0 m-0 space-y-3"
+        >
+          <legend className="sr-only">プロジェクト管理</legend>
+          <details className="rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] p-3">
+            <summary className="cursor-pointer text-xs font-bold inline-flex items-center gap-1.5">
+              <FolderPlus className="size-3.5 text-[var(--accent-fg)]" aria-hidden="true" />
+              <span>新しいプロジェクト</span>
+            </summary>
             {data.repos.length ? (
               <form
+                className="mt-3 space-y-2.5"
                 onSubmit={async (e) => {
                   e.preventDefault();
                   const form = e.currentTarget;
@@ -130,64 +183,97 @@ export function ProjectManagement() {
                     form.reset();
                 }}
               >
-                <label>
+                <label className="block text-xs font-medium text-[var(--fg-secondary)]">
                   プロジェクト名
-                  <input name="name" required pattern="[a-z0-9][a-z0-9-]{0,39}" />
+                  <input className="mt-1" name="name" required pattern="[a-z0-9][a-z0-9-]{0,39}" />
                 </label>
-                <label>
+                <label className="block text-xs font-medium text-[var(--fg-secondary)]">
                   リポジトリ
-                  <select name="repo">
+                  <select className="mt-1" name="repo">
                     {data.repos.map((repo) => (
                       <option key={repo}>{repo}</option>
                     ))}
                   </select>
                 </label>
-                <label>
+                <label className="block text-xs font-medium text-[var(--fg-secondary)]">
                   調整役
-                  <select name="coordinator">
+                  <select className="mt-1" name="coordinator">
                     {["claude", "codex", "agy"].map((agent) => (
                       <option key={agent}>{agent}</option>
                     ))}
                   </select>
                 </label>
-                <fieldset>
-                  <legend>エージェント</legend>
-                  {["claude", "codex", "agy", "opencode"].map((agent) => (
-                    <label key={agent}>
-                      <input defaultChecked type="checkbox" name="agents" value={agent} />
-                      {agent}
-                    </label>
-                  ))}
+                <fieldset className="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-2.5">
+                  <legend className="px-1 text-xs font-semibold text-[var(--fg-secondary)]">
+                    エージェント
+                  </legend>
+                  <div className="flex flex-wrap gap-3">
+                    {["claude", "codex", "agy", "opencode"].map((agent) => (
+                      <label
+                        key={agent}
+                        className="inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer"
+                      >
+                        <input
+                          defaultChecked
+                          type="checkbox"
+                          name="agents"
+                          value={agent}
+                          className="accent-[var(--accent)]"
+                        />
+                        <span>{agent}</span>
+                      </label>
+                    ))}
+                  </div>
                 </fieldset>
-                <button>作成（passkey）</button>
+                <Button type="submit" variant="primary" size="sm">
+                  作成（passkey）
+                </Button>
               </form>
             ) : (
-              <p>web.json の repos または repoRoots にリポジトリを設定してください。</p>
+              <p className="muted small mt-2 mb-0">
+                web.json の repos または repoRoots にリポジトリを設定してください。
+              </p>
             )}
           </details>
           {data.proposals.map((p) => (
-            <article key={p.id}>
-              <h3>{p.name}</h3>
-              <p>{p.why}</p>
-              <p>
+            <article
+              key={p.id}
+              className="rounded-lg border border-[var(--amber-border)] bg-[var(--amber-bg)] p-3 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="m-0 text-sm font-bold">{p.name}</h3>
+                <Badge tone="amber">プロジェクト提案</Badge>
+              </div>
+              <p className="m-0 text-xs">{p.why}</p>
+              <p className="m-0 text-xs text-[var(--muted)] font-mono">
                 {p.repo} · {p.coordinator} · {p.agents.join("、")}
               </p>
-              <button onClick={() => act("/api/projects/create", { proposalId: p.id })}>
-                承認して作成（passkey）
-              </button>
-              <button
-                onClick={() => act(`/api/project-proposals/${encodeURIComponent(p.id)}/reject`, {})}
-              >
-                却下（passkey）
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="primary"
+                  size="xs"
+                  onClick={() => act("/api/projects/create", { proposalId: p.id })}
+                >
+                  承認して作成（passkey）
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  onClick={() =>
+                    act(`/api/project-proposals/${encodeURIComponent(p.id)}/reject`, {})
+                  }
+                >
+                  却下（passkey）
+                </Button>
+              </div>
             </article>
           ))}
           {data.active.map((project) => (
             <ProjectActions key={project.projectId} project={project} act={act} />
           ))}
           {!!data.archived.length && (
-            <section>
-              <h3>アーカイブ済み</h3>
+            <section className="space-y-2 pt-2 border-t border-[var(--border)]">
+              <h3 className="m-0 text-xs font-bold text-[var(--muted)]">アーカイブ済み</h3>
               {data.archived.map((project) => (
                 <ProjectActions key={project.projectId} project={project} act={act} />
               ))}
@@ -220,6 +306,7 @@ export function RestoreProject({
         cache.invalidateQueries({ queryKey: projectsQuery.queryKey }),
         cache.invalidateQueries({ queryKey: ["project-management"] }),
       ]);
+      say("プロジェクトを復元しました", "ok");
     } catch (error) {
       say(errorText(error), "error");
     } finally {
@@ -227,11 +314,11 @@ export function RestoreProject({
     }
   };
   return (
-    <div data-pending={busy}>
-      アーカイブ済み　
-      <button type="button" disabled={busy} onClick={restore}>
-        復元
-      </button>
+    <div data-pending={busy} className="inline-flex items-center gap-1.5">
+      <Button variant="primary" size="xs" disabled={busy} onClick={restore}>
+        <ArchiveRestore className="size-3.5" aria-hidden="true" />
+        <span>復元</span>
+      </Button>
     </div>
   );
 }

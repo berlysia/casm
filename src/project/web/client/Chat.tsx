@@ -1,23 +1,31 @@
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowUpRight,
+  CornerDownRight,
+  CornerUpLeft,
+  FileDiff,
+  FileText,
+  Loader2,
+  ShieldAlert,
+} from "lucide-react";
+import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { ThreadResponse } from "../types.ts";
-import { useMemo, useLayoutEffect, useRef, type ReactNode } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { LiveOutput } from "./LiveOutput.tsx";
 import { useOutgoingMessages, useReply } from "./Composer.tsx";
-import type { Conversation, ConversationItem } from "./model/timeline.ts";
-import { UNDELIVERED_LABEL } from "./model/timeline.ts";
-import { cardOptions, isCardAnswerable } from "./model/cards.ts";
-import { chatTime, formatTime } from "./model/text.ts";
-import { stateLabel } from "./model/status.ts";
-import { projectBase } from "./model/routes.ts";
+import { LiveOutput } from "./LiveOutput.tsx";
 import { SanitizedContent } from "./SanitizedContent.tsx";
-import { actionError, api, projectKey, sign } from "./data.ts";
 import { useStatus } from "./Shell.tsx";
+import { actionError, api, projectKey, sign } from "./data.ts";
+import { cardOptions, isCardAnswerable } from "./model/cards.ts";
+import { UNDELIVERED_LABEL } from "./model/timeline.ts";
+import { projectBase } from "./model/routes.ts";
+import { chatTime, clip, formatTime } from "./model/text.ts";
+import type { Conversation, ConversationItem } from "./model/timeline.ts";
+import { Badge, Button, Card, StateBadge } from "./ui/index.tsx";
 import { useWorkspace } from "./workspace-context.ts";
 
-export function StateBadge({ state }: { state: string }) {
-  return <span className={`badge state-${state}`}>{stateLabel(state)}</span>;
-}
+export { StateBadge };
+
 export function DetailToggle({
   checked,
   change,
@@ -27,11 +35,17 @@ export function DetailToggle({
 }) {
   return (
     <label className="toggle-label">
-      <input type="checkbox" checked={checked} onChange={(e) => change(e.target.checked)} />
+      <input
+        type="checkbox"
+        className="accent-[var(--accent)] rounded"
+        checked={checked}
+        onChange={(e) => change(e.target.checked)}
+      />
       <span>詳細ログを表示</span>
     </label>
   );
 }
+
 function Time({ at }: { at: string | null }) {
   return at ? (
     <time className="msg-time" dateTime={at} title={formatTime(at)}>
@@ -39,12 +53,28 @@ function Time({ at }: { at: string | null }) {
     </time>
   ) : null;
 }
+
 function OpenThread({ id }: { id: string }) {
   const { openThread } = useWorkspace();
   return (
-    <button type="button" className="btn-sm btn-open-thread" onClick={() => openThread(id)}>
-      スレッドを開く
-    </button>
+    <Button
+      variant="secondary"
+      size="xs"
+      className="btn-open-thread"
+      onClick={() => openThread(id)}
+    >
+      <span>スレッドを開く</span>
+      <ArrowUpRight className="size-3" aria-hidden="true" />
+    </Button>
+  );
+}
+
+function TaintedBadge() {
+  return (
+    <Badge tone="amber" className="badge-tainted">
+      <ShieldAlert className="size-3" aria-hidden="true" />
+      <span>外を読んだ</span>
+    </Badge>
   );
 }
 
@@ -90,29 +120,29 @@ function Question({
   const coordinator = owner.thread === "coord" || owner.role === "coordinator";
   return (
     <div className="msg msg-left msg-card" data-card={card.card}>
-      <div
+      <Card
         className={
           answerable
-            ? "card"
-            : `card card-closed${card.answered ? " is-answered" : ""}${card.withdrawn ? " is-withdrawn" : ""}`
+            ? ""
+            : `card-closed${card.answered ? " is-answered" : ""}${card.withdrawn ? " is-withdrawn" : ""}`
         }
       >
         <div className="card-meta">
           <div className="marks">
             {main &&
               (coordinator ? (
-                <span className="badge">調整役からの質問</span>
+                <Badge tone="amber">調整役からの質問</Badge>
               ) : (
                 <>
                   <strong className="card-owner">{owner.title || owner.thread}</strong>
                   {owner.title && owner.title !== owner.thread && (
-                    <span className="badge badge-subtle">{owner.thread}</span>
+                    <Badge tone="subtle">{owner.thread}</Badge>
                   )}
                   <StateBadge state={owner.state} />
                 </>
               ))}
-            <span className="badge badge-subtle">{card.card}</span>
-            {card.tainted && <span className="badge badge-tainted">外を読んだ</span>}
+            <Badge tone="subtle">{card.card}</Badge>
+            {card.tainted && <TaintedBadge />}
           </div>
           {main && !coordinator && <OpenThread id={owner.thread} />}
         </div>
@@ -162,7 +192,7 @@ function Question({
             );
           })}
         </div>
-      </div>
+      </Card>
     </div>
   );
 }
@@ -170,23 +200,31 @@ function Question({
 function MessageBubble({
   item: { text, side = "right", who = "あなた", tone, at = null, tainted, undelivered },
   sending = false,
+  onReply,
 }: {
   item: Partial<Extract<ConversationItem, { kind: "message" }>> & { text: string };
   sending?: boolean;
+  onReply?: (() => void) | undefined;
 }) {
   return (
     <div
       className={`msg msg-${side}${tone ? " msg-" + tone : ""}${undelivered ? " is-undelivered" : ""}`}
     >
       <div className="msg-meta">
+        {onReply && (
+          <button type="button" className="reply-action" onClick={onReply}>
+            <CornerUpLeft className="size-3" aria-hidden="true" />
+            返信
+          </button>
+        )}
         <span className="msg-who">{who}</span>
         <Time at={at} />
         {tainted && <span className="badge badge-tainted">外を読んだ</span>}
       </div>
       <SanitizedContent className="msg-bubble" text={text} />
       {sending && (
-        <div className="msg-flag" role="status">
-          送信中
+        <div className="msg-flag msg-flag-sending" role="status">
+          <Loader2 className="size-3 animate-spin" aria-hidden="true" /> 送信中
         </div>
       )}
       {undelivered && (
@@ -198,11 +236,19 @@ function MessageBubble({
   );
 }
 
-function Row({ item, main }: { item: ConversationItem; main: boolean }) {
+function Row({
+  item,
+  main,
+  onReply,
+}: {
+  item: ConversationItem;
+  main: boolean;
+  onReply?: (() => void) | undefined;
+}) {
   const { setSection, startThreadTransition } = useWorkspace();
   switch (item.kind) {
     case "message":
-      return <MessageBubble item={item} />;
+      return <MessageBubble item={item} onReply={onReply} />;
     case "answer":
       return (
         <div className="msg msg-right msg-answer">
@@ -221,7 +267,10 @@ function Row({ item, main }: { item: ConversationItem; main: boolean }) {
     case "brief":
       return (
         <details className="brief">
-          <summary>依頼文の冒頭を見る</summary>
+          <summary>
+            <FileText className="size-3.5 inline mr-1 align-text-bottom" aria-hidden="true" />
+            <span>依頼文の冒頭を見る</span>
+          </summary>
           <div className="brief-text">{item.text}</div>
         </details>
       );
@@ -241,13 +290,14 @@ function Row({ item, main }: { item: ConversationItem; main: boolean }) {
             <Time at={item.at} />
             {item.action?.kind === "thread" && <OpenThread id={item.action.thread} />}
             {item.action?.kind === "diff" && (
-              <button
-                type="button"
-                className="btn-sm"
+              <Button
+                variant="secondary"
+                size="xs"
                 onClick={() => startThreadTransition(() => setSection("diff"))}
               >
-                変更差分を見る
-              </button>
+                <FileDiff className="size-3" aria-hidden="true" />
+                <span>変更差分を見る</span>
+              </Button>
             )}
           </div>
         </div>
@@ -276,7 +326,7 @@ export function Chat({
     () => new Map(conversation.items.map((item) => [item.seq, item])),
     [conversation.items],
   );
-  const quote = (seq: number) => {
+  const quote = (seq: number, side: "left" | "right") => {
     const target = bySeq.get(seq);
     const other = main ? selected : "coord";
     const source =
@@ -292,7 +342,7 @@ export function Chat({
     return target || source ? (
       <button
         type="button"
-        className="quote-link"
+        className={side === "right" ? "quote-link quote-right" : "quote-link quote-left"}
         onClick={() => {
           const pane = target ? (main ? "coord" : "thread") : main ? "thread" : "coord";
           flushSync(() => {
@@ -308,30 +358,36 @@ export function Chat({
           setTimeout(() => row?.classList.remove("quote-highlight"), 1600);
         }}
       >
-        返信元 #{seq}
-        {"　" + label.slice(0, 100)}
+        <CornerDownRight className="size-3 shrink-0 text-[var(--accent-fg)]" aria-hidden="true" />
+        <span className="font-semibold text-[var(--accent-fg)] shrink-0">返信元 #{seq}</span>
+        {label && (
+          <span className="truncate text-[var(--muted)]">
+            {"　" + clip(label.replace(/\s+/g, " "), 72)}
+          </span>
+        )}
       </button>
     ) : (
-      <span>返信元 #{seq}</span>
+      <span className={side === "right" ? "quote-link quote-right" : "quote-link quote-left"}>
+        返信元 #{seq}
+      </span>
     );
   };
   const reply = useReply(thread);
   const outgoing = useOutgoingMessages(thread, conversation.items);
+  const canReply = writable && !archived;
+
   return (
     <div className="chat" aria-live={main ? "off" : undefined}>
       {conversation.items.map((item) => (
         <div key={`${item.seq}-${item.kind}`} data-seq={item.seq} tabIndex={-1}>
-          {item.kind === "message" && item.replyTo && quote(item.replyTo)}
-          <Row item={item} main={main} />
-          {writable && !archived && (
-            <button
-              type="button"
-              className="reply-action"
-              onClick={() => reply(item.seq, excerpt(item))}
-            >
-              返信
-            </button>
-          )}
+          {item.kind === "message" && item.replyTo && quote(item.replyTo, item.side)}
+          <Row
+            item={item}
+            main={main}
+            onReply={
+              item.kind === "message" && canReply ? () => reply(item.seq, item.text) : undefined
+            }
+          />
         </div>
       ))}
       {outgoing.map((item) => (
