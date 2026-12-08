@@ -1,5 +1,5 @@
 import { BookOpen, FolderOpen, ListTree } from "lucide-react";
-import { Button } from "./ui/index.tsx";
+import { Badge, Button } from "./ui/index.tsx";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { STATE_LABELS } from "../../thread-state.ts";
@@ -196,12 +196,16 @@ function ThreadRow({ t }: { t: ThreadView }) {
       >
         <div className="thread-row-head">
           <span className="thread-row-title">{t.title || t.thread}</span>
-          {t.delivery && <span>{t.delivery.label}</span>}
           {cards > 0 && <span className="badge badge-alert">質問 {cards}</span>}
         </div>
         <div className="thread-row-meta">
           <span>{t.thread}</span>
           <AgentModel agent={t.agent} model={t.model} effort={t.effort} className="" />
+          {t.delivery && (
+            <Badge tone="amber" className="whitespace-nowrap">
+              {t.delivery.label}
+            </Badge>
+          )}
           {t.tainted && <span className="badge badge-tainted">外を読んだ</span>}
           {t.undelivered.length > 0 && (
             <span className="badge badge-subtle">未配達 {t.undelivered.length}</span>
