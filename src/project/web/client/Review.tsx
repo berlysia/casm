@@ -1,14 +1,27 @@
-import { Fragment, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ExternalLink,
+  FileCode2,
+  GitBranch,
+  GitMerge,
+  Image as ImageIcon,
+  Loader2,
+  Trash2,
+  XCircle,
+} from "lucide-react";
+import { Fragment, useRef, useState } from "react";
 import { describePlan, type DeliveryPlan } from "../../types.ts";
 import type { ChallengeResponse, ThreadResponse } from "../types.ts";
+import { SanitizedDiff } from "./SanitizedContent.tsx";
+import { useStatus } from "./Shell.tsx";
 import { actionError, api, projectKey, sign, threadBase } from "./data.ts";
 import { diffCounts, diffFiles, patchFiles } from "./model/diff.ts";
 import { projectBase, threadHash } from "./model/routes.ts";
 import { VERDICTS } from "./model/status.ts";
 import { verifySummary } from "./model/verify.ts";
-import { SanitizedDiff } from "./SanitizedContent.tsx";
-import { useStatus } from "./Shell.tsx";
+import { Button } from "./ui/index.tsx";
 import { useWorkspace } from "./workspace-context.ts";
 
 export function Verify({ data }: { data: ThreadResponse }) {
@@ -16,11 +29,25 @@ export function Verify({ data }: { data: ThreadResponse }) {
   if (!summary) return null;
   return (
     <div className={`verify verify-${summary.tone} small`}>
-      {summary.tone === "failed" ? <div>{summary.text}</div> : summary.text}
+      <div className="flex items-center gap-1.5 font-medium">
+        {summary.tone === "ok" ? (
+          <CheckCircle2 className="size-3.5 shrink-0 text-[var(--green-fg)]" aria-hidden="true" />
+        ) : summary.tone === "failed" ? (
+          <XCircle className="size-3.5 shrink-0 text-[var(--red-fg)]" aria-hidden="true" />
+        ) : (
+          <Loader2
+            className="size-3.5 shrink-0 animate-spin text-[var(--amber-fg)]"
+            aria-hidden="true"
+          />
+        )}
+        <span>{summary.text}</span>
+      </div>
       {summary.tail && (
-        <details>
-          <summary>出力の末尾</summary>
-          <pre>{summary.tail}</pre>
+        <details className="mt-1.5">
+          <summary className="cursor-pointer text-xs font-semibold text-[var(--fg-secondary)]">
+            出力の末尾
+          </summary>
+          <pre className="mt-1">{summary.tail}</pre>
         </details>
       )}
     </div>
@@ -80,10 +107,11 @@ function Patch({
     <>
       <div className="panel diff-summary">
         <div className="diff-branch">
+          <GitBranch className="size-3.5 text-[var(--muted)] shrink-0" aria-hidden="true" />
           <span className="muted small">ブランチ</span>
           <code>{diff.branch}</code>
         </div>
-        <div className="muted small">変更ファイル（{files.length} 件）</div>
+        <div className="muted small font-medium">変更ファイル（{files.length} 件）</div>
         {files.length > 0 ? (
           <ul className="diff-file-list">
             {files.map((f) => (
@@ -94,6 +122,10 @@ function Patch({
                   title={f.path}
                   onClick={() => go(f.path)}
                 >
+                  <FileCode2
+                    className="size-3.5 inline mr-1 align-text-bottom text-[var(--muted)]"
+                    aria-hidden="true"
+                  />
                   <PathText path={f.path} />
                 </button>
                 <span className="diff-stat">{f.stat}</span>
@@ -126,7 +158,7 @@ function Patch({
             }}
           >
             <summary>
-              <code className="diff-file-name diff-path">
+              <code className="diff-file-name diff-path flex-1">
                 {file.path ? <PathText path={file.path} /> : "(差分)"}
               </code>
               <span className="diff-count diff-count-add">+{add}</span>
@@ -151,7 +183,10 @@ function Shots({ data }: { data: ThreadResponse }) {
   if (!data.images.length) return null;
   return (
     <div className="panel shots">
-      <div className="muted small">画面（{data.images.length} 枚）</div>
+      <div className="flex items-center gap-1.5 muted small font-medium">
+        <ImageIcon className="size-3.5" aria-hidden="true" />
+        <span>画面（{data.images.length} 枚）</span>
+      </div>
       <div className="shot-grid">
         {data.images.map((path) => {
           const parts = path.split("/");
@@ -159,7 +194,10 @@ function Shots({ data }: { data: ThreadResponse }) {
           return (
             <a className="shot" key={path} href={src} target="_blank" rel="noopener noreferrer">
               <img src={src} alt={parts.at(-1)} loading="lazy" />
-              <span className="shot-name small">{parts.slice(1).join("/")}</span>
+              <span className="shot-name small inline-flex items-center gap-1">
+                <span>{parts.slice(1).join("/")}</span>
+                <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
+              </span>
             </a>
           );
         })}
@@ -214,30 +252,36 @@ function TargetRef({ data, disabled }: { data: ThreadResponse; disabled: boolean
   return (
     <form
       key={data.view.targetRef}
+      className="mt-2 flex flex-wrap items-end gap-2"
       onSubmit={async (event) => {
         event.preventDefault();
         const targetRef = new FormData(event.currentTarget).get("targetRef");
         try {
           await api(threadBase(project, data.view.thread) + "/target", { targetRef });
+          say("中間統合先を更新しました", "ok");
           await cache.invalidateQueries({ queryKey: projectKey(project) });
         } catch (error) {
           say(actionError("中間統合先を変更できませんでした　", error), "error");
         }
       }}
     >
-      <label>
+      <label className="flex-1 min-w-44 text-xs font-medium text-[var(--fg-secondary)]">
         中間統合先
         <input
           name="targetRef"
           required
+          className="mt-1 font-mono text-xs"
           defaultValue={data.view.targetRef ?? ""}
           disabled={disabled}
         />
       </label>
-      <button disabled={disabled}>中間統合先を変更</button>
+      <Button type="submit" variant="secondary" size="sm" disabled={disabled}>
+        中間統合先を変更
+      </Button>
     </form>
   );
 }
+
 function MergeBox({ data }: { data: ThreadResponse }) {
   const { disabled, close } = useClose(data);
   const { project } = useWorkspace();
@@ -272,33 +316,28 @@ function MergeBox({ data }: { data: ThreadResponse }) {
         {ready && (
           <>
             <pre>{describePlan(plan)}</pre>
-            <button type="button" disabled={disabled} onClick={preview}>
+            <Button variant="secondary" size="sm" disabled={disabled} onClick={preview}>
               納品案を更新
-            </button>
+            </Button>
           </>
         )}
       </div>
-      {ready ? (
-        <button
-          type="button"
-          className="btn-primary btn-merge"
-          disabled={disabled}
-          onClick={() => close(VERDICTS[0], plan)}
-        >
-          {plan.intermediate
-            ? plan.target + " に中間統合する"
-            : plan.defaultBranch + " に納品して枝を消す"}
-        </button>
-      ) : (
-        <button
-          type="button"
-          className="btn-primary btn-merge"
-          disabled={disabled}
-          onClick={preview}
-        >
-          納品案を確認
-        </button>
-      )}
+      <Button
+        variant="merge"
+        size="md"
+        className="btn-merge shrink-0"
+        disabled={disabled}
+        onClick={ready ? () => close(VERDICTS[0], plan) : preview}
+      >
+        <GitMerge className="size-4" aria-hidden="true" />
+        <span>
+          {ready
+            ? plan.intermediate
+              ? plan.target + " に中間統合する"
+              : plan.defaultBranch + " に納品して枝を消す"
+            : "納品案を確認"}
+        </span>
+      </Button>
     </div>
   );
 }
@@ -317,13 +356,16 @@ export function DiffSection({ data }: { data: ThreadResponse }) {
       )}
       {data.view.state !== "done" && (
         <div className="cta">
-          <button
-            type="button"
-            className="btn-secondary"
+          <span className="text-xs text-[var(--fg-secondary)]">
+            取り込まずに閉じる場合は終了結果を選択できます
+          </span>
+          <Button
+            variant="secondary"
+            size="sm"
             onClick={() => startThreadTransition(() => setSection("close"))}
           >
             スレッドを閉じる
-          </button>
+          </Button>
         </div>
       )}
     </>
@@ -336,25 +378,37 @@ export function CloseSection({ data }: { data: ThreadResponse }) {
   return (
     <>
       <MergeBox data={data} />
-      <div className="panel">
-        <h3 className="panel-title">{data.diff ? "取り込まずに閉じる" : "スレッドを閉じる"}</h3>
-        {data.diff && (
-          <button
-            type="button"
-            className="btn-sm"
-            onClick={() => startThreadTransition(() => setSection("diff"))}
+      <div className="panel space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="panel-title m-0">
+            {data.diff ? "取り込まずに閉じる" : "スレッドを閉じる"}
+          </h3>
+          {data.diff && (
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={() => startThreadTransition(() => setSection("diff"))}
+            >
+              <ArrowLeft className="size-3.5" aria-hidden="true" />
+              <span>← 変更差分をもう一度見る</span>
+            </Button>
+          )}
+        </div>
+        <div>
+          <Button
+            variant="dangerSoft"
+            size="sm"
+            disabled={disabled}
+            onClick={() => close(VERDICTS.find((v) => v.id === "discarded")!)}
           >
-            ← 変更差分をもう一度見る
-          </button>
-        )}
-        <button
-          disabled={disabled}
-          onClick={() => close(VERDICTS.find((v) => v.id === "discarded")!)}
-        >
-          破棄（discarded）
-        </button>
-        <details>
-          <summary>その他の結果で閉じる</summary>
+            <Trash2 className="size-3.5" aria-hidden="true" />
+            <span>破棄（discarded）</span>
+          </Button>
+        </div>
+        <details className="rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] p-2.5">
+          <summary className="cursor-pointer text-xs font-semibold text-[var(--fg-secondary)]">
+            その他の結果で閉じる
+          </summary>
           <div className="verdict-grid">
             {VERDICTS.filter(
               (v) => v.id !== "discarded" && !(v.id === "adopted" && data.view.branch),

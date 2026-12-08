@@ -1,7 +1,13 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures.ts";
 import { questions, review } from "./seed.ts";
-import { archiveProject, initProject, readConfig, readEvents } from "../../src/project/store.ts";
+import {
+  append,
+  archiveProject,
+  initProject,
+  readConfig,
+  readEvents,
+} from "../../src/project/store.ts";
 import { proposeProject } from "../../src/project/web/proposals.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -36,7 +42,7 @@ test("one system stream spans routes and static updates wait for a safe reload",
   await page.locator(".project-card").first().click();
   const box = page.getByRole("textbox", { name: "調整役への発言" });
   await box.dispatchEvent("compositionstart");
-  const update = page.getByRole("button", { name: "画面を更新" });
+  const update = page.getByRole("button", { name: "新しい画面を読み込む（静的更新）" });
   await expect(update).toBeDisabled();
   await box.dispatchEvent("compositionend");
   await expect(update).toBeEnabled();
@@ -44,7 +50,14 @@ test("one system stream spans routes and static updates wait for a safe reload",
 });
 test("reload drafts carry both composers and reply targets and are consumed on workspace entry", async ({
   page,
+  windowServer,
 }) => {
+  append(windowServer.dir, "demo", {
+    kind: "post",
+    origin: "agent",
+    thread: questions,
+    text: "配色を確認しました",
+  });
   await systemStream(page, true);
   await page.goto(workspace);
   const main = page.locator(".pane-main"),
@@ -58,7 +71,7 @@ test("reload drafts carry both composers and reply targets and are consumed on w
   }
   await Promise.all([
     page.waitForEvent("load"),
-    page.getByRole("button", { name: "画面を更新" }).click(),
+    page.getByRole("button", { name: "新しい画面を読み込む（静的更新）" }).click(),
   ]);
   await expect(main.locator("textarea")).toHaveValue("調整役の下書き");
   await expect(sub.locator("textarea")).toHaveValue("スレッドの下書き");
@@ -93,7 +106,7 @@ test("system restarts require an operation-bound passkey and Web waits for a new
     }),
   );
   await page.goto("/");
-  await page.locator(".system-menu summary").click();
+  await page.getByRole("button", { name: /^システム/ }).click();
   await Promise.all([
     page.waitForEvent("load"),
     page.getByRole("button", { name: "Web 再起動" }).click(),

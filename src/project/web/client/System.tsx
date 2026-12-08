@@ -1,7 +1,19 @@
-import { createContext, useContext, useState, useEffect, useRef, type ReactNode } from "react";
-import { api, signOptions, errorText } from "./data.ts";
+import {
+  ArrowDownToLine,
+  ChevronDown,
+  GitCommitHorizontal,
+  Monitor,
+  Moon,
+  RotateCw,
+  Server,
+  Sun,
+} from "lucide-react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ChallengeResponse } from "../types.ts";
 import { useStatus } from "./Shell.tsx";
+import { api, errorText, signOptions } from "./data.ts";
+import { useTheme, type ThemeMode } from "./theme.ts";
+import { Badge, Button, CopyCommandButton, Popover, buttonVariants, cn } from "./ui/index.tsx";
 
 type Service = {
   gitHead?: string | null;
@@ -10,11 +22,13 @@ type Service = {
   running: boolean;
 };
 type Snapshot = { staticHash: string; web: Service; hub: Service };
+
 const System = createContext<{
   state: Snapshot | null;
   changed: boolean;
   refresh: (s: Snapshot) => void;
 }>({ state: null, changed: false, refresh: () => {} });
+
 export function SystemProvider({ children }: { children: ReactNode }) {
   const [state, refresh] = useState<Snapshot | null>(null);
   const initial = useRef<string | null>(null);
@@ -50,6 +64,7 @@ export function SystemProvider({ children }: { children: ReactNode }) {
     </System.Provider>
   );
 }
+
 function formEdited() {
   return Array.from(
     document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
@@ -69,25 +84,36 @@ function formEdited() {
     return field.value !== field.defaultValue;
   });
 }
+
+const THEME_OPTIONS: readonly { id: ThemeMode; label: string; Icon: typeof Monitor }[] = [
+  { id: "auto", label: "自動", Icon: Monitor },
+  { id: "light", label: "ライト", Icon: Sun },
+  { id: "dark", label: "ダーク", Icon: Moon },
+];
+
 export function SystemMenu() {
   const { state, changed, refresh } = useContext(System);
+  const [theme, setTheme] = useTheme();
   const [busy, setBusy] = useState(false);
   const [webRestarted, setWebRestarted] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const composing = useRef(false);
   const say = useStatus();
+
   const reloadBlocked = () =>
     composing.current ||
     !!document.querySelector(
       '[data-dirty="true"],[data-pending="true"],[data-streaming="true"],.composer textarea:disabled:not([data-archived]),[data-signing="true"]',
     ) ||
     formEdited();
+
   const reload = () => {
     if (reloadBlocked()) return;
     if (window.dispatchEvent(new Event("casm-save-drafts", { cancelable: true })))
       location.reload();
     else say("下書きを退避できませんでした", "error");
   };
+
   useEffect(() => {
     const start = () => {
       composing.current = true;
@@ -102,6 +128,7 @@ export function SystemMenu() {
       document.removeEventListener("compositionend", end);
     };
   }, []);
+
   useEffect(() => {
     if (!changed && !webRestarted) return;
     const check = () => {
@@ -117,6 +144,7 @@ export function SystemMenu() {
     const timer = setInterval(check, 300);
     return () => clearInterval(timer);
   }, [changed, busy, webRestarted]);
+
   async function restart(target: "web" | "hub") {
     const generation = state?.[target].generation;
     if (!generation || busy) return;
@@ -146,40 +174,154 @@ export function SystemMenu() {
       setBusy(false);
     }
   }
-  if (!state) return null;
+
+  const hasUpdate = Boolean(state && (state.web.updateAvailable || state.hub.updateAvailable));
+
   return (
     <>
       {changed && (
-        <button disabled={busy || blocked} onClick={reload}>
-          画面を更新
+        <button
+          type="button"
+          disabled={busy || blocked}
+          onClick={reload}
+          title="新しい画面を読み込む（静的更新）"
+          aria-label="新しい画面を読み込む（静的更新）"
+          className={buttonVariants({ variant: "amberSoft", size: "xs" })}
+        >
+          <ArrowDownToLine className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="static-update-label">新しい画面を読み込む</span>
         </button>
       )}
-      <details className="system-menu">
-        <summary>
-          システム{(state.web.updateAvailable || state.hub.updateAvailable) && "（更新あり）"}
-        </summary>
-        <div className="system-actions">
-          {(["web", "hub"] as const).map((target) => (
-            <div key={target}>
-              <span>
-                {state[target].running ? "稼働中" : "停止中"} ·{" "}
-                {state[target].updateAvailable ? "更新あり" : "更新なし"}
-              </span>
-              {state[target].gitHead && (
-                <code title={state[target].gitHead}>{state[target].gitHead.slice(0, 12)}</code>
-              )}
-              <button
-                type="button"
-                disabled={!state[target].running || busy}
-                className={state[target].updateAvailable ? "btn-primary" : "btn-secondary"}
-                onClick={() => restart(target)}
-              >
-                {target === "web" ? "Web" : "Hub"} 再起動
-              </button>
+      <Popover
+        label="システムと表示設定"
+        trigger={
+          <>
+            <Server className="size-3.5 text-[var(--muted)] shrink-0" aria-hidden="true" />
+            <span className="system-trigger-label">システム</span>
+            {hasUpdate && (
+              <>
+                <span className="system-dot" aria-hidden="true" />
+                <span className="sr-only">（更新あり）</span>
+              </>
+            )}
+            <ChevronDown className="size-3" aria-hidden="true" />
+          </>
+        }
+      >
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold tracking-wide text-[var(--muted)]">
+              サービス稼働状態
+            </span>
+            {hasUpdate && <Badge tone="amber">新しいコードあり</Badge>}
+          </div>
+
+          {state ? (
+            <div className="space-y-2">
+              {(["web", "hub"] as const).map((target) => {
+                const svc = state[target];
+                const title = target === "web" ? "Web" : "Hub";
+                return (
+                  <div
+                    key={target}
+                    className="rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] p-2.5 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "size-2 rounded-full shrink-0",
+                            svc.running ? "bg-[var(--green)]" : "bg-[var(--red)]",
+                          )}
+                        />
+                        <h3 className="m-0 text-sm font-bold text-[var(--fg)]">{title}</h3>
+                        <Badge tone={svc.running ? "green" : "red"}>
+                          {svc.running ? "稼働中" : "停止中"}
+                        </Badge>
+                        {svc.updateAvailable ? (
+                          <Badge tone="amber">更新あり</Badge>
+                        ) : (
+                          <Badge tone="subtle">更新なし</Badge>
+                        )}
+                      </div>
+                      <Button
+                        variant={svc.updateAvailable && svc.running ? "primary" : "secondary"}
+                        size="xs"
+                        disabled={!svc.running || !svc.generation || busy}
+                        onClick={() => restart(target)}
+                      >
+                        <RotateCw
+                          className={cn("size-3", busy && "animate-spin")}
+                          aria-hidden="true"
+                        />
+                        <span>{title} 再起動</span>
+                      </Button>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 text-[11px] text-[var(--muted)]">
+                      <GitCommitHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
+                      <span>コミット</span>
+                      <code
+                        title={svc.gitHead ?? undefined}
+                        className="px-1.5 py-0.5 text-[11px] font-mono bg-[var(--bg-surface)]"
+                      >
+                        {svc.gitHead?.slice(0, 10) ?? "不明"}
+                      </code>
+                    </div>
+
+                    {target === "hub" && !svc.running && (
+                      <div className="pt-1.5 border-t border-[var(--border)] space-y-1">
+                        <div className="text-[11px] text-[var(--fg-secondary)]">
+                          端末で Hub を起動
+                        </div>
+                        <CopyCommandButton
+                          command="casm hub run"
+                          className="w-full justify-between"
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
-          ))}
+          ) : (
+            <p className="m-0 rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] px-2.5 py-2 text-xs text-[var(--muted)]">
+              システム状態を取得しています…
+            </p>
+          )}
+
+          <div className="pt-2 border-t border-[var(--border)] space-y-1.5">
+            <div className="text-xs font-bold tracking-wide text-[var(--muted)]">表示テーマ</div>
+            <div
+              className="grid grid-cols-3 gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] p-1"
+              role="group"
+              aria-label="表示テーマ"
+            >
+              {THEME_OPTIONS.map(({ id, label, Icon }) => {
+                const active = theme === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setTheme(id)}
+                    className={cn(
+                      "inline-flex items-center justify-center gap-1 rounded-md px-2 py-1 text-xs font-semibold min-h-7 transition-colors cursor-pointer",
+                      active
+                        ? "bg-[var(--bg-surface)] text-[var(--fg)] shadow-xs border border-[var(--border-strong)]"
+                        : "border border-transparent text-[var(--muted)] hover:text-[var(--fg)]",
+                    )}
+                  >
+                    <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
-      </details>
+      </Popover>
     </>
   );
 }

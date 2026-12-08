@@ -63,7 +63,7 @@ test("conversation links open working threads with delivery status, times and op
     thread,
     reason: "テスト終了",
   });
-  await page.getByRole("button", { name: "更新", exact: true }).click();
+  await page.getByRole("button", { name: "最新状態を再取得", exact: true }).click();
   await expect(pane.getByText("失敗しました", { exact: true })).toBeVisible();
   await expect(pane.getByRole("textbox")).toHaveCount(0);
 });
@@ -118,7 +118,7 @@ test("a missing thread can appear on refresh without replacing the workspace", a
     thread,
     title: "新しいスレッド",
   });
-  await page.getByRole("button", { name: "更新", exact: true }).click();
+  await page.getByRole("button", { name: "最新状態を再取得", exact: true }).click();
   await expect(pane.getByRole("heading", { name: "新しいスレッド" })).toBeVisible();
   await page
     .getByRole("region", { name: "スレッド一覧" })

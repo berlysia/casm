@@ -1,3 +1,5 @@
+import { CornerUpLeft, Send, X } from "lucide-react";
+import { Button } from "./ui/index.tsx";
 import {
   createContext,
   useActionState,
@@ -122,12 +124,20 @@ export function useOutgoingMessages(thread: string | undefined, items: Conversat
 export function useReply(thread?: string) {
   const { setValues } = useContext(DraftContext)!;
   const key = draftKey(thread);
-  return (seq: number, label: string) =>
+  return (seq: number, label: string) => {
+    const clean = label.replace(/\s+/g, " ").trim().slice(0, 200);
     setValues((previous) => ({
       ...previous,
-      [key]: { ...(previous[key] ?? emptyDraft), reply: { seq, label: label.slice(0, 200) } },
+      [key]: { ...(previous[key] ?? emptyDraft), reply: { seq, label: clean } },
     }));
+    requestAnimationFrame(() => {
+      document
+        .querySelector<HTMLTextAreaElement>(thread ? ".pane-sub textarea" : ".pane-main textarea")
+        ?.focus();
+    });
+  };
 }
+
 export function Composer({
   thread,
   follow,
@@ -204,13 +214,27 @@ export function Composer({
       >
         {draft.reply && (
           <div className="reply-preview">
-            返信元 #{draft.reply.seq}　{draft.reply.label}
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <CornerUpLeft
+                className="size-3.5 shrink-0 text-[var(--accent-fg)]"
+                aria-hidden="true"
+              />
+              <span className="font-semibold text-xs text-[var(--accent-fg)] shrink-0">
+                返信元 #{draft.reply.seq}
+              </span>
+              <span className="truncate text-xs text-[var(--fg-secondary)]">
+                {draft.reply.label}
+              </span>
+            </div>
             <button
               type="button"
               disabled={disabled}
+              aria-label="返信を解除"
               onClick={() => update((value) => ({ ...value, reply: undefined }))}
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg)] min-h-6 shrink-0 cursor-pointer"
             >
-              返信を解除
+              <X className="size-3.5" aria-hidden="true" />
+              <span>返信を解除</span>
             </button>
           </div>
         )}
@@ -235,18 +259,27 @@ export function Composer({
           }}
         />
         <div className="composer-actions">
-          <button
+          <Button
+            variant="primary"
+            size="sm"
             type="submit"
             title="Ctrl+Enter / Cmd+Enter"
             disabled={disabled}
-            className="btn-primary"
           >
+            <Send className="size-3.5" aria-hidden="true" />
             {busy ? "送信中…" : recipient + "に送る"}
-          </button>
+          </Button>
           {working && !thread && (
-            <button name="interrupt" value="yes" disabled={disabled} type="submit">
+            <Button
+              variant="tealSoft"
+              size="sm"
+              name="interrupt"
+              value="yes"
+              disabled={disabled}
+              type="submit"
+            >
               割り込んで送る
-            </button>
+            </Button>
           )}
         </div>
       </form>
