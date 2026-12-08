@@ -148,6 +148,31 @@ test("a registered passkey binds delivery to the displayed plan and leaves execu
   expect(existsSync(join(windowServer.repo, "palette.txt"))).toBe(false);
 });
 
+test("the coordinator pane approves a thread's delivery plan without opening the thread", async ({
+  enrolledPage: page,
+  windowServer,
+}) => {
+  await page.goto(project);
+  const main = page.getByRole("region", { name: "調整役との会話" });
+  const card = main.locator(`[data-card="delivery:${review}"]`);
+  await expect(card.getByText("納品の承認", { exact: true })).toBeVisible();
+  await card.getByRole("button", { name: "納品案を確認" }).click();
+  await expect(card.locator("pre")).toContainText("merge commit");
+  await card.getByRole("button", { name: "main に納品して枝を消す" }).click();
+  await expect(page.getByText(/の納品案を承認しました。hub が処理します/)).toBeVisible();
+  expect(
+    readEvents(windowServer.dir, "demo").findLast((e) => e.kind === "delivery.approved"),
+  ).toMatchObject({
+    thread: review,
+    verdict: "adopted",
+    assurance: "passkey",
+    plan: { target: "main", method: "merge commit" },
+  });
+  // The hub owns the delivery now, so the card leaves the coordinator pane.
+  await expect(card).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`${project}$`));
+});
+
 test("Markdown keeps safe links and text, and the diff shows the verified change and screenshot", async ({
   page,
 }) => {
@@ -209,7 +234,7 @@ test("the stopped hub notice offers recovery and the question button scrolls to 
     .scrollIntoViewIfNeeded();
   const question = main.getByText("見出しの色は？", { exact: true });
   await expect(question).not.toBeInViewport();
-  await main.getByRole("button", { name: "未回答の質問 1 件へ移動" }).click();
+  await main.getByRole("button", { name: "未回答の質問と納品の承認 2 件へ移動" }).click();
   await expect(question).toBeInViewport();
 });
 
