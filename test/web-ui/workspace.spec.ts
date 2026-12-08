@@ -202,7 +202,7 @@ test("the stopped hub notice offers recovery and the question button scrolls to 
   await page.setViewportSize({ width: 1440, height: 680 });
   await page.goto(project);
   const main = page.getByRole("region", { name: "調整役との会話" });
-  await expect(main.getByText("hub が止まっています")).toBeVisible();
+  await expect(main.getByText("Hub が停止しています")).toBeVisible();
   await expect(main.getByRole("button", { name: "hub を起動する" })).toBeVisible();
   await main
     .getByText("スレッド作成　配色の相談（codex）", { exact: true })

@@ -1,5 +1,7 @@
 import { createContext, useContext, type RefObject } from "react";
 
+import type { DiagnosticsResponse, InboxResponse } from "../types.ts";
+
 export type Section = "chat" | "diff" | "close";
 export type Pane = "coord" | "list" | "thread";
 export type WorkspaceState = {
@@ -8,6 +10,9 @@ export type WorkspaceState = {
   requestedThread: string | undefined;
   threadSwitching: boolean;
   hubDown: boolean;
+  diagnostics: DiagnosticsResponse | null | undefined;
+  inbox: InboxResponse;
+  jumpCard: (id: string, inThread?: boolean) => void;
   archived: boolean;
   openThread: (id: string, section?: Section) => void;
   setTab: (tab: Pane) => void;

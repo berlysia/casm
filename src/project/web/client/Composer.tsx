@@ -1,7 +1,11 @@
 import { CornerUpLeft, Send, X } from "lucide-react";
+import type { ThreadView } from "../../types.ts";
+import type { DeliveryDiagnostic } from "./model/diagnostics.ts";
+import { DeliveryStatusBanner } from "./DeliveryStatusBanner.tsx";
 import { Button } from "./ui/index.tsx";
 import {
   createContext,
+  startTransition,
   useActionState,
   useContext,
   useEffect,
@@ -35,7 +39,7 @@ const draftKey = (thread?: string) => (thread ? `thread/${thread}` : "coord");
 const DraftContext = createContext<{
   values: Drafts;
   setValues: Dispatch<SetStateAction<Drafts>>;
-  showSending: (update: { key: string; message: Outgoing }) => void;
+  showSending: (update: { key: string; message: Outgoing; preset: boolean }) => void;
   sends: { next: number; active: Set<string> };
 } | null>(null);
 
@@ -75,11 +79,11 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("casm-save-drafts", save);
   }, [drafts, storageKey]);
   const sends = useRef({ next: 0, active: new Set<string>() }).current;
-  const [values, showSending] = useOptimistic(drafts, (current, { key, message }) => {
+  const [values, showSending] = useOptimistic(drafts, (current, { key, message, preset }) => {
     const draft = current[key] ?? emptyDraft;
     // Other pending form actions can keep this optimistic update alive after this send settles.
     if (message.attempt <= draft.settledAttempt) return current;
-    return { ...current, [key]: { ...draft, text: "", sending: message } };
+    return { ...current, [key]: { ...draft, text: preset ? draft.text : "", sending: message } };
   });
   return (
     <DraftContext.Provider value={{ values, setValues, showSending, sends }}>
@@ -141,10 +145,12 @@ export function useReply(thread?: string) {
 export function Composer({
   thread,
   follow,
-  working = false,
+  view,
+  diagnostic,
 }: {
   thread?: string;
-  working?: boolean;
+  view: ThreadView;
+  diagnostic: DeliveryDiagnostic;
   follow: { current: boolean };
 }) {
   const { project, threadSwitching, archived } = useWorkspace();
@@ -152,6 +158,9 @@ export function Composer({
   const recipient = thread ? "スレッド" : "調整役";
   const key = draftKey(thread);
   const draft = state.values[key] ?? emptyDraft;
+  const [interruptMode, setInterruptMode] = useState(false);
+  const canInterrupt = !thread && diagnostic.block?.action === "interrupt_coord";
+  const interrupting = interruptMode && canInterrupt;
   const switching = thread !== undefined && threadSwitching;
   const update = (change: (value: Draft) => Draft) =>
     state.setValues((previous) => ({ ...previous, [key]: change(previous[key] ?? emptyDraft) }));
@@ -160,6 +169,7 @@ export function Composer({
   const say = useStatus();
   const [, submit, pending] = useActionState(async (_: null, form: FormData) => {
     if (archived || switching || state.sends.active.has(key)) return null;
+    const preset = form.has("preset");
     const original = String(form.get("text") ?? "");
     const text = original.trim();
     if (!text) {
@@ -170,20 +180,25 @@ export function Composer({
     state.sends.active.add(key);
     const message = { attempt: ++state.sends.next, text };
     follow.current = true;
-    state.showSending({ key, message });
+    state.showSending({ key, message, preset });
     let seq: number;
     try {
       const result = await api<{ seq: number }>(
         thread ? `${threadBase(project, thread)}/send` : `${projectBase(project)}/say`,
         {
           text,
-          ...(draft.reply && { replyTo: draft.reply.seq }),
-          ...(working && !thread && form.get("interrupt") && { interrupt: true }),
+          ...(!preset && draft.reply && { replyTo: draft.reply.seq }),
+          ...(canInterrupt &&
+            (form.get("interrupt") || (!preset && interrupting)) && { interrupt: true }),
         },
       );
       seq = result.seq;
     } catch (error) {
-      update((value) => ({ ...value, text: original, settledAttempt: message.attempt }));
+      update((value) => ({
+        ...value,
+        ...(!preset && { text: original }),
+        settledAttempt: message.attempt,
+      }));
       say(`送れなかった　${errorText(error)}`, "error");
       return null;
     } finally {
@@ -191,98 +206,129 @@ export function Composer({
     }
     update((value) => ({
       ...value,
-      text: "",
-      reply: undefined,
+      ...(!preset && { text: "", reply: undefined }),
       settledAttempt: message.attempt,
       awaiting: [...value.awaiting, { ...message, seq }],
     }));
-    say(`${recipient}に送りました`, "ok");
+    if (!preset) setInterruptMode(false);
+    say(`記録しました（${recipient}へ配達待ち）`, "ok");
     void cache.invalidateQueries({ queryKey: projectKey(project) });
     return null;
   }, null);
   const busy = draft.sending !== undefined || (pending && state.sends.active.has(key));
   const disabled = busy || switching || archived;
+  const banner = (
+    <DeliveryStatusBanner
+      view={view}
+      diagnostic={diagnostic}
+      controls={{
+        disabled,
+        focus(interrupt = false) {
+          setInterruptMode(interrupt);
+          box.current?.focus();
+          if (interrupt) say("割り込みたい内容を入力して送ってください");
+        },
+        send(text, interrupt = false) {
+          if (disabled || state.sends.active.has(key)) return;
+          const data = new FormData();
+          data.set("text", text);
+          data.set("preset", "yes");
+          if (interrupt) data.set("interrupt", "yes");
+          startTransition(() => submit(data));
+        },
+      }}
+    />
+  );
+  if (thread && (view.state === "failed" || view.state === "done")) return banner;
   return (
-    <div className="pane-foot">
-      <form
-        className="composer"
-        aria-label={recipient + "への送信"}
-        action={submit}
-        onSubmit={(event) => {
-          if (disabled || state.sends.active.has(key)) event.preventDefault();
-        }}
-      >
-        {draft.reply && (
-          <div className="reply-preview">
-            <div className="flex items-center gap-1.5 min-w-0 flex-1">
-              <CornerUpLeft
-                className="size-3.5 shrink-0 text-[var(--accent-fg)]"
-                aria-hidden="true"
-              />
-              <span className="font-semibold text-xs text-[var(--accent-fg)] shrink-0">
-                返信元 #{draft.reply.seq}
-              </span>
-              <span className="truncate text-xs text-[var(--fg-secondary)]">
-                {draft.reply.label}
-              </span>
+    <>
+      {banner}
+      <div className="pane-foot">
+        <form
+          className="composer"
+          aria-label={recipient + "への送信"}
+          action={submit}
+          onSubmit={(event) => {
+            if (disabled || state.sends.active.has(key)) event.preventDefault();
+          }}
+        >
+          {draft.reply && (
+            <div className="reply-preview">
+              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                <CornerUpLeft
+                  className="size-3.5 shrink-0 text-[var(--accent-fg)]"
+                  aria-hidden="true"
+                />
+                <span className="font-semibold text-xs text-[var(--accent-fg)] shrink-0">
+                  返信元 #{draft.reply.seq}
+                </span>
+                <span className="truncate text-xs text-[var(--fg-secondary)]">
+                  {draft.reply.label}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={disabled}
+                aria-label="返信を解除"
+                onClick={() => update((value) => ({ ...value, reply: undefined }))}
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg)] min-h-6 shrink-0 cursor-pointer"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+                <span>返信を解除</span>
+              </button>
             </div>
-            <button
-              type="button"
-              disabled={disabled}
-              aria-label="返信を解除"
-              onClick={() => update((value) => ({ ...value, reply: undefined }))}
-              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg)] min-h-6 shrink-0 cursor-pointer"
-            >
-              <X className="size-3.5" aria-hidden="true" />
-              <span>返信を解除</span>
-            </button>
-          </div>
-        )}
-        <textarea
-          data-archived={archived || undefined}
-          ref={box}
-          name="text"
-          rows={2}
-          value={draft.text}
-          disabled={disabled}
-          aria-label={recipient + "への発言"}
-          placeholder={thread ? "このスレッドに指示する…" : "調整役に頼む…"}
-          onChange={(e) => {
-            const text = e.target.value;
-            update((value) => ({ ...value, text }));
-          }}
-          onKeyDown={(e) => {
-            if (!e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey) && e.key === "Enter") {
-              e.preventDefault();
-              e.currentTarget.form?.requestSubmit();
-            }
-          }}
-        />
-        <div className="composer-actions">
-          <Button
-            variant="primary"
-            size="sm"
-            type="submit"
-            title="Ctrl+Enter / Cmd+Enter"
-            disabled={disabled}
-          >
-            <Send className="size-3.5" aria-hidden="true" />
-            {busy ? "送信中…" : recipient + "に送る"}
-          </Button>
-          {working && !thread && (
-            <Button
-              variant="tealSoft"
-              size="sm"
-              name="interrupt"
-              value="yes"
-              disabled={disabled}
-              type="submit"
-            >
-              割り込んで送る
-            </Button>
           )}
-        </div>
-      </form>
-    </div>
+          <textarea
+            data-archived={archived || undefined}
+            ref={box}
+            name="text"
+            rows={2}
+            value={draft.text}
+            disabled={disabled}
+            aria-label={recipient + "への発言"}
+            placeholder={thread ? "このスレッドに指示する…" : "調整役に頼む…"}
+            onChange={(e) => {
+              const text = e.target.value;
+              update((value) => ({ ...value, text }));
+            }}
+            onKeyDown={(e) => {
+              if (!e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                e.preventDefault();
+                e.currentTarget.form?.requestSubmit();
+              }
+            }}
+          />
+          <div className="composer-actions">
+            <Button
+              variant="primary"
+              size="sm"
+              type="submit"
+              title="Ctrl+Enter / Cmd+Enter"
+              disabled={disabled}
+            >
+              <Send className="size-3.5" aria-hidden="true" />
+              {busy ? "送信中…" : interrupting ? "割り込んで送る" : recipient + "に送る"}
+            </Button>
+            {canInterrupt && draft.text.trim() && !interrupting && (
+              <Button
+                variant="tealSoft"
+                size="sm"
+                name="interrupt"
+                value="yes"
+                disabled={disabled}
+                type="submit"
+              >
+                割り込んで送る
+              </Button>
+            )}
+            {interrupting && (
+              <Button size="sm" disabled={disabled} onClick={() => setInterruptMode(false)}>
+                通常の送信に戻す
+              </Button>
+            )}
+          </div>
+        </form>
+      </div>
+    </>
   );
 }
