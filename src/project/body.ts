@@ -20,7 +20,10 @@ export function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}…`;
 }
 export function mergedLine(event: Event | undefined): string | null {
-  const merged = event?.merged as { branch: string; into: string; commit: string } | null | undefined;
+  const merged = event?.merged as
+    | { branch: string; into: string; commit: string }
+    | null
+    | undefined;
   return merged ? quote(`取り込み: ${merged.branch} → ${merged.into} (${merged.commit})`) : null;
 }
 function cardLines(card: Card): string {
@@ -186,7 +189,9 @@ export function wakeBody(
       `[casm hub] プロジェクト ${project} の ${thread} への出来事（${events.length} 件）`,
       ...(interrupted
         ? [
-            "[casm hub] 直前ターンは人の割り込みで中断された。既に実行済みの reply / thread.new 等は繰り返さないこと。",
+            thread === COORD
+              ? "[casm hub] 直前ターンは人の割り込みで中断された。既に実行済みの reply / thread.new 等は繰り返さないこと。"
+              : "[casm hub] 直前ターンは新しい指示を届けるために中断された。作業ツリーの変更は残っている。状態を確かめてから、指示に合わせて続けること。",
           ]
         : []),
       ...(head === null ? [] : [head]),

@@ -55,6 +55,7 @@ import { ingestLive, ingestTurn } from "./project/ingest.ts";
 import type { LiveLines } from "./project/ingest.ts";
 import { projectReadable } from "./project/store.ts";
 import { projectAppendix, withAppendix } from "./project/instructions.ts";
+import { steerHookFor } from "./project/steer.ts";
 import { CLOUD_AGENT, cloudAppendix } from "./cloud.ts";
 import type { CloudJob, CloudLine } from "./cloud.ts";
 
@@ -335,6 +336,7 @@ export async function worker(dir: string, id: string): Promise<void> {
         model: record.model,
         effort: record.effort,
         instructions,
+        steerHook: steerHookFor(dir, record, env),
       });
   let launch: Launch = { command: adapter.command, args: argv };
   if (cloud) {

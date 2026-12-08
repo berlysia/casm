@@ -15,7 +15,7 @@ export const claude: Adapter = {
     },
     efforts: ["low", "medium", "high", "xhigh", "max"],
   },
-  argv: ({ prompt, write, nativeId, model, effort, instructions }) => [
+  argv: ({ prompt, write, nativeId, model, effort, instructions, steerHook = null }) => [
     "-p",
     // stream-json shows tool_use while the worker runs; the final "result" line keeps the json fields.
     "--output-format",
@@ -28,6 +28,14 @@ export const claude: Adapter = {
     "--settings",
     JSON.stringify({
       sandbox: { enabled: true, autoAllowBashIfSandboxed: false, allowUnsandboxedCommands: false },
+      // --restricted ignores settings files but keeps --settings, hooks included.
+      ...(steerHook === null
+        ? {}
+        : {
+            hooks: {
+              PostToolUse: [{ hooks: [{ type: "command", command: steerHook, timeout: 10 }] }],
+            },
+          }),
     }),
     "--tools",
     write ? "Read,Grep,Glob,Edit,Write,Bash" : "Read,Grep,Glob",

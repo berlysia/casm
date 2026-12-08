@@ -83,6 +83,8 @@ export function sandbox(extra: NodeJS.ProcessEnv = {}, withoutBoard = false) {
     FAKE_VERSION_LOG: join(root, "version-log"),
     FAKE_BOARD_LOG: join(root, "board-log"),
     FAKE_BWRAP_LOG: join(root, "bwrap-log"),
+    // The fake codex would treat the steer hook's help check as a run (src/project/steer.ts).
+    CASM_CODEX_STEER: "off",
     ...extra,
   };
   const logs = (): FakeLog[] => {
