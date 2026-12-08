@@ -24,7 +24,10 @@ export const UNDELIVERED_LABEL = "未配達";
 
 type CardOwner = Pick<ThreadView, "thread" | "role" | "title" | "state">;
 export type DeliveryOwner = CardOwner & Pick<ThreadView, "branch" | "targetRef" | "delivery">;
-export type DividerAction = { kind: "thread"; thread: string; label: string } | { kind: "diff" };
+export type DividerAction =
+  | { kind: "thread"; thread: string; label: string }
+  | { kind: "diff" }
+  | { kind: "file"; path: string };
 export type ThreadMention = { thread: string; title: string };
 type Item =
   | {
@@ -403,13 +406,19 @@ function threadEvent(
       return [divider(event, `一時停止しました${reasonSuffix(event)}`, "paused")];
     case "wake.failed":
       return [divider(event, `起動できませんでした${reasonSuffix(event)}`, "failed")];
-    case "file.put":
+    case "file.put": {
+      // The shelf path carries the owner directory; older events may leave it out.
+      const path = String(event.path ?? "");
+      const shelf = path.startsWith(`${event.thread}/`) ? path : `${event.thread}/${path}`;
       return [
         divider(
           event,
-          `棚へ保存　${event.path ?? ""}${event.bytes ? `（${event.bytes} bytes）` : ""}`,
+          `棚へ保存　${path}${event.bytes ? `（${event.bytes} bytes）` : ""}`,
+          null,
+          path ? { kind: "file", path: shelf } : null,
         ),
       ];
+    }
     case "memory.proposed":
       return [
         divider(

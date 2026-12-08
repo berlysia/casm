@@ -61,6 +61,24 @@ export function topics(dir: string, project: string): string[] {
     .map((name) => name.slice(0, -3))
     .toSorted();
 }
+export type TopicEntry = { topic: string; description: string | null; at: string | null };
+// The topics as the window lists them: the index line's description and the last write's time.
+export function topicEntries(dir: string, project: string, events: Event[]): TopicEntry[] {
+  const index = indexText(dir, project) ?? "";
+  const applied = new Map<string, string>();
+  for (const event of events)
+    if (event.kind === "memory.applied") applied.set(String(event.topic), event.at);
+  return topics(dir, project).map((topic) => {
+    const line = index
+      .split("\n")
+      .find((text) => text.startsWith(`- [${topic}](topics/${topic}.md) — `));
+    return {
+      topic,
+      description: line ? line.slice(`- [${topic}](topics/${topic}.md) — `.length).trim() : null,
+      at: applied.get(topic) ?? null,
+    };
+  });
+}
 function indexLine(slug: string, description: string): string {
   return `- [${slug}](topics/${slug}.md) — ${description.replace(/\s+/g, " ")}`;
 }

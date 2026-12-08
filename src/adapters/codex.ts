@@ -29,7 +29,7 @@ export const codex: Adapter = {
     },
     efforts: ["low", "medium", "high", "xhigh", "max"],
   },
-  argv: ({ prompt, write, nativeId, model, effort }) => {
+  argv: ({ prompt, write, nativeId, model, effort, steerHook = null }) => {
     const mode = write ? "workspace-write" : "read-only";
     return [
       "exec",
@@ -40,6 +40,14 @@ export const codex: Adapter = {
       // mcp_tool_call); taint is judged from those instead of marking every codex turn.
       "-c",
       "sandbox_workspace_write.network_access=false",
+      // The hook is casm's own (steer.ts); trust is recorded per user, so casm's CODEX_HOME has none.
+      ...(steerHook === null
+        ? []
+        : [
+            "--dangerously-bypass-hook-trust",
+            "-c",
+            `hooks.PostToolUse=[{hooks=[{type="command",command=${JSON.stringify(steerHook)},timeout=10}]}]`,
+          ]),
       ...(model === null ? [] : ["-m", model]),
       ...(effort == null ? [] : ["-c", `model_reasoning_effort=${effort}`]),
       // "--" keeps a prompt that starts with "-" from being read as an option.

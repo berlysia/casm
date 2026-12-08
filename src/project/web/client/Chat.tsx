@@ -6,6 +6,7 @@ import {
   CornerUpLeft,
   FileDiff,
   FileText,
+  FolderOpen,
   Loader2,
   ShieldAlert,
 } from "lucide-react";
@@ -29,6 +30,7 @@ import type {
   ThreadMention,
 } from "./model/timeline.ts";
 import { Badge, Button, Card, StateBadge } from "./ui/index.tsx";
+import { useLibrary } from "./Library.tsx";
 import { useWorkspace } from "./workspace-context.ts";
 
 export { StateBadge };
@@ -59,6 +61,16 @@ function Time({ at }: { at: string | null }) {
       {chatTime(at)}
     </time>
   ) : null;
+}
+
+function OpenShelfFile({ path }: { path: string }) {
+  const { open } = useLibrary();
+  return (
+    <Button variant="secondary" size="xs" onClick={() => open("shelf", path)}>
+      <FolderOpen className="size-3" aria-hidden="true" />
+      <span>開く</span>
+    </Button>
+  );
 }
 
 function OpenThread({ id }: { id: string }) {
@@ -370,6 +382,7 @@ function Row({
           <div className="sys-body">
             <DividerText text={item.text} action={item.action} />
             <Time at={item.at} />
+            {item.action?.kind === "file" && <OpenShelfFile path={item.action.path} />}
             {item.action?.kind === "diff" && (
               <Button
                 variant="secondary"

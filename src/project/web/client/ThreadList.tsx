@@ -1,173 +1,35 @@
 import { diagnosticFor, needsAction, shortReason } from "./model/diagnostics.ts";
 import { BookOpen, FolderOpen, ListTree } from "lucide-react";
 import { Badge, Button } from "./ui/index.tsx";
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { STATE_LABELS } from "../../thread-state.ts";
 import type { ThreadView } from "../../types.ts";
 import { StateBadge } from "./Chat.tsx";
 import { AgentModel } from "./Models.tsx";
-import { SanitizedContent } from "./SanitizedContent.tsx";
-import { api, projectKey, errorText, hubPolling, memoryQuery, shelfQuery } from "./data.ts";
+import { useLibrary, useLibraryCounts } from "./Library.tsx";
 import { openCardsOf } from "./model/cards.ts";
-import { projectBase, threadHash } from "./model/routes.ts";
+import { threadHash } from "./model/routes.ts";
 import { ATTENTION_STATES, stateLabel } from "./model/status.ts";
 import { clip } from "./model/text.ts";
 import { useWorkspace } from "./workspace-context.ts";
 
-const loading = (error: unknown) => (
-  <p className="muted small">{error ? "読めなかった　" + errorText(error) : "読み込み中…"}</p>
-);
-
-function Drawers() {
-  const { project, hubDown } = useWorkspace();
-  const [memoryOpen, setMemoryOpen] = useState(false);
-  const [shelfOpen, setShelfOpen] = useState(false);
-  const [slug, setSlug] = useState("");
-  const [path, setPath] = useState("");
-  const topic = useQuery({
-    queryKey: [...projectKey(project), "memory", slug],
-    queryFn: ({ signal }) =>
-      api<{ body: string }>(
-        `${projectBase(project)}/memory/${encodeURIComponent(slug)}`,
-        undefined,
-        signal,
-      ),
-    enabled: memoryOpen && !!slug,
-  });
-  const file = useQuery({
-    queryKey: [...projectKey(project), "files", path],
-    queryFn: ({ signal }) =>
-      api<{ text: string | null; bytes: number; truncated: boolean; binary: boolean }>(
-        `${projectBase(project)}/files/${path.split("/").map(encodeURIComponent).join("/")}`,
-        undefined,
-        signal,
-      ),
-    enabled: shelfOpen && !!path,
-  });
-  const polling = hubPolling(hubDown);
-  const memory = useQuery({ ...memoryQuery(project), enabled: memoryOpen, ...polling });
-  const shelf = useQuery({ ...shelfQuery(project), enabled: shelfOpen, ...polling });
-
+function LibraryEntry() {
+  const { memory, shelf } = useLibraryCounts();
+  const { open } = useLibrary();
   return (
     <div className="list-extras">
       <h3 className="list-extras-title">記憶と棚</h3>
-      <details className="drawer" onToggle={(e) => setMemoryOpen(e.currentTarget.open)}>
-        <summary>
-          <BookOpen
-            className="size-3.5 inline mr-1.5 align-text-bottom text-[var(--muted)]"
-            aria-hidden="true"
-          />
-          <span>プロジェクトの記憶</span>
-        </summary>
-        <div className="drawer-body">
-          {memoryOpen &&
-            (memory.data ? (
-              <>
-                {memory.data.index?.trim() && (
-                  <SanitizedContent
-                    className="drawer-markdown"
-                    text={memory.data.index}
-                    openTopic={setSlug}
-                    limit={Infinity}
-                  />
-                )}
-                {slug &&
-                  (topic.data ? (
-                    <section className="mt-2 pt-2 border-t border-[var(--border)]">
-                      <h4 className="text-xs font-bold mb-1">{slug}</h4>
-                      <SanitizedContent
-                        className="drawer-markdown"
-                        text={topic.data.body}
-                        openTopic={setSlug}
-                        limit={Infinity}
-                      />
-                    </section>
-                  ) : (
-                    loading(topic.error)
-                  ))}
-                {memory.data.topics.length > 0 && (
-                  <div className="mt-2 pt-2 border-t border-[var(--border)]">
-                    <div className="muted small">トピック（{memory.data.topics.length} 件）</div>
-                    <ul className="chip-list">
-                      {memory.data.topics.map((t) => (
-                        <li key={t}>
-                          <Button
-                            variant={slug === t ? "primary" : "secondary"}
-                            size="xs"
-                            onClick={() => setSlug(t)}
-                          >
-                            {t}
-                          </Button>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                {!memory.data.index?.trim() && memory.data.topics.length === 0 && (
-                  <p className="muted small m-0">まだ記録された記憶はありません。</p>
-                )}
-              </>
-            ) : (
-              loading(memory.error)
-            ))}
-        </div>
-      </details>
-      <details className="drawer" onToggle={(e) => setShelfOpen(e.currentTarget.open)}>
-        <summary>
-          <FolderOpen
-            className="size-3.5 inline mr-1.5 align-text-bottom text-[var(--muted)]"
-            aria-hidden="true"
-          />
-          <span>棚のファイル</span>
-        </summary>
-        <div className="drawer-body">
-          {shelfOpen &&
-            (shelf.data ? (
-              shelf.data.files.length > 0 ? (
-                <ul className="file-list">
-                  {shelf.data.files.map((filePath) => (
-                    <li key={filePath}>
-                      <Button
-                        variant={path === filePath ? "primary" : "secondary"}
-                        size="xs"
-                        className="w-full justify-start text-left font-mono break-all"
-                        onClick={() => setPath(filePath)}
-                      >
-                        {filePath}
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="muted small m-0">棚にファイルはありません。</p>
-              )
-            ) : (
-              loading(shelf.error)
-            ))}
-          {shelfOpen &&
-            path &&
-            (file.data ? (
-              <section className="mt-2.5 pt-2 border-t border-[var(--border)]">
-                <h4 className="text-xs font-mono font-bold mb-1 break-all">{path}</h4>
-                {file.data.binary ? (
-                  <p className="muted small m-0">バイナリファイル（{file.data.bytes} bytes）</p>
-                ) : /\.md$/i.test(path) ? (
-                  <SanitizedContent
-                    text={file.data.text ?? ""}
-                    className="drawer-markdown"
-                    limit={Infinity}
-                  />
-                ) : (
-                  <pre>{file.data.text}</pre>
-                )}
-                {file.data.truncated && <p className="muted small">先頭部分のみ表示</p>}
-              </section>
-            ) : (
-              loading(file.error)
-            ))}
-        </div>
-      </details>
+      <div className="library-entry">
+        <Button variant="secondary" size="sm" onClick={() => open("memory")}>
+          <BookOpen className="size-3.5" aria-hidden="true" />
+          <span>記憶</span>
+          {memory.data && <span className="muted">{memory.data.topics.length}</span>}
+        </Button>
+        <Button variant="secondary" size="sm" onClick={() => open("shelf")}>
+          <FolderOpen className="size-3.5" aria-hidden="true" />
+          <span>棚</span>
+          {shelf.data && <span className="muted">{shelf.data.files.length}</span>}
+        </Button>
+      </div>
     </div>
   );
 }
@@ -293,7 +155,7 @@ export function ThreadList({ threads }: { threads: ThreadView[] }) {
             );
           })}
         </div>
-        <Drawers />
+        <LibraryEntry />
       </div>
     </section>
   );

@@ -110,30 +110,95 @@ export type DeliveryPlan = {
   intermediate: boolean;
 };
 
-export function describePlan(plan: DeliveryPlan): string {
-  return [
-    "計画 ID  " + plan.id,
-    "リポジトリ  " + plan.repo,
-    "origin  " + (plan.remote ?? "未設定"),
-    "採用する head  " + plan.branch + " @ " + plan.head,
-    "納品先  " + plan.defaultBranch,
+/**
+ * One line of a delivery plan. `label` is the full Japanese label the CLI prints;
+ * `short` is the label under its group heading in the window. `hash` follows the
+ * value after " @ " and `note` goes in full-width parentheses.
+ */
+export type PlanRow = {
+  label: string;
+  short?: string;
+  value: string;
+  kind: "id" | "path" | "ref" | "text";
+  hash?: string;
+  note?: string;
+};
+export type PlanGroup = { title: string; rows: PlanRow[] };
+
+export function planGroups(plan: DeliveryPlan): PlanGroup[] {
+  const subject: PlanRow[] = [
+    { label: "計画 ID", value: plan.id, kind: "id" },
+    { label: "リポジトリ", value: plan.repo, kind: "path" },
+    { label: "origin", value: plan.remote ?? "未設定", kind: "text" },
+    { label: "採用する head", value: plan.branch, kind: "ref", hash: plan.head },
+  ];
+  const delivery: PlanRow[] = [
+    { label: "納品先", value: plan.defaultBranch, kind: "ref" },
     ...(plan.intermediate
-      ? ["中間統合先  " + plan.target + "（未納品のまま）"]
+      ? [{ label: "中間統合先", value: plan.target, kind: "ref", note: "未納品のまま" } as const]
       : [
-          "push  origin/" + plan.branch,
-          "PR  " +
-            plan.branch +
-            " → " +
-            plan.target +
-            "（" +
-            plan.method +
-            "、既に到達済みなら省略）",
-          "削除するリモート枝  " + plan.remoteBranch,
-          ...(plan.cloudSource
-            ? ["削除する cloud 枝  " + plan.cloudSource.branch + " @ " + plan.cloudSource.head]
-            : []),
-          ...(plan.localBranch ? ["削除するローカル枝  " + plan.localBranch] : []),
-          ...(plan.worktree ? ["削除する worktree  " + plan.worktree] : []),
+          { label: "push", value: "origin/" + plan.branch, kind: "ref" } as const,
+          {
+            label: "PR",
+            value: plan.branch + " → " + plan.target,
+            kind: "ref",
+            note: plan.method + "、既に到達済みなら省略",
+          } as const,
         ]),
-  ].join("\n");
+  ];
+  const cleanup: PlanRow[] = plan.intermediate
+    ? []
+    : [
+        { label: "削除するリモート枝", short: "リモート枝", value: plan.remoteBranch, kind: "ref" },
+        ...(plan.cloudSource
+          ? [
+              {
+                label: "削除する cloud 枝",
+                short: "cloud 枝",
+                value: plan.cloudSource.branch,
+                kind: "ref",
+                hash: plan.cloudSource.head,
+              } as const,
+            ]
+          : []),
+        ...(plan.localBranch
+          ? [
+              {
+                label: "削除するローカル枝",
+                short: "ローカル枝",
+                value: plan.localBranch,
+                kind: "ref",
+              } as const,
+            ]
+          : []),
+        ...(plan.worktree
+          ? [
+              {
+                label: "削除する worktree",
+                short: "worktree",
+                value: plan.worktree,
+                kind: "path",
+              } as const,
+            ]
+          : []),
+      ];
+  return [
+    { title: "採用するもの", rows: subject },
+    { title: "納品", rows: delivery },
+    ...(cleanup.length ? [{ title: "納品後に削除", rows: cleanup }] : []),
+  ];
+}
+
+export function describePlan(plan: DeliveryPlan): string {
+  return planGroups(plan)
+    .flatMap((group) => group.rows)
+    .map(
+      (row) =>
+        row.label +
+        "  " +
+        row.value +
+        (row.hash ? " @ " + row.hash : "") +
+        (row.note ? "（" + row.note + "）" : ""),
+    )
+    .join("\n");
 }

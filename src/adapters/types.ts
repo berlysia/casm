@@ -6,6 +6,9 @@ export type RunOptions = {
   effort?: string | null;
   // The worker role text; claude takes it as --append-system-prompt, codex reads its CODEX_HOME.
   instructions: string;
+  // casm project: shell command run after each tool call so a running turn takes new messages
+  // (src/project/steer.ts). Null when the run takes none.
+  steerHook?: string | null;
 };
 export type ParsedOutput = {
   nativeId: string | null;

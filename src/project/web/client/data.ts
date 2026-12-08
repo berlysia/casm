@@ -81,7 +81,7 @@ export function memoryQuery(p: string) {
   return queryOptions({
     queryKey: [...projectKey(p), "memory"],
     queryFn: ({ signal }) =>
-      api<{ index: string | null; topics: string[] }>(
+      api<{ topics: { topic: string; description: string | null; at: string | null }[] }>(
         `${projectBase(p)}/memory`,
         undefined,
         signal,
@@ -91,7 +91,12 @@ export function memoryQuery(p: string) {
 export function shelfQuery(p: string) {
   return queryOptions({
     queryKey: [...projectKey(p), "files"],
-    queryFn: ({ signal }) => api<{ files: string[] }>(`${projectBase(p)}/files`, undefined, signal),
+    queryFn: ({ signal }) =>
+      api<{ files: { path: string; bytes: number; at: string | null; thread: string }[] }>(
+        `${projectBase(p)}/files`,
+        undefined,
+        signal,
+      ),
   });
 }
 
