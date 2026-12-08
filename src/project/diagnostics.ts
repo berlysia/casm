@@ -289,7 +289,7 @@ function blockFor(
       summary: "ターンを実行中です",
       resolution: coord
         ? "終了を待つか、急ぐ場合は調整役を中断してください。"
-        : "実行中のターンが終わるまでお待ちください。",
+        : "送った指示は実行中のターンへ届きます（Claude・Codex は次のツール実行の後、agy・OpenCode はターンを中断して）。",
     };
   if (wake === "compacting")
     return {

@@ -25,6 +25,7 @@ export const KNOWN = new Set([
   "delivery.progress",
   "thread.target",
   "coord.interrupt",
+  "thread.interrupt",
   "thread.paused",
   "post",
   "progress",
@@ -212,6 +213,7 @@ export function deriveThread(
     if (
       event.kind === "delivered" &&
       event.compact !== true &&
+      event.steered !== true &&
       event.seq > lastHumanSeq &&
       !(event.seqs as number[]).some((seq) => humanSeqs.has(seq))
     )

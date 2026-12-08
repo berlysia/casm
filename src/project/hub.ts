@@ -48,6 +48,7 @@ import { newThread, recordLookup, startWaiting } from "./thread.ts";
 import { observeCheckout } from "./git.ts";
 import { observedDelivery, resumeDeliveries } from "./delivery.ts";
 import { startVerifies, verifyConfig, verifyOf } from "./verify.ts";
+import { collectClaims, retractStale, steerRunning } from "./steer.ts";
 
 export type HubOptions = {
   project?: string;
@@ -314,20 +315,26 @@ async function wake(
       continue;
     }
     const recovering = view.state === "failed";
-    const previous = view.thread === COORD && view.casmId ? recordLookup(dir)(view.casmId) : null;
+    const previous = view.casmId ? recordLookup(dir)(view.casmId) : null;
     const interrupted = previous?.reason === "interrupted" && !recovering;
+    const coordPrevious = view.thread === COORD ? previous : null;
     // A replacement session also needs the complete previous prompt, including handoff or a direct brief.
-    const renewing = interrupted && previous.nativeId === null;
+    const renewing = interrupted && coordPrevious !== null && coordPrevious.nativeId === null;
     // The person switched the coordinator's agent, model or effort (setCoordinator): this wake
     // starts a session on the new choice with the ledger digest instead of resuming the old one.
     const switching =
-      previous !== null && !renewing && !recovering && !runsAsConfigured(previous, config);
+      coordPrevious !== null &&
+      !renewing &&
+      !recovering &&
+      !runsAsConfigured(coordPrevious, config);
     const replayed = renewing
       ? new Set(
           events
             .filter(
               (e) =>
-                e.kind === "delivered" && e.casmId === previous.casmId && e.turn === view.turns,
+                e.kind === "delivered" &&
+                e.casmId === coordPrevious!.casmId &&
+                e.turn === view.turns,
             )
             .flatMap((e) => e.seqs as number[]),
         )
@@ -354,7 +361,7 @@ async function wake(
     try {
       if (recovering || renewing || switching) {
         const prompt = renewing
-          ? previous.prompt + "\n\n" + body.text
+          ? coordPrevious!.prompt + "\n\n" + body.text
           : switching
             ? digest(dir, project, "調整役の切り替え") + "\n\n" + body.text
             : body.text;
@@ -532,6 +539,14 @@ export async function sweep(
       review.list.filter((view) => verifyCandidate(view, review.events)),
     );
     await interruptCoordinator(dir, project, env);
+    // Messages for running threads: claimed injections are recorded, stale inboxes taken back
+    // before any wake below can start a later turn, then new messages are steered in.
+    collectClaims(dir, project);
+    retractStale(dir, project, recordLookup(dir));
+    {
+      const running = views(dir, project);
+      await steerRunning(dir, env, project, running.list, running.events, recordLookup(dir));
+    }
     recordClosed(dir, env, project, config);
     const latest = views(dir, project);
     const interrupted =
