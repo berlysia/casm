@@ -131,7 +131,7 @@ test("the coordinator interleaves ledger events, thread births, cards and answer
       at,
       text: "スレッド作成　調査（codex）",
       tone: null,
-      action: { kind: "thread", thread: "worker" },
+      action: { kind: "thread", thread: "worker", label: "調査" },
     },
   );
   assert.deepEqual(
@@ -142,7 +142,7 @@ test("the coordinator interleaves ledger events, thread births, cards and answer
       at,
       text: "調査 が「確認待ち」になりました",
       tone: "review_ready",
-      action: { kind: "thread", thread: "worker" },
+      action: { kind: "thread", thread: "worker", label: "調査" },
     },
   );
   assert.deepEqual(
@@ -306,7 +306,7 @@ test("the coordinator shows verification outcomes with a link target and shows s
       at,
       text: "調査 の確認 通過",
       tone: "ok",
-      action: { kind: "thread", thread: "worker" },
+      action: { kind: "thread", thread: "worker", label: "調査" },
     },
     {
       kind: "divider",
@@ -314,7 +314,7 @@ test("the coordinator shows verification outcomes with a link target and shows s
       at,
       text: "調査 の確認 失敗（exit 1）",
       tone: "failed",
-      action: { kind: "thread", thread: "worker" },
+      action: { kind: "thread", thread: "worker", label: "調査" },
     },
     {
       kind: "divider",
@@ -322,10 +322,38 @@ test("the coordinator shows verification outcomes with a link target and shows s
       at,
       text: "other の確認は未実行",
       tone: "failed",
-      action: { kind: "thread", thread: "other" },
+      action: { kind: "thread", thread: "other", label: "other" },
     },
   ]);
   assert.equal(coordinatorTimeline(inbox, data, true).items[0]?.kind, "log");
+});
+
+test("coordinator-pane posts carry the threads they name by id or whole title", () => {
+  const research = view({ thread: "t-0a1b2c3d", title: "棚と記憶の見せ方を決める" });
+  const shortTitle = view({ thread: "t-11112222", title: "調査" });
+  const coord = view({ thread: "coord", role: "coordinator", title: "棚と記憶の見せ方を決める" });
+  const inbox = { threads: [research, shortTitle, coord] };
+  const events = [
+    event(10, "reply", {
+      text: "t-11112222 を見ました。「棚と記憶の見せ方を決める」は t-0a1b2c3d で進めます",
+    }),
+    event(11, "message", { origin: "human", text: "t-0a1b2c3d の件どう？" }),
+    event(12, "reply", { text: "調査を続けます。t-0a1b2c3dx や xt-11112222 は別物" }),
+  ];
+  const mentions = coordinatorTimeline(inbox, {
+    view: view({ thread: "coord", role: "coordinator" }),
+    events,
+  })
+    .items.filter((item) => item.kind === "message")
+    .map((item) => item.mentions ?? null);
+  assert.deepEqual(mentions, [
+    [
+      { thread: "t-11112222", title: "調査" },
+      { thread: "t-0a1b2c3d", title: "棚と記憶の見せ方を決める" },
+    ],
+    [{ thread: "t-0a1b2c3d", title: "棚と記憶の見せ方を決める" }],
+    null,
+  ]);
 });
 
 test("the detail log summarizes delivery, reports and progress; unknown events remain visible", () => {
@@ -359,4 +387,47 @@ test("the detail log summarizes delivery, reports and progress; unknown events r
       },
     ],
   );
+});
+
+test("a thread waiting for delivery approval shows in the coordinator pane after its report", () => {
+  const review = {
+    stage: "review",
+    label: "未納品（承認待ち）",
+    next: "納品案を確認する",
+    owner: "人",
+    reason: null,
+  };
+  const inbox = {
+    threads: [
+      view({ thread: "coord", role: "coordinator", title: "調整役", createdSeq: null }),
+      view({ thread: "ready", branch: "casm/ready", state: "review_ready", delivery: review }),
+      view({ thread: "later", branch: "casm/later", state: "review_ready", delivery: review }),
+      // Not the person's turn: the hub is delivering, or the thread is still working.
+      view({
+        thread: "pushing",
+        branch: "casm/pushing",
+        state: "review_ready",
+        delivery: { ...review, stage: "pushed", owner: "hub" },
+      }),
+      view({ thread: "busy", branch: "casm/busy", state: "working", delivery: review }),
+      view({ thread: "nobranch", state: "review_ready", delivery: review }),
+    ],
+  };
+  const coord = view({ thread: "coord", role: "coordinator", createdSeq: null });
+  const events = [
+    event(5, "report", { about: "ready", state: "review_ready" }),
+    event(6, "reply", { text: "了解です" }),
+  ];
+  const result = coordinatorTimeline(inbox, { view: coord, events });
+  const deliveries = result.items.filter((item) => item.kind === "delivery");
+  assert.deepEqual(
+    deliveries.map((item) => item.kind === "delivery" && item.owner.thread),
+    ["ready", "later"],
+  );
+  const order = result.items.map((item) =>
+    item.kind === "delivery" ? `delivery:${item.owner.thread}` : item.seq,
+  );
+  assert.ok(order.indexOf("delivery:ready") === order.indexOf(5) + 1);
+  assert.equal(order.at(-1), "delivery:later");
+  assert.deepEqual(result.waitingDeliveries, ["ready", "later"]);
 });

@@ -125,7 +125,7 @@ test("the workspace page has panes, chat bubbles, a working line, undelivered ma
   await main.locator("textarea").fill("未配達の発言");
   await main.getByRole("button", { name: "調整役に送る" }).click();
   await expect(main.locator(".msg-right").filter({ hasText: "未配達の発言" })).toContainText(
-    "未配達",
+    "届け待ち",
   );
 });
 test("the page names actions instead of explaining them", async ({ page }) => {
@@ -135,23 +135,47 @@ test("the page names actions instead of explaining them", async ({ page }) => {
   await expect(page.locator("body")).not.toContainText("Ctrl+Enter / Cmd+Enter で送信");
   await expect(page.getByRole("button", { name: "スレッドに送る" })).toBeVisible();
 });
-test("memory and shelf drawers use scoped topic links and read file content by segment", async ({
+test("the memory and shelf drawer opens from the list, follows topic links and keeps its place in the URL", async ({
   page,
   windowServer,
 }) => {
   const root = memoryDir(windowServer.dir, "demo");
   mkdirSync(join(root, "topics"), { recursive: true });
-  writeFileSync(join(root, "MEMORY.md"), "[配色](topics/colors.md)");
-  writeFileSync(join(root, "topics", "colors.md"), "**青を使う**");
+  writeFileSync(
+    join(root, "MEMORY.md"),
+    "- [colors](topics/colors.md) — 配色の決まり\n- [fonts](topics/fonts.md) — 書体\n",
+  );
+  writeFileSync(join(root, "topics", "colors.md"), "[書体](topics/fonts.md)も見る。**青を使う**");
+  writeFileSync(join(root, "topics", "fonts.md"), "**Inter を使う**");
   await page.goto(workspace);
-  await page.getByText("プロジェクトの記憶", { exact: true }).click();
-  await page.getByRole("button", { name: "配色", exact: true }).click();
-  await expect(page.locator(".drawer strong")).toHaveText("青を使う");
-  await page.getByText("棚のファイル", { exact: true }).click();
-  await page.getByRole("button", { name: review + "/notes.txt" }).click();
-  await expect(page.locator(".drawer pre")).toContainText("確認メモ");
-  await page.getByRole("button", { name: review + "/shots/palette.png" }).click();
-  await expect(page.locator(".drawer")).toContainText(["", "バイナリファイル"]);
+  const list = page.getByRole("region", { name: "スレッド一覧" });
+  await list.getByRole("button", { name: /^記憶/ }).click();
+  const drawer = page.getByRole("dialog", { name: "記憶と棚" });
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByRole("tab", { name: /記憶/ })).toHaveAttribute("aria-selected", "true");
+  await drawer.getByRole("button", { name: /colors\s*配色の決まり/ }).click();
+  await expect(drawer.locator(".library-markdown strong")).toHaveText("青を使う");
+  await expect(page).toHaveURL(/library=memory&item=colors/);
+  await drawer.locator(".library-markdown").getByRole("button", { name: "書体" }).click();
+  await expect(drawer.locator(".library-markdown strong")).toHaveText("Inter を使う");
+
+  await drawer.getByRole("tab", { name: /棚/ }).click();
+  await drawer.getByRole("button", { name: /^notes\.txt/ }).click();
+  await expect(drawer.locator(".library-text")).toContainText("確認メモ");
+  await drawer.getByRole("button", { name: /^shots\/palette\.png/ }).click();
+  const image = drawer.getByRole("img", { name: "shots/palette.png" });
+  await expect
+    .poll(() => image.evaluate((img) => (img as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0);
+  await drawer.getByLabel("パスで絞り込む").fill("notes");
+  await expect(drawer.locator(".library-item")).toHaveCount(1);
+
+  await page.reload();
+  await expect(page.getByRole("dialog", { name: "記憶と棚" })).toBeVisible();
+  await expect(page.getByRole("img", { name: "shots/palette.png" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "記憶と棚" })).toBeHidden();
+  await expect(page).not.toHaveURL(/library=/);
 });
 test("project actions bind passkeys to the project version or proposal and archive events lock the workspace", async ({
   enrolledPage: page,
@@ -206,6 +230,17 @@ test("working conversations stream into a disclosure and provide interruption an
     const response = await route.fetch();
     const data = await response.json();
     await route.fulfill({ json: { ...data, view: { ...data.view, state: "working" } } });
+  });
+  await page.route("**/diagnostics", async (route) => {
+    const data = await (await route.fetch()).json();
+    data.coordinator.block = {
+      kind: "working",
+      action: "interrupt_coord",
+      needsHuman: false,
+      summary: "ターンを実行中です",
+      resolution: "実行中のターンが終わると配達します。",
+    };
+    await route.fulfill({ json: data });
   });
   await page.route("**/threads/coord/live", (route) =>
     route.fulfill({

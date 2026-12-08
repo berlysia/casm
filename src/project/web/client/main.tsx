@@ -13,6 +13,7 @@ import {
   useMatchRoute,
 } from "@tanstack/react-router";
 import { errorText, inboxQuery, projectsQuery, threadQuery } from "./data.ts";
+import { validateLibrarySearch } from "./Library.tsx";
 import { SystemProvider } from "./System.tsx";
 import { ProjectManagement } from "./ProjectManagement.tsx";
 import { Enroll } from "./Enroll.tsx";
@@ -108,6 +109,7 @@ const projectsRoute = createRoute({
 const projectRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "p/$project",
+  validateSearch: validateLibrarySearch,
   loader: async ({ params: { project } }) => {
     await Promise.all([
       cache.ensureQueryData(inboxQuery(project)),

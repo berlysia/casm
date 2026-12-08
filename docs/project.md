@@ -34,7 +34,7 @@ Linux と macOS で同じ手順です。macOS で書き込むスレッドに使�
 
 4. **見る**: 別の端末で `casm watch demo` を開いておくと、返信・カード・スレッドの状態が変わるたびに描き直します。一度だけ見るなら `casm inbox demo`、1 本を詳しく見るなら `casm thread read demo <t-…>` です。
 5. **答える**: カードが出たら、watch の画面で `c-12 1` のように打つか、`casm answer demo c-12 1` を打ちます。答えは人の端末からだけ通ります（agent から打つと終了コード 13）。
-6. **既定の枝に納品する**。確認待ちになったら、窓の「納品案を確認」か `casm thread close demo <t-…> --verdict adopted` で、head SHA・納品先・削除対象を確認して承認します。hub が作業枝を push し、PR のチェックとレビューを待って merge commit で取り込みます。既定の枝への到達を確認し、枝と worktree を削除すると完了です。衝突を解消して head が変わったときは新しい案を確認します。
+6. **既定の枝に納品する**。確認待ちになったら、窓の「納品案を確認」（スレッドの欄のほか、調整役の欄にも「納品の承認」カードとして出ます）か `casm thread close demo <t-…> --verdict adopted` で、head SHA・納品先・削除対象を確認して承認します。hub が作業枝を push し、PR のチェックとレビューを待って merge commit で取り込みます。既定の枝への到達を確認し、枝と worktree を削除すると完了です。衝突を解消して head が変わったときは新しい案を確認します。
 7. **電話から使う**: 下の「段 5: Web の窓」を設定すると、電話やほかの PC から inbox を見て、発言し、passkey でカードに答えられます。ntfy を設定すると、カードや確認待ちが通知で届きます。
 
 困ったとき:
@@ -156,6 +156,7 @@ casm project verify demo                    # いまの設定を見る
 
 - **誰を通すか**: `casm web` は 127.0.0.1 で待ち、接続の相手を確かめてから HTTP を読みます。同じ uid の agent が直接つないで `Tailscale-User-Login` を偽ることを防ぐためです。Linux では `/proc/net/tcp` で相手の uid を調べ、root（tailscaled）以外は切ります。macOS には `/proc` が無いので、`lsof` で相手の socket を探し、自分と同じ uid のプロセスなら切ります（tailscaled やネットワーク拡張は別ユーザーなので、見えないか root として見えます）。macOS の判定は「同じ uid ではない」までで、同じ Mac の別ユーザーのプロセスは区別しません。リクエストは Host が `host:httpsPort`、`Tailscale-User-Login` が `owner` のときだけ通り、書き込みは Origin も同じ窓であることを求めます。
 - **passkey が要る操作**: カードへの答えとスレッドを閉じることです。サーバが選択肢（閉じるときは verdict）に結び付けた 60 秒・1 回限りの challenge に passkey で署名し、記録されるのは結び付けた値です（本文の値は使いません）。帳簿の `assurance` は `passkey` で、署名（`credential`・`authenticatorData`・`clientDataJSON`・`signature`）をそのまま残します。発言（`say`・スレッドへの送信）は passkey なしで、`assurance: tailnet` の人の発言になります。
+- **記憶と棚**: スレッド一覧の下の「記憶」「棚」、またはスレッドの「棚へ保存」の行の「開く」で、右から引き出しが開きます。左に一覧（記憶は索引の説明と更新日時、棚は置いたスレッド・大きさ・日時の新しい順。棚はパスで絞り込めます）、右に本文を並べます。開いている項目は URL の `?library=memory|shelf&item=...` に残るので、リンクで同じ項目を開けます。Esc か背景のクリックで閉じます。幅 760px 未満では一覧と本文を切り替えて全画面で見せます。
 - **passkey の管理**: `casm web passkeys` で一覧、`casm web revoke <id の先頭 8 文字以上>` で取り消します（enroll と revoke は人だけ。agent からは終了コード 13）。端末を失くしたら、残った端末か手元の端末で revoke します。
 - **通知（ntfy）**: `web.json` に `"notify": {"ntfy": "https://ntfy.sh/<推測されにくいトピック>"}` を足すと、`casm web` が各プロジェクトの帳簿を 1 秒ごとに読み、答えの無いカード、スレッドの確認待ち（review_ready）と失敗、調整役の返信を送ります。本文は「<プロジェクト>: <種類> — <スレッドの題の先頭 40 文字>」だけで、押すと窓のそのスレッドが開きます。同じスレッドの同じ種類は 1 分に 1 回まで、blocked はカードの通知にまとめます。読み位置は `web/notify.json` に残すので、再起動しても同じ出来事を 2 度送りません（初めて動くときは今の末尾から始めます）。3 回送れなければログに残して先へ進みます。ntfy.sh を使うと、本文はそのサーバに見えます。
 - **更新するとき**: `casm upgrade` を打ちます（人だけ）。casm を動かしている clone で `git pull --ff-only`、`pnpm install --frozen-lockfile`、`pnpm run build:web` を順に行い、動いている web と hub のうち古いコードのものを再起動します。systemd・launchd のサービスはその管理側で再起動し、端末で起動したものは後継に引き継ぎます。hub を再起動しても動いているターンは切れません。clone を別の手段で更新済みなら `--no-pull` で pull を省きます。Web の窓の再起動ボタンも同じ再起動を使います（サービスとして動くものは終了コード 75 で止まり、管理側が起動し直します）。

@@ -126,7 +126,9 @@ test("a registered passkey binds delivery to the displayed plan and leaves execu
     await expect(pending).toBeVisible();
     await pane.getByRole("tab", { name: "閉じる", exact: true }).click();
     await pane.getByRole("button", { name: "納品案を確認" }).click();
-    await expect(pane.locator("pre").filter({ hasText: "計画 ID" })).toContainText("merge commit");
+    const plan = pane.getByRole("region", { name: "納品案" });
+    await expect(plan.getByText("計画 ID", { exact: true })).toBeVisible();
+    await expect(plan.getByText(/merge commit/).first()).toBeVisible();
     await Promise.all([page.waitForRequest(close), merge.click()]);
     await expect(merge).toBeDisabled();
     await expect(pending).toBeVisible();
@@ -146,6 +148,31 @@ test("a registered passkey binds delivery to the displayed plan and leaves execu
     plan: { target: "main", method: "merge commit" },
   });
   expect(existsSync(join(windowServer.repo, "palette.txt"))).toBe(false);
+});
+
+test("the coordinator pane approves a thread's delivery plan without opening the thread", async ({
+  enrolledPage: page,
+  windowServer,
+}) => {
+  await page.goto(project);
+  const main = page.getByRole("region", { name: "調整役との会話" });
+  const card = main.locator(`[data-card="delivery:${review}"]`);
+  await expect(card.getByText("納品の承認", { exact: true })).toBeVisible();
+  await card.getByRole("button", { name: "納品案を確認" }).click();
+  await expect(card.locator("pre")).toContainText("merge commit");
+  await card.getByRole("button", { name: "main に納品して枝を消す" }).click();
+  await expect(page.getByText(/の納品案を承認しました。hub が処理します/)).toBeVisible();
+  expect(
+    readEvents(windowServer.dir, "demo").findLast((e) => e.kind === "delivery.approved"),
+  ).toMatchObject({
+    thread: review,
+    verdict: "adopted",
+    assurance: "passkey",
+    plan: { target: "main", method: "merge commit" },
+  });
+  // The hub owns the delivery now, so the card leaves the coordinator pane.
+  await expect(card).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`${project}$`));
 });
 
 test("Markdown keeps safe links and text, and the diff shows the verified change and screenshot", async ({
@@ -173,10 +200,17 @@ test("Markdown keeps safe links and text, and the diff shows the verified change
   await expect
     .poll(() => shot.evaluate((img) => (img as HTMLImageElement).naturalWidth))
     .toBeGreaterThan(0);
-  const list = page.getByRole("region", { name: "スレッド一覧" });
-  await list.getByText("棚のファイル", { exact: true }).click();
+  // The shelf line in the thread's timeline opens the file in the drawer.
+  await pane.getByRole("tab", { name: /^会話/ }).click();
+  await pane
+    .locator(".sys-divider")
+    .filter({ hasText: "shots/palette.png" })
+    .getByRole("button", { name: "開く" })
+    .click();
+  const drawer = page.getByRole("dialog", { name: "記憶と棚" });
+  await expect(drawer.getByRole("img", { name: "shots/palette.png" })).toBeVisible();
   for (const path of ["notes.txt", "shots/palette.png"]) {
-    await expect(list.getByText(`${review}/${path}`, { exact: true })).toBeVisible();
+    await expect(drawer.locator(".library-list").getByText(path, { exact: true })).toBeVisible();
   }
 });
 
@@ -202,14 +236,14 @@ test("the stopped hub notice offers recovery and the question button scrolls to 
   await page.setViewportSize({ width: 1440, height: 680 });
   await page.goto(project);
   const main = page.getByRole("region", { name: "調整役との会話" });
-  await expect(main.getByText("hub が止まっています")).toBeVisible();
+  await expect(main.getByText("Hub が停止しています")).toBeVisible();
   await expect(main.getByRole("button", { name: "hub を起動する" })).toBeVisible();
   await main
     .getByText("スレッド作成　配色の相談（codex）", { exact: true })
     .scrollIntoViewIfNeeded();
   const question = main.getByText("見出しの色は？", { exact: true });
   await expect(question).not.toBeInViewport();
-  await main.getByRole("button", { name: "未回答の質問 1 件へ移動" }).click();
+  await main.getByRole("button", { name: "未回答の質問と納品の承認 2 件へ移動" }).click();
   await expect(question).toBeInViewport();
 });
 
