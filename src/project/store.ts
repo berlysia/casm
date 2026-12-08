@@ -66,6 +66,9 @@ export type ProjectConfig = {
   compact?: { contextTokens?: number; turns?: number };
   // The person's check command, run by the hub in a review_ready thread's worktree (verify.ts).
   verify?: { command: string[]; timeoutSec?: number };
+  // Instruction sources for this project (https URL or absolute path), read again on every turn
+  // after the common list (project-instructions.ts).
+  instructions?: string[];
 };
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -295,6 +298,20 @@ export function setVerify(
     const next: ProjectConfig = { ...config };
     if (verify === undefined) delete next.verify;
     else next.verify = verify;
+    atomicWrite(join(projectPath(dir, name), "project.json"), `${JSON.stringify(next, null, 2)}\n`);
+    return next;
+  } finally {
+    release();
+  }
+}
+// The project's own instruction sources (project-instructions.ts); an empty list removes them.
+export function setInstructions(dir: string, name: string, sources: string[]): ProjectConfig {
+  const release = acquireKeyedLock(dir, `project:${checkName(name)}`);
+  try {
+    const config = requireActiveProject(dir, name);
+    const next: ProjectConfig = { ...config };
+    if (sources.length === 0) delete next.instructions;
+    else next.instructions = sources;
     atomicWrite(join(projectPath(dir, name), "project.json"), `${JSON.stringify(next, null, 2)}\n`);
     return next;
   } finally {

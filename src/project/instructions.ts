@@ -58,6 +58,14 @@ const COORDINATOR = `[casm project] あなたはこのプロジェクトの調�
 export function projectAppendix(binding: ProjectBinding): string {
   return binding.role === "coordinator" ? COORDINATOR : THREAD;
 }
-export function withAppendix(instructions: string, binding: ProjectBinding | null): string {
-  return binding === null ? instructions : `${instructions}\n\n${projectAppendix(binding)}`;
+// projectText: the project's instructions (project-instructions.ts), read for this turn.
+export function withAppendix(
+  instructions: string,
+  binding: ProjectBinding | null,
+  projectText: string | null = null,
+): string {
+  if (binding === null) return instructions;
+  return [instructions, projectAppendix(binding), projectText]
+    .filter((part) => part !== null)
+    .join("\n\n");
 }

@@ -57,6 +57,7 @@ export const opencode: Adapter = {
     },
     efforts: [],
   },
+  instructionsOnFirstTurnOnly: true,
   argv: ({ prompt, write, nativeId, model, instructions }) => [
     "run",
     // Without --standalone, `run` hands the turn to a resident `opencode serve` started with the

@@ -36,6 +36,9 @@ export type Adapter = {
   command: string;
   capabilities: Capabilities;
   argv: (options: RunOptions) => string[];
+  // True when the role text reaches the agent on the first turn only (put before the prompt);
+  // casm project then repeats its instructions on a later turn when they changed.
+  instructionsOnFirstTurnOnly?: boolean;
   // knownNativeId is the session already being resumed; a resumed turn may not report it again.
   parse: (output: string, exitCode: number | null, knownNativeId?: string | null) => ParsedOutput;
   // Throws SyntaxError for a line that is not JSON.

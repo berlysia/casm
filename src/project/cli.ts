@@ -55,9 +55,11 @@ import {
   listProjects,
   readConfig,
   setCoordinator,
+  setInstructions,
   setVerify,
   readEvents,
 } from "./store.ts";
+import { checkSource, commonSources } from "./project-instructions.ts";
 import { allThreads, newThread, threadView } from "./thread.ts";
 
 type Parsed = {
@@ -145,6 +147,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   project delete <name> --yes
   project propose <name> --cwd <repo> [--coordinator <agent>] [--agents <a,b,...>] [--why <text>]
   project verify <name> [--off | [--timeout <sec>] -- <command> [args...]]   (person only; the hub runs it on each review_ready branch)
+  project instructions <name> [--off | -- <https-url|absolute-path>...]   (person only; read again on every turn)
   thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
   thread send <project> <thread> [--reply-to <seq>] -- <message|->
   thread list <project> [--json]
@@ -193,6 +196,7 @@ ${START}
   casm project delete <name> --yes       （本人のみ）
   casm project propose <name> --cwd <repo> [--coordinator <agent>] [--agents <a,b,...>] [--why <text>]
   casm project verify <name> [--off | [--timeout <sec>] -- <command> [args...]]   （本人のみ）
+  casm project instructions <name> [--off | -- <https の URL|絶対パス>...]   （本人のみ）
 
   <name> は小文字英数字とハイフンで 1〜40 文字（先頭は英数字）。
   --coordinator は調整役のエージェント（既定 claude）、--agents はスレッドに使ってよい
@@ -204,9 +208,13 @@ ${START}
   verify は、スレッドが review_ready になったとき hub がそのブランチで走らせる確認のコマンド。
   結果は調整役に届き、調整役は通過したものだけを人に渡す。
 
+  instructions は、このプロジェクトの調整役とスレッドが毎ターン読み直す指示の読み元。
+  ~/.config/casm/project-instructions.txt（1 行 1 つ）の共通の読み元の後に足す。
+
 例:
   casm project init my-app --cwd ~/src/my-app
   casm project verify my-app -- pnpm run test
+  casm project instructions my-app -- https://example.com/team-rules.md
   casm project init my-app --cwd ~/src/my-app --coordinator agy --coordinator-model gemini-4-carbon-high
   casm project list
 
@@ -480,6 +488,30 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
               : "（プロジェクトはまだない。次のように作る）\n  casm project init <name> --cwd <repo>\n  例: casm project init my-app --cwd ~/src/my-app\n"
             : `${rows.map((r) => `${r.name}${r.archivedAt ? "（アーカイブ済み）" : ""}  スレッド ${r.threads}（閉じていない ${r.open}）  ${r.repo}`).join("\n")}\n`,
         );
+      return 0;
+    }
+    if (sub === "instructions") {
+      const dash = rest.indexOf("--");
+      const head = dash === -1 ? rest : rest.slice(0, dash);
+      const sources = dash === -1 ? [] : rest.slice(dash + 1).map(checkSource);
+      const parsed = parse(head, [], ["--off"]);
+      const [name] = positionals(
+        parsed,
+        1,
+        "casm project instructions <name> [--off | -- <https-url|absolute-path>...]",
+      );
+      const dir = ensureState();
+      if (sources.length === 0 && !parsed.flags.has("--off")) {
+        json({
+          project: name,
+          common: commonSources(process.env),
+          instructions: readConfig(dir, name!).instructions ?? [],
+        });
+        return 0;
+      }
+      requireHuman(process.env, tty(), "project instructions");
+      const next = setInstructions(dir, name!, parsed.flags.has("--off") ? [] : sources);
+      json({ project: name, instructions: next.instructions ?? [] });
       return 0;
     }
     if (sub === "verify") {
