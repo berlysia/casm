@@ -54,3 +54,17 @@ for (const width of [1440, 900, 390]) {
     if (width === 390) await expect(main).toBeHidden();
   });
 }
+
+for (const width of [1440, 900]) {
+  test(`coordinator replies stay inside the pane at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`/#/p/demo/t/${questions}`);
+    const main = page.getByRole("region", { name: "調整役との会話", includeHidden: true });
+    const bubble = main.locator(".msg-bubble").filter({ hasText: "長い出力の例" });
+    await expect(bubble).toBeVisible();
+    const [pane, box] = await Promise.all([main.boundingBox(), bubble.boundingBox()]);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(pane!.x + pane!.width);
+    const pre = bubble.locator("pre");
+    expect(await pre.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  });
+}
