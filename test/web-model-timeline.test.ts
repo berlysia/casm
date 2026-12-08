@@ -131,7 +131,7 @@ test("the coordinator interleaves ledger events, thread births, cards and answer
       at,
       text: "スレッド作成　調査（codex）",
       tone: null,
-      action: { kind: "thread", thread: "worker" },
+      action: { kind: "thread", thread: "worker", label: "調査" },
     },
   );
   assert.deepEqual(
@@ -142,7 +142,7 @@ test("the coordinator interleaves ledger events, thread births, cards and answer
       at,
       text: "調査 が「確認待ち」になりました",
       tone: "review_ready",
-      action: { kind: "thread", thread: "worker" },
+      action: { kind: "thread", thread: "worker", label: "調査" },
     },
   );
   assert.deepEqual(
@@ -306,7 +306,7 @@ test("the coordinator shows verification outcomes with a link target and shows s
       at,
       text: "調査 の確認 通過",
       tone: "ok",
-      action: { kind: "thread", thread: "worker" },
+      action: { kind: "thread", thread: "worker", label: "調査" },
     },
     {
       kind: "divider",
@@ -314,7 +314,7 @@ test("the coordinator shows verification outcomes with a link target and shows s
       at,
       text: "調査 の確認 失敗（exit 1）",
       tone: "failed",
-      action: { kind: "thread", thread: "worker" },
+      action: { kind: "thread", thread: "worker", label: "調査" },
     },
     {
       kind: "divider",
@@ -322,10 +322,38 @@ test("the coordinator shows verification outcomes with a link target and shows s
       at,
       text: "other の確認は未実行",
       tone: "failed",
-      action: { kind: "thread", thread: "other" },
+      action: { kind: "thread", thread: "other", label: "other" },
     },
   ]);
   assert.equal(coordinatorTimeline(inbox, data, true).items[0]?.kind, "log");
+});
+
+test("coordinator-pane posts carry the threads they name by id or whole title", () => {
+  const research = view({ thread: "t-0a1b2c3d", title: "棚と記憶の見せ方を決める" });
+  const shortTitle = view({ thread: "t-11112222", title: "調査" });
+  const coord = view({ thread: "coord", role: "coordinator", title: "棚と記憶の見せ方を決める" });
+  const inbox = { threads: [research, shortTitle, coord] };
+  const events = [
+    event(10, "reply", {
+      text: "t-11112222 を見ました。「棚と記憶の見せ方を決める」は t-0a1b2c3d で進めます",
+    }),
+    event(11, "message", { origin: "human", text: "t-0a1b2c3d の件どう？" }),
+    event(12, "reply", { text: "調査を続けます。t-0a1b2c3dx や xt-11112222 は別物" }),
+  ];
+  const mentions = coordinatorTimeline(inbox, {
+    view: view({ thread: "coord", role: "coordinator" }),
+    events,
+  })
+    .items.filter((item) => item.kind === "message")
+    .map((item) => item.mentions ?? null);
+  assert.deepEqual(mentions, [
+    [
+      { thread: "t-11112222", title: "調査" },
+      { thread: "t-0a1b2c3d", title: "棚と記憶の見せ方を決める" },
+    ],
+    [{ thread: "t-0a1b2c3d", title: "棚と記憶の見せ方を決める" }],
+    null,
+  ]);
 });
 
 test("the detail log summarizes delivery, reports and progress; unknown events remain visible", () => {

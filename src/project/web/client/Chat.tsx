@@ -21,7 +21,12 @@ import { cardOptions, isCardAnswerable } from "./model/cards.ts";
 import { needsAction, shortReason, type DeliveryDiagnostic } from "./model/diagnostics.ts";
 import { projectBase } from "./model/routes.ts";
 import { chatTime, clip, formatTime } from "./model/text.ts";
-import type { Conversation, ConversationItem } from "./model/timeline.ts";
+import type {
+  Conversation,
+  ConversationItem,
+  DividerAction,
+  ThreadMention,
+} from "./model/timeline.ts";
 import { Badge, Button, Card, StateBadge } from "./ui/index.tsx";
 import { useWorkspace } from "./workspace-context.ts";
 
@@ -68,6 +73,50 @@ function OpenThread({ id }: { id: string }) {
       <ArrowUpRight className="size-3" aria-hidden="true" />
     </Button>
   );
+}
+
+function ThreadLink({ id, label }: { id: string; label: string }) {
+  const { openThread } = useWorkspace();
+  return (
+    <button
+      type="button"
+      className="thread-link"
+      title="スレッドを開く"
+      onClick={() => openThread(id)}
+    >
+      {label}
+    </button>
+  );
+}
+
+// Puts the thread's name inside the notice as the link, so the notice needs no separate button.
+function DividerText({ text, action }: { text: string; action: DividerAction | null }) {
+  const at = action?.kind === "thread" && action.label ? text.indexOf(action.label) : -1;
+  if (action?.kind !== "thread" || at < 0) return <span className="sys-text">{text}</span>;
+  return (
+    <span className="sys-text">
+      {text.slice(0, at)}
+      <ThreadLink id={action.thread} label={action.label} />
+      {text.slice(at + action.label.length)}
+    </span>
+  );
+}
+
+function MentionedThreads({ mentions }: { mentions: readonly ThreadMention[] }) {
+  const { openThread } = useWorkspace();
+  return mentions.map((m) => (
+    <button
+      key={m.thread}
+      type="button"
+      className="open-mention"
+      title={`スレッド「${m.title}」を開く`}
+      aria-label={`スレッド「${m.title}」を開く`}
+      onClick={() => openThread(m.thread)}
+    >
+      <ArrowUpRight className="size-3" aria-hidden="true" />
+      <span className="open-mention-label">{clip(m.title, 18)}</span>
+    </button>
+  ));
 }
 
 function TaintedBadge() {
@@ -199,7 +248,7 @@ function Question({
 }
 
 function MessageBubble({
-  item: { text, side = "right", who = "あなた", tone, at = null, tainted, undelivered },
+  item: { text, side = "right", who = "あなた", tone, at = null, tainted, undelivered, mentions },
   sending = false,
   reason,
   deliveredAt,
@@ -224,6 +273,7 @@ function MessageBubble({
             返信
           </button>
         )}
+        {mentions?.length ? <MentionedThreads mentions={mentions} /> : null}
         <span className="msg-who">{who}</span>
         <Time at={at} />
         {tainted && <span className="badge badge-tainted">外を読んだ</span>}
@@ -315,9 +365,8 @@ function Row({
       return (
         <div role="separator" className={`sys-divider${item.tone ? " sys-" + item.tone : ""}`}>
           <div className="sys-body">
-            <span className="sys-text">{item.text}</span>
+            <DividerText text={item.text} action={item.action} />
             <Time at={item.at} />
-            {item.action?.kind === "thread" && <OpenThread id={item.action.thread} />}
             {item.action?.kind === "diff" && (
               <Button
                 variant="secondary"
