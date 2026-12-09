@@ -6,6 +6,7 @@ import { modelLabel, sameSetting } from "./model/models.ts";
 import { projectBase } from "./model/routes.ts";
 import { useStatus } from "./Shell.tsx";
 import { useWorkspace } from "./workspace-context.ts";
+import { Button } from "./ui/index.tsx";
 
 export const COORDINATOR_AGENTS = ["claude", "codex", "agy"] as const;
 
@@ -49,15 +50,17 @@ export function CoordinatorModel({
   const [agent, setAgent] = useState(configured.agent);
   const [model, setModel] = useState(configured.model ?? "");
   const [effort, setEffort] = useState(configured.effort ?? "");
+  const [saving, setSaving] = useState(false);
   const pending = running !== null && !sameSetting(running, configured);
   const options = data?.agents.find((a) => a.agent === agent);
   const fallback = options?.default.model;
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (signing || passkey.current) return;
+    if (archived || signing || saving || passkey.current) return;
     const controller = new AbortController();
     passkey.current = controller;
     setSigning(true);
+    setSaving(true);
     say("passkey で確かめています…", "progress");
     const base = projectBase(project);
     try {
@@ -80,6 +83,7 @@ export function CoordinatorModel({
       passkey.current = null;
       setSigning(false);
       await cache.invalidateQueries({ queryKey: projectKey(project) });
+      setSaving(false);
     }
   };
   return (
@@ -139,9 +143,11 @@ export function CoordinatorModel({
             ? "調整役が最初に動くときから、このモデルを使います。"
             : "今の調整役はターンを終えてから、次に動くときにこれまでの要約を新しいモデルへ渡して引き継ぎます。"}
         </p>
-        <button
+        <Button
           type="submit"
-          className="btn-sm btn-primary"
+          variant="primary"
+          size="sm"
+          pending={saving ? "切り替え中…" : undefined}
           disabled={
             archived ||
             signing ||
@@ -149,7 +155,7 @@ export function CoordinatorModel({
           }
         >
           切り替える
-        </button>
+        </Button>
       </form>
     </details>
   );

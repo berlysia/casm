@@ -31,6 +31,7 @@ function EnrollForm({
   const [busy, setBusy] = useState(false);
   const say = useStatus();
   async function register() {
+    if (busy) return;
     setBusy(true);
     try {
       if (!navigator.credentials) throw new Error(unsupportedPasskey);
@@ -83,9 +84,14 @@ function EnrollForm({
               disabled={busy}
               onChange={(e) => setName(e.target.value)}
             />
-            <Button variant="primary" size="md" disabled={busy} onClick={register}>
+            <Button
+              variant="primary"
+              size="md"
+              pending={busy ? "登録中…" : undefined}
+              onClick={register}
+            >
               <KeyRound className="size-4" aria-hidden="true" />
-              <span>{busy ? "登録中…" : "passkey を作る"}</span>
+              <span>passkey を作る</span>
             </Button>
           </div>
         </div>

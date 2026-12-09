@@ -1,7 +1,7 @@
 // The memory and shelf drawer: a modal panel from the right with a list and a reader side by
 // side. What is open lives in the URL (?library=memory|shelf&item=...), so a link can point at it.
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, BookOpen, ExternalLink, FolderOpen, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -15,7 +15,7 @@ import {
 } from "./data.ts";
 import { projectBase } from "./model/routes.ts";
 import { SanitizedContent } from "./SanitizedContent.tsx";
-import { Button } from "./ui/index.tsx";
+import { AsyncButton, Button } from "./ui/index.tsx";
 import { useWorkspace } from "./workspace-context.ts";
 
 export type LibraryKind = "memory" | "shelf";
@@ -29,16 +29,28 @@ export function validateLibrarySearch(search: Record<string, unknown>): LibraryS
 }
 
 export function useLibrary() {
+  const { project } = useWorkspace();
+  const cache = useQueryClient();
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as LibrarySearch;
-  const open = (library: LibraryKind | undefined, item?: string) =>
-    void navigate({
+  const open = async (library: LibraryKind | undefined, item?: string) => {
+    const navigation = navigate({
       to: ".",
       search: (prev: LibrarySearch): LibrarySearch => {
         const { library: _library, item: _item, ...rest } = prev;
         return { ...rest, ...(library && { library }), ...(library && item && { item }) };
       },
     });
+    const content = !library
+      ? undefined
+      : item && !(library === "shelf" && IMAGE.test(item))
+        ? cache.ensureQueryData(libraryContent(project, library, item))
+        : library === "memory"
+          ? cache.ensureQueryData(memoryQuery(project))
+          : cache.ensureQueryData(shelfQuery(project));
+    // The list and reader render their own errors from these queries.
+    await Promise.all([navigation, content?.catch(() => undefined)]);
+  };
   return { kind: search.library, item: search.item, open };
 }
 
@@ -52,6 +64,20 @@ const contentUrl = (project: string, kind: LibraryKind, item: string) =>
   kind === "memory"
     ? `${projectBase(project)}/memory/${encodeURIComponent(item)}`
     : `${projectBase(project)}/files/${item.split("/").map(encodeURIComponent).join("/")}`;
+
+function libraryContent(project: string, kind: LibraryKind, item: string) {
+  return queryOptions({
+    queryKey: [...projectKey(project), kind === "memory" ? "memory" : "files", item],
+    queryFn: ({ signal }) =>
+      api<{
+        body?: string;
+        text?: string | null;
+        bytes?: number;
+        truncated?: boolean;
+        binary?: boolean;
+      }>(contentUrl(project, kind, item), undefined, signal),
+  });
+}
 
 function when(at: string | null): string {
   if (!at) return "";
@@ -79,15 +105,7 @@ function Reader({ kind, item, back }: { kind: LibraryKind; item: string; back: (
   const { open } = useLibrary();
   const image = kind === "shelf" && IMAGE.test(item);
   const content = useQuery({
-    queryKey: [...projectKey(project), kind === "memory" ? "memory" : "files", item],
-    queryFn: ({ signal }) =>
-      api<{
-        body?: string;
-        text?: string | null;
-        bytes?: number;
-        truncated?: boolean;
-        binary?: boolean;
-      }>(contentUrl(project, kind, item), undefined, signal),
+    ...libraryContent(project, kind, item),
     enabled: !image,
   });
   const name = kind === "shelf" ? item.split("/").slice(1).join("/") : item;
@@ -192,9 +210,10 @@ export function Library() {
         <div className="library-head">
           <div className="segmented" role="tablist" aria-label="記憶と棚">
             {tabs.map((t) => (
-              <button
+              <AsyncButton
                 key={t.id}
-                type="button"
+                variant={null}
+                size={null}
                 role="tab"
                 aria-selected={kind === t.id}
                 className={`seg-btn${kind === t.id ? " is-active" : ""}`}
@@ -203,7 +222,7 @@ export function Library() {
                 <t.glyph className="size-3.5" aria-hidden="true" />
                 <span>{t.label}</span>
                 {t.count != null && <span className="muted">{t.count}</span>}
-              </button>
+              </AsyncButton>
             ))}
           </div>
           <Button variant="secondary" size="sm" onClick={() => dialog.current?.close()}>
@@ -237,8 +256,9 @@ export function Library() {
                   <ul className="library-items">
                     {topics.map((t) => (
                       <li key={t.topic}>
-                        <button
-                          type="button"
+                        <AsyncButton
+                          variant={null}
+                          size={null}
                           className="library-item"
                           aria-current={item === t.topic || undefined}
                           onClick={() => open("memory", t.topic)}
@@ -248,7 +268,7 @@ export function Library() {
                             <span className="library-item-desc">{t.description}</span>
                           )}
                           {t.at && <span className="library-item-meta">{when(t.at)} 更新</span>}
-                        </button>
+                        </AsyncButton>
                       </li>
                     ))}
                   </ul>
@@ -263,8 +283,9 @@ export function Library() {
                 <ul className="library-items">
                   {files.map((f) => (
                     <li key={f.path}>
-                      <button
-                        type="button"
+                      <AsyncButton
+                        variant={null}
+                        size={null}
                         className="library-item"
                         aria-current={item === f.path || undefined}
                         onClick={() => open("shelf", f.path)}
@@ -277,7 +298,7 @@ export function Library() {
                             .filter(Boolean)
                             .join("　")}
                         </span>
-                      </button>
+                      </AsyncButton>
                     </li>
                   ))}
                 </ul>

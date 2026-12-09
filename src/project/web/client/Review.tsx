@@ -11,18 +11,20 @@ import {
   Trash2,
   XCircle,
 } from "lucide-react";
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useRef } from "react";
 import { describePlan, planGroups, type DeliveryPlan, type PlanRow } from "../../types.ts";
-import type { ChallengeResponse, ThreadResponse } from "../types.ts";
+import type { ThreadResponse } from "../types.ts";
 import { SanitizedDiff } from "./SanitizedContent.tsx";
 import { useStatus } from "./Shell.tsx";
-import { actionError, api, projectKey, sign, threadBase } from "./data.ts";
+import { actionError, api, projectKey, threadBase } from "./data.ts";
 import { diffCounts, diffFiles, patchFiles } from "./model/diff.ts";
-import { projectBase, threadHash } from "./model/routes.ts";
+import { projectBase } from "./model/routes.ts";
 import { VERDICTS } from "./model/status.ts";
 import { verifySummary } from "./model/verify.ts";
-import { Button, CopyIconButton } from "./ui/index.tsx";
-import { useWorkspace } from "./workspace-context.ts";
+import { SectionButton } from "./ThreadOperation.tsx";
+import { useDeliveryPlan, useThreadClose } from "./thread-actions.ts";
+import { Button, CopyIconButton, PendingContent } from "./ui/index.tsx";
+import { useThreadOperation, useWorkspace } from "./workspace-context.ts";
 
 export function Verify({ data }: { data: ThreadResponse }) {
   const summary = verifySummary(data);
@@ -206,47 +208,9 @@ function Shots({ data }: { data: ThreadResponse }) {
   );
 }
 
-type Verdict = (typeof VERDICTS)[number];
-type CloseResult = { planId?: string };
-function useClose(data: ThreadResponse) {
-  const { archived, project, signing, setSigning, passkey, setSection, threadSwitching } =
-    useWorkspace();
-  const say = useStatus();
-  const cache = useQueryClient();
-  const id = data.view.thread;
-  const disabled = archived || signing || threadSwitching;
-  async function close(verdict: Verdict, plan?: DeliveryPlan) {
-    if (disabled || passkey.current) return;
-    const controller = new AbortController();
-    passkey.current = controller;
-    setSigning(true);
-    say(plan ? "納品案を passkey で承認します…" : "passkey で確かめています…", "progress");
-    try {
-      const base = threadBase(project, id);
-      const credential = await sign(
-        base + "/close-challenge",
-        { verdict: verdict.id, ...(plan && { merge: true, planId: plan.id }) },
-        controller.signal,
-      );
-      controller.signal.throwIfAborted();
-      const result = await api<CloseResult>(base + "/close", { credential });
-      const label = `「${verdict.label}（${verdict.id}）」`;
-      if (result.planId) say("納品案を承認しました。hub が処理します", "ok");
-      else say(`${id} を${label}で閉じました`, "ok");
-      if (location.hash === threadHash(project, id)) setSection("chat");
-    } catch (error) {
-      say(actionError(plan ? "納品案を承認できなかった: " : "閉じられなかった: ", error), "error");
-    } finally {
-      passkey.current = null;
-      setSigning(false);
-      await cache.invalidateQueries({ queryKey: projectKey(project) });
-    }
-  }
-  return { disabled, close };
-}
-
 function TargetRef({ data, disabled }: { data: ThreadResponse; disabled: boolean }) {
-  const { project } = useWorkspace();
+  const { project, runThreadAction } = useWorkspace();
+  const { action } = useThreadOperation(data.view.thread);
   const cache = useQueryClient();
   const say = useStatus();
   return (
@@ -255,14 +219,17 @@ function TargetRef({ data, disabled }: { data: ThreadResponse; disabled: boolean
       className="mt-2 flex flex-wrap items-end gap-2"
       onSubmit={async (event) => {
         event.preventDefault();
+        if (disabled) return;
         const targetRef = new FormData(event.currentTarget).get("targetRef");
-        try {
-          await api(threadBase(project, data.view.thread) + "/target", { targetRef });
-          say("中間統合先を更新しました", "ok");
-          await cache.invalidateQueries({ queryKey: projectKey(project) });
-        } catch (error) {
-          say(actionError("中間統合先を変更できませんでした　", error), "error");
-        }
+        await runThreadAction(data.view.thread, "target", async () => {
+          try {
+            await api(threadBase(project, data.view.thread) + "/target", { targetRef });
+            say("中間統合先を更新しました", "ok");
+            await cache.invalidateQueries({ queryKey: projectKey(project) });
+          } catch (error) {
+            say(actionError("中間統合先を変更できませんでした　", error), "error");
+          }
+        });
       }}
     >
       <label className="flex-1 min-w-44 text-xs font-medium text-[var(--fg-secondary)]">
@@ -275,7 +242,13 @@ function TargetRef({ data, disabled }: { data: ThreadResponse; disabled: boolean
           disabled={disabled}
         />
       </label>
-      <Button type="submit" variant="secondary" size="sm" disabled={disabled}>
+      <Button
+        type="submit"
+        variant="secondary"
+        size="sm"
+        disabled={disabled}
+        pending={action === "target" ? "変更中…" : undefined}
+      >
         中間統合先を変更
       </Button>
     </form>
@@ -283,39 +256,28 @@ function TargetRef({ data, disabled }: { data: ThreadResponse; disabled: boolean
 }
 
 function MergeBox({ data }: { data: ThreadResponse }) {
-  const { disabled, close } = useClose(data);
-  const { project } = useWorkspace();
-  const say = useStatus();
-  const cache = useQueryClient();
-  const [plan, setPlan] = useState<DeliveryPlan | null>(null);
-  if ((!data.view.branch && !data.diff) || ["working", "waiting", "done"].includes(data.view.state))
+  const { threadSwitching } = useWorkspace();
+  const { disabled, close, action, delivery } = useThreadClose(data.view.thread, threadSwitching);
+  const { plan, preview, clearPlan } = useDeliveryPlan(data.view);
+  if (
+    !delivery &&
+    ((!data.view.branch && !data.diff) || ["working", "waiting", "done"].includes(data.view.state))
+  )
     return null;
-  const ready =
-    plan &&
-    plan.branch === data.view.branch &&
-    (plan.target === data.view.targetRef?.replace(/^refs\/heads\//, "") || !plan.intermediate);
-  async function preview() {
-    try {
-      const result = await api<ChallengeResponse>(
-        threadBase(project, data.view.thread) + "/close-challenge",
-        { verdict: "adopted", merge: true },
-      );
-      if (!result.plan) throw new Error("納品案を取得できません");
-      setPlan(result.plan);
-    } catch (error) {
-      say(actionError("納品案を表示できません　", error), "error");
-    } finally {
-      await cache.invalidateQueries({ queryKey: projectKey(project) });
-    }
-  }
   return (
     <div className="merge-box">
       <Verify data={data} />
       <TargetRef data={data} disabled={disabled} />
-      {ready && <PlanView plan={plan} />}
+      {plan && <PlanView plan={plan} />}
       <div className="merge-actions">
-        {ready && (
-          <Button variant="secondary" size="sm" disabled={disabled} onClick={preview}>
+        {plan && (
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={disabled}
+            pending={action === "refresh-plan" ? "確認中…" : undefined}
+            onClick={() => preview("refresh-plan")}
+          >
             納品案を更新
           </Button>
         )}
@@ -324,11 +286,18 @@ function MergeBox({ data }: { data: ThreadResponse }) {
           size="md"
           className="btn-merge"
           disabled={disabled}
-          onClick={ready ? () => close(VERDICTS[0], plan) : preview}
+          pending={
+            delivery || action === "delivery"
+              ? "統合中…"
+              : action === "preview"
+                ? "確認中…"
+                : undefined
+          }
+          onClick={plan ? () => close(VERDICTS[0], plan, clearPlan) : () => preview("preview")}
         >
           <GitMerge className="size-4 shrink-0" aria-hidden="true" />
           <span>
-            {ready
+            {plan
               ? plan.intermediate
                 ? plan.target + " に中間統合する"
                 : plan.defaultBranch + " に納品して枝を消す"
@@ -405,7 +374,7 @@ function PlanView({ plan }: { plan: DeliveryPlan }) {
 }
 
 export function DiffSection({ data }: { data: ThreadResponse }) {
-  const { setSection, startThreadTransition } = useWorkspace();
+  const { delivery, action } = useThreadOperation(data.view.thread);
   return (
     <>
       <Shots data={data} />
@@ -416,18 +385,15 @@ export function DiffSection({ data }: { data: ThreadResponse }) {
           <p className="guide-title">変更差分なし</p>
         </div>
       )}
+      {!data.diff && (delivery || action === "delivery") && <MergeBox data={data} />}
       {data.view.state !== "done" && (
         <div className="cta">
           <span className="text-xs text-[var(--fg-secondary)]">
             取り込まずに閉じる場合は終了結果を選択できます
           </span>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => startThreadTransition(() => setSection("close"))}
-          >
+          <SectionButton variant="secondary" size="sm" section="close">
             スレッドを閉じる
-          </Button>
+          </SectionButton>
         </div>
       )}
     </>
@@ -435,8 +401,8 @@ export function DiffSection({ data }: { data: ThreadResponse }) {
 }
 
 export function CloseSection({ data }: { data: ThreadResponse }) {
-  const { disabled, close } = useClose(data);
-  const { setSection, startThreadTransition } = useWorkspace();
+  const { threadSwitching } = useWorkspace();
+  const { disabled, close, action } = useThreadClose(data.view.thread, threadSwitching);
   return (
     <>
       <MergeBox data={data} />
@@ -446,14 +412,10 @@ export function CloseSection({ data }: { data: ThreadResponse }) {
             {data.diff ? "取り込まずに閉じる" : "スレッドを閉じる"}
           </h3>
           {data.diff && (
-            <Button
-              variant="secondary"
-              size="xs"
-              onClick={() => startThreadTransition(() => setSection("diff"))}
-            >
+            <SectionButton variant="secondary" size="xs" section="diff">
               <ArrowLeft className="size-3.5" aria-hidden="true" />
-              <span>← 変更差分をもう一度見る</span>
-            </Button>
+              <span>変更差分をもう一度見る</span>
+            </SectionButton>
           )}
         </div>
         <div>
@@ -461,6 +423,7 @@ export function CloseSection({ data }: { data: ThreadResponse }) {
             variant="dangerSoft"
             size="sm"
             disabled={disabled}
+            pending={action === "close:discarded" ? "処理中…" : undefined}
             onClick={() => close(VERDICTS.find((v) => v.id === "discarded")!)}
           >
             <Trash2 className="size-3.5" aria-hidden="true" />
@@ -480,10 +443,15 @@ export function CloseSection({ data }: { data: ThreadResponse }) {
                 key={v.id}
                 className={v.id === "adopted" ? "verdict-btn is-primary" : "verdict-btn"}
                 disabled={disabled}
+                aria-busy={action === `close:${v.id}` || undefined}
                 onClick={() => close(v)}
               >
                 <span className="verdict-label">
-                  {v.label}（{v.id}）
+                  {action === `close:${v.id}` ? (
+                    <PendingContent>処理中…</PendingContent>
+                  ) : (
+                    `${v.label}（${v.id}）`
+                  )}
                 </span>
                 <span className="verdict-desc">{v.desc}</span>
               </button>

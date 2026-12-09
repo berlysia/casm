@@ -777,6 +777,39 @@
     background-color: var(--bg-hover);
   }
 
+  .pending-content {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375em;
+  }
+
+  .pending-spinner {
+    display: inline-flex;
+    flex: none;
+    animation: pending-spin 0.85s linear infinite;
+  }
+
+  .pending-spinner svg {
+    width: 1em;
+    height: 1em;
+  }
+
+  .sys-text .thread-processing {
+    margin-inline-start: 0.5em;
+  }
+
+  @keyframes pending-spin {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .pending-spinner {
+      animation-duration: 6s;
+    }
+  }
+
   .option-btn:disabled {
     opacity: 0.55;
     cursor: not-allowed;
@@ -2733,6 +2766,11 @@
   to {
     background-position: 0% 0;
   }
+}
+
+button[aria-busy="true"]:disabled {
+  opacity: 1;
+  cursor: wait;
 }
 
 /* ============================================================
