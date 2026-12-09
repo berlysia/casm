@@ -1,3 +1,8 @@
+import assert from "node:assert/strict";
+import { request } from "node:http";
+import type { IncomingMessage, Server } from "node:http";
+import type { Socket } from "node:net";
+import { duplexPair } from "node:stream";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { initProject } from "../src/project/store.ts";
@@ -52,3 +57,38 @@ export async function settle(dir: string, timeout = 10_000): Promise<void> {
   }
 }
 export const hubOnce = { project: "demo", once: true, maxConcurrent: 3 };
+
+// Exercise Node's HTTP parser and the authenticated route over an in-memory connection.
+export async function webJson(server: Server, path: string, body?: unknown) {
+  const [client, peer] = duplexPair();
+  server.emit("connection", peer);
+  try {
+    const response = await new Promise<IncomingMessage>((resolve, reject) => {
+      request(
+        {
+          path,
+          method: body === undefined ? "GET" : "POST",
+          headers: {
+            host: "hub.test",
+            "tailscale-user-login": "owner",
+            connection: "close",
+            ...(body === undefined
+              ? {}
+              : { origin: "https://hub.test", "content-type": "application/json" }),
+          },
+          createConnection: () => client as Socket,
+        },
+        resolve,
+      )
+        .on("error", reject)
+        .end(body === undefined ? undefined : JSON.stringify(body));
+    });
+    const chunks: Buffer[] = [];
+    for await (const chunk of response) chunks.push(chunk);
+    assert.equal(response.statusCode, 200, Buffer.concat(chunks).toString());
+    return JSON.parse(Buffer.concat(chunks).toString());
+  } finally {
+    client.destroy();
+    peer.destroy();
+  }
+}

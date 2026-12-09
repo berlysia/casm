@@ -14,7 +14,8 @@ import {
 import { hubRuntime } from "./runtime.ts";
 import { COORD, listProjects, readConfig, readEvents } from "./store.ts";
 import type { ProjectConfig } from "./store.ts";
-import { recordLookup } from "./thread.ts";
+import type { RecordLookup } from "./derive.ts";
+import { failedTurnProblem, recordLookup } from "./thread.ts";
 import type { Event, ThreadView } from "./types.ts";
 import { verifyOf } from "./verify.ts";
 import type {
@@ -78,16 +79,32 @@ export function wakeDecision(
   events: Event[],
 ) {
   const pending = view.undelivered;
+  const failedWorker = view.state === "failed" && view.thread !== COORD;
+  const lastTurn =
+    failedWorker &&
+    events.findLast(
+      (e) => e.thread === view.thread && e.kind === "turn.finished" && e.casmId === view.casmId,
+    );
+  const retryTurn =
+    lastTurn &&
+    lastTurn.status === "failed" &&
+    pending.some(
+      (e) =>
+        e.seq > lastTurn.seq && e.kind === "message" && (isPersonMessage(e) || e.from === COORD),
+    ) &&
+    !events.some((e) => e.kind === "thread.failed" && e.thread === view.thread);
   if (
     view.state === "done" ||
     view.state === "working" ||
     (view.state === "failed" &&
+      !retryTurn &&
       (view.thread !== COORD || pending.length === 0 || !mayRecover(events))) ||
     view.state === "waiting"
   )
     return view.state;
   if (pending.length && approvedDelivery(events, view.thread)) return "delivering";
   const automatic =
+    !retryTurn &&
     !pending.some(isHumanInput) &&
     !pending.some(
       (e) =>
@@ -180,8 +197,27 @@ export function unhandledRequests(events: Event[]) {
   }));
 }
 
-function pendingRequests(events: Event[], hub: Hub): PendingRequestItem[] {
+function sshBlock(command: string) {
+  return {
+    kind: "ssh_locked",
+    action: "unlock_ssh",
+    command,
+    needsHuman: true,
+    summary: "SSH 鍵の解錠を待っています",
+    resolution: "端末で鍵を解錠すると自動で動き出します（画面での再操作は不要です）。",
+  } as const;
+}
+
+function pendingRequests(events: Event[], hub: Hub, operations: string[]): PendingRequestItem[] {
   return unhandledRequests(events).map(({ request, cardId }) => {
+    const item = {
+      seq: request.seq,
+      title: String(request.title),
+      agent: String(request.agent),
+      cardId,
+    };
+    if (!cardId && hub.running && hub.ssh?.locked && operations.includes("request:" + request.seq))
+      return { ...item, reason: "ssh_locked", ...sshBlock(hub.ssh.command) };
     const reason = cardId
       ? "approval_card"
       : !hub.running
@@ -189,13 +225,7 @@ function pendingRequests(events: Event[], hub: Hub): PendingRequestItem[] {
         : slotsFull(hub.activeCount, hub.maxConcurrent)
           ? "concurrency_full"
           : "pending_sweep";
-    return {
-      seq: request.seq,
-      title: String(request.title),
-      agent: String(request.agent),
-      cardId,
-      reason,
-    };
+    return { ...item, reason };
   });
 }
 
@@ -223,6 +253,8 @@ export function verifyCandidate(view: ThreadView, events: Event[]) {
 
 type ThreadContext = {
   config: ProjectConfig;
+  operations: string[];
+  lookup: RecordLookup | undefined;
   hub: Hub;
   compact: boolean;
   events: Event[];
@@ -256,8 +288,28 @@ function blockFor(
       summary: "プロジェクトはアーカイブされています",
       resolution: "プロジェクト管理からアーカイブを解除してください。",
     };
+  if (
+    hub.ssh?.locked &&
+    (context.operations.includes(view.thread) ||
+      (coord &&
+        (context.operations.includes("checkout") ||
+          requests.some((r) => r.reason === "ssh_locked"))))
+  )
+    return sshBlock(hub.ssh.command);
   if (wake === "failed") {
     const failure = { kind: "failed" as const, needsHuman: true, error: view.reason };
+    if (
+      !coord &&
+      context.lookup &&
+      view.casmId &&
+      !failedTurnProblem(context.events, view, context.lookup(view.casmId))
+    )
+      return {
+        ...failure,
+        action: "send_to_resume",
+        summary: "スレッドのターンに失敗しました",
+        resolution: "メッセージを送ると同じセッションで再開します。",
+      };
     return coord
       ? {
           ...failure,
@@ -383,7 +435,7 @@ function blockFor(
       summary: "未処理の起票依頼があります",
       resolution: "次の巡回で Hub が依頼を処理します。",
     };
-  if (wake === "ready" && view.state === "failed")
+  if (coord && wake === "ready" && view.state === "failed")
     return {
       kind: "ready_soon",
       needsHuman: false,
@@ -410,13 +462,15 @@ export function diagnoseProject(
   events: Event[],
   list: ThreadView[],
   hub: Hub,
+  operations: string[] = [],
+  lookup?: RecordLookup,
 ): DiagnosticsResponse {
   const ledger = visible(events);
   const byThread = new Map(list.map((view) => [view.thread, view]));
   const coord = byThread.get(COORD)!;
   const compact = compacting(events) !== null;
-  const requests = pendingRequests(ledger, hub);
-  const context = { config, hub, compact, byThread, requests, events };
+  const requests = pendingRequests(ledger, hub, operations);
+  const context = { config, operations, lookup, hub, compact, byThread, requests, events };
   const diagnose = (view: ThreadView): ThreadDiagnostic => {
     const mine = ledger.filter((e) => e.thread === view.thread);
     const detail = {
@@ -446,7 +500,8 @@ export function diagnoseProject(
 export function projectDiagnostics(dir: string, project: string): DiagnosticsResponse {
   const config = readConfig(dir, project);
   const events = readEvents(dir, project);
-  const list = deriveAll(events, recordLookup(dir));
+  const lookup = recordLookup(dir);
+  const list = deriveAll(events, lookup);
   const runtime = hubRuntime(dir);
   const titles = new Map([[project, new Map(list.map((v) => [v.thread, v.title]))]]);
   const activeWorkers = activeWorkerSlots(dir).map((worker) => {
@@ -476,10 +531,20 @@ export function projectDiagnostics(dir: string, project: string): DiagnosticsRes
       (worker.thread === COORD ? "調整役" : worker.thread);
     return { ...worker, title };
   });
-  return diagnoseProject(config, events, list, {
-    running: runtime !== null || keyedLockHeld(dir, "casm-hub"),
-    maxConcurrent: runtime?.maxConcurrent ?? null,
-    activeCount: activeWorkers.length,
-    activeWorkers,
-  });
+  return diagnoseProject(
+    config,
+    events,
+    list,
+    {
+      ssh: runtime?.sshWait?.state ?? null,
+      running: runtime !== null || keyedLockHeld(dir, "casm-hub"),
+      maxConcurrent: runtime?.maxConcurrent ?? null,
+      activeCount: activeWorkers.length,
+      activeWorkers,
+    },
+    runtime?.sshWait && Object.hasOwn(runtime.sshWait.operations, project)
+      ? runtime.sshWait.operations[project]
+      : [],
+    lookup,
+  );
 }

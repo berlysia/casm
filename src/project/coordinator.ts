@@ -1,3 +1,5 @@
+import type { SshGate } from "./ssh-watch.ts";
+import { isSshLocked } from "./git.ts";
 // casm project: the coordinator (thread coord), its requests to open threads, and renewal.
 import { randomUUID } from "node:crypto";
 import type { Agent } from "../handle.ts";
@@ -219,6 +221,7 @@ export async function processRequests(
   project: string,
   config: ProjectConfig,
   canStart = () => true,
+  ssh?: SshGate,
 ): Promise<number> {
   let opened = 0;
   const events = visible(readEvents(dir, project));
@@ -232,6 +235,8 @@ export async function processRequests(
   const cards = cardsOf(events);
   for (const request of events.filter((e) => e.kind === "thread.requested")) {
     if (handled.has(request.seq)) continue;
+    const key = "request:" + request.seq;
+    if (ssh?.blocked(key)) continue;
     if (!canStart()) break;
     if (request.tainted === true) {
       const card = [...cards.values()].find((c) => c.about === request.seq && c.origin === "hub");
@@ -308,22 +313,31 @@ export async function processRequests(
       continue;
     }
     try {
-      await newThread(dir, env, {
-        project,
-        agent,
-        ...(model === undefined ? {} : { model }),
-        ...(effort === undefined ? {} : { effort }),
-        ...(request.tainted === true ? { tainted: true } : {}),
-        brief: request.brief as string,
-        title: request.title as string,
-        mode: request.mode === "read-only" ? "read-only" : "worktree",
-        origin: "hub",
-        from: COORD,
-        requestSeq: request.seq,
-        ...(Array.isArray(request.after) ? { after: request.after as string[] } : {}),
-      });
+      await newThread(
+        dir,
+        env,
+        {
+          project,
+          agent,
+          ...(model === undefined ? {} : { model }),
+          ...(effort === undefined ? {} : { effort }),
+          ...(request.tainted === true ? { tainted: true } : {}),
+          brief: request.brief as string,
+          title: request.title as string,
+          mode: request.mode === "read-only" ? "read-only" : "worktree",
+          origin: "hub",
+          from: COORD,
+          requestSeq: request.seq,
+          ...(Array.isArray(request.after) ? { after: request.after as string[] } : {}),
+        },
+        ssh,
+      );
       opened += 1;
     } catch (error) {
+      if (isSshLocked(error)) {
+        ssh?.wait(key, error);
+        continue;
+      }
       // newThread records thread.failed for a created thread; a request it refused before that
       // still needs an answer so it is not retried forever.
       const latest = readEvents(dir, project);

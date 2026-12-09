@@ -627,8 +627,8 @@ export async function createWebHandler(
           if (body.targetRef !== undefined)
             throw failure(2, "Use thread target for intermediate integration");
           const plan = body.planId
-            ? deliveryPlan(dir, p, thread!)
-            : prepareDelivery(dir, p, thread!);
+            ? deliveryPlan(dir, p, thread!, options.env)
+            : prepareDelivery(dir, p, thread!, options.env);
           if (body.planId !== undefined && body.planId !== plan.id)
             throw failure(4, "納品案が変わりました");
           return {
@@ -649,13 +649,11 @@ export async function createWebHandler(
         const { bound, challenge, proof } = approve(body, "close", (candidate) => {
           if (candidate.project !== p || candidate.thread !== thread)
             throw new WebAuthnError("challenge was issued for another thread");
-          if (candidate.plan && deliveryPlan(dir, p, thread!).id !== candidate.plan.id)
-            throw failure(4, "納品案が署名後に変わりました");
         });
         consume(challenge);
         const evidence = { assurance: "passkey" as const, by: login, ...proof };
         const event = bound.plan
-          ? approveDelivery(dir, p, thread!, bound.plan.id, evidence)
+          ? approveDelivery(dir, p, thread!, bound.plan, evidence, options.env)
           : recordClose(dir, p, thread!, bound.verdict ?? undefined, evidence);
         return { seq: event.seq, ...(bound.plan && { planId: bound.plan.id }) };
       },

@@ -1,3 +1,4 @@
+import type { SshGate } from "./ssh-watch.ts";
 // The approval authorizes exactly one source snapshot and destination. Only the hub executes it.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -5,15 +6,15 @@ import { join } from "node:path";
 import { createWorktree } from "../worktree.ts";
 import { mergePullRequest, pullMergeCommit } from "./pull-request.ts";
 import { acquireLock, failure, readRecord, saveRecord } from "../state.ts";
-import type { SessionRecord } from "../state.ts";
-import { defaultBranch, git, hasOrigin, latestBase, repoGit } from "./git.ts";
+import type { Failure, SessionRecord } from "../state.ts";
+import { defaultBranch, git, isSshLocked, hasOrigin, latestBase, repoGit } from "./git.ts";
 import { append, appendEvents, readConfig, readEvents } from "./store.ts";
 import type { Event, NewEvent } from "./store.ts";
 import { threadView } from "./thread.ts";
 import { verifyConfig, verifyOf } from "./verify.ts";
 import type { DeliveryPlan, ThreadView } from "./types.ts";
 import type { Proof } from "./human.ts";
-import { approvedDelivery } from "./delivery-state.ts";
+import { approvedDelivery, preparationWait } from "./delivery-state.ts";
 import { integrate } from "./adopt.ts";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -85,7 +86,9 @@ export function deliveryPlan(
   const actual = tree ? git(repo, ["rev-parse", "--verify", ref], env) : remoteHead(repo, ref, env);
   if (actual !== head) throw failure(4, "作業枝の head が変わりました");
   const events = readEvents(dir, project);
-  const created = events.find((e) => e.seq === view.createdSeq);
+  const created = events.findLast(
+    (e) => e.seq === view.createdSeq || (e.kind === "thread.base" && e.thread === thread),
+  );
   const base =
     typeof created?.defaultBranch === "string"
       ? created.defaultBranch
@@ -138,12 +141,22 @@ export function approveDelivery(
   dir: string,
   project: string,
   thread: string,
-  id: string,
+  signed: string | DeliveryPlan,
   proof: Proof,
   env = process.env,
 ): Event {
   return appendEvents(dir, project, (events) => {
-    const plan = deliveryPlan(dir, project, thread, env);
+    let plan: DeliveryPlan;
+    let recheck = false;
+    try {
+      plan = deliveryPlan(dir, project, thread, env);
+    } catch (error) {
+      if (typeof signed === "string" || !isSshLocked(error)) throw error;
+      // The server supplies the snapshot bound to the verified challenge. The
+      // Hub must compare the full plan before it can perform any operation.
+      plan = signed;
+      recheck = true;
+    }
     checkTree(plan, env);
     if (
       plan.worktree &&
@@ -151,7 +164,8 @@ export function approveDelivery(
       repoGit(plan.worktree, ["rev-parse", "--verify", "MERGE_HEAD"], env).status === 0
     )
       throw failure(4, "衝突解消中です");
-    if (plan.id !== id) throw failure(4, "納品案が変わりました。改めて確認してください");
+    if (plan.id !== (typeof signed === "string" ? signed : signed.id))
+      throw failure(4, "納品案が変わりました。改めて確認してください");
     if (approvedDelivery(events, thread)) throw failure(4, "承認済みの納品が進行中です");
     if (verifyConfig(readConfig(dir, project)) && plan.worktree) {
       const check = verifyOf(events, thread);
@@ -159,13 +173,29 @@ export function approveDelivery(
         throw failure(4, "この head の verify 通過を待っています");
     }
     return [
-      { ...proof, kind: "delivery.approved", origin: "human", thread, plan, verdict: "adopted" },
+      {
+        ...proof,
+        kind: "delivery.approved",
+        origin: "human",
+        thread,
+        plan,
+        ...(recheck ? { recheck } : {}),
+        verdict: "adopted",
+      },
     ];
   })[0]!;
 }
 function remoteHead(repo: string, ref: string, env: NodeJS.ProcessEnv): string | null {
   const result = git(repo, ["ls-remote", "--refs", "origin", ref], env);
   return result ? result.split("\t")[0]! : null;
+}
+function transportInterrupted(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    /ETIMEDOUT|remote end hung up|unexpected disconnect|connection (?:reset|closed|timed out)|broken pipe|early EOF|network is unreachable/i.test(
+      error.message,
+    )
+  );
 }
 function pushRef(
   repo: string,
@@ -175,11 +205,19 @@ function pushRef(
   env: NodeJS.ProcessEnv,
 ) {
   const lease = "--force-with-lease=" + ref + ":" + (expected ?? "");
-  git(
-    repo,
-    ["push", "--no-follow-tags", "--recurse-submodules=no", lease, "origin", next + ":" + ref],
-    env,
-  );
+  try {
+    git(
+      repo,
+      ["push", "--no-follow-tags", "--recurse-submodules=no", lease, "origin", next + ":" + ref],
+      env,
+    );
+  } catch (error) {
+    // A disconnect may arrive after receive-pack updated the ref. The next
+    // sweep reads the remote ref before considering another leased push.
+    if (isSshLocked(error) || transportInterrupted(error)) throw error;
+    if (remoteHead(repo, ref, env) === (next || null)) return;
+    throw error;
+  }
 }
 function ancestor(repo: string, head: string, into: string, env: NodeJS.ProcessEnv): boolean {
   const result = repoGit(repo, ["merge-base", "--is-ancestor", head, into], env);
@@ -303,12 +341,22 @@ export function prepareDelivery(
   const release = acquireLock(dir, view.handle, true);
   try {
     const history = readEvents(dir, project).filter((e) => e.thread === thread);
+    const prepared = (plan: DeliveryPlan) => {
+      if (preparationWait(history, thread))
+        append(dir, project, {
+          kind: "delivery.prepare",
+          origin: "hub",
+          thread,
+          waiting: false,
+        });
+      return plan;
+    };
     if (verifyOf(readEvents(dir, project), thread)?.state === "running")
       throw failure(4, "verify を実行中です");
     if (approvedDelivery(history, thread)) throw failure(4, "承認済みの納品が進行中です");
     let plan = deliveryPlan(dir, project, thread, env);
     const record = readRecord(dir, view.casmId);
-    if (plan.intermediate) return plan;
+    if (plan.intermediate) return prepared(plan);
     if (record.cloud && !record.worktree) fetchCloud(plan, plan.branch, plan.head, env);
     if (record.worktree && plan.cloudSource && record.worktree.base !== plan.cloudSource.head) {
       const tree = record.worktree;
@@ -329,7 +377,7 @@ export function prepareDelivery(
     checkTree(plan, env);
     const base = latestBase(plan.repo, plan.defaultBranch, env);
     if (ancestor(plan.repo, plan.head, base, env) || ancestor(plan.repo, base, plan.head, env))
-      return plan;
+      return prepared(plan);
     updateWorktree(
       dir,
       thread,
@@ -341,7 +389,27 @@ export function prepareDelivery(
       recordProgress(dir, project, thread, plan, history),
     );
     if (record.worktree?.head === plan.head) throw failure(4, "衝突解消中です");
-    return deliveryPlan(dir, project, thread, env);
+    return prepared(deliveryPlan(dir, project, thread, env));
+  } catch (error) {
+    if (isSshLocked(error))
+      appendEvents(dir, project, (events) => {
+        if (
+          preparationWait(events, thread) ||
+          approvedDelivery(events, thread) ||
+          events.some((e) => e.thread === thread && e.kind === "thread.closed")
+        )
+          return [];
+        return [
+          {
+            kind: "delivery.prepare",
+            origin: "hub",
+            thread,
+            waiting: true,
+            reason: (error as Error).message,
+          },
+        ];
+      });
+    throw error;
   } finally {
     release();
   }
@@ -428,6 +496,11 @@ function advance(
   let mergeCommit = history.find((e) => e.stage === "merged")?.commit as string | undefined;
   let cleaning = !!mergeCommit;
   try {
+    if (approval.recheck && !history.some((e) => e.kind === "delivery.rechecked")) {
+      if (deliveryPlan(dir, project, thread, env).id !== plan.id)
+        throw failure(4, "納品案が署名後に変わりました");
+      append(dir, project, { kind: "delivery.rechecked", origin: "hub", thread, planId: plan.id });
+    }
     if (endpoint(repo, env).remoteId !== plan.remoteId)
       throw failure(4, "origin が承認後に変わりました");
     if (
@@ -540,6 +613,8 @@ function advance(
       approval: approval.seq,
     });
   } catch (error) {
+    if (transportInterrupted(error)) return;
+    if (isSshLocked(error)) throw error;
     progress(cleaning ? "cleanup" : "stopped", { reason: (error as Error).message });
   }
 }
@@ -550,6 +625,7 @@ export function observedDelivery(
   record: SessionRecord | null,
   fallback: string | undefined,
   env: NodeJS.ProcessEnv,
+  ssh?: SshGate,
 ): NewEvent | null {
   const tree = record?.worktree;
   if (!record?.project || record.status !== "done" || !tree || tree.error || existsSync(tree.path))
@@ -583,7 +659,8 @@ export function observedDelivery(
       merged: { branch: tree.branch, into: "refs/heads/" + branch, commit: tip },
       head: tree.head,
     };
-  } catch {
+  } catch (error) {
+    if (isSshLocked(error)) ssh?.wait(record.project.thread, error);
     return null;
   }
 }
@@ -666,6 +743,10 @@ function auditAdoption(
       }
     }
   } catch (error) {
+    if (isSshLocked(error)) {
+      auditedAt.delete(key);
+      throw error;
+    }
     reason = (error as Error).message;
   }
   const last = events.findLast((e) => e.thread === view.thread && e.kind === "delivery.audit");
@@ -684,11 +765,18 @@ export function resumeDeliveries(
   project: string,
   views: ThreadView[],
   env: NodeJS.ProcessEnv,
+  ssh?: SshGate,
 ) {
   const events = readEvents(dir, project);
   for (const view of views) {
+    if (ssh?.blocked(view.thread)) continue;
     if (view.delivery?.stage === "legacy") {
-      auditAdoption(dir, project, view, env, events);
+      try {
+        auditAdoption(dir, project, view, env, events);
+      } catch (error) {
+        if (!isSshLocked(error)) throw error;
+        ssh?.wait(view.thread, error);
+      }
       continue;
     }
     if (!view.casmId || !view.handle || view.state === "done") continue;
@@ -697,23 +785,33 @@ export function resumeDeliveries(
     const unfinishedUpdate = last?.stage === "updating" ? last : undefined;
     if (!approval && !unfinishedUpdate) {
       if (
-        view.state === "review_ready" &&
+        (view.state === "review_ready" ||
+          (view.state === "idle" && preparationWait(events, view.thread))) &&
         view.delivery?.stage === "review" &&
         verifyOf(events, view.thread)?.state !== "running"
       ) {
         const key = dir + "/" + project + "/" + view.thread + "/prepare";
-        if ((auditedAt.get(key) ?? 0) + 60_000 < Date.now()) {
+        if (
+          preparationWait(events, view.thread) ||
+          (auditedAt.get(key) ?? 0) + 60_000 < Date.now()
+        ) {
           auditedAt.set(key, Date.now());
           try {
             prepareDelivery(dir, project, view.thread, env);
           } catch (error) {
+            if (isSshLocked(error)) {
+              auditedAt.delete(key);
+              ssh?.wait(view.thread, error);
+              continue;
+            }
             // A competing worker/approval owns its own next action. Keep real preparation
             // failures visible without overwriting a conflict expanded during this call.
             const latest = readEvents(dir, project);
             if (
               !approvedDelivery(latest, view.thread) &&
               latest.at(-1)?.seq === events.at(-1)?.seq &&
-              !/lock|running|実行中/i.test((error as Error).message)
+              !(error as Failure).lock &&
+              (error as Error).message !== "verify を実行中です"
             )
               append(dir, project, {
                 kind: "delivery.progress",
@@ -765,9 +863,13 @@ export function resumeDeliveries(
             progress("review");
           } else throw failure(4, "既定の枝の取り込み中に head が変わりました");
         } catch (error) {
+          if (isSshLocked(error)) throw error;
           progress("stopped", { reason: (error as Error).message });
         }
       }
+    } catch (error) {
+      if (!isSshLocked(error)) throw error;
+      ssh?.wait(view.thread, error);
     } finally {
       release();
     }

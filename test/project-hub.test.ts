@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { rmSync } from "node:fs";
+import { renameSync, rmSync } from "node:fs";
 import { test } from "node:test";
 import { TAINT_HEADER } from "../src/project/body.ts";
-import { answer, send } from "../src/project/human.ts";
+import { resume } from "../src/run.ts";
+import { answer, recordMessage, send } from "../src/project/human.ts";
 import { runHub } from "../src/project/hub.ts";
 import { append, readEvents } from "../src/project/store.ts";
-import { allThreads, newThread } from "../src/project/thread.ts";
-import { acquireKeyedLock, recordPath } from "../src/state.ts";
+import { allThreads, newThread, threadView } from "../src/project/thread.ts";
+import { acquireKeyedLock, readRecord, saveRecord, recordPath } from "../src/state.ts";
 import { human, hubOnce, projectBox, settle } from "./project-helpers.ts";
 
 const line = (value: object): string => `@casm ${JSON.stringify(value)}`;
@@ -258,3 +259,65 @@ test("the coordinator's follow-up and the person's session are requests; a taint
     box.cleanup();
   }
 });
+
+for (const author of ["human", "coord"]) {
+  test(author + " follow-up resumes a failed turn on its original worker", async (t) => {
+    const box = projectBox();
+    t.after(box.cleanup);
+    box.setResult("ok");
+    const worker = await newThread(box.dir, box.env, {
+      project: "demo",
+      origin: "human",
+      agent: "codex",
+      brief: "work",
+    });
+    await settle(box.dir);
+    await resume(worker.handle, "second turn", 5, { ...box.env, FAKE_MODE: "error" }, box.dir);
+    await settle(box.dir);
+    const view = () => threadView(box.dir, "demo", worker.thread);
+    assert.equal(view().state, "failed");
+    const record = readRecord(box.dir, worker.casmId);
+    assert.ok(record.nativeId);
+    saveRecord(box.dir, { ...record, nativeId: null });
+    assert.throws(
+      () => recordMessage(box.dir, "demo", worker.thread, "retry", { assurance: "tailnet" }),
+      /セッション/,
+    );
+    saveRecord(box.dir, record);
+    const path = record.worktree!.path;
+    renameSync(path, path + "-missing");
+    assert.throws(
+      () => recordMessage(box.dir, "demo", worker.thread, "retry", { assurance: "tailnet" }),
+      /worktree/,
+    );
+    renameSync(path + "-missing", path);
+    if (author === "human")
+      recordMessage(box.dir, "demo", worker.thread, "retry now", { assurance: "tailnet" });
+    else {
+      box.setResult(line({ kind: "thread.send", thread: worker.thread, text: "retry now" }));
+      await newThread(box.dir, box.env, {
+        project: "demo",
+        agent: "claude",
+        origin: "human",
+        brief: "send",
+        role: "coordinator",
+      });
+      await settle(box.dir);
+    }
+    box.setResult("resumed");
+    await runHub(box.dir, box.env, hubOnce);
+    await settle(box.dir);
+    assert.equal(view().state, "idle");
+    const after = readRecord(box.dir, worker.casmId);
+    assert.equal(after.nativeId, record.nativeId);
+    assert.equal(after.turns.length, 3);
+    assert.match(after.prompt, /retry now/);
+    assert.equal(
+      readEvents(box.dir, "demo").filter(
+        (e) => e.kind === "delivered" && e.thread === worker.thread,
+      ).length,
+      1,
+    );
+    assert.ok(!readEvents(box.dir, "demo").some((e) => e.kind === "coordinator.renewed"));
+  });
+}

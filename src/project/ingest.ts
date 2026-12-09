@@ -4,7 +4,8 @@
 // ledger never lags a finished turn even without a hub.
 import { errorMessage } from "../state.ts";
 import type { SessionRecord } from "../state.ts";
-import { currentSession } from "./derive.ts";
+import { failedTurnProblem, recordLookup } from "./thread.ts";
+import { currentSession, deriveThread } from "./derive.ts";
 import { putFromBranch } from "./files.ts";
 import { PREFIX, read, splitLines } from "./protocol.ts";
 import type { Budget, Proto } from "./protocol.ts";
@@ -91,6 +92,12 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
     case "thread.send": {
       const problem = threadProblem(events, fields.thread as string);
       if (problem !== null) return problem;
+      const lookup = recordLookup(context.dir);
+      const view = deriveThread(events, String(fields.thread), lookup);
+      if (view.state === "failed") {
+        const reason = failedTurnProblem(events, view, view.casmId ? lookup(view.casmId) : null);
+        if (reason) return reason;
+      }
       return {
         kind: "message",
         origin: "agent",
