@@ -26,7 +26,7 @@ function Recover({
     const controller = new AbortController();
     passkey.current = controller;
     setSigning(true);
-    say("passkey で確かめています…");
+    say("passkey で確かめています…", "progress");
     try {
       const start = action === "start";
       const path = start ? "/api/system/hub/start" : projectBase(project) + "/coordinator/renew";
@@ -36,7 +36,7 @@ function Recover({
         controller.signal,
       );
       controller.signal.throwIfAborted();
-      say(start ? "hub の起動を待っています…" : "調整役を立て直しています…");
+      say(start ? "hub の起動を待っています…" : "調整役を立て直しています…", "progress");
       await api(path, { credential }, controller.signal);
       await cache.invalidateQueries({ queryKey: projectKey(project) }, { throwOnError: true });
       if (start && !cache.getQueryData(inboxQuery(project).queryKey)?.hub.running)

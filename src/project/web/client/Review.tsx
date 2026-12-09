@@ -220,7 +220,7 @@ function useClose(data: ThreadResponse) {
     const controller = new AbortController();
     passkey.current = controller;
     setSigning(true);
-    say(plan ? "納品案を passkey で承認します…" : "passkey で確かめています…");
+    say(plan ? "納品案を passkey で承認します…" : "passkey で確かめています…", "progress");
     try {
       const base = threadBase(project, id);
       const credential = await sign(

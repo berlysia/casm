@@ -10,7 +10,7 @@ import {
   Loader2,
   ShieldAlert,
 } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { ThreadResponse } from "../types.ts";
 import { useOutgoingMessages, useReply } from "./Composer.tsx";
@@ -161,7 +161,7 @@ function Question({
     const controller = new AbortController();
     passkey.current = active.current = controller;
     setSigning(true);
-    say("passkey で確かめています…");
+    say("passkey で確かめています…", "progress");
     const base = `${projectBase(project)}/cards/${encodeURIComponent(card.card)}`;
     try {
       const credential = await sign(`${base}/challenge`, { option }, controller.signal);
@@ -546,17 +546,40 @@ export function Chat({
 export function ChatScroll({
   children,
   follow,
+  resetOnMobileShow = false,
 }: {
   children: ReactNode;
   follow: { current: boolean };
+  resetOnMobileShow?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const wasVisible = useRef(false);
   useLayoutEffect(() => {
     follow.current = true;
   }, [follow]);
+  const scrollToEnd = useCallback(() => {
+    const el = ref.current!;
+    const visible = el.getClientRects().length > 0;
+    if (
+      visible &&
+      !wasVisible.current &&
+      resetOnMobileShow &&
+      matchMedia("(max-width: 759px)").matches
+    ) {
+      follow.current = true;
+    }
+    wasVisible.current = visible;
+    if (visible && el.clientHeight > 0 && follow.current) el.scrollTop = el.scrollHeight;
+  }, [follow, resetOnMobileShow]);
+  useLayoutEffect(scrollToEnd);
   useLayoutEffect(() => {
-    if (follow.current) ref.current!.scrollTop = ref.current!.scrollHeight;
-  });
+    const el = ref.current!;
+    // Live output and composer resizing can change the layout without rerendering ChatScroll.
+    const observer = new ResizeObserver(scrollToEnd);
+    observer.observe(el);
+    observer.observe(el.firstElementChild!);
+    return () => observer.disconnect();
+  }, [scrollToEnd]);
   return (
     <div
       ref={ref}
