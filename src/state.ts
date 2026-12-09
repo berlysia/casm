@@ -6,6 +6,7 @@ import {
   chmodSync,
   fchmodSync,
   fstatSync,
+  fsyncSync,
   lstatSync,
   linkSync,
   mkdirSync,
@@ -368,9 +369,16 @@ export function acquireKeyedLock(
   const path = join(ensurePrivateSubdir(dir, "locks"), key.replace(":", "_"));
   const owner: Owner = { pid: process.pid, start: processStart(process.pid), token: randomUUID() };
   // Publish a fully initialized owner. A process killed before link() only leaves
-  // its private staging file, never an empty lock that nobody can reclaim.
+  // its private staging file. fsync before link(): without it, a machine that stops
+  // (a WSL shutdown) can keep the link but lose the data, leaving an empty lock.
   const staged = path + "." + owner.token;
-  writeFileSync(staged, JSON.stringify(owner), { mode: 0o600, flag: "wx" });
+  const stagedFd = openSync(staged, "wx", 0o600);
+  try {
+    writeFileSync(stagedFd, JSON.stringify(owner));
+    fsyncSync(stagedFd);
+  } finally {
+    closeSync(stagedFd);
+  }
   function claim(name: string): boolean {
     try {
       linkSync(staged, name);
@@ -383,15 +391,23 @@ export function acquireKeyedLock(
       try {
         const before = fstatSync(fd);
         if ((before.mode & 0o077) !== 0) throw failure(3, "Unsafe lock permissions");
-        const prior = JSON.parse(readFileSync(fd, "utf8")) as Owner;
-        if (processMatches(prior.pid, prior.start)) return false;
+        // Owners are published whole by link(), so a lock that does not parse was never
+        // written to disk (a crash before the data was flushed) and has no live owner.
+        let prior: Owner | null = null;
+        try {
+          prior = JSON.parse(readFileSync(fd, "utf8")) as Owner;
+        } catch (parseError) {
+          if (!(parseError instanceof SyntaxError)) throw parseError;
+        }
+        if (prior && processMatches(prior.pid, prior.start)) return false;
         // Serialize reapers of this particular owner. stat/unlink alone allows a
         // second reaper to unlink whoever won the race to replace the dead owner.
+        const ownerId = prior ? prior.token : `unreadable:${before.dev}:${before.ino}`;
         const guard =
           path +
           ".reap-" +
           createHash("sha256")
-            .update(name + ":" + prior.token)
+            .update(name + ":" + ownerId)
             .digest("hex");
         if (!claim(guard)) return false;
         try {
