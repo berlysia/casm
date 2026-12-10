@@ -108,9 +108,9 @@ export async function renewCoordinator(
   origin: "human" | "hub",
   extraEvent: Record<string, unknown> = {},
   failedSession?: string,
+  casmId: string = randomUUID(),
 ): Promise<string> {
   const config = requireActiveProject(dir, project);
-  const casmId = randomUUID();
   const handle = `${config.coordinator}:casm-${casmId}`;
   appendEvents(dir, project, (events) => {
     if (failedSession !== undefined) {

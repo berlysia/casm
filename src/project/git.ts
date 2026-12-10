@@ -1,5 +1,7 @@
 // Resolve project branches without reading or changing the checkout's index or HEAD.
 import { spawnSync } from "node:child_process";
+import { statSync } from "node:fs";
+import type { SessionRecord } from "../state.ts";
 import { failure } from "../state.ts";
 
 export function repoGit(repo: string, args: string[], env = process.env) {
@@ -77,4 +79,27 @@ export function isSshLocked(error: unknown): boolean {
   return /\bssh-route:\s*no key in the agent\b|\bkeys\s+ssh\s+unlock\b|\bpermission denied\s*\(publickey(?:,[\w-]+)*\)/i.test(
     message,
   );
+}
+
+export function resumeLocationProblem(record: SessionRecord): string | null {
+  const tree = record.worktree;
+  if (
+    record.mode === "worktree" &&
+    (!tree ||
+      tree.removed ||
+      tree.path !== record.cwd ||
+      repoGit(tree.path, ["symbolic-ref", "-q", "HEAD"]).stdout?.trim() !==
+        "refs/heads/" + tree.branch ||
+      !repoGit(tree.repo, ["worktree", "list", "--porcelain", "-z"])
+        .stdout?.split("\0\0")
+        .some(
+          (entry) =>
+            entry.split("\0")[0] === "worktree " + tree.path &&
+            entry.split("\0").includes("branch refs/heads/" + tree.branch),
+        ))
+  )
+    return "再開に必要な worktree が失われています";
+  if (!statSync(record.cwd, { throwIfNoEntry: false })?.isDirectory())
+    return "再開に必要な作業ディレクトリがありません";
+  return null;
 }

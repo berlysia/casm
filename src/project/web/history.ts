@@ -5,7 +5,8 @@ function integer(query: URLSearchParams, key: string) {
   const raw = query.get(key);
   if (raw === null) return undefined;
   const n = Number(raw);
-  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n) || n < 1) throw failure(2, `Invalid ${key}`);
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n) || n < (key === "afterSeq" ? 0 : 1))
+    throw failure(2, `Invalid ${key}`);
   return n;
 }
 

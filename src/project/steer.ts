@@ -1,3 +1,5 @@
+import { steerDir, steerInbox, CLAIMED, names, readJson, type Inbox } from "./steer-inbox.ts";
+export { steerDir, steerInbox, type Inbox } from "./steer-inbox.ts";
 // casm project: messages for a thread whose turn is still running. Without this they wait for the
 // turn to end, so the coordinator or the person cannot steer a thread while it works.
 //
@@ -13,22 +15,22 @@ import {
   accessSync,
   constants,
   mkdirSync,
-  readdirSync,
-  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
   statSync,
 } from "node:fs";
 import { delimiter, join } from "node:path";
+import { claimDelivery, finishClaim, reserveInterrupt } from "./queue-control.ts";
+import { queueIndex } from "./queue-state.ts";
 import { cancel } from "../run.ts";
 import { atomicWrite } from "../state.ts";
 import type { SessionRecord } from "../state.ts";
 import { eventBody } from "./body.ts";
 import { cardsOf, visible } from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
-import { appendEvents, COORD } from "./store.ts";
-import type { Event, NewEvent } from "./store.ts";
+import { append, appendEvents, COORD, readEvents } from "./store.ts";
+import type { Event } from "./store.ts";
 
 export type SteerMode = "hook" | "interrupt";
 
@@ -38,25 +40,6 @@ export function steerMode(agent: string): SteerMode | null {
   if (agent === "agy" || agent === "opencode") return "interrupt";
   return null;
 }
-
-export function steerDir(dir: string): string {
-  return join(dir, "steer");
-}
-const SAFE_ID = /^[A-Za-z0-9._-]+$/;
-export function steerInbox(dir: string, casmId: string): string {
-  if (!SAFE_ID.test(casmId)) throw new Error("unexpected casm id: " + casmId);
-  return join(steerDir(dir), `${casmId}.json`);
-}
-const CLAIMED = /^(?<casmId>[A-Za-z0-9._-]+)\.json\.[A-Za-z0-9-]+\.claimed$/;
-
-export type Inbox = {
-  project: string;
-  thread: string;
-  casmId: string;
-  turn: number;
-  seqs: number[];
-  text: string;
-};
 
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
@@ -123,21 +106,6 @@ function steers(event: Event): boolean {
   return event.kind === "message" || event.kind === "card.answered";
 }
 
-function readJson<T>(path: string): T | null {
-  try {
-    return JSON.parse(readFileSync(path, "utf8")) as T;
-  } catch {
-    return null;
-  }
-}
-function names(dir: string): string[] {
-  try {
-    return readdirSync(steerDir(dir));
-  } catch {
-    return [];
-  }
-}
-
 // Claimed inboxes of this project become "delivered" events for the turn that claimed them.
 export function collectClaims(dir: string, project: string): number {
   let collected = 0;
@@ -169,6 +137,7 @@ export function collectClaims(dir: string, project: string): number {
               casmId: inbox.casmId,
               turn: inbox.turn,
               steered: true,
+              ...(inbox.claim !== undefined && { claim: inbox.claim }),
             },
           ],
     );
@@ -208,6 +177,15 @@ export function retractStale(
       continue;
     if (!retract(path)) collectClaims(dir, project);
   }
+  // If publication never happened, or the inbox outlived the turn, release the reservation.
+  // Check the live name first: if a hook won rename(), its .claimed file is now collectable.
+  for (const claim of queueIndex(visible(readEvents(dir, project))).claims.values()) {
+    if (!claim.hook || inboxOf(dir, String(claim.casmId))?.claim === claim.seq) continue;
+    collectClaims(dir, project);
+    appendEvents(dir, project, (events) =>
+      queueIndex(visible(events)).claims.has(claim.seq) ? [finishClaim(claim, false)] : [],
+    );
+  }
 }
 
 function runningTurn(record: SessionRecord | null): number | null {
@@ -229,20 +207,34 @@ export async function steerRunning(
     if (view.thread === COORD || view.state !== "working") continue;
     if (view.casmId === null || view.handle === null) continue;
     const mode = steerMode(view.agent);
-    if (mode === null) continue;
+
     const record = recordOf(view.casmId);
     const turn = runningTurn(record);
     if (turn === null) continue;
     const pending = view.undelivered.filter(steers);
     if (pending.length === 0) continue;
+    if (pending.some((e) => e.interrupt === true)) {
+      if (reserveInterrupt(dir, project, view, turn))
+        await cancel(view.handle, env, dir, { interrupted: true, turn });
+      continue;
+    }
+    if (mode === null) continue;
     const parts = pending.map((event) => eventBody(event, cards, byThread, all, null));
     const tainted = parts.some((part) => part.tainted);
     const seqs = pending.map((event) => event.seq);
     if (mode === "hook" && !tainted) {
       const path = steerInbox(dir, view.casmId);
       const current = readJson<Inbox>(path);
-      if (current !== null && JSON.stringify(current.seqs) === JSON.stringify(seqs)) continue;
+      if (current !== null) continue;
+      if (view.agent === "codex" && !codexTakesHook(dir, env)) continue;
+      const claim = claimDelivery(dir, project, view, pending, {
+        casmId: view.casmId,
+        turn,
+        hook: true,
+      });
+      if (!claim) continue;
       const inbox: Inbox = {
+        claim: claim.seq,
         project,
         thread: view.thread,
         casmId: view.casmId,
@@ -254,26 +246,18 @@ export async function steerRunning(
         ].join("\n\n"),
       };
       mkdirSync(steerDir(dir), { recursive: true, mode: 0o700 });
-      atomicWrite(path, JSON.stringify(inbox));
+      try {
+        atomicWrite(path, JSON.stringify(inbox));
+      } catch (error) {
+        append(dir, project, finishClaim(claim, false));
+        throw error;
+      }
       continue;
     }
-    const interrupt: NewEvent = {
-      kind: "thread.interrupt",
-      origin: "hub",
-      thread: view.thread,
-      casmId: view.casmId,
-      turn,
-      seqs,
-      reason: tainted ? "tainted" : "no hook",
-    };
-    appendEvents(dir, project, (latest) =>
-      latest.some(
-        (e) => e.kind === "thread.interrupt" && e.casmId === view.casmId && e.turn === turn,
-      )
-        ? []
-        : [interrupt],
-    );
-    await cancel(view.handle, env, dir, { interrupted: true, turn });
+    if (
+      reserveInterrupt(dir, project, view, turn, { seqs, reason: tainted ? "tainted" : "no hook" })
+    )
+      await cancel(view.handle, env, dir, { interrupted: true, turn });
   }
 }
 

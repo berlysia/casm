@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { claimDelivery, finishClaim, reconcileLaunches } from "./queue-control.ts";
 // casm project stage 2: compacting the coordinator (CP19). When its context or turn count passes
 // the project's threshold, the hub spends one turn asking for a handoff note, then starts a fresh
 // session from the ledger digest plus that note. Threads are never replaced automatically; inbox
@@ -63,7 +65,12 @@ export async function compactStep(
 ): Promise<boolean> {
   const coord = list.find((view) => view.thread === COORD);
   if (coord === undefined || coord.casmId === null) return false;
-  if (coord.state === "working" || coord.state === "failed") return false;
+  if (
+    coord.undelivered.some((e) => e.interrupt === true) ||
+    coord.state === "working" ||
+    coord.state === "failed"
+  )
+    return false;
   let events = readEvents(dir, project);
   let started = compacting(events);
   if (started === null) {
@@ -81,19 +88,19 @@ export async function compactStep(
       e.kind === "delivered" && e.thread === COORD && e.compact === true && e.seq > started.seq,
   );
   if (asked === undefined) {
+    const claim = claimDelivery(dir, project, coord, [], {
+      casmId: coord.casmId,
+      turn: coord.turns + 1,
+      prompt: HANDOFF_PROMPT,
+      compact: true,
+    });
+    if (!claim) return false;
     try {
-      const record = await resume(coord.handle!, HANDOFF_PROMPT, 1800, env, dir, undefined, true);
-      append(dir, project, {
-        kind: "delivered",
-        origin: "hub",
-        thread: COORD,
-        seqs: [],
-        casmId: record.casmId,
-        turn: record.turns.length + 1,
-        compact: true,
-      });
+      await resume(coord.handle!, HANDOFF_PROMPT, 1800, env, dir, undefined, true);
+      append(dir, project, finishClaim(claim, true));
       return true;
     } catch (error) {
+      reconcileLaunches(dir, project);
       if ((error as Failure).exitCode === 4) return false;
       // The old session cannot take the handoff turn: replace it without a note.
     }
@@ -128,8 +135,11 @@ export async function compactStep(
     digest(dir, project, reason, note),
     ...(rest === null ? [] : [rest.text]),
   ].join("\n\n");
+  const casmId = randomUUID();
+  const claim = claimDelivery(dir, project, coord, pending, { casmId, turn: 1, prompt: body });
+  if (!claim) return false;
   try {
-    const casmId = await renewCoordinator(
+    await renewCoordinator(
       dir,
       tainted ? { ...env, CASM_PROJECT_TAINTED: "1" } : env,
       project,
@@ -137,17 +147,12 @@ export async function compactStep(
       body,
       "hub",
       handoff === undefined ? {} : { handoff: handoff.seq },
+      undefined,
+      casmId,
     );
-    if (pending.length > 0)
-      append(dir, project, {
-        kind: "delivered",
-        origin: "hub",
-        thread: COORD,
-        seqs: pending.map((e) => e.seq),
-        casmId,
-        turn: 1,
-      });
+    append(dir, project, finishClaim(claim, true));
   } catch {
+    reconcileLaunches(dir, project);
     // renewCoordinator recorded coordinator.failed.
   }
   return true;

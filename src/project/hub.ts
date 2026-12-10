@@ -1,8 +1,16 @@
+import { queueIndex } from "./queue-state.ts";
+import { randomUUID } from "node:crypto";
+import {
+  reserveInterrupt,
+  claimDelivery,
+  finishClaim,
+  reconcileLaunches,
+} from "./queue-control.ts";
 import { approvedDelivery } from "./delivery-state.ts";
 // casm project: the hub. A deterministic loop, not an agent: it opens requested threads, reports
 // finished turns to the coordinator, and wakes threads that have undelivered events with one
-// resume each. Delivery is at least once: a crash between the resume and its "delivered" record
-// delivers the same seqs again, which the body's [seq N] markers let the reader see.
+// resume each. The ledger reserves each prompt before launch so a restarted hub can reconcile
+// the session and turn before deciding whether to deliver its seqs again.
 import { setTimeout as delay } from "node:timers/promises";
 import { stamped } from "../progress.ts";
 import { sanitize } from "./protocol.ts";
@@ -47,7 +55,7 @@ import { record as recordOutcome } from "./route.ts";
 import { failedTurnProblem, newThread, recordLookup, startWaiting } from "./thread.ts";
 import { sshWatcher } from "./ssh-watch.ts";
 import type { SshGate } from "./ssh-watch.ts";
-import { isSshLocked, observeCheckout } from "./git.ts";
+import { isSshLocked, observeCheckout, resumeLocationProblem } from "./git.ts";
 import { observedDelivery, resumeDeliveries } from "./delivery.ts";
 import { startVerifies, verifyConfig, verifyOf } from "./verify.ts";
 import { collectClaims, retractStale, steerRunning } from "./steer.ts";
@@ -232,10 +240,11 @@ async function interruptCoordinator(
   const events = readEvents(dir, project);
   const view = deriveThread(events, COORD, recordLookup(dir));
   if (view.state !== "working" || !view.handle || !view.casmId) return;
-  const turn = view.turns + 1;
-  if (
-    events.some((e) => e.kind === "coord.interrupt" && e.casmId === view.casmId && e.turn === turn)
-  )
+  const record = recordLookup(dir)(view.casmId);
+  if (record?.status !== "running") return;
+  const turn = record.turns.length + 1;
+  if (!view.undelivered.some((e) => e.interrupt === true)) return;
+  if (reserveInterrupt(dir, project, view, turn))
     await cancel(view.handle, env, dir, { interrupted: true, turn });
 }
 
@@ -243,33 +252,36 @@ function utcDay(at: string): string {
   return at.slice(0, 10);
 }
 // Agent messages to one thread beyond the daily limit are refused instead of delivered.
-function limitSends(dir: string, project: string, config: ProjectConfig, events: Event[]): void {
-  const counts = new Map<string, number>();
-  const refused = new Set(
-    events.filter((e) => e.kind === "thread.refused").map((e) => e.about as number),
-  );
-  for (const event of visible(events)) {
-    if (event.kind !== "message" || event.origin !== "agent" || event.thread === COORD) continue;
-    if (refused.has(event.seq)) continue;
-    const key = `${event.thread}|${utcDay(event.at)}`;
-    const count = (counts.get(key) ?? 0) + 1;
-    counts.set(key, count);
-    if (count > config.autonomy.threadSendsPerDay)
-      append(dir, project, {
-        kind: "thread.refused",
-        origin: "hub",
-        thread: event.thread!,
-        about: event.seq,
-        reason: `more than ${config.autonomy.threadSendsPerDay} agent messages today`,
-      });
-  }
+function limitSends(dir: string, project: string, config: ProjectConfig): void {
+  appendEvents(dir, project, (all) => {
+    const events = visible(all);
+    const { refused, withdrawn } = queueIndex(events);
+    const counts = new Map<string, number>();
+    const out: NewEvent[] = [];
+    for (const event of events) {
+      if (event.kind !== "message" || event.origin !== "agent" || event.thread === COORD) continue;
+      if (withdrawn.has(event.seq) || refused.has(event.seq)) continue;
+      const key = `${event.thread}|${utcDay(event.at)}`;
+      const count = (counts.get(key) ?? 0) + 1;
+      counts.set(key, count);
+      if (count > config.autonomy.threadSendsPerDay)
+        out.push({
+          kind: "thread.refused",
+          origin: "hub",
+          thread: event.thread!,
+          about: event.seq,
+          reason: `more than ${config.autonomy.threadSendsPerDay} agent messages today`,
+        });
+    }
+    return out;
+  });
 }
 function permanent(error: Failure): boolean {
   return error.exitCode === 2 || error.exitCode === 5 || /Session not found/.test(error.message);
 }
 
 function interruptPriority(view: ThreadView): number {
-  return Number(view.thread === COORD && view.undelivered.some((e) => e.interrupt === true));
+  return Number(view.undelivered.some((e) => e.interrupt === true));
 }
 
 async function wake(
@@ -362,15 +374,22 @@ async function wake(
     );
     const workerEnv =
       body.tainted || (interrupted && view.tainted) ? { ...env, CASM_PROJECT_TAINTED: "1" } : env;
-    const seqs = pending.map((event) => event.seq);
+    const fresh = recovering || renewing || switching || view.casmId === null;
+    const casmId = fresh ? randomUUID() : view.casmId!;
+    const prompt = renewing
+      ? coordPrevious!.prompt + "\n\n" + body.text
+      : switching
+        ? digest(dir, project, "調整役の切り替え") + "\n\n" + body.text
+        : body.text;
+    const claim = claimDelivery(dir, project, view, pending, {
+      casmId,
+      turn: fresh ? 1 : (previous?.turns.length ?? view.turns) + 1,
+      prompt,
+    });
+    if (!claim) continue;
     try {
       if (recovering || renewing || switching) {
-        const prompt = renewing
-          ? coordPrevious!.prompt + "\n\n" + body.text
-          : switching
-            ? digest(dir, project, "調整役の切り替え") + "\n\n" + body.text
-            : body.text;
-        const casmId = await renewCoordinator(
+        await renewCoordinator(
           dir,
           workerEnv,
           project,
@@ -379,51 +398,35 @@ async function wake(
           "hub",
           {},
           recovering ? view.casmId! : undefined,
-        );
-        append(dir, project, {
-          kind: "delivered",
-          origin: "hub",
-          thread: COORD,
-          seqs,
           casmId,
-          turn: 1,
-        });
+        );
       } else if (view.thread === COORD && view.casmId === null) {
-        const created = await newThread(dir, workerEnv, {
+        await newThread(dir, workerEnv, {
           project,
+          casmId,
           agent: config.coordinator,
           ...(config.coordinatorModel === undefined ? {} : { model: config.coordinatorModel }),
           ...(config.coordinatorEffort === undefined ? {} : { effort: config.coordinatorEffort }),
-          brief: body.text,
+          brief: prompt,
           title: "調整役",
           role: "coordinator",
           origin: "hub",
-        });
-        append(dir, project, {
-          kind: "delivered",
-          origin: "hub",
-          thread: COORD,
-          seqs,
-          casmId: created.casmId,
-          turn: 1,
         });
       } else {
         if (view.state === "failed") {
           const problem = failedTurnProblem(events, view, previous);
           if (problem) throw failure(2, problem);
         }
-        const record = await resume(view.handle!, body.text, 1800, workerEnv, dir, undefined, true);
-        append(dir, project, {
-          kind: "delivered",
-          origin: "hub",
-          thread: view.thread,
-          seqs,
-          casmId: record.casmId,
-          turn: record.turns.length + 1,
-        });
+        if (interrupted && previous && view.thread !== COORD) {
+          const problem = resumeLocationProblem(previous);
+          if (problem) throw failure(2, problem);
+        }
+        await resume(view.handle!, prompt, 1800, workerEnv, dir, undefined, true);
       }
+      append(dir, project, finishClaim(claim, true));
       woke += 1;
     } catch (error) {
+      reconcileLaunches(dir, project);
       const failed = error as Failure;
       if (failed.exitCode === 4 || recovering) continue;
       const reason = errorMessage(failed).slice(0, 500);
@@ -514,6 +517,7 @@ export async function sweep(
   const release = acquireKeyedLock(dir, `sweep:${project}`);
   try {
     const config = requireActiveProject(dir, project);
+    reconcileLaunches(dir, project);
     const graceMs = milliseconds(env, "CASM_HUB_GRACE_MS", 60_000);
     failOrphans(dir, project, views(dir, project).list, graceMs);
     processProposals(dir, project);
@@ -532,7 +536,7 @@ export async function sweep(
     if (unhandledRequests(requestEvents).some((request) => request.cardId === null))
       await processRequests(dir, env, project, config, canStart, ssh);
     if (stopping()) return 0;
-    limitSends(dir, project, config, readEvents(dir, project));
+    limitSends(dir, project, config);
     try {
       if (!ssh?.blocked("checkout")) observeCheckout(config.repo, config.defaultBranch, env);
     } catch (error) {
