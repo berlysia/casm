@@ -1,3 +1,4 @@
+import { webStaticHash } from "../../src/project/runtime.ts";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures.ts";
 import { questions, review } from "./seed.ts";
@@ -15,7 +16,7 @@ import { memoryDir } from "../../src/project/memory.ts";
 
 const workspace = "/#/p/demo/t/" + questions;
 const service = { running: true, generation: "first", updateAvailable: false };
-const state = { staticHash: "initial", web: service, hub: service };
+const state = { staticHash: webStaticHash(), web: service, hub: service };
 async function systemStream(page: Page, update = false) {
   await page.route("**/api/events", (route) =>
     route.fulfill({

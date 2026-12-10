@@ -188,11 +188,16 @@
   body {
     margin: 0 auto;
     max-width: 60rem;
-    padding: 0 1rem 5.5rem;
+    --page-inset: 1rem;
+    padding-bottom: 5.5rem;
     background-color: var(--bg-canvas);
     color: var(--fg);
     overflow-wrap: anywhere;
     -webkit-font-smoothing: antialiased;
+  }
+
+  #main {
+    padding-inline: var(--page-inset);
   }
 
   h1,
@@ -300,7 +305,7 @@
     gap: 0.5rem;
     height: 3.25rem;
     padding: 0 0.85rem;
-    margin: 0 -1rem 0.5rem;
+    margin-bottom: 0.5rem;
     background-color: var(--bg-surface);
     border-bottom: 1px solid var(--border);
   }
@@ -1436,9 +1441,9 @@
     inset: 0 0 0 auto;
     margin: 0;
     padding: 0;
-    width: min(56rem, 100vw);
+    width: min(56rem, 100%);
     height: 100dvh;
-    max-width: 100vw;
+    max-width: 100%;
     max-height: 100dvh;
     border: 0;
     border-left: 1px solid var(--border);
@@ -1613,7 +1618,6 @@
 
   @media (max-width: 759px) {
     dialog.library {
-      width: 100vw;
       border-left: 0;
     }
 
@@ -2733,6 +2737,11 @@
     word-break: break-all;
   }
 
+  /* The table has a local scrollport. Keep long links readable there. */
+  .md table a {
+    word-break: normal;
+  }
+
   /* High-contrast Markdown inside blue right-hand bubbles */
   .msg-right:not(.msg-proxy) .md a {
     color: #ffffff;
@@ -2858,7 +2867,7 @@ button[aria-busy="true"]:disabled {
 
 @media (max-width: 759px) {
   body {
-    padding: 0 0.65rem 5.5rem;
+    --page-inset: 0.65rem;
   }
 
   body.workspace-mode {
@@ -2866,7 +2875,7 @@ button[aria-busy="true"]:disabled {
   }
 
   .topbar {
-    margin: 0 -0.65rem 0.35rem;
+    margin-bottom: 0.35rem;
     padding: 0 0.65rem;
   }
 
@@ -3152,6 +3161,14 @@ button[aria-busy="true"]:disabled {
   /* The coordinator's agent and model, and the form that switches them */
   .pane-main > .pane-head {
     position: relative;
+  }
+  .coord-model,
+  .coord-model > summary,
+  .coord-model .badge {
+    max-width: 100%;
+  }
+  .coord-model .badge {
+    white-space: normal;
   }
   .coord-model > summary {
     display: inline-flex;

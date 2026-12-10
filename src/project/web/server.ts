@@ -10,7 +10,7 @@ import {
   restartStatus,
   startHub,
   systemStatus,
-  versions,
+  webStaticHash,
 } from "../runtime.ts";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
@@ -157,7 +157,7 @@ export async function createWebHandler(
       ),
     };
   }
-  let staticHash = versions(options.sourceRoot).staticHash;
+  let staticHash = webStaticHash(options.sourceRoot);
   let current = await loadAssets(ensureWebBuild);
   let rebuilding: Promise<void> | undefined;
   let previous: typeof current | undefined;
@@ -877,7 +877,7 @@ export async function createWebHandler(
     if (target.startsWith("/assets/") && target.split("?", 1)[0] !== path) throw new NotFound(path);
     if (method === "GET" && !path.startsWith("/api/")) {
       if (path === "/" || path === "/enroll") {
-        const hash = versions(options.sourceRoot).staticHash;
+        const hash = webStaticHash(options.sourceRoot);
         if (hash !== staticHash) {
           // A source deletion can change the hash without advancing the newest input mtime.
           rebuilding ??= loadAssets(buildWeb)

@@ -8,6 +8,7 @@ import {
   response,
   serveWorkspace,
   shots,
+  staticHash,
   thread,
 } from "./shot-fixture.ts";
 
@@ -69,7 +70,7 @@ const options = {
   allowCredentials: [{ id: "AQ", type: "public-key" }],
 };
 const service = { running: true, generation: "a", updateAvailable: false };
-const system = { staticHash: "one", web: service, hub: service };
+const system = { staticHash, web: service, hub: service };
 const diff = {
   branch: plan.branch,
   files: " palette.txt | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)",

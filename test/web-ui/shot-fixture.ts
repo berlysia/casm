@@ -1,8 +1,10 @@
+import { webStaticHash } from "../../src/project/runtime.ts";
 import type { Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import type { Event, ThreadView } from "../../src/project/types.ts";
 import type { ThreadResponse } from "../../src/project/web/types.ts";
 
+export const staticHash = webStaticHash();
 export const site = new URL("../../.web-dist/current/", import.meta.url);
 export const shots = new URL("../../shots/", import.meta.url);
 export const origin = "http://casm.local";
@@ -59,9 +61,10 @@ export async function serveWorkspace(
     const url = new URL(route.request().url());
     const path = url.pathname;
     if (url.origin !== expectedOrigin) return route.abort();
-    if (path === "/" || Object.hasOwn(manifest, path)) {
+    const isDocument = path === "/" || path === "/enroll";
+    if (isDocument || Object.hasOwn(manifest, path)) {
       return route.fulfill({
-        body: await readFile(new URL(path === "/" ? "index.html" : path.slice(1), site)),
+        body: await readFile(new URL(isDocument ? "index.html" : path.slice(1), site)),
         contentType: manifest[path] ?? "text/html; charset=utf-8",
         headers: {
           "content-security-policy":
