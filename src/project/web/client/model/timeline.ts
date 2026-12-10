@@ -1,4 +1,4 @@
-import type { Card, Event, QueueMessage, QueueMessageState, ThreadView } from "../../../types.ts";
+import type { Attachment, Card, Event, QueueMessage, QueueMessageState, ThreadView } from "../../../types.ts";
 import type { InboxResponse, ThreadResponse } from "../../types.ts";
 import { awaitsDeliveryApproval, isCardAnswerable, isCardOpen } from "./cards.ts";
 import { stateLabel, verdictLabel } from "./status.ts";
@@ -45,6 +45,7 @@ type Item =
       text: string;
       tainted: boolean;
       undelivered: boolean;
+      attachments?: Attachment[];
       queue?: QueueMessageState;
       tone: "relay" | "proxy" | null;
       mentions?: ThreadMention[];
@@ -53,7 +54,7 @@ type Item =
   | { kind: "card"; card: Card; owner: CardOwner }
   | { kind: "delivery"; owner: DeliveryOwner }
   | { kind: "answer"; question: string; text: string }
-  | { kind: "log"; eventKind: string; text: string }
+  | { kind: "log"; eventKind: string; text: string; attachments?: Attachment[] }
   | { kind: "brief"; text: string };
 
 export type ConversationItem = Item & { seq: number; at: string | null };
@@ -138,6 +139,7 @@ function message(
     tone,
     tainted: Boolean(event.tainted),
     undelivered,
+    ...(event.attachments?.length && { attachments: event.attachments }),
     ...(isQueueMessage(event) && { queue: event }),
   };
 }
@@ -187,6 +189,7 @@ function messageItem(event: Event, pending: ReadonlySet<number>): ConversationIt
       ...logItem(event),
       kind: "log",
       eventKind: "取り下げ済み",
+      ...(event.attachments?.length && { attachments: event.attachments }),
       text: String(event.text ?? ""),
     };
   const undelivered = isQueueMessage(event)

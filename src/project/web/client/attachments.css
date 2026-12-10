@@ -1,0 +1,71 @@
+.attachment-strip, .message-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+  min-width: 0;
+  max-width: 100%;
+}
+.attachment-strip {
+  max-height: min(8rem, 22dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1px;
+  margin: 0;
+  list-style: none;
+}
+.attachment-chip, .attachment-download, .attachment-photo {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: .55rem;
+  background: var(--bg-surface);
+  color: var(--fg);
+}
+.attachment-chip, .attachment-download {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  padding: .28rem .4rem;
+}
+.attachment-icon, .attachment-download > svg { flex: none; color: var(--accent-fg); }
+.attachment-icon {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: .3rem;
+  background: var(--bg-subtle);
+}
+.attachment-icon :is(canvas,img) { width: 100%; height: 100%; object-fit: contain; }
+.attachment-info { display: grid; min-width: 0; text-align: start; }
+.attachment-info > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .82rem; font-weight: 600; }
+.attachment-info small, .attachment-options small { color: var(--muted); font-size: .72rem; }
+.attachment-info [role=alert], .attachment-error { color: var(--red-fg); overflow-wrap: anywhere; }
+.attachment-error { margin: 0; font-size: .82rem; }
+.message-attachments { margin-block: .22rem; align-items: center; }
+.msg-right .message-attachments { justify-content: flex-end; }
+.attachment-download { text-decoration: none; padding: .45rem .6rem; }
+.attachment-photo { cursor: zoom-in; padding: .2rem; }
+.attachment-photo img { display: block; width: 8rem; height: 5.5rem; max-width: 100%; object-fit: contain; background: var(--bg-subtle); border-radius: .3rem; }
+.attachment-dialog {
+  width: min(25rem, calc(100% - 1.5rem));
+  max-height: 86dvh;
+  margin: auto;
+  padding: .85rem;
+  border: 1px solid var(--border);
+  border-radius: .8rem;
+  background: var(--bg-surface);
+  color: var(--fg);
+  box-shadow: 0 .8rem 3rem #0004;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.attachment-dialog::backdrop { background: #11182799; overflow: hidden; overscroll-behavior: contain; }
+.attachment-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .55rem; }
+.attachment-heading h2 { min-width: 0; overflow-wrap: anywhere; font-size: .95rem; font-weight: 650; }
+.attachment-options { display: grid; gap: .4rem; }
+.attachment-options button { justify-content: flex-start; height: auto; min-height: 2.75rem; text-align: start; white-space: normal; }
+.attachment-options button span { min-width: 0; overflow-wrap: anywhere; }
+.attachment-options small { flex: none; margin-inline-start: auto; }
+.attachment-lightbox { width: fit-content; max-width: calc(100% - 1rem); max-height: 96dvh; }
+.attachment-lightbox img { display: block; width: auto; max-width: 100%; max-height: 80dvh; object-fit: contain; margin: auto; }

@@ -1,5 +1,6 @@
+import { AttachmentPicker, AttachmentPreview, newDraftFile, selectionError, UploadTask, type AttachmentSource, type DraftFile } from "./Attachments.tsx";
 import { CornerUpLeft, Send, X } from "lucide-react";
-import type { QueueMessage, ThreadView } from "../../types.ts";
+import { MAX_ATTACHMENTS, type Attachment, type QueueMessage, type ThreadView } from "../../types.ts";
 import { canSendToThread, type DeliveryDiagnostic } from "./model/diagnostics.ts";
 import { DeliveryStatusBanner } from "./DeliveryStatusBanner.tsx";
 import { Button } from "./ui/index.tsx";
@@ -26,11 +27,12 @@ import { useThreadOperation, useWorkspace } from "./workspace-context.ts";
 
 type Outgoing = { attempt: number; text: string };
 type Receipt = Outgoing & { seq: number };
-type DraftContent = { text: string; reply?: { seq: number; label: string } | undefined };
+type DraftContent = { text: string; files?: DraftFile[] | undefined; reply?: { seq: number; label: string } | undefined };
 type DraftChoice = "combined" | "restored" | "original";
 type Recovery = { restored: DraftContent; original: DraftContent; choice: DraftChoice };
 type QueueAction = "withdraw" | "promote";
 type Draft = DraftContent & {
+  attachmentError?: string | undefined;
   recovery?: Recovery | undefined;
   queueAction?: { seq: number; action: QueueAction } | undefined;
   settledAttempt: number;
@@ -39,6 +41,8 @@ type Draft = DraftContent & {
 };
 type Drafts = Record<string, Draft>;
 const emptyDraft: Draft = { text: "", settledAttempt: 0, awaiting: [] };
+const hasDraft = (draft: DraftContent) => !!(draft.text || draft.reply || draft.files?.length);
+const uploading = (draft?: Draft) => draft?.files?.some(file => !!file.source);
 const draftKey = (thread?: string) => (thread ? `thread/${thread}` : "coord");
 const DraftContext = createContext<{
   values: Drafts;
@@ -57,7 +61,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
       return Object.fromEntries(
         Object.entries(saved).map(([key, draft]) => [
           key,
-          { ...emptyDraft, text: draft.text, reply: draft.reply, recovery: draft.recovery },
+          { ...emptyDraft, text: draft.text, reply: draft.reply, files: draft.files, recovery: draft.recovery },
         ]),
       );
     } catch {
@@ -72,7 +76,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     }
     const save = (event: Event) => {
       try {
-        const entries = Object.entries(drafts).filter(([, draft]) => draft.text || draft.reply);
+        const entries = Object.entries(drafts).filter(([, draft]) => hasDraft(draft) || draft.recovery);
         if (entries.length)
           sessionStorage.setItem(storageKey, JSON.stringify(Object.fromEntries(entries)));
       } catch {
@@ -93,9 +97,18 @@ export function DraftProvider({ children }: { children: ReactNode }) {
     <DraftContext.Provider value={{ values, setValues, showSending, sends }}>
       <div
         className="draft-contents"
-        data-drafts={Object.values(drafts).some((d) => !!d.text || !!d.reply)}
-        data-pending={sends.active.size > 0}
+        data-drafts={Object.values(drafts).some(d => hasDraft(d) || d.recovery)}
+        data-pending={sends.active.size > 0 || Object.values(drafts).some(uploading)}
       >
+        {Object.entries(drafts).flatMap(([key, draft]) => draft.files?.filter(f => f.source).map(file =>
+          <UploadTask key={file.key} project={project} file={file} settle={result => setValues(previous => {
+            const current = previous[key];
+            if (!current?.files?.some(f => f.key === result.key)) return previous;
+            const duplicate = result.id && current.files.some(f => f.id === result.id);
+            return { ...previous, [key]: { ...current, files: current.files.map(f => f.key !== result.key ? f : duplicate ?
+              { key: result.key, name: result.name, bytes: result.bytes, error: "同じファイルがすでに添付されています。" } : result) }};
+          })} />
+        ) ?? [])}
         {children}
       </div>
     </DraftContext.Provider>
@@ -157,7 +170,8 @@ export function useReply(thread?: string) {
 function recoveryContent({ restored, original, choice }: Recovery): DraftContent {
   if (choice === "combined")
     return {
-      text: restored.text + (original.text ? "\n" + original.text : ""),
+      text: [restored.text, original.text].filter(Boolean).join("\n"),
+      files: [...(restored.files ?? []), ...(original.files ?? []).filter(f => !f.id || !restored.files?.some(r => r.id === f.id))],
       reply: restored.reply ?? original.reply,
     };
   return choice === "restored" ? restored : original;
@@ -173,26 +187,31 @@ export function useQueueControl(thread: string | undefined, data: ThreadResponse
   const update = (apply: (draft: Draft) => Draft) =>
     setValues((previous) => ({ ...previous, [key]: apply(previous[key] ?? emptyDraft) }));
 
-  function restore(text: string, replyTo: number | null) {
+  function restore(text: string, replyTo: number | null, ids: string[], metadata: Attachment[] = []) {
     const source = data.events.find((event) => event.seq === replyTo);
     const label = replyTo && (data.replySources?.[replyTo]?.label ?? source?.text);
     const restored = {
       text,
+      files: ids.map(id => {
+        const file = metadata.find(f => f.id === id);
+        return { ...file, id, key: id, previewPath: id, name: file?.name ?? id.split("/").at(-1)! };
+      }),
       reply: replyTo ? { seq: replyTo, label: String(label ?? "") } : undefined,
     };
     update((draft) => {
-      const original = { text: draft.text, reply: draft.reply };
+      const original = { text: draft.text, reply: draft.reply, files: draft.files };
       const recovery: Recovery = { restored, original, choice: "combined" };
       return {
         ...draft,
         ...recoveryContent(recovery),
-        recovery: original.text || original.reply ? recovery : undefined,
+        attachmentError: undefined,
+        recovery: hasDraft(original) ? recovery : undefined,
       };
     });
   }
 
   async function change(seq: number, action: QueueAction) {
-    if (sends.active.has(key)) return;
+    if (sends.active.has(key) || uploading(values[key])) return;
     sends.active.add(key);
     update((draft) => ({ ...draft, queueAction: { seq, action } }));
     const path = threadBase(project, id) + "/messages/" + seq;
@@ -200,7 +219,7 @@ export function useQueueControl(thread: string | undefined, data: ThreadResponse
       const result = await api<QueueChangeResponse>(path + "/" + action, {});
       updateQueue(cache, project, [result.message], result.operationSeq);
       if (result.draft) {
-        restore(result.draft.text, result.draft.replyTo);
+        restore(result.draft.text, result.draft.replyTo, result.draft.attachments ?? [], result.message.attachments);
         say("");
       } else say("割り込みに変更しました", "ok");
     } catch (error) {
@@ -215,6 +234,7 @@ export function useQueueControl(thread: string | undefined, data: ThreadResponse
           restore(
             String(message.text ?? ""),
             typeof message.replyTo === "number" ? message.replyTo : null,
+            message.attachments?.map(file => file.id) ?? [], message.attachments,
           );
           say("取り下げを確認し、投稿を編集欄に戻しました", "ok");
         } else {
@@ -245,7 +265,7 @@ export function useQueueControl(thread: string | undefined, data: ThreadResponse
       void cache.invalidateQueries({ queryKey: projectKey(project) });
     }
   }
-  return { pending: values[key]?.queueAction, busy: sends.active.has(key), change };
+  return { pending: values[key]?.queueAction, busy: sends.active.has(key) || !!uploading(values[key]), change };
 }
 
 export function Composer({
@@ -282,13 +302,15 @@ export function Composer({
     const preset = form.has("preset");
     const original = String(form.get("text") ?? "");
     const text = original.trim();
-    if (!text) {
+    const files = preset ? [] : draft.files ?? [];
+    if (files.some(f => !f.id) || files.length > MAX_ATTACHMENTS) return null;
+    if (!text && !files.length) {
       say("内容を入力してください", "error");
       box.current?.focus();
       return null;
     }
     state.sends.active.add(key);
-    const message = { attempt: ++state.sends.next, text };
+    const message = { attempt: ++state.sends.next, text: text || files.map(f => f.name).join("、") };
     follow.current = true;
     state.showSending({ key, message, preset });
     let seq: number;
@@ -297,6 +319,7 @@ export function Composer({
         thread ? `${threadBase(project, thread)}/send` : `${projectBase(project)}/say`,
         {
           text,
+          ...(files.length && { attachments: files.map(f => f.id) }),
           ...(!preset && draft.reply && { replyTo: draft.reply.seq }),
           ...(canInterrupt &&
             (form.get("interrupt") || (!preset && interrupting)) && { interrupt: true }),
@@ -322,7 +345,7 @@ export function Composer({
     }
     update((value) => ({
       ...value,
-      ...(!preset && { text: "", reply: undefined, recovery: undefined }),
+      ...(!preset && { text: "", reply: undefined, recovery: undefined, files: undefined, attachmentError: undefined }),
       settledAttempt: message.attempt,
       awaiting: [...value.awaiting, { ...message, seq }],
     }));
@@ -333,6 +356,19 @@ export function Composer({
   }, null);
   const busy = draft.sending !== undefined || (pending && state.sends.active.has(key));
   const disabled = busy || switching || archived || locked;
+  const files = draft.files ?? [];
+  const tooMany = files.length > MAX_ATTACHMENTS;
+  const sendBlocked = disabled || !!draft.queueAction || tooMany || files.some(file => !file.id);
+  const attachmentDisabled = disabled || !!draft.queueAction;
+  function add(sources: AttachmentSource[]) {
+    if (!sources.length || attachmentDisabled || state.sends.active.has(key)) return;
+    const selection = sources.map(source => newDraftFile(source, "upload-" + Date.now() + "-" + ++state.sends.next));
+    update(value => {
+      const existing = value.files ?? [];
+      const error = selectionError(existing.length, selection);
+      return error ? { ...value, attachmentError: error } : { ...value, files: [...existing, ...selection], recovery: undefined, attachmentError: undefined };
+    });
+  }
   const banner = (!label || diagnostic.block?.action === "unlock_ssh") && (
     <DeliveryStatusBanner
       view={view}
@@ -365,8 +401,22 @@ export function Composer({
           className="composer"
           aria-label={recipient + "への送信"}
           action={submit}
+          onDragOver={e => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
+          onDrop={e => {
+            if (e.dataTransfer.files.length) {
+              e.preventDefault();
+              add(Array.from(e.dataTransfer.files));
+            }
+          }}
+          onPaste={e => {
+            const images = Array.from(e.clipboardData.files).filter(file => file.type.startsWith("image/"));
+            if (images.length) {
+              e.preventDefault();
+              add(images);
+            }
+          }}
           onSubmit={(event) => {
-            if (disabled || state.sends.active.has(key)) event.preventDefault();
+            if (sendBlocked || state.sends.active.has(key)) event.preventDefault();
           }}
         >
           {draft.reply && (
@@ -425,6 +475,9 @@ export function Composer({
               ))}
             </div>
           )}
+          <AttachmentPreview files={files} disabled={attachmentDisabled}
+            error={tooMany ? "添付が4件を超えています。送るファイルを選んでください。" : draft.attachmentError}
+            remove={fileKey => update(value => ({ ...value, files: value.files?.filter(f => f.key !== fileKey), recovery: undefined, attachmentError: undefined }))} />
           <textarea
             data-archived={archived || undefined}
             ref={box}
@@ -452,24 +505,25 @@ export function Composer({
             }}
           />
           <div className="composer-actions">
+            <AttachmentPicker key={key} disabled={attachmentDisabled} add={add} />
             <Button
               variant="primary"
               size="sm"
               type="submit"
               title="Ctrl+Enter / Cmd+Enter"
-              disabled={disabled || !!draft.queueAction}
+              disabled={sendBlocked}
               pending={busy ? "送信中…" : undefined}
             >
               <Send className="size-3.5" aria-hidden="true" />
               {interrupting ? "割り込んで送る" : recipient + "に送る"}
             </Button>
-            {canInterrupt && draft.text.trim() && !interrupting && (
+            {canInterrupt && (draft.text.trim() || files.length > 0) && !interrupting && (
               <Button
                 variant="tealSoft"
                 size="sm"
                 name="interrupt"
                 value="yes"
-                disabled={disabled || !!draft.queueAction}
+                disabled={sendBlocked}
                 type="submit"
               >
                 割り込んで送る
