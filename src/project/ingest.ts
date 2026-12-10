@@ -20,6 +20,7 @@ type Context = {
   record: SessionRecord;
   turn: number;
   tainted: boolean;
+  taintSource: "direct" | "inherited" | null;
   agents: string[];
 };
 function base(context: Context): Record<string, unknown> {
@@ -50,7 +51,12 @@ function linked(events: Event[], a: string, b: string): boolean {
 }
 function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | string {
   const { kind, ...fields } = proto;
-  const common = { origin: "agent" as const, ...base(context), tainted: context.tainted };
+  const common = {
+    origin: "agent" as const,
+    ...base(context),
+    tainted: context.tainted,
+    taintSource: context.taintSource,
+  };
   const self = context.record.project!.thread;
   switch (kind) {
     case "post":
@@ -104,6 +110,7 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         thread: fields.thread as string,
         text: fields.text,
         from: COORD,
+        taintSource: context.tainted ? "inherited" : null,
         tainted: context.tainted,
       };
     }
@@ -119,6 +126,7 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         thread: to,
         text: fields.text,
         from: self,
+        taintSource: context.tainted ? "inherited" : null,
         tainted: context.tainted,
       };
     }
@@ -180,9 +188,21 @@ function eventsFor(context: Context, events: Event[], parsed: ReturnType<typeof 
     out.push(rejection(context, rejected.reason, rejected.bytes));
   return out;
 }
-function contextOf(dir: string, record: SessionRecord, tainted: boolean): Context {
+function contextOf(
+  dir: string,
+  record: SessionRecord,
+  tainted: boolean,
+  direct = tainted,
+): Context {
   const config = readConfig(dir, record.project!.name);
-  return { dir, record, turn: record.turns.length + 1, tainted, agents: config.agents };
+  return {
+    dir,
+    record,
+    turn: record.turns.length + 1,
+    tainted,
+    taintSource: direct ? "direct" : tainted ? "inherited" : null,
+    agents: config.agents,
+  };
 }
 
 // Lines seen while the turn runs. Returns whether the ledger took them; on failure the lines stay
@@ -194,13 +214,14 @@ export function ingestLive(
   tainted: boolean,
   budget: Budget,
   live: LiveLines,
+  direct = tainted,
 ): boolean {
   const candidates = splitLines(text)
     .map((line) => line.trim())
     .filter((line) => line.startsWith(PREFIX));
   if (candidates.length === 0) return true;
   try {
-    const context = contextOf(dir, record, tainted);
+    const context = contextOf(dir, record, tainted, direct);
     const trial = { ...budget };
     const parsed = read(candidates.join("\n"), record.project!.role, trial);
     appendEvents(dir, record.project!.name, (events) => eventsFor(context, events, parsed));
@@ -233,14 +254,20 @@ export function ingestTurn(
   status: "done" | "failed" | "interrupted",
   reason: string | null,
   tainted: boolean,
-  options: { budget?: Budget; live?: LiveLines; usage?: { contextTokens: number } | null } = {},
+  options: {
+    direct?: boolean;
+    inherited?: boolean;
+    budget?: Budget;
+    live?: LiveLines;
+    usage?: { contextTokens: number } | null;
+  } = {},
 ): IngestResult {
   const binding = record.project!;
   const remaining =
     status === "interrupted" ? "" : withoutLive(text ?? "", options.live ?? new Map());
   const parsed = read(remaining, binding.role, options.budget ?? { lines: 0, bytes: 0 });
   try {
-    const context = contextOf(dir, record, tainted);
+    const context = contextOf(dir, record, tainted, options.direct);
     appendEvents(dir, binding.name, (events) => {
       if (stale(events, record)) return eventsFor(context, events, parsed);
       return [
@@ -253,6 +280,8 @@ export function ingestTurn(
           ...(reason === null ? {} : { reason: reason.slice(0, 500) }),
           ...(options.usage ? { usage: options.usage } : {}),
           tainted,
+          taintSource: context.taintSource,
+          ...(options.inherited && { inherited: true }),
         },
       ];
     });

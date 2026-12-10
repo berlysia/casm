@@ -442,8 +442,8 @@ export async function worker(dir: string, id: string): Promise<void> {
   // delivered events from a tainted turn (the taint floor), so taint is not laundered by a hop.
   const marker = interruptMarker(dir, record);
   const projectActive = record.project !== null;
-  let projectTainted =
-    projectActive && (process.env.CASM_PROJECT_TAINTED === "1" || alwaysTainted(record.agent));
+  const inherited = projectActive && process.env.CASM_PROJECT_TAINTED === "1";
+  let direct = projectActive && alwaysTainted(record.agent);
   // Stage 2: "@casm" lines are taken while the turn runs; the final read skips them.
   const projectBudget = { lines: 0, bytes: 0 };
   const projectLive: LiveLines = new Map();
@@ -517,10 +517,10 @@ export async function worker(dir: string, id: string): Promise<void> {
       rethrow(error as Error);
     }
     rememberId(event.nativeId);
-    if (projectActive && !projectTainted && taints(event)) projectTainted = true;
+    if (projectActive && !direct && taints({ ...event, tools: null })) direct = true;
     if (projectActive && !finished && !existsSync(marker))
       for (const text of event.texts)
-        ingestLive(dir, record, text, projectTainted, projectBudget, projectLive);
+        ingestLive(dir, record, text, direct || inherited, projectBudget, projectLive, direct);
     if (!boardActive) return;
     if (!board.tainted && !alwaysTainted(record.agent) && taints(event)) {
       board.tainted = true;
@@ -586,8 +586,14 @@ export async function worker(dir: string, id: string): Promise<void> {
         record.result,
         interrupted ? "interrupted" : record.status,
         record.reason,
-        projectTainted,
-        { budget: projectBudget, live: projectLive, usage: parsed.usage ?? null },
+        direct || inherited,
+        {
+          direct,
+          inherited,
+          budget: projectBudget,
+          live: projectLive,
+          usage: parsed.usage ?? null,
+        },
       );
       record.result = ingested.result;
       if (!ingested.ok) {

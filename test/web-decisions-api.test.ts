@@ -1,0 +1,159 @@
+import assert from "node:assert/strict";
+import { Socket } from "node:net";
+import { createServer, IncomingMessage, ServerResponse } from "node:http";
+import { test } from "node:test";
+import { join } from "node:path";
+import {
+  append,
+  initProject,
+  policyOf,
+  readConfig,
+  readEvents,
+  setPolicy,
+} from "../src/project/store.ts";
+import { createEnrollToken } from "../src/project/web/credentials.ts";
+import { createWebHandler } from "../src/project/web/server.ts";
+import { fixture } from "./project-delivery-fixture.ts";
+import { projectBox, webJson } from "./project-helpers.ts";
+import { SoftAuthenticator } from "./soft-authenticator.ts";
+
+test("decision rows, summary, signed policy scope and replay", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  initProject(box.dir, { name: "another", repo: box.repo });
+  const server = createServer(
+    await createWebHandler(
+      box.dir,
+      {
+        host: "hub.test",
+        owner: "owner",
+        httpsPort: 443,
+        port: 0,
+        notify: { ntfy: null },
+      },
+      { env: box.env, outdir: join(box.root, "web") },
+    ),
+  );
+  const base = "/api/p/demo/";
+  const ask = append(box.dir, "demo", {
+    kind: "ask",
+    origin: "hub",
+    thread: "coord",
+    question: "開始しますか",
+    options: [{ label: "開始", consequence: "起票" }],
+  });
+  const result = await webJson(server, base + "decisions");
+  assert.deepEqual(result.counts, { ask: 1, delivery: 0, stop: 0, total: 1 });
+  assert.equal(result.items[0].card.card, "c-" + ask.seq);
+  assert.deepEqual(await webJson(server, base + "decisions/summary"), {
+    counts: result.counts,
+    cursor: ask.seq,
+  });
+  append(box.dir, "demo", {
+    kind: "card.answered",
+    origin: "human",
+    thread: "coord",
+    card: "c-" + ask.seq,
+    label: "開始",
+    option: 1,
+  });
+  assert.equal((await webJson(server, base + "decisions")).counts.total, 0);
+
+  const initial = await webJson(server, base + "policy");
+  const policy = { ...initial, delivery: { mode: "auto" } };
+  await assert.rejects(webJson(server, base + "policy", policy), /passkey/);
+  await assert.rejects(
+    webJson(server, base + "policy-challenge", { ...policy, autonomousSpawnLimit: 0 }),
+    /autonomousSpawnLimit/,
+  );
+  assert.deepEqual(await webJson(server, base + "policy"), initial);
+  const auth = new SoftAuthenticator("hub.test", "https://hub.test");
+  const token = createEnrollToken(box.dir);
+  const enrollment = await webJson(server, "/api/enroll/options", { token });
+  await webJson(server, "/api/enroll", { token, credential: auth.register(enrollment.challenge) });
+  const stale = await webJson(server, base + "policy-challenge", initial);
+  const { challenge } = await webJson(server, base + "policy-challenge", policy);
+  const body = { credential: auth.assert(challenge), spawnPolicy: "manual" };
+  await assert.rejects(webJson(server, "/api/p/another/policy", body), /another project/);
+  assert.deepEqual(await webJson(server, base + "policy", body), policy);
+  await assert.rejects(webJson(server, base + "policy", body), /not live/);
+  await assert.rejects(
+    webJson(server, base + "policy", { credential: auth.assert(stale.challenge) }),
+    /設定が変わりました/,
+  );
+  assert.equal(readEvents(box.dir, "demo").filter((e) => e.kind === "policy.changed").length, 1);
+  assert.deepEqual(await webJson(server, base + "policy"), policy);
+});
+
+test("project SSE invalidates the decision and policy reads", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const handler = await createWebHandler(
+    box.dir,
+    {
+      host: "hub.test",
+      owner: "owner",
+      httpsPort: 443,
+      port: 0,
+      notify: { ntfy: null },
+    },
+    { outdir: join(box.root, "web") },
+  );
+  const req = new IncomingMessage(new Socket());
+  req.url = "/api/p/demo/events";
+  req.headers = { host: "hub.test", "tailscale-user-login": "owner" };
+  const res = new ServerResponse(req);
+  const writes = t.mock.method(res, "write", () => true);
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  handler(req, res);
+  try {
+    append(box.dir, "demo", {
+      kind: "ask",
+      origin: "hub",
+      thread: "coord",
+      question: "確認",
+      options: [],
+    });
+    t.mock.timers.tick(1000);
+    const c = readConfig(box.dir, "demo");
+    setPolicy(
+      box.dir,
+      "demo",
+      { ...policyOf(c), delivery: { mode: "auto" } },
+      { assurance: "tty" },
+      { ...c, policyRevision: 0 },
+    );
+    t.mock.timers.tick(1000);
+    assert.equal(
+      writes.mock.calls.filter((call) => String(call.arguments[0]).startsWith("event: changed"))
+        .length,
+      2,
+    );
+  } finally {
+    res.emit("close");
+  }
+});
+
+test("manual delivery is visible until the signed plan is accepted", async (t) => {
+  const w = await fixture(t);
+  const server = createServer(
+    await createWebHandler(
+      w.dir,
+      {
+        host: "hub.test",
+        owner: "owner",
+        httpsPort: 443,
+        port: 0,
+        notify: { ntfy: null },
+      },
+      { env: w.env, outdir: join(w.root, "web") },
+    ),
+  );
+  const path = "/api/p/demo/decisions";
+  const queue = await webJson(server, path);
+  assert.equal(queue.counts.delivery, 1);
+  assert.equal(queue.items[0].id, "delivery:" + w.thread);
+  const plan = w.plan();
+  w.approve(plan.id);
+  assert.equal((await webJson(server, path)).counts.total, 0);
+});

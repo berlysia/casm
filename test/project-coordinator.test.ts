@@ -372,9 +372,12 @@ const webFetch = {
   type: "assistant",
   message: { content: [{ type: "tool_use", name: "WebFetch", input: { url: "x" } }] },
 };
-test("tainted request becomes a human card", async () => {
+test("gate-tainted policy sends a tainted request to a human card", async () => {
   const box = projectBox({ FAKE_EVENTS: JSON.stringify([speak("a"), webFetch]) });
   try {
+    setConfig(box, (config) => {
+      config.spawnPolicy = "gate-tainted";
+    });
     box.setResult(newLine("web"));
     say(box.dir, "demo", "調べて", {}, human, false);
     await cycle(box);

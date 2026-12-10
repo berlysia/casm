@@ -57,6 +57,10 @@ export type ProjectConfig = {
   coordinatorEffort?: string;
   agents: Agent[];
   dailyThreads?: number;
+  spawnPolicy?: AutonomyPolicy["spawnPolicy"];
+  autonomousSpawnLimit?: number;
+  delivery?: AutonomyPolicy["delivery"];
+  policyRevision?: number;
   autonomy: { coordinatorTurns: number; threadSendsPerDay: number };
   // Stage 2, all optional: route for `auto` requests, outcome recording, compact thresholds.
   router?: { command: string[]; timeoutSec?: number };
@@ -214,6 +218,7 @@ export function initProject(
       repo,
       projectId: randomUUID(),
       revision: 0,
+      ...DEFAULT_POLICY,
       ...settings,
       ...(options.coordinatorModel && { coordinatorModel: options.coordinatorModel }),
       ...(options.coordinatorEffort && { coordinatorEffort: options.coordinatorEffort }),
@@ -286,6 +291,83 @@ export function setCoordinator(
     release();
   }
 }
+export type AutonomyPolicy = {
+  spawnPolicy: "auto" | "gate-tainted" | "manual";
+  autonomousSpawnLimit: number;
+  delivery: { mode: "auto" | "manual" };
+};
+const DEFAULT_POLICY: AutonomyPolicy = {
+  spawnPolicy: "auto",
+  autonomousSpawnLimit: 12,
+  delivery: { mode: "manual" },
+};
+
+export function checkPolicy(input: unknown): AutonomyPolicy {
+  const p = input as Partial<AutonomyPolicy> | null;
+  if (
+    !p ||
+    !(p.spawnPolicy === "auto" || p.spawnPolicy === "gate-tainted" || p.spawnPolicy === "manual")
+  )
+    throw failure(2, "spawnPolicy は auto, gate-tainted, manual のいずれかです");
+  if (!Number.isSafeInteger(p.autonomousSpawnLimit) || p.autonomousSpawnLimit! < 1)
+    throw failure(2, "autonomousSpawnLimit は 1 以上の整数です");
+  if (p.delivery?.mode !== "auto" && p.delivery?.mode !== "manual")
+    throw failure(2, "delivery.mode は auto または manual です");
+  return {
+    spawnPolicy: p.spawnPolicy,
+    autonomousSpawnLimit: p.autonomousSpawnLimit!,
+    delivery: { mode: p.delivery.mode },
+  };
+}
+
+export function policyOf(config: ProjectConfig): AutonomyPolicy {
+  return checkPolicy({ ...DEFAULT_POLICY, ...config });
+}
+
+export function autoAuthorized(config: ProjectConfig, events: Event[]): boolean {
+  if (config.delivery?.mode !== "auto") return false;
+  const approval = events.findLast((e) => e.kind === "policy.changed");
+  return (
+    approval?.origin === "human" &&
+    ["tty", "passkey"].includes(String(approval.assurance)) &&
+    approval.policyRevision === config.policyRevision &&
+    (approval.policy as AutonomyPolicy)?.delivery?.mode === "auto"
+  );
+}
+
+export function setPolicy(
+  dir: string,
+  name: string,
+  input: AutonomyPolicy,
+  proof: Proof,
+  expected: { projectId: string; revision: number; policyRevision: number },
+): AutonomyPolicy {
+  if (proof.assurance !== "tty" && proof.assurance !== "passkey")
+    throw failure(13, "端末または passkey で本人確認してください");
+  const policy = checkPolicy(input);
+  const release = acquireKeyedLock(dir, `project:${checkName(name)}`);
+  try {
+    const config = requireActiveProject(dir, name);
+    if (
+      config.projectId !== expected.projectId ||
+      config.revision !== expected.revision ||
+      (config.policyRevision ?? 0) !== expected.policyRevision
+    )
+      throw failure(4, "設定が変わりました。再取得してください");
+    const root = projectPath(dir, name);
+    const policyRevision = expected.policyRevision + 1;
+    const next = { ...config, ...policy, policyRevision };
+    appendLocked(
+      root,
+      () => [{ ...proof, kind: "policy.changed", origin: "human", policy, policyRevision }],
+      () => atomicWrite(join(root, "project.json"), JSON.stringify(next, null, 2) + "\n"),
+    );
+    return policy;
+  } finally {
+    release();
+  }
+}
+
 // The person's check command (verify.ts); undefined removes it.
 export function setVerify(
   dir: string,
