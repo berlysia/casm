@@ -34,6 +34,7 @@ type Item =
       kind: "message";
       side: "left" | "right";
       who: string;
+      replyable: boolean;
       replyTo?: number;
       text: string;
       tainted: boolean;
@@ -119,6 +120,7 @@ function message(
     seq: event.seq,
     at: event.at,
     who,
+    replyable: event.origin === "agent" && event.vouched !== true,
     ...(typeof event.replyTo === "number" && { replyTo: event.replyTo }),
     side,
     text: String(event.text ?? ""),
