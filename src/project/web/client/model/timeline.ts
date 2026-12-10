@@ -1,4 +1,11 @@
-import type { Attachment, Card, Event, QueueMessage, QueueMessageState, ThreadView } from "../../../types.ts";
+import type {
+  Attachment,
+  Card,
+  Event,
+  QueueMessage,
+  QueueMessageState,
+  ThreadView,
+} from "../../../types.ts";
 import type { InboxResponse, ThreadResponse } from "../../types.ts";
 import { awaitsDeliveryApproval, isCardAnswerable, isCardOpen } from "./cards.ts";
 import { stateLabel, verdictLabel } from "./status.ts";
