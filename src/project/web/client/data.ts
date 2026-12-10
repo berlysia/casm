@@ -7,11 +7,20 @@ import type {
   HistoryPage,
   ThreadResponse,
 } from "../types.ts";
+import type { QueueMessage } from "../../types.ts";
 import { projectBase } from "./model/routes.ts";
 import { assertionCredential, assertionOptions } from "./model/webauthn.ts";
 
 export function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error);
+}
+
+export class HttpError extends Error {
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+  readonly status: number;
 }
 
 export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
@@ -27,7 +36,7 @@ export async function api<T>(path: string, body?: unknown, signal?: AbortSignal)
     ...(signal && { signal }),
   });
   const value = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(value?.error ?? `HTTP ${response.status}`);
+  if (!response.ok) throw new HttpError(response.status, value?.error ?? `HTTP ${response.status}`);
   return value;
 }
 
@@ -73,47 +82,130 @@ export function diagnosticsQuery(project: string, hubDown = false) {
 export const threadBase = (p: string, id: string) =>
   `${projectBase(p)}/threads/${encodeURIComponent(id)}`;
 export const historyPageSize = 50;
-export function threadQuery(p: string, id: string) {
-  const queryKey = [...projectKey(p), "thread", id] as const;
+function mergeMessages(events: HistoryPage["events"], updates: QueueMessage[] = []) {
+  if (!updates.length) return events;
+  const bySeq = new Map(updates.map((message) => [message.seq, message]));
+  return events.map((event) => bySeq.get(event.seq) ?? event);
+}
+
+// The queue stream patches original rows, including older pages. Only history reads
+// advance the cursor so a notification cannot skip newly appended conversation rows.
+type CachedThread = ThreadResponse & { queueVersions?: Record<number, number> };
+export function updateQueue(
+  cache: QueryClient,
+  project: string,
+  messages: QueueMessage[],
+  cursor?: number,
+) {
+  for (const thread of new Set(messages.map((message) => message.thread))) {
+    const updates = messages.filter((message) => message.thread === thread);
+    cache.setQueriesData<CachedThread>(
+      { queryKey: [...projectKey(project), "thread", thread] },
+      (current) => {
+        if (!current) return current;
+        const versions = { ...current.queueVersions };
+        const latest = updates.filter(
+          ({ seq }) =>
+            cursor === undefined || cursor >= Math.max(current.cursor ?? 0, versions[seq] ?? 0),
+        );
+        if (!latest.length) return current;
+        if (cursor !== undefined) for (const { seq } of latest) versions[seq] = cursor;
+        const bySeq = new Map(current.queueUpdates?.map((message) => [message.seq, message]));
+        for (const message of latest) bySeq.set(message.seq, message);
+        return {
+          ...current,
+          events: mergeMessages(current.events, latest),
+          queueUpdates: [...bySeq.values()],
+          queueVersions: versions,
+        };
+      },
+    );
+  }
+}
+
+function interveningUpdates(previous?: ThreadResponse, current?: ThreadResponse) {
+  const known = new Set(previous?.queueUpdates);
+  return current?.queueUpdates?.filter((message) => !known.has(message));
+}
+
+export function threadQuery(p: string, id: string, detail = false) {
+  const queryKey = [...projectKey(p), "thread", id, ...(detail ? ["detail"] : [])] as const;
   return queryOptions({
     queryKey,
-    queryFn: async ({ signal, client }): Promise<ThreadResponse> => {
-      const previous = client.getQueryData<ThreadResponse>(queryKey);
-      const last = previous?.olderBefore !== undefined && previous.events.at(-1)?.seq;
-      const query = last ? `afterSeq=${last}` : `limit=${historyPageSize}`;
-      const fresh = await api<ThreadResponse>(threadBase(p, id) + "?" + query, undefined, signal);
-      // An older page may have arrived while this SSE refresh was in flight.
-      const current = client.getQueryData<ThreadResponse>(queryKey);
-      if (!last || !current || fresh.olderBefore === undefined) return fresh;
+    queryFn: async ({ signal, client }): Promise<CachedThread> => {
+      const previous = client.getQueryData<CachedThread>(queryKey);
+      const last =
+        previous?.olderBefore !== undefined
+          ? (previous.cursor ?? previous.events.at(-1)?.seq)
+          : undefined;
+      const query = last !== undefined ? `afterSeq=${last}` : `limit=${historyPageSize}`;
+      const fresh = await api<ThreadResponse>(
+        threadBase(p, id) + "?" + query + (detail ? "&detail=1" : ""),
+        undefined,
+        signal,
+      );
+      const current = client.getQueryData<CachedThread>(queryKey);
+      const delta = last !== undefined && current && fresh.olderBefore !== undefined;
+      const updates =
+        interveningUpdates(previous, current)?.filter(({ seq }) => {
+          const version = current?.queueVersions?.[seq];
+          return version === undefined || version >= (fresh.cursor ?? 0);
+        }) ?? [];
+      const events = delta ? [...current.events, ...fresh.events] : fresh.events;
+      // A reconnect can miss the cooldown ending without any new ledger event.
+      const waiting =
+        fresh.view.undelivered?.filter(
+          (event): event is QueueMessage =>
+            event.kind === "message" && typeof event.canWithdraw === "boolean",
+        ) ?? [];
       return {
         ...fresh,
-        events: [...current.events, ...fresh.events],
-        olderBefore: current.olderBefore ?? null,
-        replySources: { ...current.replySources, ...fresh.replySources },
+        events: mergeMessages(events, [...waiting, ...(fresh.queueUpdates ?? []), ...updates]),
+        queueUpdates: [...(fresh.queueUpdates ?? []), ...updates],
+        queueVersions: Object.fromEntries(
+          Object.entries(current?.queueVersions ?? {}).filter(
+            ([, version]) => version > (fresh.cursor ?? 0),
+          ),
+        ),
+        ...(delta && {
+          olderBefore: current.olderBefore ?? null,
+          replySources: { ...current.replySources, ...fresh.replySources },
+        }),
       };
     },
   });
 }
 
-export async function loadOlder(cache: QueryClient, project: string, thread: string) {
-  const { queryKey } = threadQuery(project, thread);
-  const before = cache.getQueryData(queryKey)?.olderBefore;
+export async function loadOlder(
+  cache: QueryClient,
+  project: string,
+  thread: string,
+  detail = false,
+) {
+  const { queryKey } = threadQuery(project, thread, detail);
+  const previous = cache.getQueryData(queryKey);
+  const before = previous?.olderBefore;
   if (!before) return;
   const page = await cache.fetchQuery({
-    queryKey: ["history", project, thread, before],
+    queryKey: ["history", project, thread, before, detail],
     queryFn: ({ signal }) =>
       api<HistoryPage>(
-        threadBase(project, thread) + `/events?limit=${historyPageSize}&beforeSeq=${before}`,
+        threadBase(project, thread) +
+          `/events?limit=${historyPageSize}&beforeSeq=${before}` +
+          (detail ? "&detail=1" : ""),
         undefined,
         signal,
       ),
-    staleTime: Infinity,
+    staleTime: 0,
   });
   cache.setQueryData(queryKey, (current) =>
     current?.olderBefore === before
       ? {
           ...current,
-          events: [...page.events, ...current.events],
+          events: [
+            ...mergeMessages(page.events, interveningUpdates(previous, current)),
+            ...current.events,
+          ],
           olderBefore: page.olderBefore ?? null,
           replySources: { ...current.replySources, ...page.replySources },
         }
@@ -192,6 +284,17 @@ export function useProjectEvents(project: string, archived: boolean) {
       stream.addEventListener("deleted", () => {
         stream.close();
         location.hash = "/";
+      });
+      stream.addEventListener("queue", (event: MessageEvent<string>) => {
+        try {
+          const { messages, cursor } = JSON.parse(event.data) as {
+            messages: QueueMessage[];
+            cursor: number;
+          };
+          updateQueue(cache, project, messages, cursor);
+        } catch {
+          refresh();
+        }
       });
       stream.addEventListener("changed", () => {
         clearTimeout(refreshTimer);

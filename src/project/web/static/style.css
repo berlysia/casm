@@ -1021,6 +1021,25 @@
     flex-wrap: wrap;
   }
 
+  .queue-actions,
+  .draft-choices {
+    display: flex;
+    flex-wrap: wrap;
+    max-inline-size: 100%;
+    gap: 0.25rem;
+  }
+
+  .queue-actions {
+    justify-content: flex-end;
+    margin-top: 0.25rem;
+  }
+
+  @media (pointer: coarse) {
+    :is(.queue-actions, .draft-choices) > button {
+      min-block-size: 44px;
+    }
+  }
+
   .reply-preview {
     display: flex;
     align-items: center;

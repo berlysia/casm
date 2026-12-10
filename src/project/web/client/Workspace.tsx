@@ -115,18 +115,18 @@ export function Workspace({
   const cache = useQueryClient();
   const { data: inbox } = useSuspenseQuery(inboxQuery(project));
   const hubDown = inbox.hub.running === false;
+  const [mainDetail, setMainDetail] = useState(false);
+  const mainDetailShown = useDeferredValue(mainDetail);
+  const [detail, setDetail] = useState(false);
+  const detailShown = useDeferredValue(detail);
   const { data: coord } = useSuspenseQuery({
-    ...threadQuery(project, "coord"),
+    ...threadQuery(project, "coord", mainDetailShown),
     ...hubPolling(hubDown),
   });
   const diagnosticQuery = useQuery(diagnosticsQuery(project, hubDown));
   const diagnostics = diagnosticQuery.data;
   const diagnostic = diagnosticFor(project, inbox, coord.view, diagnostics, coord);
   const { connection, refreshError } = useProjectEvents(project, !!inbox.archived);
-  const [mainDetail, setMainDetail] = useState(false);
-  const mainDetailShown = useDeferredValue(mainDetail);
-  const [detail, setDetail] = useState(false);
-  const detailShown = useDeferredValue(detail);
   const [tab, setTab] = useState<Pane>(thread ? "thread" : "coord");
   const [section, setSection] = useState<Section>("chat");
   const [lastThread, setLastThread] = useState(thread);
@@ -141,7 +141,7 @@ export function Workspace({
     () => new Map(),
   );
   const { data: selectedView } = useQuery({
-    ...threadQuery(project, thread ?? ""),
+    ...threadQuery(project, thread ?? "", detailShown),
     enabled: false,
     select: (data) => data.view,
   });
@@ -272,6 +272,7 @@ export function Workspace({
           setSection,
           detail,
           detailShown,
+          mainDetailShown,
           setDetail,
           changeSection,
           pendingSectionSource: sectionPending ? sectionSource : undefined,

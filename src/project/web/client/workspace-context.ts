@@ -29,6 +29,7 @@ export type WorkspaceState = {
   setSection: (section: Section) => void;
   detail: boolean;
   detailShown: boolean;
+  mainDetailShown: boolean;
   setDetail: (checked: boolean) => void;
   changeSection: (section: Section, source: string) => void;
   pendingSectionSource: string | undefined;
