@@ -11,6 +11,14 @@ export type Event = {
   [key: string]: unknown;
 };
 
+export type QueueMessageState = {
+  deliveryState: "queued" | "delivering" | "delivered" | "redelivering" | "withdrawn" | "refused";
+  interrupt: boolean;
+  canWithdraw: boolean;
+  canPromote: boolean;
+};
+export type QueueMessage = Event & QueueMessageState;
+
 export type ThreadState =
   | "working"
   | "waiting"
