@@ -1,3 +1,4 @@
+import type { Attachment } from "./project/types.ts";
 import { rmSync, writeFileSync } from "node:fs";
 import { ingestTurn } from "./project/ingest.ts";
 import { randomUUID } from "node:crypto";
@@ -41,6 +42,7 @@ import type { WorkerMode, Worktree } from "./worktree.ts";
 export type SpawnOptions = {
   agent: Agent;
   prompt: string;
+  attachments?: Attachment[];
   // Without mode: write=true is in-place, otherwise read-only. The CLI defaults to worktree.
   mode?: WorkerMode;
   write?: boolean;
@@ -372,6 +374,7 @@ export async function start(
     lastOutputAt: null,
     turnStartedAt: now,
     prompt: options.prompt,
+    ...(options.attachments?.length && { attachments: options.attachments }),
     resume: false,
     turns: [],
     board,
@@ -440,6 +443,7 @@ export async function resume(
   background = false,
   collect = false,
   onLaunched?: (record: SessionRecord) => void,
+  attachments: Attachment[] = [],
 ): Promise<SessionRecord> {
   const settleMs = lockSettleMs(env);
   const existing = requireRecord(dir, handle);
@@ -489,6 +493,7 @@ export async function resume(
       lastOutputAt: null,
       turnStartedAt: now,
       prompt,
+      attachments,
       timeout,
       resume: true,
       result: null,

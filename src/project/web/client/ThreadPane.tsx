@@ -60,9 +60,9 @@ export function ThreadError({ error }: { error: unknown }) {
 }
 
 export function RetryThread({ id }: { id: string }) {
-  const { project, hubDown } = useWorkspace();
+  const { project, hubDown, detailShown } = useWorkspace();
   const query = useQuery({
-    ...threadQuery(project, id),
+    ...threadQuery(project, id, detailShown),
     retryOnMount: false,
     ...hubPolling(hubDown),
   });
@@ -184,9 +184,9 @@ function Guide({ data }: { data: ThreadResponse }) {
 }
 
 export function ThreadPane({ id }: { id: string }) {
-  const { project, hubDown } = useWorkspace();
+  const { project, hubDown, detailShown } = useWorkspace();
   const { data } = useSuspenseQuery({
-    ...threadQuery(project, id),
+    ...threadQuery(project, id, detailShown),
     ...hubPolling(hubDown),
   });
   return <ThreadContent id={id} data={data} />;

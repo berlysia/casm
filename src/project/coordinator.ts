@@ -1,3 +1,4 @@
+import type { Attachment } from "./types.ts";
 import type { SshGate } from "./ssh-watch.ts";
 import { isSshLocked } from "./git.ts";
 // casm project: the coordinator (thread coord), its requests to open threads, and renewal.
@@ -148,6 +149,7 @@ export async function renewCoordinator(
   extraEvent: Record<string, unknown> = {},
   failedSession?: string,
   casmId: string = randomUUID(),
+  attachments: Attachment[] = [],
 ): Promise<string> {
   const config = requireActiveProject(dir, project);
   const handle = `${config.coordinator}:casm-${casmId}`;
@@ -177,6 +179,7 @@ export async function renewCoordinator(
       {
         agent: config.coordinator as Agent,
         prompt: body,
+        attachments,
         mode: "read-only",
         cwd: config.repo,
         ...(config.coordinatorModel === undefined ? {} : { model: config.coordinatorModel }),
@@ -381,6 +384,7 @@ export async function processRequests(
           ...(effort === undefined ? {} : { effort }),
           ...(request.tainted === true ? { tainted: true } : {}),
           brief: request.brief as string,
+          attachments: request.attachments,
           title: request.title as string,
           mode: request.mode === "read-only" ? "read-only" : "worktree",
           origin: "hub",

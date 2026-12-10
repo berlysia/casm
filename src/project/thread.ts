@@ -1,3 +1,4 @@
+import type { Attachment } from "./types.ts";
 import { projectMessages } from "./queue-view.ts";
 import type { SshGate } from "./ssh-watch.ts";
 // casm project: creating a thread (a casm worker bound to the project) and reading thread state.
@@ -121,6 +122,7 @@ export type NewThreadOptions = {
   project: string;
   agent: string;
   brief: string;
+  attachments?: Attachment[] | undefined;
   title?: string;
   mode?: WorkerMode;
   cwd?: string;
@@ -197,6 +199,7 @@ export async function newThread(
         handle,
         casmId,
         mode,
+        ...(options.attachments?.length && { attachments: options.attachments }),
         role,
         cwd,
         ...(baseBranch ? { defaultBranch: baseBranch, targetRef: "refs/heads/" + baseBranch } : {}),
@@ -241,6 +244,7 @@ export async function newThread(
         cwd,
         baseBranch,
         brief: options.brief,
+        attachments: options.attachments,
         agent: options.agent,
         model: options.model,
         effort: options.effort,
@@ -261,6 +265,7 @@ type Launch = {
   mode: WorkerMode;
   cwd: string;
   brief: string;
+  attachments?: Attachment[] | undefined;
   agent: string;
   model: string | undefined;
   effort: string | undefined;
@@ -306,6 +311,7 @@ export async function launch(
       {
         agent: spec.agent as Agent,
         prompt: spec.brief,
+        ...(spec.attachments && { attachments: spec.attachments }),
         mode: spec.mode,
         cwd: spec.cwd,
         ...(startCommit ? { startCommit } : {}),
@@ -471,6 +477,7 @@ export async function startWaiting(
           cwd: typeof created.cwd === "string" ? created.cwd : config.repo,
           baseBranch: typeof branch === "string" ? branch : undefined,
           brief,
+          attachments: created.attachments,
           agent: String(created.agent),
           model: typeof input.model === "string" ? input.model : undefined,
           effort: typeof input.effort === "string" ? input.effort : undefined,
