@@ -1,3 +1,4 @@
+import { cleanStaging } from "./files.ts";
 import { queueIndex } from "./queue-state.ts";
 import { randomUUID } from "node:crypto";
 import {
@@ -15,7 +16,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { stamped } from "../progress.ts";
 import { sanitize } from "./protocol.ts";
 import { STATE_LABELS } from "./thread-state.ts";
-import type { ThreadState } from "./types.ts";
+import { MAX_ATTACHMENTS, type ThreadState } from "./types.ts";
 import { registerRuntime } from "./runtime.ts";
 import { milliseconds } from "../proc.ts";
 import { cancel, resume } from "../run.ts";
@@ -284,6 +285,22 @@ function interruptPriority(view: ThreadView): number {
   return Number(view.undelivered.some((e) => e.interrupt === true));
 }
 
+// Bound the disk and CLI inputs for one wake. Later messages keep their own
+// queue controls until the Hub actually reserves their turn.
+function deliveryBatch(events: Event[]): Event[] {
+  if (events.reduce((n, e) => n + (e.attachments?.length ?? 0), 0) <= MAX_ATTACHMENTS)
+    return events;
+  const ordered = events.toSorted(
+    (a, b) => Number(b.interrupt === true) - Number(a.interrupt === true),
+  );
+  let count = 0;
+  const stop = ordered.findIndex((e) => {
+    count += e.attachments?.length ?? 0;
+    return count > MAX_ATTACHMENTS;
+  });
+  return ordered.slice(0, stop);
+}
+
 async function wake(
   dir: string,
   env: NodeJS.ProcessEnv,
@@ -310,7 +327,7 @@ async function wake(
   const head = memoryHead(dir, project);
   for (const { view, decision } of candidates) {
     if (!canStart()) break;
-    const pending = view.undelivered;
+    const pending = deliveryBatch(view.undelivered);
     if (decision === "pause") {
       const coord = view.thread === COORD;
       const kind = coord ? "coordinator.paused" : "thread.paused";
@@ -372,8 +389,7 @@ async function wake(
       check?.command.join(" ") ?? null,
       interrupted,
     );
-    const workerEnv =
-      body.tainted || (interrupted && view.tainted) ? { ...env, CASM_PROJECT_TAINTED: "1" } : env;
+    const workerEnv = body.tainted || view.tainted ? { ...env, CASM_PROJECT_TAINTED: "1" } : env;
     const fresh = recovering || renewing || switching || view.casmId === null;
     const casmId = fresh ? randomUUID() : view.casmId!;
     const prompt = renewing
@@ -387,6 +403,12 @@ async function wake(
       prompt,
     });
     if (!claim) continue;
+    const attachments = [
+      ...(renewing ? (coordPrevious?.attachments ?? []) : []),
+      ...pending
+        .filter((e) => e.kind === "message" && e.thread === view.thread)
+        .flatMap((e) => e.attachments ?? []),
+    ];
     try {
       if (recovering || renewing || switching) {
         await renewCoordinator(
@@ -399,6 +421,7 @@ async function wake(
           {},
           recovering ? view.casmId! : undefined,
           casmId,
+          attachments,
         );
       } else if (view.thread === COORD && view.casmId === null) {
         await newThread(dir, workerEnv, {
@@ -408,6 +431,7 @@ async function wake(
           ...(config.coordinatorModel === undefined ? {} : { model: config.coordinatorModel }),
           ...(config.coordinatorEffort === undefined ? {} : { effort: config.coordinatorEffort }),
           brief: prompt,
+          attachments,
           title: "調整役",
           role: "coordinator",
           origin: "hub",
@@ -421,7 +445,18 @@ async function wake(
           const problem = resumeLocationProblem(previous);
           if (problem) throw failure(2, problem);
         }
-        await resume(view.handle!, prompt, 1800, workerEnv, dir, undefined, true);
+        await resume(
+          view.handle!,
+          prompt,
+          1800,
+          workerEnv,
+          dir,
+          undefined,
+          true,
+          false,
+          undefined,
+          attachments,
+        );
       }
       append(dir, project, finishClaim(claim, true));
       woke += 1;
@@ -506,6 +541,8 @@ function recordClosed(
   }
 }
 
+const stagingSweep = new Map<string, number>();
+
 export async function sweep(
   dir: string,
   env: NodeJS.ProcessEnv,
@@ -517,6 +554,11 @@ export async function sweep(
   const release = acquireKeyedLock(dir, `sweep:${project}`);
   try {
     const config = requireActiveProject(dir, project);
+    const sweepKey = dir + "/" + project;
+    if ((stagingSweep.get(sweepKey) ?? 0) <= Date.now()) {
+      cleanStaging(dir, project);
+      stagingSweep.set(sweepKey, Date.now() + 60 * 60 * 1000);
+    }
     reconcileLaunches(dir, project);
     const graceMs = milliseconds(env, "CASM_HUB_GRACE_MS", 60_000);
     failOrphans(dir, project, views(dir, project).list, graceMs);

@@ -15,7 +15,16 @@ export const claude: Adapter = {
     },
     efforts: ["low", "medium", "high", "xhigh", "max"],
   },
-  argv: ({ prompt, write, nativeId, model, effort, instructions, steerHook = null }) => [
+  argv: ({
+    prompt,
+    write,
+    nativeId,
+    model,
+    effort,
+    instructions,
+    steerHook = null,
+    inputDirectory,
+  }) => [
     "-p",
     // stream-json shows tool_use while the worker runs; the final "result" line keeps the json fields.
     "--output-format",
@@ -41,6 +50,7 @@ export const claude: Adapter = {
     write ? "Read,Grep,Glob,Edit,Write,Bash" : "Read,Grep,Glob",
     "--allowedTools",
     write ? "Read,Grep,Glob,Edit(./**),Write(./**),Bash" : "Read,Grep,Glob",
+    ...(inputDirectory ? ["--add-dir", inputDirectory] : []),
     "--append-system-prompt",
     instructions,
     ...(nativeId === null ? [] : ["--resume", nativeId]),

@@ -5,7 +5,16 @@ import { deliveryState } from "./delivery-state.ts";
 import { createHash } from "node:crypto";
 import type { SessionRecord } from "../state.ts";
 import { COORD, LEDGER_VERSION } from "./store.ts";
-import type { Card, Event, Option, ThreadState, ThreadView } from "./types.ts";
+import type { AutonomyPolicy } from "./store.ts";
+import type {
+  Card,
+  Decision,
+  DecisionsResponse,
+  Event,
+  Option,
+  ThreadState,
+  ThreadView,
+} from "./types.ts";
 
 export type { Card, Option, ThreadState, ThreadView } from "./types.ts";
 
@@ -16,6 +25,8 @@ export function isOpen(card: Card): boolean {
 export type RecordLookup = (casmId: string) => SessionRecord | null;
 
 export const KNOWN = new Set([
+  "policy.changed",
+  "delivery.gate",
   "project.archived",
   "project.unarchived",
   "thread.created",
@@ -327,6 +338,17 @@ export function deriveThread(
     cards: myCards,
     undelivered,
     rejected: mine.filter((e) => e.kind === "protocol.rejected").length,
+    inheritedTainted: mine.some(
+      (e) =>
+        e.taintSource === "inherited" ||
+        e.inherited === true ||
+        (e.tainted === true && ["message", "thread.created", "thread.deferred"].includes(e.kind)),
+    ),
+    directTainted: mine.some(
+      (e) =>
+        e.taintSource === "direct" ||
+        (e.kind === "turn.finished" && e.tainted === true && e.taintSource !== "inherited"),
+    ),
     tainted: mine.some((e) => e.tainted === true),
     turns: turnsFinished.length,
     lastHumanSeq,
@@ -339,4 +361,90 @@ export function deriveAll(events: Event[], recordOf: RecordLookup): ThreadView[]
   const ids = threadIds(visible(events));
   if (!ids.includes(COORD)) ids.unshift(COORD);
   return ids.map((thread) => deriveThread(events, thread, recordOf, cards));
+}
+
+export function decisionsOf(
+  events: Event[],
+  views: ThreadView[],
+  policy: AutonomyPolicy,
+  ssh: { operations: string[]; command: string } | null = null,
+): DecisionsResponse {
+  const items: Decision[] = [];
+  for (const view of views) {
+    const { thread, title, delivery } = view;
+    const open = view.cards.filter(isOpen);
+    if (view.state !== "done" && view.state !== "failed")
+      for (const card of open)
+        items.push({ id: card.card, kind: "ask", thread, title, reason: card.question, card });
+    if (ssh?.operations.includes(thread)) continue;
+    const gate = events.findLast(
+      (e) =>
+        e.thread === thread &&
+        ["delivery.gate", "delivery.progress", "delivery.approved", "thread.closed"].includes(
+          e.kind,
+        ),
+    );
+    if (
+      delivery &&
+      (["stopped", "cleanup", "legacy"].includes(delivery.stage) ||
+        (delivery.stage === "review" && delivery.reason) ||
+        (delivery.stage === "checks" &&
+          /changes_requested|review_required|\((?:fail|cancel)\)/i.test(delivery.reason ?? "")))
+    ) {
+      items.push({
+        kind: "stop",
+        id: "stop:" + thread,
+        thread,
+        title,
+        reason: delivery.reason ?? delivery.next,
+        stage: delivery.stage,
+      });
+    } else if (
+      delivery &&
+      (["conflict", "integrated"].includes(delivery.stage) ||
+        (delivery.stage === "review" &&
+          view.state === "review_ready" &&
+          (policy.delivery.mode === "manual" || gate?.kind === "delivery.gate")))
+    ) {
+      const reason =
+        delivery.reason ??
+        (policy.delivery.mode === "auto" && gate?.kind === "delivery.gate"
+          ? String(gate.reason)
+          : delivery.next);
+      items.push({
+        kind: "delivery",
+        id: "delivery:" + thread,
+        thread,
+        title,
+        reason,
+        stage: delivery.stage,
+      });
+    } else if (
+      view.state === "failed" ||
+      (["paused", "blocked"].includes(view.state) && !open.length)
+    ) {
+      items.push({
+        kind: "stop",
+        id: "stop:" + thread,
+        thread,
+        title,
+        reason: view.reason ?? "作業が停止しています",
+        stage: view.state,
+      });
+    }
+  }
+  for (const key of ssh?.operations ?? []) {
+    const view = views.find((v) => v.thread === key);
+    items.push({
+      kind: "stop",
+      stage: "ssh_locked",
+      id: "ssh:" + key,
+      thread: view?.thread ?? null,
+      title: view?.title ?? key,
+      reason: "SSH 鍵の解除を待っています: " + ssh!.command,
+    });
+  }
+  const counts = { ask: 0, delivery: 0, stop: 0, total: items.length };
+  for (const item of items) counts[item.kind]++;
+  return { items, counts, cursor: events.at(-1)?.seq ?? 0 };
 }

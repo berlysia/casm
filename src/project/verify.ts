@@ -7,7 +7,7 @@ import { closeSync, openSync } from "node:fs";
 import { cliPath } from "../proc.ts";
 import { errorMessage, processMatches, processStart, readRecord } from "../state.ts";
 import type { ThreadView } from "./derive.ts";
-import { appendEvents, COORD, readConfig, readEvents } from "./store.ts";
+import { autoAuthorized, appendEvents, COORD, readConfig, readEvents } from "./store.ts";
 import type { Event, ProjectConfig } from "./store.ts";
 import type { VerifyView } from "./types.ts";
 
@@ -24,6 +24,25 @@ export function verifyConfig(config: ProjectConfig): VerifyConfig | null {
     return null;
   if (!verify.command.every((part) => typeof part === "string" && part !== "")) return null;
   return verify;
+}
+
+// Bind the check to the argument vector, including whitespace inside individual arguments.
+export function verifiedFor(
+  events: Event[],
+  thread: string,
+  head: string,
+  config: ProjectConfig,
+): boolean {
+  if (config.verify === undefined) return true;
+  const verify = verifyConfig(config);
+  const result = verifyOf(events, thread);
+  const started = events.findLast((e) => e.kind === "verify.started" && e.about === thread);
+  return (
+    verify !== null &&
+    result?.state === "passed" &&
+    result.commit === head &&
+    started?.commandKey === JSON.stringify(verify.command)
+  );
 }
 
 // The latest check of a thread, as the window and the coordinator see it.
@@ -118,14 +137,20 @@ export function startVerifies(
     const commit = headOf(worktree.path);
     if (commit === null) continue;
     const latest = readEvents(dir, project);
-    const done = latest.some(
+    const outside = view.directTainted || (view.tainted && !autoAuthorized(config, latest));
+    const last = latest.findLast(
       (e) =>
-        (e.kind === "verify.started" || e.kind === "verify.skipped") &&
-        e.about === view.thread &&
-        e.commit === commit,
+        (e.kind === "verify.started" || e.kind === "verify.skipped") && e.about === view.thread,
     );
-    if (done) continue;
-    if (view.tainted) {
+    const commandKey = JSON.stringify(verify.command);
+    if (
+      last?.commit === commit &&
+      last.commandKey === commandKey &&
+      (outside || last.kind !== "verify.skipped")
+    )
+      continue;
+    if (verifyOf(latest, view.thread)?.state === "running") continue;
+    if (outside) {
       appendEvents(dir, project, () => [
         {
           kind: "verify.skipped",
@@ -134,6 +159,7 @@ export function startVerifies(
           about: view.thread,
           commit,
           command,
+          commandKey,
           reason: "外の内容を読んだスレッドのため、ホストでは実行しない",
         },
       ]);
@@ -156,6 +182,7 @@ export function startVerifies(
         about: view.thread,
         commit,
         command,
+        commandKey,
         pid,
         pidStart: pid === null ? null : processStart(pid),
       },
@@ -192,9 +219,17 @@ export async function runVerify(dir: string, project: string, thread: string): P
   }
   if (started === undefined) return;
   const verify = verifyConfig(readConfig(dir, project));
-  if (verify === null) {
+  if (
+    verify === null ||
+    started.commandKey !== JSON.stringify(verify.command) ||
+    headOf(process.cwd()) !== started.commit
+  ) {
     appendEvents(dir, project, () => [
-      finishedEvent(started, { ok: false, exitCode: null, reason: "verify is not configured" }),
+      finishedEvent(started, {
+        ok: false,
+        exitCode: null,
+        reason: "verify の設定または対象コミットが変わりました",
+      }),
     ]);
     return;
   }
@@ -235,7 +270,7 @@ export async function runVerify(dir: string, project: string, thread: string): P
   );
   appendEvents(dir, project, () => [
     finishedEvent(started, {
-      ok: result.exitCode === 0,
+      ok: result.exitCode === 0 && headOf(process.cwd()) === started.commit,
       exitCode: result.exitCode,
       reason: result.reason,
       tail: result.out.slice(-TAIL),

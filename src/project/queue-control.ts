@@ -73,6 +73,7 @@ export function changeMessage(
         ? {
             thread,
             text: String(message.text),
+            ...(message.attachments && { attachments: message.attachments.map((file) => file.id) }),
             replyTo: typeof message.replyTo === "number" ? message.replyTo : null,
           }
         : null,

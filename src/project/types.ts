@@ -1,6 +1,8 @@
 // Project data shared by the CLI, server, and browser.
 
 export type Origin = "human" | "agent" | "hub";
+export type Attachment = { id: string; name: string; bytes: number; mime: string; sha256: string };
+export const MAX_ATTACHMENTS = 4;
 export type Event = {
   v: number;
   seq: number;
@@ -8,6 +10,7 @@ export type Event = {
   kind: string;
   origin: Origin;
   thread?: string;
+  attachments?: Attachment[];
   [key: string]: unknown;
 };
 
@@ -78,6 +81,8 @@ export type ThreadView = {
   undelivered: Event[];
   rejected: number;
   tainted: boolean;
+  directTainted?: boolean;
+  inheritedTainted?: boolean;
   turns: number;
   lastHumanSeq: number;
   autonomousWakes: number;
@@ -217,4 +222,15 @@ export type SshState = {
   command: string;
   since: string;
   error: string | null;
+};
+
+type DecisionBase = { id: string; thread: string | null; title: string; reason: string };
+export type Decision =
+  | (DecisionBase & { kind: "ask"; card: Card })
+  | (DecisionBase & { kind: "delivery"; stage: string })
+  | (DecisionBase & { kind: "stop"; stage: string });
+export type DecisionsResponse = {
+  items: Decision[];
+  counts: { ask: number; delivery: number; stop: number; total: number };
+  cursor: number;
 };

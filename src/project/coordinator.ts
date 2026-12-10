@@ -1,3 +1,4 @@
+import type { Attachment } from "./types.ts";
 import type { SshGate } from "./ssh-watch.ts";
 import { isSshLocked } from "./git.ts";
 // casm project: the coordinator (thread coord), its requests to open threads, and renewal.
@@ -7,12 +8,26 @@ import { start } from "../run.ts";
 import { errorMessage, failure } from "../state.ts";
 import type { SessionRecord } from "../state.ts";
 import { clip, mergedLine, quote } from "./body.ts";
-import { cardsOf, deriveAll, deriveThread, visible } from "./derive.ts";
+import {
+  decisionsOf,
+  cardsOf,
+  isPersonMessage,
+  deriveAll,
+  deriveThread,
+  visible,
+} from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
-import { alwaysTainted } from "../board.ts";
 import { requireHuman } from "./human.ts";
 import type { Proof, Tty } from "./human.ts";
-import { append, appendEvents, COORD, requireActiveProject, readEvents } from "./store.ts";
+import {
+  append,
+  appendEvents,
+  COORD,
+  policyOf,
+  readConfig,
+  requireActiveProject,
+  readEvents,
+} from "./store.ts";
 import type { Event } from "./store.ts";
 import type { ProjectConfig } from "./store.ts";
 import { memoryHead } from "./memory.ts";
@@ -21,9 +36,34 @@ import { outstandingLines } from "./delivery-state.ts";
 import { allThreads, newThread, recordLookup } from "./thread.ts";
 
 export function deliverySummary(dir: string, project: string): string {
+  const events = readEvents(dir, project);
+  const views = allThreads(dir, project, events);
+  const policy = policyOf(readConfig(dir, project));
+  const automatic = policy.delivery.mode === "auto";
+  const decisions = automatic ? decisionsOf(events, views, policy).items : [];
+  const outstanding = views.map((view) => {
+    if (!automatic || view.delivery?.stage !== "review" || view.state !== "review_ready")
+      return view;
+    const decision = decisions.find((item) => item.thread === view.thread && item.kind !== "ask");
+    return {
+      ...view,
+      delivery: {
+        ...view.delivery,
+        label: decision ? "未納品（判断待ち）" : "未納品（自動取り込み待ち）",
+        owner: decision ? "人" : "hub",
+        next: decision ? "判断集中キューの理由を確認する" : "自動取り込み条件を検査する",
+        reason: decision?.reason ?? null,
+      },
+    };
+  });
   return [
     "[casm hub] 未納品の残作業（案件・次の一手・担当）",
-    ...outstandingLines(allThreads(dir, project)).map((line) => quote(clip(line, 700))),
+    ...(automatic
+      ? [
+          "このプロジェクトでは条件を満たした納品を hub が進める。人の判断が必要な案件は判断集中キューに載る。",
+        ]
+      : []),
+    ...outstandingLines(outstanding).map((line) => quote(clip(line, 700))),
   ].join("\n");
 }
 const DIGEST_LIMIT = 24 * 1024;
@@ -109,6 +149,7 @@ export async function renewCoordinator(
   extraEvent: Record<string, unknown> = {},
   failedSession?: string,
   casmId: string = randomUUID(),
+  attachments: Attachment[] = [],
 ): Promise<string> {
   const config = requireActiveProject(dir, project);
   const handle = `${config.coordinator}:casm-${casmId}`;
@@ -138,6 +179,7 @@ export async function renewCoordinator(
       {
         agent: config.coordinator as Agent,
         prompt: body,
+        attachments,
         mode: "read-only",
         cwd: config.repo,
         ...(config.coordinatorModel === undefined ? {} : { model: config.coordinatorModel }),
@@ -146,7 +188,9 @@ export async function renewCoordinator(
         casmId,
         project: { name: project, thread: COORD, role: "coordinator" },
       },
-      env,
+      readEvents(dir, project).some((e) => e.tainted === true)
+        ? { ...env, CASM_PROJECT_TAINTED: "1" }
+        : env,
       dir,
     );
   } catch (error) {
@@ -203,13 +247,10 @@ export async function recordRenew(
 
 // The hub gates a tainted request without judging it, so the card says why it asks and shows the
 // head of the brief for the person to judge; it carries no recommendation.
-function gateQuestion(coordinator: string, request: Event): string {
+function gateQuestion(why: string, agent: string, request: Event): string {
   const flat = (value: unknown): string => String(value).replace(/\s+/g, " ").trim();
-  const why = alwaysTainted(coordinator as Agent)
-    ? `${coordinator} の調整役は外の内容を読んだかを casm が見分けられないため、毎回確かめる`
-    : "調整役が外の内容（Web など）を読んだターンの依頼のため確かめる";
   return clip(
-    `${request.agent} のスレッド「${flat(request.title)}」を立てますか（${why}）。依頼文: ${flat(request.brief)}`,
+    `${agent} のスレッド「${flat(request.title)}」を立てますか（${why}）。依頼文: ${flat(request.brief)}`,
     600,
   );
 }
@@ -238,36 +279,6 @@ export async function processRequests(
     const key = "request:" + request.seq;
     if (ssh?.blocked(key)) continue;
     if (!canStart()) break;
-    if (request.tainted === true) {
-      const card = [...cards.values()].find((c) => c.about === request.seq && c.origin === "hub");
-      if (card === undefined) {
-        appendEvents(dir, project, (latest) =>
-          latest.some((e) => e.kind === "ask" && e.about === request.seq)
-            ? []
-            : [
-                {
-                  kind: "ask",
-                  origin: "hub",
-                  thread: COORD,
-                  about: request.seq,
-                  question: gateQuestion(config.coordinator, request),
-                  options: [
-                    { label: "立てる", consequence: "依頼文のとおりにスレッドを立てる" },
-                    { label: "立てない", consequence: "依頼を断り、調整役に伝える" },
-                  ],
-                  recommended: null,
-                  tainted: false,
-                },
-              ],
-        );
-        continue;
-      }
-      if (card.answered === null) continue;
-      if (card.answered.option !== 1) {
-        refuse(dir, project, request.seq, "declined");
-        continue;
-      }
-    }
     let agent = String(request.agent);
     // The coordinator may name the model and effort of a thread it asks for; a routed request
     // takes the router's instead.
@@ -312,6 +323,56 @@ export async function processRequests(
       refuse(dir, project, request.seq, "agent not allowed");
       continue;
     }
+    const history = readEvents(dir, project);
+    const policy = policyOf(requireActiveProject(dir, project));
+    const lastPerson = history.findLast(isPersonMessage)?.seq ?? 0;
+    const launches = history.filter(
+      (e) =>
+        e.kind === "thread.created" &&
+        e.requestSeq !== undefined &&
+        e.spawnApproval === undefined &&
+        e.seq > lastPerson,
+    ).length;
+    const reason =
+      policy.spawnPolicy === "manual"
+        ? "起票方針が手動です"
+        : launches >= policy.autonomousSpawnLimit
+          ? "連続自律起票の上限に達しました"
+          : agent === "claude-cloud" && request.tainted === true
+            ? "外部を参照した依頼を cloud に送信します"
+            : policy.spawnPolicy === "gate-tainted" && request.tainted === true
+              ? "調整役が外の内容（Web など）を読んだ依頼です"
+              : null;
+    const card = [...cards.values()].find((c) => c.about === request.seq && c.origin === "hub");
+    if (reason || card) {
+      if (card === undefined) {
+        appendEvents(dir, project, (latest) =>
+          latest.some((e) => e.kind === "ask" && e.about === request.seq)
+            ? []
+            : [
+                {
+                  kind: "ask",
+                  origin: "hub",
+                  thread: COORD,
+                  about: request.seq,
+                  question: gateQuestion(reason!, agent, request),
+                  options: [
+                    { label: "立てる", consequence: "依頼文のとおりにスレッドを立てる" },
+                    { label: "立てない", consequence: "依頼を断り、調整役に伝える" },
+                  ],
+                  recommended: null,
+                  tainted: false,
+                },
+              ],
+        );
+        continue;
+      }
+      if (card.answered === null) continue;
+      if (card.answered.option !== 1) {
+        refuse(dir, project, request.seq, "declined");
+        continue;
+      }
+    }
     try {
       await newThread(
         dir,
@@ -323,11 +384,13 @@ export async function processRequests(
           ...(effort === undefined ? {} : { effort }),
           ...(request.tainted === true ? { tainted: true } : {}),
           brief: request.brief as string,
+          attachments: request.attachments,
           title: request.title as string,
           mode: request.mode === "read-only" ? "read-only" : "worktree",
           origin: "hub",
           from: COORD,
           requestSeq: request.seq,
+          ...(card?.answered ? { spawnApproval: card.answered.seq } : {}),
           ...(Array.isArray(request.after) ? { after: request.after as string[] } : {}),
         },
         ssh,

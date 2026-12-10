@@ -1,5 +1,8 @@
 export type RunOptions = {
   prompt: string;
+  files?: string[];
+  images?: string[];
+  inputDirectory?: string | null;
   write: boolean;
   nativeId: string | null;
   model: string | null;

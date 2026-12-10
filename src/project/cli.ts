@@ -55,6 +55,9 @@ import {
   listProjects,
   readConfig,
   setCoordinator,
+  policyOf,
+  checkPolicy,
+  setPolicy,
   setInstructions,
   setVerify,
   readEvents,
@@ -146,6 +149,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   project archive|unarchive <name>
   project delete <name> --yes
   project propose <name> --cwd <repo> [--coordinator <agent>] [--agents <a,b,...>] [--why <text>]
+  project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--delivery auto|manual]
   project verify <name> [--off | [--timeout <sec>] -- <command> [args...]]   (person only; the hub runs it on each review_ready branch)
   project instructions <name> [--off | -- <https-url|absolute-path>...]   (person only; read again on every turn)
   thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
@@ -195,6 +199,7 @@ ${START}
   casm project archive|unarchive <name>   （本人のみ）
   casm project delete <name> --yes       （本人のみ）
   casm project propose <name> --cwd <repo> [--coordinator <agent>] [--agents <a,b,...>] [--why <text>]
+  casm project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--delivery auto|manual] （変更は本人のみ）
   casm project verify <name> [--off | [--timeout <sec>] -- <command> [args...]]   （本人のみ）
   casm project instructions <name> [--off | -- <https の URL|絶対パス>...]   （本人のみ）
 
@@ -512,6 +517,36 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       requireHuman(process.env, tty(), "project instructions");
       const next = setInstructions(dir, name!, parsed.flags.has("--off") ? [] : sources);
       json({ project: name, instructions: next.instructions ?? [] });
+      return 0;
+    }
+    if (sub === "policy") {
+      const parsed = parse(rest, ["--spawn", "--limit", "--delivery"], []);
+      const [name] = positionals(
+        parsed,
+        1,
+        "casm project policy <name> [--spawn ...] [--limit N] [--delivery ...]",
+      );
+      const dir = ensureState();
+      const config = readConfig(dir, name!);
+      const policy = policyOf(config);
+      if (!Object.keys(parsed.values).length) json(policy);
+      else {
+        requireHuman(process.env, tty(), "project policy");
+        const next = checkPolicy({
+          spawnPolicy: value(parsed, "--spawn") ?? policy.spawnPolicy,
+          autonomousSpawnLimit: Number(value(parsed, "--limit") ?? policy.autonomousSpawnLimit),
+          delivery: { mode: value(parsed, "--delivery") ?? policy.delivery.mode },
+        });
+        json(
+          setPolicy(
+            dir,
+            name!,
+            next,
+            { assurance: "tty" },
+            { ...config, policyRevision: config.policyRevision ?? 0 },
+          ),
+        );
+      }
       return 0;
     }
     if (sub === "verify") {

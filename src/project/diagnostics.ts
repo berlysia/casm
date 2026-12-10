@@ -185,7 +185,7 @@ export function unhandledRequests(events: Event[]) {
   }
   const requests = events.filter((e) => e.kind === "thread.requested" && !handled.has(e.seq));
   const gates = new Map<number, string>();
-  if (requests.some((request) => request.tainted === true)) {
+  if (requests.length) {
     for (const card of cardsOf(events).values()) {
       if (card.about !== null && card.origin === "hub" && isOpen(card))
         gates.set(card.about, card.card);
@@ -193,7 +193,7 @@ export function unhandledRequests(events: Event[]) {
   }
   return requests.map((request) => ({
     request,
-    cardId: request.tainted === true ? (gates.get(request.seq) ?? null) : null,
+    cardId: gates.get(request.seq) ?? null,
   }));
 }
 

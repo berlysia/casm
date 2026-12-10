@@ -32,6 +32,7 @@ const AGY_LOCAL_TOOLS = new Set([
   "multi_replace_file_content",
   "sed_file",
   "command_status",
+  "update_steps",
   "finish",
   "wait",
   "wait_5_seconds",

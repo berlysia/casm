@@ -1,3 +1,4 @@
+import { attachmentIds, snapshotAttachments } from "./files.ts";
 import { queueIndex } from "./queue-state.ts";
 import { approvedDelivery } from "./delivery-state.ts";
 // casm project: entry points that record the person's own word (answer, close, human send/say).
@@ -152,7 +153,7 @@ function closedOrFailed(events: Event[], thread: string): boolean {
 export function originOf(env: NodeJS.ProcessEnv, tty: Tty, bodyOnStdin: boolean): Origin {
   return isHuman(env, tty, bodyOnStdin) ? "human" : "agent";
 }
-export type MessageOptions = { replyTo?: number; interrupt?: boolean };
+export type MessageOptions = { replyTo?: number; interrupt?: boolean; attachments?: string[] };
 
 function writeMessage(
   dir: string,
@@ -163,7 +164,8 @@ function writeMessage(
   options: MessageOptions,
 ): Event {
   checkThread(thread);
-  checkMessage(text);
+  const ids = attachmentIds(options.attachments ?? []);
+  if (text || !ids.length) checkMessage(text);
   return appendEvents(dir, project, (events) => {
     const { replyTo, interrupt } = options;
     if (
@@ -191,14 +193,16 @@ function writeMessage(
       ...(replyTo === undefined ? {} : { replyTo }),
       ...(interrupt ? { interrupt: true } : {}),
     };
-    if (!interrupt) return [message];
-    if (thread !== COORD || (author.origin !== "human" && !author.vouched))
+    if (interrupt && (thread !== COORD || (author.origin !== "human" && !author.vouched)))
       throw failure(13, "Interrupt needs the person or their interactive session");
     if (
+      interrupt &&
       author.assurance === "tailnet" &&
       Date.now() < (queueIndex(visible(events)).nextInterrupt.get(thread) ?? 0)
     )
       throw failure(4, "Wait three seconds between interrupts");
+    if (ids.length) message.attachments = snapshotAttachments(dir, project, ids, "message");
+    if (!interrupt) return [message];
     const record = view.casmId ? lookup(view.casmId) : null;
     return record?.status === "running"
       ? [
