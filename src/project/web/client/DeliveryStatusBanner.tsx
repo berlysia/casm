@@ -1,17 +1,23 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertCircle, ArrowUpRight, Clock3, Inbox, Layers, Zap } from "lucide-react";
+import { AlertCircle, ArrowUpRight, ChevronDown, Clock3, Inbox, Layers, Zap } from "lucide-react";
 import { flushSync } from "react-dom";
 import { useState } from "react";
 import type { ThreadView } from "../../types.ts";
 import type { DiagnosticBlock } from "../types.ts";
 import { RestoreProject } from "./ProjectManagement.tsx";
-import { SectionButton } from "./ThreadOperation.tsx";
+import { SectionButton, ThreadProcessingBadge } from "./ThreadOperation.tsx";
 import { useStatus } from "./Shell.tsx";
 import { actionError, api, inboxQuery, projectKey, sign } from "./data.ts";
-import { needsAction, queueLabels, type DeliveryDiagnostic } from "./model/diagnostics.ts";
+import {
+  needsAction,
+  queueLabels,
+  shortReason,
+  type DeliveryDiagnostic,
+} from "./model/diagnostics.ts";
 import { projectBase } from "./model/routes.ts";
+import { workerThreads } from "./model/status.ts";
 import { AsyncButton, Badge, Button, CopyCommandButton, Icon, StateBadge } from "./ui/index.tsx";
-import { useWorkspace } from "./workspace-context.ts";
+import { useThreadOperation, useWorkspace } from "./workspace-context.ts";
 
 function Recover({
   action,
@@ -170,6 +176,35 @@ const requestLabels = {
   pending_sweep: "次の巡回待ち",
 };
 
+function DeliveryItem({ thread }: { thread: ThreadView }) {
+  const { openThread } = useWorkspace();
+  const { label, delivery } = useThreadOperation(thread.thread);
+  const status = delivery ?? (!label ? thread.delivery : undefined);
+  return (
+    <li className="delivery-item">
+      <AsyncButton
+        variant={null}
+        size={null}
+        className="delivery-title"
+        onClick={() => openThread(thread.thread)}
+      >
+        {thread.title || thread.thread}
+      </AsyncButton>
+      {label ? (
+        <ThreadProcessingBadge id={thread.thread} />
+      ) : (
+        <span className="delivery-label">{thread.delivery?.label}</span>
+      )}
+      {status && (
+        <span className="muted small">
+          {delivery ? status.label : `${status.owner}が${status.next}`}
+          {status.reason && `（${status.reason}）`}
+        </span>
+      )}
+    </li>
+  );
+}
+
 export function DeliveryStatusBanner({
   view,
   diagnostic,
@@ -179,9 +214,10 @@ export function DeliveryStatusBanner({
   diagnostic: DeliveryDiagnostic;
   controls: Controls;
 }) {
-  const { inbox, diagnostics, project, jumpCard } = useWorkspace();
+  const { inbox, diagnostics, project, jumpCard, hubDeliveryByThread } = useWorkspace();
   const { block, undelivered } = diagnostic;
-  const requests = view.thread === "coord" ? diagnostics?.coordinator.pendingRequests : undefined;
+  const coordinator = view.thread === "coord";
+  const requests = coordinator ? diagnostics?.coordinator.pendingRequests : undefined;
   const activeStep =
     block?.kind === "working" ? view.progress?.find((step) => step.status === "doing") : null;
   const capacity =
@@ -191,56 +227,83 @@ export function DeliveryStatusBanner({
     block?.action !== "unlock_ssh" && hub?.ssh?.locked
       ? requests?.find((request) => request.reason === "ssh_locked")
       : undefined;
-  if (!block && !undelivered.total && !requests?.length && !inbox.archived) return null;
-  const human =
-    needsAction(block, diagnostics) ||
-    !!inbox.archived ||
-    !!sshRequest ||
-    requests?.some((r) => r.reason === "approval_card");
-  return (
-    <section
-      className="delivery-banner"
-      data-attention={human ? "human" : "auto"}
-      aria-label="状態と届け待ち"
-    >
-      <div className="delivery-heading" aria-live="polite" aria-atomic="true">
-        <Icon glyph={human ? AlertCircle : Clock3} />
-        <strong>{human ? "あなたの操作が必要" : "待てば自動で進みます"}</strong>
-        {undelivered.total > 0 && (
-          <span className="queue-total">
-            <Icon glyph={Inbox} />
-            届け待ち {undelivered.total} 件
-          </span>
-        )}
-      </div>
-      {block && (
-        <div className="delivery-reason">
-          <p>
-            {block.summary}
-            {activeStep && ` · ${activeStep.text}`}
-          </p>
-          <p>{block.resolution}</p>
-          {"error" in block && block.error && <p>{block.error}</p>}
-          {block.kind === "paused" && view.reason && <p>{view.reason}</p>}
-        </div>
+  const pending = coordinator
+    ? workerThreads(
+        inbox.threads.filter((thread) => thread.delivery || hubDeliveryByThread.has(thread.thread)),
+      )
+    : [];
+  const clone = coordinator
+    ? inbox.threads.find((thread) => thread.role === "coordinator")?.cloneOutstanding
+    : undefined;
+  const deliveryCount = pending.length + (clone ? 1 : 0);
+  const recoverCoordinator =
+    coordinator &&
+    view.state === "failed" &&
+    view.casmId &&
+    !inbox.archived &&
+    block?.action !== "renew_coord";
+  const urgent = needsAction(block, diagnostics) || !!inbox.archived || !!recoverCoordinator;
+  if (!block && !undelivered.total && !requests?.length && !deliveryCount && !urgent) return null;
+  const human = urgent || !!sshRequest || requests?.some((r) => r.reason === "approval_card");
+  const hasDetails =
+    undelivered.total > 0 || !!requests?.length || !!deliveryCount || (!!block && !urgent);
+  const heading = (attention: boolean | undefined) => (
+    <div className="delivery-heading" aria-live="polite" aria-atomic="true">
+      <Icon glyph={attention ? AlertCircle : Clock3} />
+      <strong>{attention ? "あなたの操作が必要" : "待てば自動で進みます"}</strong>
+      {!coordinator && undelivered.total > 0 && (
+        <span className="queue-total">
+          <Icon glyph={Inbox} />
+          届け待ち {undelivered.total} 件
+        </span>
       )}
+    </div>
+  );
+  const reason = block && (
+    <div className="delivery-reason">
+      <p>
+        {block.summary}
+        {activeStep && ` · ${activeStep.text}`}
+      </p>
+      <p>{block.resolution}</p>
+      {"error" in block && block.error && <p>{block.error}</p>}
+      {block.kind === "paused" && view.reason && <p>{view.reason}</p>}
+    </div>
+  );
+  const blockActions = block && (
+    <BlockActions block={block} view={view} count={undelivered.total} controls={controls} />
+  );
+  const immediate = (
+    <>
       {sshRequest && (
         <div className="delivery-reason">
           <p>{sshRequest.summary}</p>
           <p>{sshRequest.resolution}</p>
         </div>
       )}
-      {undelivered.total > 0 && (
-        <div className="delivery-chips" aria-label="届け待ちの内訳">
-          {(Object.keys(queueLabels) as (keyof typeof queueLabels)[])
-            .filter((key) => undelivered[key] > 0)
-            .map((key) => (
-              <Badge key={key}>
-                {queueLabels[key]} {undelivered[key]}
-              </Badge>
-            ))}
-        </div>
-      )}
+      <div className="delivery-actions">
+        {urgent && blockActions}
+        {sshRequest && (
+          <CopyCommandButton command={sshRequest.command} label="SSH 解錠コマンドをコピー" />
+        )}
+        {recoverCoordinator && <Recover action="renew" failedSession={view.casmId} />}
+        {inbox.archived && <RestoreProject project={project} version={inbox.archived} />}
+      </div>
+    </>
+  );
+  const queueCounts = undelivered.total > 0 && (
+    <div className="delivery-chips" aria-label="届け待ちの内訳">
+      {(Object.keys(queueLabels) as (keyof typeof queueLabels)[])
+        .filter((key) => undelivered[key] > 0)
+        .map((key) => (
+          <Badge key={key}>
+            {queueLabels[key]} {undelivered[key]}
+          </Badge>
+        ))}
+    </div>
+  );
+  const queueDetails = (
+    <>
       {capacity && hub && (
         <div className="delivery-group">
           <strong>
@@ -278,20 +341,60 @@ export function DeliveryStatusBanner({
           </ul>
         </div>
       )}
-      <div className="delivery-actions">
-        {block && (
-          <BlockActions block={block} view={view} count={undelivered.total} controls={controls} />
-        )}
-        {sshRequest && (
-          <CopyCommandButton command={sshRequest.command} label="SSH 解錠コマンドをコピー" />
-        )}
-        {view.thread === "coord" &&
-          view.state === "failed" &&
-          view.casmId &&
-          !inbox.archived &&
-          block?.action !== "renew_coord" && <Recover action="renew" failedSession={view.casmId} />}
-        {inbox.archived && <RestoreProject project={project} version={inbox.archived} />}
-      </div>
+    </>
+  );
+  if (!coordinator)
+    return (
+      <section
+        className="delivery-banner"
+        data-attention={human ? "human" : "auto"}
+        aria-label="状態と届け待ち"
+      >
+        {heading(human)}
+        {reason}
+        {queueCounts}
+        {queueDetails}
+        {urgent ? immediate : <div className="delivery-actions">{blockActions}</div>}
+      </section>
+    );
+  return (
+    <section className="coordinator-status" aria-label="状態と届け待ち">
+      {(urgent || sshRequest) && (
+        <div className="delivery-banner" data-attention="human">
+          {heading(true)}
+          {urgent && reason}
+          {immediate}
+        </div>
+      )}
+      {hasDetails && (
+        <details className="delivery-notice" data-attention={human ? "human" : "auto"}>
+          <summary>
+            <Icon glyph={ChevronDown} />
+            {deliveryCount > 0 && <span className="delivery-count">未納品 {deliveryCount} 件</span>}
+            {undelivered.total > 0 && (
+              <span className="queue-count">届け待ち {undelivered.total} 件</span>
+            )}
+            {!!requests?.length && <span>起票待ち {requests.length} 件</span>}
+            {!deliveryCount && !undelivered.total && !requests?.length && (
+              <span>{shortReason(block)}</span>
+            )}
+          </summary>
+          <div className="coordinator-status-details" tabIndex={0}>
+            {queueCounts}
+            {deliveryCount > 0 && (
+              <ul className="delivery-list" aria-label="未納品">
+                {clone && <li className="delivery-item">{clone}</li>}
+                {pending.map((thread) => (
+                  <DeliveryItem key={thread.thread} thread={thread} />
+                ))}
+              </ul>
+            )}
+            {!urgent && reason}
+            {queueDetails}
+            {!urgent && <div className="delivery-actions">{blockActions}</div>}
+          </div>
+        </details>
+      )}
     </section>
   );
 }

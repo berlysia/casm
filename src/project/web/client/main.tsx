@@ -22,6 +22,7 @@ import { Shell } from "./Shell.tsx";
 import { Workspace } from "./Workspace.tsx";
 import { ThreadError, ThreadPane, RetryThread } from "./ThreadPane.tsx";
 import "../static/style.css";
+import "./coordinator-density.css";
 
 const preventZoom = (event: Event) => event.preventDefault();
 if (navigator.maxTouchPoints > 0) {
