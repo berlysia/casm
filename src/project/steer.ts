@@ -211,7 +211,7 @@ export async function steerRunning(
     const record = recordOf(view.casmId);
     const turn = runningTurn(record);
     if (turn === null) continue;
-    const pending = view.undelivered.filter(steers);
+    let pending = view.undelivered.filter(steers);
     if (pending.length === 0) continue;
     if (pending.some((e) => e.interrupt === true)) {
       if (reserveInterrupt(dir, project, view, turn))
@@ -219,6 +219,10 @@ export async function steerRunning(
       continue;
     }
     if (mode === null) continue;
+    // Hooks accept text only. Preserve order around attachments until a new CLI turn.
+    const attached = mode === "hook" ? pending.findIndex((e) => e.attachments?.length) : -1;
+    if (attached === 0) continue;
+    if (attached > 0) pending = pending.slice(0, attached);
     const parts = pending.map((event) => eventBody(event, cards, byThread, all, null));
     const tainted = parts.some((part) => part.tainted);
     const seqs = pending.map((event) => event.seq);

@@ -1,6 +1,9 @@
 // casm project: "@casm {json}" lines a worker writes in its reply. The supervisor reads them; the
 // worker never touches the ledger. Rejections keep only a reason and a size, never the raw text.
 
+import { MAX_ATTACHMENTS } from "./types.ts";
+import { validShelfPath } from "./files.ts";
+
 export const PREFIX = "@casm ";
 export const LINE_LIMIT = 20;
 export const BYTE_LIMIT = 256 * 1024;
@@ -47,6 +50,7 @@ type Field =
   | { type: "thread"; optional?: boolean }
   | { type: "slug"; optional?: boolean }
   | { type: "seq"; optional?: boolean }
+  | { type: "files"; optional?: boolean }
   | { type: "threads"; optional?: boolean };
 export const KINDS = ["research", "impl", "mechanical", "review", "triage", "draft"] as const;
 const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> = {
@@ -74,6 +78,7 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       title: { type: "text", min: 1, max: 80 },
       brief: { type: "text", min: 1, max: 16000, newline: true },
       mode: { type: "enum", values: ["worktree", "read-only"], optional: true },
+      files: { type: "files", optional: true },
       after: { type: "threads", optional: true },
       work: { type: "enum", values: KINDS, optional: true },
       size: { type: "enum", values: ["S", "M", "L"], optional: true },
@@ -85,6 +90,7 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
     roles: ["coordinator"],
     fields: {
       thread: { type: "thread" },
+      files: { type: "files", optional: true },
       text: { type: "text", min: 1, max: 8000, newline: true },
     },
   },
@@ -178,6 +184,14 @@ export function check(value: unknown, role: Role): Proto | string {
       if (typeof raw !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(raw)) return `bad ${name}`;
     } else if (field.type === "seq") {
       if (!Number.isSafeInteger(raw) || (raw as number) < 1) return `bad ${name}`;
+    } else if (field.type === "files") {
+      if (
+        !Array.isArray(raw) ||
+        raw.length > MAX_ATTACHMENTS ||
+        new Set(raw).size !== raw.length ||
+        raw.some((path) => typeof path !== "string" || !validShelfPath(path))
+      )
+        return "bad files";
     } else if (field.type === "threads") {
       if (
         !Array.isArray(raw) ||

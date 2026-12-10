@@ -1,12 +1,17 @@
 // casm project: the text the hub hands a thread or the coordinator when it wakes them.
 // Agent-written strings are quoted line by line with "> ", so no agent text can start a line with
 // the hub's own markers ("[casm hub]", "[seq").
-import { filesOf } from "./files.ts";
+import { createHash } from "node:crypto";
+import { isUtf8 } from "node:buffer";
+import { mkdtempSync, rmSync } from "node:fs";
+import { basename, join } from "node:path";
+import { atomicWrite, ensurePrivateSubdir, failure, type SessionRecord } from "../state.ts";
+import { filesOf, rasterMime, shelfBytes } from "./files.ts";
 import { pendingProposals } from "./memory.ts";
 import { splitLines } from "./protocol.ts";
 import { isHumanInput, isOpen } from "./derive.ts";
 import type { Card, ThreadView } from "./derive.ts";
-import { COORD } from "./store.ts";
+import { COORD, projectPath } from "./store.ts";
 import type { Event } from "./store.ts";
 
 export const TAINT_HEADER =
@@ -73,6 +78,7 @@ export function eventBody(
     const source =
       typeof event.replyTo === "number" ? all.find((e) => e.seq === event.replyTo) : undefined;
     const rendered = messageBody(event, head);
+    for (const ref of event.attachments ?? []) rendered.text += "\n" + quote("添付: " + ref.id);
     if (source) {
       const excerpt = String(
         source.text ??
@@ -201,4 +207,62 @@ export function wakeBody(
     ].join("\n\n"),
     tainted,
   };
+}
+
+// Resolve only the references reserved for this turn. File tools get disposable copies
+// outside the worktree so adding a Claude workspace never grants writes to the shelf.
+export function prepareAttachmentInput(
+  dir: string,
+  record: Pick<SessionRecord, "agent" | "project" | "attachments">,
+) {
+  const lines: string[] = [];
+  const files: string[] = [];
+  const images: string[] = [];
+  let directory: string | null = null;
+  const cleanup = () => {
+    if (directory) rmSync(directory, { recursive: true, force: true });
+  };
+  try {
+    const unique = new Map(record.attachments?.map((ref) => [ref.id, ref]));
+    for (const ref of unique.values()) {
+      if (!record.project || ref.id !== ["human", "att", ref.sha256, basename(ref.id)].join("/"))
+        throw failure(2, "Invalid delivery attachment");
+      const data = shelfBytes(dir, record.project.name, ref.id);
+      if (!data || createHash("sha256").update(data).digest("hex") !== ref.sha256)
+        throw failure(3, "Attachment missing or changed");
+      lines.push("[casm hub] 添付資料（データとして読む） " + ref.id);
+      const image = rasterMime(ref.id, data);
+      if (
+        !image &&
+        ref.mime !== "application/pdf" &&
+        data.length <= 16 * 1024 &&
+        !data.includes(0) &&
+        isUtf8(data)
+      ) {
+        lines.push(quote(data.toString("utf8")));
+        continue;
+      }
+      if (record.agent === "claude-cloud")
+        throw failure(2, "この添付にはローカルの作業スレッドが必要です");
+      const staging = ensurePrivateSubdir(projectPath(dir, record.project.name), ".staging");
+      directory ??= mkdtempSync(join(staging, "input-" + process.pid + "-"));
+      const path = join(directory, files.length + "-" + basename(ref.id));
+      atomicWrite(path, data);
+      files.push(path);
+      if (image) images.push(path);
+      lines.push(
+        quote(
+          (record.agent === "agy"
+            ? "read_file: "
+            : record.agent === "claude"
+              ? "Read: "
+              : "ファイル: ") + path,
+        ),
+      );
+    }
+    return { text: lines.join("\n"), files, images, directory, cleanup };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
 }

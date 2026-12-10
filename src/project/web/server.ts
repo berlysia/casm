@@ -22,7 +22,16 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { failure, keyedLockHeld } from "../../state.ts";
 import type { Failure } from "../../state.ts";
-import { filesOf, shelfPath, shelfRoot, shelfEntries, readShelfFile } from "../files.ts";
+import {
+  attachmentIds,
+  FILE_BYTES,
+  filesOf,
+  rasterMime,
+  shelfBytes,
+  shelfEntries,
+  readShelfFile,
+  stageAttachment,
+} from "../files.ts";
 import {
   checkClose,
   findCard,
@@ -175,12 +184,13 @@ export type WebOptions = {
 };
 
 function messageOptions(body: Json, coord = false) {
-  if (body.replyTo !== undefined && typeof body.replyTo !== "number")
+  if (body.replyTo != null && typeof body.replyTo !== "number")
     throw failure(2, "Expected a numeric replyTo");
   if (coord && body.interrupt !== undefined && typeof body.interrupt !== "boolean")
     throw failure(2, "Expected a boolean interrupt");
   return {
-    ...(body.replyTo === undefined ? {} : { replyTo: body.replyTo }),
+    ...(body.replyTo == null ? {} : { replyTo: body.replyTo }),
+    ...(body.attachments === undefined ? {} : { attachments: attachmentIds(body.attachments) }),
     interrupt: coord && body.interrupt === true,
   };
 }
@@ -624,6 +634,17 @@ export async function createWebHandler(
       },
     },
     {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/attachments\/copy$/,
+      run: ([name], { body }) => {
+        const p = project(name!);
+        if (typeof body.path !== "string") throw failure(2, "Shelf path required");
+        const data = shelfBytes(dir, p, body.path);
+        if (data === null) throw new NotFound(body.path);
+        return { attachment: stageAttachment(dir, p, body.path, data) };
+      },
+    },
+    {
       method: "GET",
       pattern: /^\/api\/p\/([^/]+)\/files$/,
       run: ([name]) => {
@@ -637,15 +658,7 @@ export async function createWebHandler(
       rawPath: true,
       run: ([name, path]) => {
         const p = project(decode(name!));
-        const relativePath = path!
-          .split("/")
-          .map((part) => {
-            const segment = decode(part);
-            if (segment.includes("/") || segment.includes("\\") || segment.includes(".."))
-              throw failure(2, "Invalid shelf path");
-            return segment;
-          })
-          .join("/");
+        const relativePath = decodeShelfPath(path!);
         const file = readShelfFile(dir, p, relativePath);
         if (file === null) throw new NotFound(relativePath);
         return file;
@@ -1025,7 +1038,8 @@ export async function createWebHandler(
     const target = req.url ?? "/";
     const rawPath = target.split(/[?#]/, 1)[0]!;
     // URL parsing collapses dot segments and treats backslashes as separators.
-    const contentPath = method === "GET" && /^\/api\/p\/[^/]+\/(?:memory|files)\//.test(rawPath);
+    const contentPath =
+      method === "GET" && /^\/api\/p\/[^/]+\/(?:memory|files|shelf)\//.test(rawPath);
     const path = contentPath ? rawPath : new URL(target, "http://casm.invalid").pathname;
     if (method === "GET" && path === "/api/events") return streamSystem(res);
     if (target.startsWith("/assets/") && target.split("?", 1)[0] !== path) throw new NotFound(path);
@@ -1053,7 +1067,19 @@ export async function createWebHandler(
     }
     const shelf = /^\/api\/p\/([^/]+)\/shelf\/(.+)$/.exec(path);
     if (method === "GET" && shelf !== null)
-      return serveShelfImage(dir, project(decode(shelf[1]!)), decode(shelf[2]!), res);
+      return serveShelf(dir, project(decode(shelf[1]!)), decodeShelfPath(shelf[2]!), res);
+    const upload = /^\/api\/p\/([^/]+)\/attachments\/upload$/.exec(path);
+    if (method === "POST" && upload) {
+      const p = project(decode(upload[1]!));
+      const name = new URL(target, "http://casm.invalid").searchParams.get("name");
+      if (!name || name.length > 512)
+        throw failure(2, "A filename of 1–512 characters is required");
+      if (req.headers["content-type"] !== "application/octet-stream")
+        throw failure(2, "Send application/octet-stream");
+      return reply(res, 200, {
+        attachment: stageAttachment(dir, p, name, await readBytes(req, FILE_BYTES)),
+      });
+    }
     const events = /^\/api\/p\/([^/]+)\/events$/.exec(path);
     if (method === "GET" && events !== null) return stream(project(decode(events[1]!)), res);
     const live = /^\/api\/p\/([^/]+)\/threads\/([^/]+)\/live$/.exec(path);
@@ -1169,16 +1195,10 @@ function text(body: Json): string {
 async function readBody(req: IncomingMessage): Promise<Json> {
   if (!/^application\/json\b/.test(req.headers["content-type"] ?? ""))
     throw failure(2, "Send application/json");
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += (chunk as Buffer).length;
-    if (size > BODY_LIMIT) throw failure(2, "Body too large");
-    chunks.push(chunk as Buffer);
-  }
+  const data = await readBytes(req, BODY_LIMIT);
   let value: unknown;
   try {
-    value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    value = JSON.parse(data.toString("utf8"));
   } catch {
     throw failure(2, "Body is not JSON");
   }
@@ -1186,26 +1206,48 @@ async function readBody(req: IncomingMessage): Promise<Json> {
     throw failure(2, "Body must be a JSON object");
   return value as Json;
 }
-// Pictures on the shelf (screenshots a thread put there), raster formats only: no SVG, which can
-// carry script.
-const IMAGE = /\.(png|jpe?g|webp|gif)$/i;
-const IMAGE_TYPES: Record<string, string> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  webp: "image/webp",
-  gif: "image/gif",
-};
-function serveShelfImage(dir: string, name: string, path: string, res: ServerResponse): void {
-  const safe = shelfPath(path);
-  if (safe === null || !IMAGE.test(safe)) throw new NotFound(path);
-  let body: Buffer;
-  try {
-    body = readFileSync(join(shelfRoot(dir, name), safe));
-  } catch {
-    throw new NotFound(path);
+async function readBytes(req: IncomingMessage, limit: number): Promise<Buffer> {
+  if (Number(req.headers["content-length"]) > limit) throw failure(2, "Body too large");
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += (chunk as Buffer).length;
+    if (size > limit) throw failure(2, "Body too large");
+    chunks.push(chunk as Buffer);
   }
-  sendStatic(res, IMAGE_TYPES[safe.split(".").pop()!.toLowerCase()]!, body);
+  return Buffer.concat(chunks, size);
+}
+function decodeShelfPath(raw: string) {
+  return raw
+    .split("/")
+    .map((part) => {
+      const segment = decode(part);
+      if (segment.includes("/") || segment.includes("\\") || segment === "..")
+        throw failure(2, "Invalid shelf path");
+      return segment;
+    })
+    .join("/");
+}
+const IMAGE = /\.(png|jpe?g|webp|gif)$/i;
+function serveShelf(dir: string, project: string, path: string, res: ServerResponse): void {
+  const data = shelfBytes(dir, project, path);
+  if (data === null) throw new NotFound(path);
+  const image = rasterMime(path, data);
+  const name = path.split("/").at(-1)!;
+  const fallback = name.replace(/[^A-Za-z0-9._-]/g, "_");
+  const filename =
+    'filename="' +
+    fallback +
+    '"' +
+    (fallback === name ? "" : "; filename*=UTF-8''" + encodeURIComponent(name));
+  res.writeHead(200, {
+    "content-type": image ?? "application/octet-stream",
+    "content-disposition": (image ? "inline; " : "attachment; ") + filename,
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "sandbox; default-src 'none'",
+    "cache-control": "no-store",
+  });
+  res.end(data);
 }
 function sendStatic(
   res: ServerResponse,

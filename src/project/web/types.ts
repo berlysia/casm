@@ -127,7 +127,7 @@ export type QueueChangeResponse = {
   seq: number;
   operationSeq: number;
   message: QueueMessage;
-  draft: { thread: string; text: string; replyTo: number | null } | null;
+  draft: { thread: string; text: string; replyTo: number | null; attachments?: string[] } | null;
 };
 export type HistoryPage = {
   cursor?: number;

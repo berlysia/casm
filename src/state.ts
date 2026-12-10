@@ -1,3 +1,4 @@
+import type { Attachment } from "./project/types.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
@@ -63,6 +64,7 @@ export type SessionRecord = {
   lastOutputAt: string | null;
   turnStartedAt: string | null;
   prompt: string;
+  attachments?: Attachment[];
   resume: boolean;
   turns: TurnRecord[];
   // null for records written before agent-board stage 2.
