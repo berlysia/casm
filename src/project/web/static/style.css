@@ -185,6 +185,10 @@
     display: none !important;
   }
 
+  html {
+    touch-action: pan-x pan-y;
+  }
+
   body {
     margin: 0 auto;
     max-width: 60rem;
@@ -2949,6 +2953,17 @@ button[aria-busy="true"]:disabled {
     top: auto;
     bottom: 6.5rem;
     width: calc(100% - 1rem);
+  }
+}
+
+@media (max-width: 759px), (pointer: coarse) {
+  /* Keep iOS from zooming on focus, including fields styled by component utilities. */
+  textarea,
+  select,
+  input:not([type]),
+  input[type="text"],
+  input[type="search"] {
+    font-size: max(16px, 1rem, 1em);
   }
 }
 

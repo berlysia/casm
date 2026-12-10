@@ -254,7 +254,7 @@ test("working conversations stream into a disclosure and provide interruption an
   await main.getByText("作業ログ", { exact: true }).click();
   await expect(main.getByText("読み取り", { exact: true })).toBeVisible();
   await expect(main.locator(".working .msg-bubble strong")).toHaveText("進行中の応答");
-  const event = main.locator("[data-seq]").filter({ hasText: "手元で確認しました" });
+  const event = main.locator("[data-seq]").filter({ hasText: "配色案" });
   const seq = Number(await event.getAttribute("data-seq"));
   await event.getByRole("button", { name: "返信" }).click();
   await main.locator("textarea").fill("割り込み");

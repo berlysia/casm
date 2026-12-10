@@ -612,7 +612,9 @@ export function Chat({
             item={item}
             main={main}
             onReply={
-              item.kind === "message" && canReply ? () => reply(item.seq, item.text) : undefined
+              item.kind === "message" && item.replyable && canReply
+                ? () => reply(item.seq, item.text)
+                : undefined
             }
           />
         </div>
