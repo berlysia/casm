@@ -15,6 +15,8 @@ import {
   appendEvents,
   archiveProject,
   initProject,
+  policyOf,
+  setPolicy,
   readConfig,
   readEvents,
 } from "../src/project/store.ts";
@@ -273,6 +275,14 @@ test("requests stay pending through approval until created or refused", (t) => {
 
 test("the Hub sweep applies the diagnosed dependency failure and opens the request's approval card once", async (t) => {
   const box = projectBox();
+  const config = readConfig(box.dir, "demo");
+  setPolicy(
+    box.dir,
+    "demo",
+    { ...policyOf(config), spawnPolicy: "gate-tainted" },
+    { assurance: "tty" },
+    { ...config, policyRevision: 0 },
+  );
   const release = acquireKeyedLock(box.dir, "casm-hub");
   t.after(() => {
     release();

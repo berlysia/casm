@@ -46,6 +46,7 @@ export function mergePullRequest(
   submitted: boolean,
   progress: (stage: string, detail: Record<string, unknown>) => void,
   env: NodeJS.ProcessEnv,
+  beforeMerge?: () => boolean,
 ): boolean {
   const { branch, head } = plan;
   let number = previous;
@@ -112,6 +113,7 @@ export function mergePullRequest(
       return false;
     }
     if (!submitted) {
+      if (beforeMerge && !beforeMerge()) return false;
       gh(plan, ["merge", String(number), "--merge", "--match-head-commit", head], env);
       progress("merging", { pr: number });
     }

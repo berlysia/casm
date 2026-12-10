@@ -8,14 +8,15 @@ import { mergePullRequest, pullMergeCommit } from "./pull-request.ts";
 import { acquireLock, failure, readRecord, saveRecord } from "../state.ts";
 import type { Failure, SessionRecord } from "../state.ts";
 import { defaultBranch, git, isSshLocked, hasOrigin, latestBase, repoGit } from "./git.ts";
-import { append, appendEvents, readConfig, readEvents } from "./store.ts";
+import { append, appendEvents, autoAuthorized, readConfig, readEvents } from "./store.ts";
 import type { Event, NewEvent } from "./store.ts";
-import { threadView } from "./thread.ts";
-import { verifyConfig, verifyOf } from "./verify.ts";
+import { recordLookup, threadView } from "./thread.ts";
+import { verifiedFor, verifyConfig, verifyOf } from "./verify.ts";
 import type { DeliveryPlan, ThreadView } from "./types.ts";
 import type { Proof } from "./human.ts";
 import { approvedDelivery, preparationWait } from "./delivery-state.ts";
-import { integrate } from "./adopt.ts";
+import { deriveThread, isOpen } from "./derive.ts";
+import { inspectCandidate, integrate } from "./adopt.ts";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const sourceRef = (plan: DeliveryPlan) => "refs/heads/" + plan.branch;
@@ -542,6 +543,19 @@ function advance(
       fetchCloud(plan, branch, head, env);
     }
     let reached = ancestor(repo, head, base, env);
+    const canMerge = (currentBase: string) => {
+      if (!approval.auto) return true;
+      const config = readConfig(dir, project);
+      const current = readEvents(dir, project);
+      if (!autoAuthorized(config, current)) throw failure(4, "自動取り込みの設定承認が必要です");
+      autoReady(deriveThread(current, thread, recordLookup(dir)), record);
+      if (!verifiedFor(current, thread, head, config))
+        throw failure(4, "verify の再確認が必要です");
+      if (currentBase === approval.base) return true;
+      progress("review", { reason: "取り込み先が前進したため、案件を再検査します" });
+      return false;
+    };
+    if (!cleaning && !reached && !canMerge(base)) return;
     if (!cleaning && !reached && !ancestor(repo, base, head, env)) {
       updateWorktree(dir, thread, plan, record, env, base, history, progress);
       return;
@@ -576,6 +590,7 @@ function advance(
             history.some((e) => e.stage === "merging"),
             progress,
             env,
+            approval.auto ? () => canMerge(latestBase(repo, plan.target, env)) : undefined,
           )
         )
           return;
@@ -760,6 +775,102 @@ function auditAdoption(
     });
 }
 
+function autoReady(view: ThreadView, record: SessionRecord) {
+  if (view.cards.some(isOpen)) throw failure(4, "未回答のカードがあります");
+  if (view.undelivered.length) throw failure(4, "未配達の入力があります");
+  if (view.rejected) throw failure(4, "プロトコル拒否があります");
+  if (view.directTainted) throw failure(4, "スレッドが直接外部を参照しました");
+  if (
+    view.state !== "review_ready" ||
+    record.status !== "done" ||
+    record.turns.at(-1)?.status !== "done"
+  )
+    throw failure(4, "スレッドの作業完了を待っています");
+}
+
+function recordGate(dir: string, project: string, thread: string, reason: string) {
+  appendEvents(dir, project, (events) => {
+    const last = events.findLast(
+      (e) => e.thread === thread && ["delivery.gate", "delivery.approved"].includes(e.kind),
+    );
+    return last?.kind === "delivery.gate" && last.reason === reason
+      ? []
+      : [{ kind: "delivery.gate", origin: "hub", thread, reason }];
+  });
+}
+
+// Called under the sweep and worker locks. Only one project delivery may await checks/merge.
+// Re-evaluate mutable inputs under the ledger lock before issuing a snapshot-specific receipt.
+function autoDelivery(
+  dir: string,
+  project: string,
+  view: ThreadView,
+  env: NodeJS.ProcessEnv,
+  ssh?: SshGate,
+) {
+  const { thread } = view;
+  try {
+    const events = readEvents(dir, project);
+    const record = readRecord(dir, view.casmId!);
+    if (!autoAuthorized(readConfig(dir, project), events))
+      throw failure(4, "端末または passkey による自動取り込みの設定承認が必要です");
+    autoReady(view, record);
+    const plan = deliveryPlan(dir, project, thread, env);
+    if (plan.intermediate) throw failure(4, "中間統合先が指定されています");
+    if (!record.worktree) throw failure(4, "作業の開始コミットを確認できません");
+    if (!plan.remote) throw failure(4, "origin が未設定です");
+    checkTree(plan, env);
+    const base = latestBase(plan.repo, plan.target, env);
+    inspectCandidate(dir, project, thread, events, plan, record.worktree.base, base, env);
+    if (!ancestor(plan.repo, base, plan.head, env) && !ancestor(plan.repo, plan.head, base, env)) {
+      if (verifyOf(events, thread)?.state === "running") throw failure(4, "verify を実行中です");
+      const history = events.filter((e) => e.thread === thread);
+      updateWorktree(
+        dir,
+        thread,
+        plan,
+        record,
+        env,
+        base,
+        history,
+        recordProgress(dir, project, thread, plan, history),
+      );
+      return;
+    }
+    return appendEvents(dir, project, (latest) => {
+      const config = readConfig(dir, project);
+      if (
+        !autoAuthorized(config, latest) ||
+        config.archivedAt ||
+        latest.some(
+          (e) => e.kind === "delivery.approved" && approvedDelivery(latest, e.thread!) === e,
+        )
+      )
+        return [];
+      autoReady(deriveThread(latest, thread, recordLookup(dir)), record);
+      if (deliveryPlan(dir, project, thread, env).id !== plan.id)
+        throw failure(4, "納品案が変わりました");
+      if (!verifiedFor(latest, thread, plan.head, config))
+        throw failure(4, "最新コミットの verify が通過していません");
+      return [
+        {
+          kind: "delivery.approved",
+          origin: "hub",
+          auto: true,
+          policyRevision: config.policyRevision ?? 0,
+          thread,
+          plan,
+          base,
+          verdict: "adopted",
+        },
+      ];
+    })[0];
+  } catch (error) {
+    if (isSshLocked(error)) ssh?.wait(thread, error);
+    recordGate(dir, project, thread, (error as Error).message);
+  }
+}
+
 export function resumeDeliveries(
   dir: string,
   project: string,
@@ -768,6 +879,12 @@ export function resumeDeliveries(
   ssh?: SshGate,
 ) {
   const events = readEvents(dir, project);
+  const automatic = readConfig(dir, project).delivery?.mode === "auto";
+  const active = views
+    .map((v) => approvedDelivery(events, v.thread))
+    .filter((e) => e !== undefined)
+    .toSorted((a, b) => a.seq - b.seq)[0];
+  let busy = Boolean(active);
   for (const view of views) {
     if (ssh?.blocked(view.thread)) continue;
     if (view.delivery?.stage === "legacy") {
@@ -780,10 +897,14 @@ export function resumeDeliveries(
       continue;
     }
     if (!view.casmId || !view.handle || view.state === "done") continue;
-    const approval = approvedDelivery(events, view.thread);
+    let approval = approvedDelivery(events, view.thread);
+    if (automatic && approval && approval.seq !== active?.seq) continue;
     const last = events.findLast((e) => e.thread === view.thread && e.kind === "delivery.progress");
     const unfinishedUpdate = last?.stage === "updating" ? last : undefined;
-    if (!approval && !unfinishedUpdate) {
+    const evaluate =
+      automatic && !busy && view.state === "review_ready" && view.delivery?.stage === "review";
+    if (!approval && !unfinishedUpdate && !evaluate) {
+      if (automatic) continue;
       if (
         (view.state === "review_ready" ||
           (view.state === "idle" && preparationWait(events, view.thread))) &&
@@ -834,6 +955,11 @@ export function resumeDeliveries(
     try {
       const record = readRecord(dir, view.casmId);
       if (record.status !== "done") continue;
+      if (evaluate) {
+        approval = autoDelivery(dir, project, view, env, ssh);
+        if (!approval) continue;
+        busy = true;
+      }
       if (approval) advance(dir, project, view.thread, approval, record, env);
       else if (unfinishedUpdate) {
         const history = events.filter((e) => e.thread === view.thread);
