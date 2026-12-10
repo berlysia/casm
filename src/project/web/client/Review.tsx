@@ -329,9 +329,7 @@ function PlanValue({ row }: { row: PlanRow }) {
   return (
     <dd>
       <span className="plan-value">
-        <code className={row.kind === "path" ? "plan-path" : undefined} title={full}>
-          {shown}
-        </code>
+        <code title={full}>{shown}</code>
         {row.hash && (
           <code className="plan-hash" title={row.hash}>
             @ {row.hash.slice(0, 8)}

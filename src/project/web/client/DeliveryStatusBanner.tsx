@@ -112,10 +112,16 @@ function BlockActions({
             </Button>
           )}
           <Button size="xs" disabled={disabled} onClick={() => focus()}>
-            {block.kind === "paused" ? "自由に入力して再開" : "最初の依頼を入力"}
+            {block.kind === "coord_unstarted"
+              ? "最初の依頼を入力"
+              : block.kind === "paused"
+                ? "自由に入力して再開"
+                : "メッセージを入力して再開"}
           </Button>
         </>
       );
+    case "unlock_ssh":
+      return <CopyCommandButton command={block.command} label="SSH 解錠コマンドをコピー" />;
     case "start_hub":
     case "renew_coord":
       return (
@@ -181,10 +187,15 @@ export function DeliveryStatusBanner({
   const capacity =
     block?.kind === "concurrency_full" || requests?.some((r) => r.reason === "concurrency_full");
   const hub = diagnostics?.hub;
+  const sshRequest =
+    block?.action !== "unlock_ssh" && hub?.ssh?.locked
+      ? requests?.find((request) => request.reason === "ssh_locked")
+      : undefined;
   if (!block && !undelivered.total && !requests?.length && !inbox.archived) return null;
   const human =
     needsAction(block, diagnostics) ||
     !!inbox.archived ||
+    !!sshRequest ||
     requests?.some((r) => r.reason === "approval_card");
   return (
     <section
@@ -211,6 +222,12 @@ export function DeliveryStatusBanner({
           <p>{block.resolution}</p>
           {"error" in block && block.error && <p>{block.error}</p>}
           {block.kind === "paused" && view.reason && <p>{view.reason}</p>}
+        </div>
+      )}
+      {sshRequest && (
+        <div className="delivery-reason">
+          <p>{sshRequest.summary}</p>
+          <p>{sshRequest.resolution}</p>
         </div>
       )}
       {undelivered.total > 0 && (
@@ -264,6 +281,9 @@ export function DeliveryStatusBanner({
       <div className="delivery-actions">
         {block && (
           <BlockActions block={block} view={view} count={undelivered.total} controls={controls} />
+        )}
+        {sshRequest && (
+          <CopyCommandButton command={sshRequest.command} label="SSH 解錠コマンドをコピー" />
         )}
         {view.thread === "coord" &&
           view.state === "failed" &&

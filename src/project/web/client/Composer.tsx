@@ -1,6 +1,6 @@
 import { CornerUpLeft, Send, X } from "lucide-react";
 import type { ThreadView } from "../../types.ts";
-import type { DeliveryDiagnostic } from "./model/diagnostics.ts";
+import { canSendToThread, type DeliveryDiagnostic } from "./model/diagnostics.ts";
 import { DeliveryStatusBanner } from "./DeliveryStatusBanner.tsx";
 import { Button } from "./ui/index.tsx";
 import {
@@ -161,6 +161,7 @@ export function Composer({
   const draft = state.values[key] ?? emptyDraft;
   const [interruptMode, setInterruptMode] = useState(false);
   const canInterrupt = !thread && diagnostic.block?.action === "interrupt_coord";
+  const resuming = !!thread && view.state === "failed";
   const interrupting = interruptMode && canInterrupt;
   const switching = thread !== undefined && threadSwitching;
   const update = (change: (value: Draft) => Draft) =>
@@ -200,7 +201,13 @@ export function Composer({
         ...(!preset && { text: original }),
         settledAttempt: message.attempt,
       }));
-      say(`送れなかった　${errorText(error)}`, "error");
+      const detail = errorText(error);
+      say(
+        resuming
+          ? "スレッドを再開できませんでした。" + detail.replace(/^Thread is failed: /, "")
+          : "送れなかった　" + detail,
+        "error",
+      );
       return null;
     } finally {
       state.sends.active.delete(key);
@@ -218,7 +225,7 @@ export function Composer({
   }, null);
   const busy = draft.sending !== undefined || (pending && state.sends.active.has(key));
   const disabled = busy || switching || archived || locked;
-  const banner = !label && (
+  const banner = (!label || diagnostic.block?.action === "unlock_ssh") && (
     <DeliveryStatusBanner
       view={view}
       diagnostic={diagnostic}
@@ -240,7 +247,7 @@ export function Composer({
       }}
     />
   );
-  if (thread && (view.state === "failed" || view.state === "done")) return banner;
+  if (thread && !canSendToThread(view, diagnostic.block)) return banner;
   return (
     <>
       {banner}
@@ -287,7 +294,13 @@ export function Composer({
             value={draft.text}
             disabled={disabled}
             aria-label={recipient + "への発言"}
-            placeholder={thread ? "このスレッドに指示する…" : "調整役に頼む…"}
+            placeholder={
+              resuming
+                ? "再開するための指示を入力…"
+                : thread
+                  ? "このスレッドに指示する…"
+                  : "調整役に頼む…"
+            }
             onChange={(e) => {
               const text = e.target.value;
               update((value) => ({ ...value, text }));

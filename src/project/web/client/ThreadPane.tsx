@@ -7,7 +7,7 @@ import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import type { ThreadResponse } from "../types.ts";
 import { Chat, ChatScroll, DetailToggle, StateBadge } from "./Chat.tsx";
 import { errorText, hubPolling, threadQuery } from "./data.ts";
-import { diagnosticFor } from "./model/diagnostics.ts";
+import { canSendToThread, diagnosticFor } from "./model/diagnostics.ts";
 import { diffFiles } from "./model/diff.ts";
 import { projectHash } from "./model/routes.ts";
 import { verdictLabel } from "./model/status.ts";
@@ -204,6 +204,7 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
   const { locked, label } = useThreadOperation(id);
   const { view, diff } = data;
   const diagnostic = diagnosticFor(project, inbox, view, diagnostics, data);
+  const canSend = canSendToThread(view, diagnostic.block);
   const follow = useRef(true);
   const section = requested === "close" && view.state === "done" ? "chat" : requested;
   const conversation = useMemo(
@@ -243,7 +244,9 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
         section === "chat" &&
         (["review_ready", "done"].includes(view.state) ||
           !diagnostic.block ||
-          (view.state === "failed" && diagnostic.block.kind !== "failed")) && <Guide data={data} />
+          (view.state === "failed" && !canSend && diagnostic.block.kind !== "failed")) && (
+          <Guide data={data} />
+        )
       )}
       <div className="sub-toolbar">
         <div className="segmented" role="tablist" aria-label="スレッドの表示">
@@ -275,7 +278,7 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
               conversation={conversation}
               thread={id}
               turn={view.turns}
-              writable={!locked && view.state !== "done" && view.state !== "failed"}
+              writable={!locked && canSend}
             />
           </ChatScroll>
         ) : (

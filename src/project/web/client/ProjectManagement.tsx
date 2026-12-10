@@ -49,7 +49,7 @@ function ProjectActions({
   return (
     <div className="panel space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <a
             href={projectHash(project.name)}
             className="font-bold text-sm text-[var(--accent-fg)] hover:underline"
@@ -174,7 +174,7 @@ export function ProjectManagement() {
         <fieldset
           disabled={pendingKey !== undefined}
           data-pending={pendingKey !== undefined}
-          className="mt-3 border-none p-0 m-0 space-y-3"
+          className="mt-3 border-none p-0 m-0 space-y-3 min-w-0"
         >
           <legend className="sr-only">プロジェクト管理</legend>
           <details className="rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] p-3">

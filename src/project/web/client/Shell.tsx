@@ -174,8 +174,15 @@ export function Shell({
             hidden={!connection}
             title="リアルタイム更新ストリームの状態"
           >
-            {connection &&
-              { connecting: "接続中…", connected: "接続中", reconnecting: "再接続中" }[connection]}
+            {connection && (
+              <span className="max-[440px]:sr-only">
+                {
+                  { connecting: "接続中…", connected: "接続中", reconnecting: "再接続中" }[
+                    connection
+                  ]
+                }
+              </span>
+            )}
           </span>
           {!enroll && <SystemMenu />}
           <Button

@@ -46,6 +46,13 @@ export function shortReason(block: DiagnosticBlock | null) {
   return block ? reasons[block.kind] : "配達待ち";
 }
 
+export function canSendToThread(view: ThreadView, block: DiagnosticBlock | null) {
+  return (
+    view.state !== "done" &&
+    (view.state !== "failed" || (view.casmId !== null && block?.action !== "close_or_redo"))
+  );
+}
+
 // Older servers expose the queue and visible thread state, but no scheduler snapshot.
 function fallbackBlock(
   project: string,
@@ -82,12 +89,19 @@ function fallbackBlock(
           summary: "調整役の実行に失敗しました",
           resolution: "調整役のセッションを更新してください。",
         }
-      : {
-          ...failed,
-          action: "close_or_redo",
-          summary: "スレッドの実行に失敗しました",
-          resolution: "スレッドを閉じるか、調整役にやり直しを依頼してください。",
-        };
+      : view.casmId
+        ? {
+            ...failed,
+            action: "send_to_resume",
+            summary: "スレッドのターンに失敗しました",
+            resolution: "メッセージを送って再開できます。",
+          }
+        : {
+            ...failed,
+            action: "close_or_redo",
+            summary: "スレッドの実行に失敗しました",
+            resolution: "スレッドを閉じるか、調整役にやり直しを依頼してください。",
+          };
   }
   if (view.state === "working")
     return {
