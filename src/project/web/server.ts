@@ -77,6 +77,7 @@ import {
   updateSignCount,
 } from "./credentials.ts";
 import { threadDiff } from "./diff.ts";
+import { eventPage } from "./history.ts";
 import { streamLive } from "./live.ts";
 import { macPeerOwner, peerUid } from "./peer.ts";
 import type { Runner } from "./peer.ts";
@@ -107,7 +108,23 @@ const MODELS_TTL_MS = 10 * 60 * 1000;
 
 class NotFound extends Error {}
 type Json = Record<string, unknown>;
-type Context = { login: string; body: Json; res: ServerResponse };
+function historyPage(all: ReturnType<typeof readEvents>, thread: string, query: URLSearchParams) {
+  const page = eventPage(threadEvents(all, thread), query);
+  if (page.olderBefore === undefined) return page;
+  const refs = new Set(page.events.map((e) => e.replyTo).filter((n) => typeof n === "number"));
+  if (!refs.size) return page;
+  const replySources = Object.fromEntries(
+    all
+      .filter((e) => refs.has(e.seq) && e.thread)
+      .map((e) => [
+        e.seq,
+        { thread: e.thread!, label: String(e.text ?? e.question ?? "").slice(0, 200) },
+      ]),
+  );
+  return { ...page, replySources };
+}
+
+type Context = { query: URLSearchParams; login: string; body: Json; res: ServerResponse };
 type Route = {
   method: "GET" | "POST";
   pattern: RegExp;
@@ -458,15 +475,28 @@ export async function createWebHandler(
     },
     {
       method: "GET",
+      pattern: /^\/api\/p\/([^/]+)\/threads\/([^/]+)\/events$/,
+      run: ([name, thread], { query }) =>
+        historyPage(readEvents(dir, project(name!)), checkThread(thread!), query),
+    },
+    {
+      method: "GET",
       pattern: /^\/api\/p\/([^/]+)\/threads\/([^/]+)$/,
-      run: ([name, thread]): ThreadResponse => {
+      run: ([name, thread], { query }): ThreadResponse => {
         const p = project(name!);
         checkThread(thread!);
         const view = threadView(dir, p, thread!);
         const all = readEvents(dir, p);
         return {
           view,
-          events: threadEvents(all, thread!),
+          ...historyPage(all, thread!, query),
+          ...(query.size > 0 &&
+            view.state === "done" && {
+              closedVerdict: String(
+                all.findLast((e) => e.thread === thread && e.kind === "thread.closed")?.verdict ??
+                  "",
+              ),
+            }),
           diff: threadDiff(dir, view),
           // The hub's check of the branch, and the pictures the thread put on the shelf.
           verify: verifyOf(all, thread!),
@@ -912,6 +942,7 @@ export async function createWebHandler(
       const body = method === "POST" ? await readBody(req) : {};
       const parts = match.slice(1);
       const result = await route.run(route.rawPath ? parts : parts.map(decode), {
+        query: new URL(target, "http://casm.invalid").searchParams,
         login,
         body,
         res,

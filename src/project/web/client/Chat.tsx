@@ -10,16 +10,26 @@ import {
   Loader2,
   ShieldAlert,
 } from "lucide-react";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { ThreadResponse } from "../types.ts";
 import { useOutgoingMessages, useReply } from "./Composer.tsx";
+import { readingPosition, rememberRow } from "./ChatScroll.tsx";
 import { DeliveryApproval } from "./DeliveryApproval.tsx";
 import { SectionButton, ThreadProcessingBadge } from "./ThreadOperation.tsx";
 import { LiveOutput } from "./LiveOutput.tsx";
 import { SanitizedContent } from "./SanitizedContent.tsx";
 import { useStatus } from "./Shell.tsx";
-import { actionError, api, projectKey, sign } from "./data.ts";
+import {
+  actionError,
+  api,
+  errorText,
+  historyPageSize,
+  loadOlder,
+  projectKey,
+  sign,
+  threadQuery,
+} from "./data.ts";
 import { cardOptions, isCardAnswerable } from "./model/cards.ts";
 import { needsAction, shortReason, type DeliveryDiagnostic } from "./model/diagnostics.ts";
 import { projectBase } from "./model/routes.ts";
@@ -418,6 +428,7 @@ const excerpt = (item: ConversationItem) =>
 
 export function Chat({
   diagnostic,
+  data,
   conversation,
   thread,
   main = false,
@@ -426,13 +437,80 @@ export function Chat({
 }: {
   diagnostic: DeliveryDiagnostic;
   conversation: Conversation;
+  data: ThreadResponse;
   thread?: string;
   main?: boolean;
   writable?: boolean;
   turn: number;
 }) {
-  const { archived, project, diagnostics, setTab, setSection, thread: selected } = useWorkspace();
+  const {
+    archived,
+    project,
+    positions,
+    diagnostics,
+    setTab,
+    setSection,
+    thread: selected,
+  } = useWorkspace();
   const cache = useQueryClient();
+  const id = thread ?? "coord";
+  const position = readingPosition(positions, id);
+  const recent = Math.max(data.olderBefore ?? 0, conversation.items.at(-historyPageSize)?.seq ?? 0);
+  const [expanded, setFirst] = useState<number | undefined>(() =>
+    position.current ? undefined : position.firstSeq,
+  );
+  const first = expanded ?? (position.current ? recent : (position.firstSeq ?? recent));
+  const [loading, setLoading] = useState(false);
+  const say = useStatus();
+  useLayoutEffect(() => {
+    position.firstSeq = first;
+    position.reveal = (seq) =>
+      flushSync(() => setFirst((current) => Math.min(current ?? first, seq)));
+    return () => {
+      delete position.reveal;
+    };
+  }, [position, first]);
+  const start = conversation.items.findIndex((item) => item.seq >= first);
+  const visible = start < 0 ? [] : conversation.items.slice(start);
+  const earlier = start < 0 ? conversation.items.length : start;
+  const hasOlder = earlier > 0 || !!data.olderBefore;
+  // A burst of internal events can fill the newest page while detail logs are hidden.
+  // Read backwards until a conversation row is available instead of showing an empty chat.
+  useEffect(() => {
+    if (visible.length || !data.olderBefore) return;
+    let active = true;
+    void loadOlder(cache, project, id)
+      .then(() => {
+        if (active)
+          setFirst(cache.getQueryData(threadQuery(project, id).queryKey)?.olderBefore ?? 0);
+      })
+      .catch((error) => {
+        if (active) say("過去ログを読み込めませんでした　" + errorText(error), "error");
+      });
+    return () => {
+      active = false;
+    };
+  }, [cache, project, id, visible.length, data.olderBefore, say]);
+  async function older(control: HTMLButtonElement) {
+    const scroll = control.closest<HTMLElement>(".chat-scroll");
+    if (scroll) {
+      position.current = false;
+      rememberRow(scroll, position);
+    }
+    setLoading(true);
+    try {
+      const previous = conversation.items[Math.max(0, earlier - historyPageSize)]?.seq ?? 0;
+      if (data.olderBefore && (!earlier || previous < data.olderBefore)) {
+        await loadOlder(cache, project, id);
+        const cursor = cache.getQueryData(threadQuery(project, id).queryKey)?.olderBefore;
+        setFirst(Math.max(previous < first ? previous : 0, cursor ?? 0));
+      } else setFirst(previous);
+    } catch (error) {
+      say("過去ログを読み込めませんでした　" + errorText(error), "error");
+    } finally {
+      setLoading(false);
+    }
+  }
   const bySeq = useMemo(
     () => new Map(conversation.items.map((item) => [item.seq, item])),
     [conversation.items],
@@ -445,21 +523,37 @@ export function Chat({
       cache
         .getQueryData<ThreadResponse>([...projectKey(project), "thread", other])
         ?.events.find((event) => event.seq === seq);
+    const reference = data.replySources?.[seq];
+    const owner = target ? id : (reference?.thread ?? (source ? other : undefined));
     const label = target
       ? excerpt(target)
       : source
         ? String(source.text ?? source.question ?? "")
-        : "";
-    return target || source ? (
+        : (reference?.label ?? "");
+    return owner && (owner === id || owner === other) ? (
       <button
         type="button"
         className={side === "right" ? "quote-link quote-right" : "quote-link quote-left"}
-        onClick={() => {
-          const pane = target ? (main ? "coord" : "thread") : main ? "thread" : "coord";
+        onClick={async () => {
+          const key = threadQuery(project, owner).queryKey;
+          try {
+            let before = target ? null : cache.getQueryData(key)?.olderBefore;
+            while (before && seq < before) {
+              await loadOlder(cache, project, owner);
+              const next = cache.getQueryData(key)?.olderBefore;
+              if (next === before) break;
+              before = next;
+            }
+          } catch (error) {
+            say("返信元を読み込めませんでした　" + errorText(error), "error");
+            return;
+          }
+          const pane = owner === "coord" ? "coord" : "thread";
           flushSync(() => {
             setTab(pane);
             if (pane === "thread") setSection("chat");
           });
+          positions.get(owner)?.reveal?.(seq);
           const row = document.querySelector<HTMLElement>(
             `.${pane === "coord" ? "pane-main" : "pane-sub"} [data-seq="${seq}"]`,
           );
@@ -493,15 +587,34 @@ export function Chat({
       data-human={!!needsAction(diagnostic.block, diagnostics)}
       aria-live={main ? "off" : undefined}
     >
-      {conversation.items.map((item) => (
-        <div key={`${item.seq}-${item.kind}`} data-seq={item.seq} tabIndex={-1}>
+      {hasOlder && (
+        <div className="history-control">
+          <button
+            type="button"
+            className="btn-sm btn-secondary"
+            disabled={loading}
+            onClick={(e) => older(e.currentTarget)}
+          >
+            {loading ? "読み込み中…" : "古いログを読み込む"}
+          </button>
+        </div>
+      )}
+      {visible.map((item) => (
+        <div
+          key={`${item.seq}-${item.kind}`}
+          data-seq={item.seq}
+          data-row={`${item.seq}-${item.kind}`}
+          tabIndex={-1}
+        >
           {item.kind === "message" && item.replyTo && quote(item.replyTo, item.side)}
           <Row
             diagnostic={diagnostic}
             item={item}
             main={main}
             onReply={
-              item.kind === "message" && canReply ? () => reply(item.seq, item.text) : undefined
+              item.kind === "message" && item.replyable && canReply
+                ? () => reply(item.seq, item.text)
+                : undefined
             }
           />
         </div>
@@ -515,7 +628,8 @@ export function Chat({
           recorded={"seq" in item}
         />
       ))}
-      {!conversation.items.length &&
+      {!hasOlder &&
+        !conversation.items.length &&
         !outgoing.length &&
         (main ? (
           <div className="empty-state">
@@ -549,56 +663,6 @@ export function Chat({
           )}
         </div>
       )}
-    </div>
-  );
-}
-
-export function ChatScroll({
-  children,
-  follow,
-  resetOnMobileShow = false,
-}: {
-  children: ReactNode;
-  follow: { current: boolean };
-  resetOnMobileShow?: boolean;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const wasVisible = useRef(false);
-  useLayoutEffect(() => {
-    follow.current = true;
-  }, [follow]);
-  const scrollToEnd = useCallback(() => {
-    const el = ref.current!;
-    const visible = el.getClientRects().length > 0;
-    if (
-      visible &&
-      !wasVisible.current &&
-      resetOnMobileShow &&
-      matchMedia("(max-width: 759px)").matches
-    ) {
-      follow.current = true;
-    }
-    wasVisible.current = visible;
-    if (visible && el.clientHeight > 0 && follow.current) el.scrollTop = el.scrollHeight;
-  }, [follow, resetOnMobileShow]);
-  useLayoutEffect(scrollToEnd);
-  useLayoutEffect(() => {
-    const el = ref.current!;
-    // Live output and composer resizing can change the layout without rerendering ChatScroll.
-    const observer = new ResizeObserver(scrollToEnd);
-    observer.observe(el);
-    observer.observe(el.firstElementChild!);
-    return () => observer.disconnect();
-  }, [scrollToEnd]);
-  return (
-    <div
-      ref={ref}
-      className="pane-scroll chat-scroll"
-      onScroll={({ currentTarget: el }) => {
-        if (el.clientHeight) follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-      }}
-    >
-      {children}
     </div>
   );
 }

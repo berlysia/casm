@@ -1,9 +1,10 @@
-import { queryOptions, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type {
   ChallengeResponse,
   DiagnosticsResponse,
   InboxResponse,
+  HistoryPage,
   ThreadResponse,
 } from "../types.ts";
 import { projectBase } from "./model/routes.ts";
@@ -71,11 +72,53 @@ export function diagnosticsQuery(project: string, hubDown = false) {
 }
 export const threadBase = (p: string, id: string) =>
   `${projectBase(p)}/threads/${encodeURIComponent(id)}`;
+export const historyPageSize = 50;
 export function threadQuery(p: string, id: string) {
+  const queryKey = [...projectKey(p), "thread", id] as const;
   return queryOptions({
-    queryKey: [...projectKey(p), "thread", id],
-    queryFn: ({ signal }) => api<ThreadResponse>(threadBase(p, id), undefined, signal),
+    queryKey,
+    queryFn: async ({ signal, client }): Promise<ThreadResponse> => {
+      const previous = client.getQueryData<ThreadResponse>(queryKey);
+      const last = previous?.olderBefore !== undefined && previous.events.at(-1)?.seq;
+      const query = last ? `afterSeq=${last}` : `limit=${historyPageSize}`;
+      const fresh = await api<ThreadResponse>(threadBase(p, id) + "?" + query, undefined, signal);
+      // An older page may have arrived while this SSE refresh was in flight.
+      const current = client.getQueryData<ThreadResponse>(queryKey);
+      if (!last || !current || fresh.olderBefore === undefined) return fresh;
+      return {
+        ...fresh,
+        events: [...current.events, ...fresh.events],
+        olderBefore: current.olderBefore ?? null,
+        replySources: { ...current.replySources, ...fresh.replySources },
+      };
+    },
   });
+}
+
+export async function loadOlder(cache: QueryClient, project: string, thread: string) {
+  const { queryKey } = threadQuery(project, thread);
+  const before = cache.getQueryData(queryKey)?.olderBefore;
+  if (!before) return;
+  const page = await cache.fetchQuery({
+    queryKey: ["history", project, thread, before],
+    queryFn: ({ signal }) =>
+      api<HistoryPage>(
+        threadBase(project, thread) + `/events?limit=${historyPageSize}&beforeSeq=${before}`,
+        undefined,
+        signal,
+      ),
+    staleTime: Infinity,
+  });
+  cache.setQueryData(queryKey, (current) =>
+    current?.olderBefore === before
+      ? {
+          ...current,
+          events: [...page.events, ...current.events],
+          olderBefore: page.olderBefore ?? null,
+          replySources: { ...current.replySources, ...page.replySources },
+        }
+      : current,
+  );
 }
 export function memoryQuery(p: string) {
   return queryOptions({

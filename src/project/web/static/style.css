@@ -185,6 +185,10 @@
     display: none !important;
   }
 
+  html {
+    touch-action: pan-x pan-y;
+  }
+
   body {
     margin: 0 auto;
     max-width: 60rem;
@@ -2967,6 +2971,17 @@ button[aria-busy="true"]:disabled {
   }
 }
 
+@media (max-width: 759px), (pointer: coarse) {
+  /* Keep iOS from zooming on focus, including fields styled by component utilities. */
+  textarea,
+  select,
+  input:not([type]),
+  input[type="text"],
+  input[type="search"] {
+    font-size: max(16px, 1rem, 1em);
+  }
+}
+
 @media (pointer: coarse) {
   .reply-action,
   .open-mention {
@@ -3334,4 +3349,26 @@ button[aria-busy="true"]:disabled {
   .msg-card {
     scroll-margin-block: 5.5rem 7rem;
   }
+}
+
+.conversation-scroll {
+  overflow-anchor: none;
+}
+
+.history-control {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 0.65rem;
+}
+
+.chat-jump-wrap {
+  position: relative;
+  height: 0;
+}
+
+.chat-jump {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.5rem;
+  z-index: 1;
 }
