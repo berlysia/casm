@@ -1,6 +1,6 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import type { DeliveryPlan, ThreadView } from "../../types.ts";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
+import type { DeliveryPlan, ThreadView, VerifyView } from "../../types.ts";
 import type { ChallengeResponse } from "../types.ts";
 import { useStatus } from "./Shell.tsx";
 import { actionError, api, projectKey, sign, threadBase } from "./data.ts";
@@ -58,34 +58,55 @@ export function useThreadClose(id: string, switching = false, name?: string) {
   return { ...operation, disabled, close };
 }
 
-export function useDeliveryPlan(view: Pick<ThreadView, "thread" | "branch" | "targetRef">) {
-  const { project, runThreadAction } = useWorkspace();
-  const { action, delivery } = useThreadOperation(view.thread);
+type PreviewedPlan = { plan: DeliveryPlan; targetRef: ThreadView["targetRef"] };
+
+export function useDeliveryPlan(
+  view: Pick<ThreadView, "thread" | "branch" | "targetRef">,
+  detailVerifyState?: VerifyView["state"],
+) {
+  const { project, diagnostics, runThreadAction } = useWorkspace();
+  const { thread, branch, targetRef } = view;
+  const { action, checkingPlan, delivery } = useThreadOperation(thread);
   const say = useStatus();
   const cache = useQueryClient();
-  const [previewed, setPreviewed] = useState<{
-    plan: DeliveryPlan;
-    targetRef: ThreadView["targetRef"];
-  }>();
-  if (
-    previewed &&
-    (previewed.targetRef !== view.targetRef ||
-      (delivery && action !== "preview" && action !== "refresh-plan"))
-  ) {
-    // The active card stays mounted during delivery, but its plan is no longer actionable.
-    setPreviewed(undefined);
-  }
-  const ready = previewed?.plan.branch === view.branch ? previewed.plan : undefined;
+  // The result must reach any view opened while the request was running.
+  const queryKey = [...projectKey(project), "delivery-plan", thread] as const;
+  const { data: previewed } = useQuery<PreviewedPlan | null>({ queryKey, queryFn: skipToken });
+  const obsolete =
+    !!previewed &&
+    (previewed.targetRef !== targetRef ||
+      previewed.plan.branch !== branch ||
+      (!!delivery && !checkingPlan));
+  useEffect(() => {
+    if (obsolete) {
+      cache.setQueryData<PreviewedPlan | null>(
+        [...projectKey(project), "delivery-plan", thread],
+        (current) => (current === previewed ? null : current),
+      );
+    }
+  }, [cache, project, thread, obsolete, previewed]);
+  const plan = obsolete ? undefined : previewed?.plan;
+  const verifying =
+    detailVerifyState === "running" || diagnostics?.threads[thread]?.verifyState === "running";
+  const pending =
+    action === "preview" || (action === "refresh-plan" && !plan)
+      ? "納品案を確認中…"
+      : delivery || action === "delivery"
+        ? "統合中…"
+        : verifying
+          ? "検査中…"
+          : undefined;
 
   async function preview(request: "preview" | "refresh-plan") {
-    await runThreadAction(view.thread, request, async () => {
+    if (verifying) return;
+    await runThreadAction(thread, request, async () => {
       try {
         const result = await api<ChallengeResponse>(
-          threadBase(project, view.thread) + "/close-challenge",
+          threadBase(project, thread) + "/close-challenge",
           { verdict: "adopted", merge: true },
         );
         if (!result.plan) throw new Error("納品案を取得できません");
-        setPreviewed({ plan: result.plan, targetRef: view.targetRef });
+        cache.setQueryData<PreviewedPlan>(queryKey, { plan: result.plan, targetRef });
       } catch (error) {
         say(actionError("納品案を表示できません　", error), "error");
       } finally {
@@ -94,5 +115,12 @@ export function useDeliveryPlan(view: Pick<ThreadView, "thread" | "branch" | "ta
     });
   }
 
-  return { plan: ready, preview, clearPlan: () => setPreviewed(undefined) };
+  return {
+    plan,
+    preview,
+    clearPlan: () => cache.setQueryData(queryKey, null),
+    pending,
+    refreshPending: action === "refresh-plan" ? "納品案を更新中…" : undefined,
+    verifying,
+  };
 }

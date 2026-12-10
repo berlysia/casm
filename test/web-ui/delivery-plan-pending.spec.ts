@@ -1,0 +1,287 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { diagnoseProject } from "../../src/project/diagnostics.ts";
+import type { DeliveryPlan, DeliveryStatus, VerifyView } from "../../src/project/types.ts";
+import {
+  at,
+  base,
+  origin,
+  project,
+  response,
+  serveWorkspace,
+  shots,
+  staticHash,
+  thread,
+} from "./shot-fixture.ts";
+
+test.use({
+  browserName: "firefox",
+  launchOptions: process.env.FIREFOX_BIN ? { executablePath: process.env.FIREFOX_BIN } : {},
+  colorScheme: "light",
+});
+
+const secure = origin.replace("http:", "https:");
+const id = "t-00000001";
+const otherId = "t-00000002";
+const workspace = `${secure}/#/p/${project}/t/${id}`;
+const threadPath = base + "/threads/" + id;
+const endpoint = "**" + threadPath + "/close-challenge";
+const confirm = "納品案を確認";
+const checking = "納品案を確認中…";
+const refresh = "納品案を更新";
+const merge = "main に納品して枝を消す";
+const review: DeliveryStatus = {
+  stage: "review",
+  owner: "人",
+  label: "未納品（承認待ち）",
+  next: "納品案を確認する",
+  reason: null,
+};
+const updating: DeliveryStatus = {
+  stage: "updating",
+  owner: "hub",
+  label: "未納品（既定の枝を取り込み中）",
+  next: "取り込み後に再検査する",
+  reason: null,
+};
+const plan: DeliveryPlan = {
+  id: "a03ac2f02a8cb962",
+  repo: "/work/project",
+  branch: "casm/palette",
+  localBranch: "casm/palette",
+  target: "main",
+  defaultBranch: "main",
+  head: "44beff84884717fdd7536863b78d69960e90cc071",
+  remote: "origin",
+  remoteId: "example/project",
+  remoteBranch: "casm/palette",
+  previousRemoteHead: null,
+  worktree: "/work/palette",
+  cloudSource: null,
+  intermediate: false,
+  method: "merge commit",
+};
+const challenge = { challenge: "AQ", rpId: "casm.local", allowCredentials: [], plan };
+const diff = {
+  branch: plan.branch,
+  files: " palette.txt | 86 +",
+  patch: [
+    "diff --git a/palette.txt b/palette.txt",
+    "--- /dev/null",
+    "+++ b/palette.txt",
+    "@@ -0,0 +1,86 @@",
+    ...Array.from({ length: 86 }, (_, index) => `+color ${index + 1}`),
+  ].join("\n"),
+  truncated: false,
+};
+
+async function fixture(page: Page, hubRunning = true) {
+  const coord = thread("coord", "調整役", "idle");
+  const subject = {
+    ...thread(id, "配色の変更", "review_ready"),
+    branch: plan.branch,
+    targetRef: "refs/heads/main",
+  };
+  const other = thread(otherId, "別のスレッド", "idle");
+  const service = { running: true, generation: "a", updateAvailable: false };
+  const hub = { ...service, running: hubRunning };
+  const responses: Record<string, unknown> = {
+    "/api/projects": [{ name: project, cards: 0, open: 2, threads: 2 }],
+    "/api/system": { staticHash, web: service, hub },
+    "/api/models": { agents: [] },
+    [base + "/memory"]: { topics: [] },
+    [base + "/files"]: { files: [] },
+    [base + "/threads/coord"]: response(coord, []),
+    [base + "/threads/" + otherId]: response(other, []),
+  };
+  function setState(delivery: DeliveryStatus, verify?: VerifyView["state"], showDiff = true) {
+    const view = { ...subject, delivery };
+    const threads = [coord, view, other];
+    const diagnostics = diagnoseProject(
+      {
+        schemaVersion: 1,
+        name: project,
+        repo: plan.repo,
+        createdAt: at,
+        coordinator: "codex",
+        agents: ["codex"],
+        autonomy: { coordinatorTurns: 4, threadSendsPerDay: 10 },
+      },
+      [],
+      threads,
+      { running: hubRunning, ssh: null, maxConcurrent: null, activeCount: 0, activeWorkers: [] },
+    );
+    diagnostics.threads[id]!.verifyState = verify ?? null;
+    responses[base + "/diagnostics"] = diagnostics;
+    responses[base + "/inbox"] = {
+      hub,
+      threads,
+      replies: [],
+      coordinator: { agent: "codex", model: null, effort: null },
+    };
+    responses[threadPath] = { ...response(view, []), diff: showDiff ? diff : null };
+  }
+  setState(review);
+  await page.addInitScript((path) => {
+    class FixtureEventSource extends EventSource {
+      constructor(url: string | URL, options?: EventSourceInit) {
+        super(url, options);
+        if (new URL(url, location.href).pathname === path) {
+          window.addEventListener("fixture-project-changed", () => {
+            this.dispatchEvent(new MessageEvent("changed"));
+          });
+        }
+      }
+    }
+    window.EventSource = FixtureEventSource;
+  }, base + "/events");
+  await serveWorkspace(page, responses, secure);
+  const pane = page.getByRole("region", { name: "スレッドの会話" });
+  const card = page.locator(`[data-card="delivery:${id}"]`);
+  const diffTab = pane.getByRole("tab", { name: /^差分/ });
+  const closeTab = pane.getByRole("tab", { name: "閉じる", exact: true });
+  return { pane, card, diffTab, closeTab, setState };
+}
+
+function button(area: Page | Locator, name: string) {
+  return area.getByRole("button", { name, exact: true });
+}
+
+async function expectBusy(buttons: Locator, count = 1) {
+  await expect(buttons).toHaveCount(count);
+  for (const control of await buttons.all()) {
+    await expect(control).toBeDisabled();
+    await expect(control).toHaveAttribute("aria-busy", "true");
+    await expect(control.locator(".pending-spinner svg")).toBeVisible();
+    await expect(control).toHaveCSS("cursor", "wait");
+    await expect(control).toHaveCSS("opacity", "0.85");
+  }
+}
+
+async function changed(page: Page) {
+  const refreshed = page.waitForResponse((res) => new URL(res.url()).pathname === base + "/inbox");
+  await page.evaluate(() => window.dispatchEvent(new Event("fixture-project-changed")));
+  await refreshed;
+}
+
+async function capture(page: Page, state: "idle" | "busy") {
+  if (process.env.CASM_CAPTURE_DELIVERY_PLAN_SHOTS) {
+    await page.screenshot({ path: new URL(`delivery-plan-${state}.png`, shots).pathname });
+  }
+}
+
+test("one preview stays pending across the card, both diff buttons, and tab changes", async ({
+  page,
+}) => {
+  const { pane, card, diffTab, closeTab, setState } = await fixture(page);
+  const held = Promise.withResolvers<void>();
+  let requests = 0;
+  await page.route(endpoint, async (route) => {
+    requests++;
+    await held.promise;
+    await route.fulfill({ json: challenge });
+  });
+  try {
+    await page.goto(workspace);
+    await closeTab.click();
+    const idle = button(pane, confirm);
+    await expect(idle).toBeEnabled();
+    await expect(button(card, confirm)).toBeEnabled();
+    await capture(page, "idle");
+    await idle.dblclick();
+    const busy = button(pane, checking);
+    await expectBusy(busy);
+    await expectBusy(button(card, checking));
+    const background = await busy.evaluate((element) => getComputedStyle(element).backgroundColor);
+    await busy.hover();
+    await expect(busy).toHaveCSS("background-color", background);
+    await expect(busy.locator(".pending-spinner")).toHaveCSS("animation-name", "pending-spin");
+    await capture(page, "busy");
+
+    setState(updating);
+    await changed(page);
+    await expect(pane.locator(".sub-guide")).toContainText(updating.label);
+    await diffTab.click();
+    await expectBusy(button(pane, checking), 2);
+    await expectBusy(button(card, checking));
+    await button(card, checking).click({ force: true });
+    await expect.poll(() => requests).toBe(1);
+
+    setState(review, undefined, false);
+    await changed(page);
+    await expect(pane.getByText("変更差分なし", { exact: true })).toBeVisible();
+    await expectBusy(button(pane, checking));
+    await page.getByRole("link", { name: /別のスレッド/ }).click();
+    await expect(pane.getByRole("heading", { name: "別のスレッド" })).toBeVisible();
+    await expectBusy(button(card, checking));
+
+    setState(review);
+    held.resolve();
+    await expect(button(card, merge)).toBeEnabled();
+    await button(card, "スレッドを開く").click();
+    await closeTab.click();
+    await expect(pane.getByRole("region", { name: "納品案" })).toBeVisible();
+    await expect(button(pane, merge)).toBeEnabled();
+    await expect(button(page, confirm)).toHaveCount(0);
+    expect(requests).toBe(1);
+  } finally {
+    held.resolve();
+  }
+});
+
+test("verification survives polling and a failed preview can be retried and refreshed", async ({
+  page,
+}) => {
+  const { pane, card, closeTab, setState } = await fixture(page, false);
+  const failed = Promise.withResolvers<void>();
+  const refreshed = Promise.withResolvers<void>();
+  let requests = 0;
+  await page.route(endpoint, async (route) => {
+    requests++;
+    if (requests === 1) {
+      await failed.promise;
+      await route.fulfill({ status: 409, json: { error: "納品案の準備に失敗しました" } });
+    } else {
+      if (requests === 3) await refreshed.promise;
+      await route.fulfill({ json: challenge });
+    }
+  });
+  try {
+    await page.clock.install();
+    setState(review, "running");
+    await page.goto(workspace);
+    await closeTab.click();
+    await expectBusy(button(pane, "検査中…"));
+    await expectBusy(button(card, "検査中…"));
+    expect(requests).toBe(0);
+
+    setState(review, "passed");
+    await page.clock.runFor(5_100);
+    await expect(button(card, confirm)).toBeEnabled();
+    await button(card, confirm).click();
+    await expectBusy(button(pane, checking));
+    setState(updating);
+    failed.resolve();
+    await expect(page.getByText(/納品案を表示できません.*準備に失敗しました/)).toBeVisible();
+    await expectBusy(button(pane, "統合中…"));
+    await expectBusy(button(card, "統合中…"));
+    setState(review);
+    await page.clock.runFor(5_100);
+    await expect(button(card, confirm)).toBeEnabled();
+    await expect(button(pane, confirm)).toBeEnabled();
+    await expect(button(pane, confirm)).not.toHaveAttribute("aria-busy", "true");
+
+    await button(pane, confirm).click();
+    await expect(button(card, refresh)).toBeEnabled();
+    await button(card, refresh).click();
+    await expectBusy(button(card, "納品案を更新中…"));
+    await expectBusy(button(pane, "納品案を更新中…"));
+    await expect(button(pane, merge)).toBeDisabled();
+    refreshed.resolve();
+    await expect(button(card, refresh)).toBeEnabled();
+    await expect(button(pane, merge)).toBeEnabled();
+    expect(requests).toBe(3);
+  } finally {
+    failed.resolve();
+    refreshed.resolve();
+  }
+});

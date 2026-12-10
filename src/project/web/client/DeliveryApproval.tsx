@@ -17,9 +17,8 @@ const VERIFY_LABELS: Record<string, string> = {
 export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
   const { openThread, diagnostics } = useWorkspace();
   const name = owner.title || owner.thread;
-  const { action, disabled, delivery, label, close } = useThreadClose(owner.thread, false, name);
-  const { plan, preview, clearPlan } = useDeliveryPlan(owner);
-  const merging = !!delivery || action === "delivery";
+  const { disabled, delivery, label, close } = useThreadClose(owner.thread, false, name);
+  const { plan, preview, clearPlan, pending, refreshPending, verifying } = useDeliveryPlan(owner);
   const verify = diagnostics?.threads[owner.thread]?.verifyState;
   const reason = (delivery ?? owner.delivery)?.reason;
   return (
@@ -68,9 +67,9 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
             <Button
               variant="merge"
               size="sm"
-              className="option-btn"
-              disabled={disabled}
-              pending={merging ? "統合中…" : action === "preview" ? "確認中…" : undefined}
+              className="option-btn delivery-plan-action"
+              disabled={disabled || verifying}
+              pending={pending}
               onClick={plan ? () => close(VERDICTS[0], plan, clearPlan) : () => preview("preview")}
             >
               <GitMerge className="size-4" aria-hidden="true" />
@@ -95,8 +94,9 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
               <Button
                 variant="secondary"
                 size="sm"
-                disabled={disabled}
-                pending={action === "refresh-plan" ? "確認中…" : undefined}
+                className="delivery-plan-action"
+                disabled={disabled || verifying}
+                pending={refreshPending}
                 onClick={() => preview("refresh-plan")}
               >
                 納品案を更新
