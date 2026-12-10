@@ -1,5 +1,8 @@
-import { ArrowUpRight, GitMerge } from "lucide-react";
+import { DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
+import { ArrowUpRight } from "lucide-react";
+import { useLayoutEffect, useRef } from "react";
 import { describePlan } from "../../types.ts";
+import { readingPosition, rememberRow } from "./ChatScroll.tsx";
 import type { DeliveryOwner } from "./model/timeline.ts";
 import { VERDICTS } from "./model/status.ts";
 import { useDeliveryPlan, useThreadClose } from "./thread-actions.ts";
@@ -15,10 +18,21 @@ const VERIFY_LABELS: Record<string, string> = {
 };
 
 export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
-  const { openThread, diagnostics } = useWorkspace();
+  const { openThread, diagnostics, positions } = useWorkspace();
   const name = owner.title || owner.thread;
   const { disabled, delivery, label, close } = useThreadClose(owner.thread, false, name);
   const { plan, preview, clearPlan, pending, refreshPending, verifying } = useDeliveryPlan(owner);
+  const previewScroll = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (pending) return;
+    const scroll = previewScroll.current;
+    previewScroll.current = null;
+    if (!plan || !scroll?.clientHeight || scroll.scrollHeight <= scroll.clientHeight) return;
+    // Preserve the reader's current row before the chat follows the expanded card to the bottom.
+    const position = readingPosition(positions, "coord");
+    position.current = false;
+    rememberRow(scroll, position);
+  }, [pending, plan, positions]);
   const verify = diagnostics?.threads[owner.thread]?.verifyState;
   const reason = (delivery ?? owner.delivery)?.reason;
   return (
@@ -61,26 +75,20 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
             {reason && `（${reason}）`}
           </p>
         )}
-        {plan && <pre className="delivery-plan">{describePlan(plan)}</pre>}
         <div className="option-list">
           <div className="option-item">
-            <Button
-              variant="merge"
+            <DeliveryPlanButton
+              plan={plan}
               size="sm"
-              className="option-btn delivery-plan-action"
+              className="option-btn"
               disabled={disabled || verifying}
               pending={pending}
-              onClick={plan ? () => close(VERDICTS[0], plan, clearPlan) : () => preview("preview")}
-            >
-              <GitMerge className="size-4" aria-hidden="true" />
-              <span>
-                {plan
-                  ? plan.intermediate
-                    ? plan.target + " に中間統合する"
-                    : plan.defaultBranch + " に納品して枝を消す"
-                  : "納品案を確認"}
-              </span>
-            </Button>
+              onClick={({ currentTarget }) => {
+                if (plan) return close(VERDICTS[0], plan, clearPlan);
+                previewScroll.current = currentTarget.closest(".conversation-scroll");
+                return preview("preview");
+              }}
+            />
             {!label && (
               <div className="option-consequence">
                 {plan
@@ -89,6 +97,7 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
               </div>
             )}
           </div>
+          {plan && <pre className="delivery-plan">{describePlan(plan)}</pre>}
           {plan && (
             <div className="option-item">
               <Button

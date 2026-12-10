@@ -87,7 +87,13 @@ export function Workspace({
   async function runThreadAction(id: string, action: ThreadAction, run: () => Promise<void>) {
     if (inbox.archived || hubDeliveryByThread.has(id) || activeActions.current.has(id)) return;
     activeActions.current.set(id, action);
-    setInFlightByThread(new Map(activeActions.current));
+    const inFlight = new Map(activeActions.current);
+    if (action === "preview" || action === "refresh-plan") {
+      // Commit the disabled controls in every pane before starting the request.
+      flushSync(() => setInFlightByThread(inFlight));
+    } else {
+      setInFlightByThread(inFlight);
+    }
     try {
       await run();
     } finally {
