@@ -122,7 +122,7 @@ try {
   }
   await page.goto(workspace + "/t/" + review.thread);
   const chat = page.locator(".pane-main .chat");
-  await expect(chat.locator(".msg-meta .reply-action")).toHaveCount(2);
+  await expect(chat.locator(".msg-meta .reply-action")).toHaveCount(1);
   await expect(chat.getByRole("separator")).toContainText("完了");
   await expect(
     page.locator(
@@ -130,7 +130,7 @@ try {
     ),
   ).toHaveCount(0);
   await chat.getByRole("button", { name: "返信", exact: true }).first().click();
-  await expect(page.locator(".reply-preview")).toContainText(messages[0]!);
+  await expect(page.locator(".reply-preview")).toContainText(messages[1]!);
   const menu = page.getByRole("button", { name: /^システム/ });
   const dialog = page.getByRole("dialog", { name: "システムと表示設定" });
   await menu.click();
