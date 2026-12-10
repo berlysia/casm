@@ -1,59 +1,114 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import type { AutonomyPolicy } from "../../store.ts";
+import type { PolicySettings } from "./decision-data.ts";
 import { api, errorText, sign } from "./data.ts";
 import { decisionQuery, useDecisionAction } from "./decision-data.ts";
 import { projectBase } from "./model/routes.ts";
+import { useStatus } from "./Shell.tsx";
 import { Button } from "./ui/index.tsx";
 
 export function DecisionPolicy({ project, readOnly }: { project: string; readOnly: boolean }) {
-  const query = useQuery(decisionQuery<AutonomyPolicy>(project, "policy"));
+  const query = useQuery(decisionQuery<PolicySettings>(project, "policy"));
   if (query.isError) return <p role="alert">{errorText(query.error)}</p>;
   if (!query.data) return <p role="status">設定を読み込み中…</p>;
-  return <PolicyForm key={JSON.stringify(query.data)} project={project} saved={query.data} readOnly={readOnly} />;
+  return (
+    <PolicyForm
+      key={JSON.stringify(query.data)}
+      project={project}
+      saved={query.data}
+      readOnly={readOnly}
+    />
+  );
 }
 
-function PolicyForm({ project, saved, readOnly }: { project: string; saved: AutonomyPolicy; readOnly: boolean }) {
+function PolicyForm({
+  project,
+  saved,
+  readOnly,
+}: {
+  project: string;
+  saved: PolicySettings;
+  readOnly: boolean;
+}) {
   const cache = useQueryClient();
+  const say = useStatus();
   const [spawn, setSpawn] = useState(saved.spawnPolicy);
   const [limit, setLimit] = useState(String(saved.autonomousSpawnLimit));
   const [autoDelivery, setAutoDelivery] = useState(saved.delivery.mode === "auto");
   const { pending, error, run } = useDecisionAction(project, String(readOnly));
-  const policy: AutonomyPolicy = { spawnPolicy: spawn, autonomousSpawnLimit: Number(limit), delivery: { mode: autoDelivery ? "auto" : "manual" } };
-  const changed = spawn !== saved.spawnPolicy || policy.autonomousSpawnLimit !== saved.autonomousSpawnLimit || policy.delivery.mode !== saved.delivery.mode;
-  const valid = Number.isSafeInteger(policy.autonomousSpawnLimit) && policy.autonomousSpawnLimit >= 1;
+  const policy: PolicySettings = {
+    spawnPolicy: spawn,
+    autonomousSpawnLimit: Number(limit),
+    delivery: { mode: autoDelivery ? "auto" : "manual" },
+  };
+  const changed =
+    spawn !== saved.spawnPolicy ||
+    policy.autonomousSpawnLimit !== saved.autonomousSpawnLimit ||
+    policy.delivery.mode !== saved.delivery.mode;
+  const valid =
+    Number.isSafeInteger(policy.autonomousSpawnLimit) && policy.autonomousSpawnLimit >= 1;
   return (
-    <form className="decision-sheet policy-form" onSubmit={(event) => {
-      event.preventDefault();
-      if (readOnly || !changed || !valid) return;
-      void run("save", async (signal) => {
-        const base = projectBase(project);
-        const credential = await sign(base + "/policy-challenge", policy, signal);
-        signal.throwIfAborted();
-        const result = await api<AutonomyPolicy>(base + "/policy", { credential });
-        cache.setQueryData(decisionQuery<AutonomyPolicy>(project, "policy").queryKey, result);
-      });
-    }}>
+    <form
+      className="decision-sheet policy-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (readOnly || !changed || !valid) return;
+        void run("save", async (signal) => {
+          const base = projectBase(project);
+          const credential = await sign(base + "/policy-challenge", policy, signal);
+          signal.throwIfAborted();
+          const result = await api<PolicySettings>(base + "/policy", { credential });
+          say("自律ポリシーを保存しました", "ok");
+          cache.setQueryData(decisionQuery<PolicySettings>(project, "policy").queryKey, result);
+        });
+      }}
+    >
       <fieldset disabled={readOnly || !!pending}>
         <legend>スレッドの起票</legend>
-        <label>起票時の承認
-          <select value={spawn} onChange={(event) => setSpawn(event.target.value as AutonomyPolicy["spawnPolicy"])}>
+        <label>
+          起票時の承認
+          <select
+            value={spawn}
+            onChange={(event) => setSpawn(event.target.value as PolicySettings["spawnPolicy"])}
+          >
             <option value="auto">承認なしで起票</option>
             <option value="gate-tainted">外部を参照した依頼だけ承認</option>
             <option value="manual">毎回承認</option>
           </select>
         </label>
-        <label>自動で起票できる上限
-          <input type="number" min="1" step="1" required value={limit} onChange={(event) => setLimit(event.target.value)} />
+        <label>
+          連続で自動起票できる上限
+          <input
+            type="number"
+            min="1"
+            step="1"
+            required
+            value={limit}
+            onChange={(event) => setLimit(event.target.value)}
+          />
         </label>
       </fieldset>
       <fieldset disabled={readOnly || !!pending}>
         <legend>納品</legend>
-        <label className="delivery-toggle"><input type="checkbox" checked={autoDelivery} onChange={(event) => setAutoDelivery(event.target.checked)} />条件を満たした納品案を自動で取り込む</label>
+        <label className="delivery-toggle">
+          <input
+            type="checkbox"
+            checked={autoDelivery}
+            onChange={(event) => setAutoDelivery(event.target.checked)}
+          />
+          条件を満たした納品案を自動で取り込む
+        </label>
         <p>条件を満たさない納品案は、判断集中ビューで確認できます。</p>
       </fieldset>
       {error && <p role="alert">{error}</p>}
-      <Button type="submit" variant="primary" disabled={readOnly || !changed || !valid} pending={pending ? "passkey で確認中…" : undefined}>passkey で変更を保存</Button>
+      <Button
+        type="submit"
+        variant="primary"
+        disabled={readOnly || !changed || !valid}
+        pending={pending ? "passkey で確認中…" : undefined}
+      >
+        passkey で変更を保存
+      </Button>
     </form>
   );
 }

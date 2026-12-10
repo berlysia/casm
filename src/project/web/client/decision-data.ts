@@ -15,6 +15,13 @@ export function decisionQuery<T>(project: string, resource: string) {
   });
 }
 
+// Wire format of GET policy and POST policy-challenge.
+export type PolicySettings = {
+  spawnPolicy: "auto" | "gate-tainted" | "manual";
+  autonomousSpawnLimit: number;
+  delivery: { mode: "auto" | "manual" };
+};
+
 export type DecisionSummary = Omit<DecisionsResponse, "items">;
 
 // Navigation, withdrawal or a changed plan cancels a pending native prompt.

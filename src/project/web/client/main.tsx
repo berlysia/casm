@@ -18,11 +18,13 @@ import { SystemProvider } from "./System.tsx";
 import { ProjectManagement } from "./ProjectManagement.tsx";
 import { Enroll } from "./Enroll.tsx";
 import { projectHash } from "./model/routes.ts";
+import { DecisionsScreen } from "./Decisions.tsx";
 import { Shell } from "./Shell.tsx";
 import { Workspace } from "./Workspace.tsx";
 import { ThreadError, ThreadPane, RetryThread } from "./ThreadPane.tsx";
 import "../static/style.css";
 import "./coordinator-density.css";
+import "./decisions.css";
 
 const preventZoom = (event: Event) => event.preventDefault();
 if (navigator.maxTouchPoints > 0) {
@@ -127,6 +129,22 @@ const projectRoute = createRoute({
   },
   component: ProjectScreen,
 });
+const decisionsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "p/$project/decisions",
+  component: function Decisions() {
+    const { project } = decisionsRoute.useParams();
+    return <DecisionsScreen key={project} project={project} />;
+  },
+});
+const policyRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "p/$project/decisions/policy",
+  component: function Policy() {
+    const { project } = policyRoute.useParams();
+    return <DecisionsScreen key={project} project={project} settings />;
+  },
+});
 const threadRoute = createRoute({
   getParentRoute: () => projectRoute,
   path: "t/$thread",
@@ -189,7 +207,12 @@ function Failed({ error }: { error: unknown }) {
 }
 function makeRouter() {
   return createRouter({
-    routeTree: rootRoute.addChildren([projectsRoute, projectRoute.addChildren([threadRoute])]),
+    routeTree: rootRoute.addChildren([
+      projectsRoute,
+      decisionsRoute,
+      policyRoute,
+      projectRoute.addChildren([threadRoute]),
+    ]),
     history: createHashHistory(),
     scrollRestoration: false,
     defaultPendingMs: 0,
