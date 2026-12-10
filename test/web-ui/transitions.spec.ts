@@ -7,7 +7,7 @@ import { questions, review } from "./seed.ts";
 async function holdThread(page: Page, id: string) {
   const response = Promise.withResolvers<void>();
   const path = `/api/p/demo/threads/${id}`;
-  await page.route(`**${path}`, async (route) => {
+  await page.route(`**${path}\\?*`, async (route) => {
     await response.promise;
     await route.continue();
   });
@@ -76,7 +76,7 @@ test("a late thread refetch cannot replace the newly selected conversation", asy
   const held = Promise.withResolvers<void>();
   const hold = Promise.withResolvers<void>();
   const path = `/api/p/demo/threads/${questions}`;
-  const endpoint = `**${path}`;
+  const endpoint = `**${path}\\?*`;
   let reads = 0;
   try {
     await page.clock.setFixedTime(new Date());
@@ -85,7 +85,12 @@ test("a late thread refetch cannot replace the newly selected conversation", asy
       // Deliver the late response even when the browser would otherwise abort this fetch.
       const fetch = window.fetch.bind(window);
       window.fetch = (input, init) =>
-        fetch(input, input === threadPath ? { ...init, signal: null } : init);
+        fetch(
+          input,
+          typeof input === "string" && input.split("?")[0] === threadPath
+            ? { ...init, signal: null }
+            : init,
+        );
     }, path);
     await page.route(endpoint, async (route) => {
       if (++reads === 2) {

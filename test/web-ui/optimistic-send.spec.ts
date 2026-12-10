@@ -27,7 +27,7 @@ for (const { recipient, paneName, id, endpoint } of cases) {
       await post.promise;
       await route.continue();
     });
-    await page.route(`**/api/p/demo/threads/${id}`, async (route) => {
+    await page.route(`**/api/p/demo/threads/${id}\\?*`, async (route) => {
       if (holdReads) await read.promise;
       await route.continue();
     });

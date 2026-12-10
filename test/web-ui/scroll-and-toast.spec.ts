@@ -146,20 +146,21 @@ for (const viewport of [
     await expectAtEnd(subScroll);
     if (viewport.width !== 390) return;
 
-    // Reading older thread history must not change where reopening the tab starts.
+    // Returning to a thread keeps its reading position.
     await subScroll.evaluate((el) => {
       el.scrollTop = 0;
     });
     await expect.poll(() => distanceFromEnd(subScroll)).toBeGreaterThan(80);
     await tabs.getByRole("tab", { name: /調整役/ }).click();
     await tabs.getByRole("tab", { name: /配色を確認/ }).click();
-    await expectAtEnd(subScroll);
+    await expect.poll(() => subScroll.evaluate((el) => el.scrollTop)).toBe(0);
     await tabs.getByRole("tab", { name: /スレッド一覧/ }).click();
     await page.getByRole("link", { name: /一覧を調整/ }).click();
     await expect(subScroll.locator('[data-seq="224"]')).toBeInViewport();
     await expectAtEnd(subScroll);
     await tabs.getByRole("tab", { name: /調整役/ }).click();
 
+    await expectAtEnd(scroll);
     await scroll.evaluate((el) => {
       el.scrollTop -= 40;
     });

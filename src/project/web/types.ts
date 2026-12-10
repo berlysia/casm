@@ -116,9 +116,15 @@ export type DiagnosticsResponse = {
   threads: Record<string, ThreadDiagnostic>;
 };
 
-export type ThreadResponse = {
-  view: ThreadView;
+export type HistoryPage = {
   events: Event[];
+  olderBefore?: number | null;
+  replySources?: Record<number, { thread: string; label: string }>;
+};
+
+export type ThreadResponse = HistoryPage & {
+  view: ThreadView;
+  closedVerdict?: string;
   diff: ThreadDiff;
   verify: VerifyView | null;
   verifyCommand: string | null;

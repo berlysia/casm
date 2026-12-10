@@ -1,6 +1,7 @@
 import { createContext, useContext, type RefObject } from "react";
 
 import type { DiagnosticsResponse, InboxResponse } from "../types.ts";
+import type { ReadingPosition } from "./ChatScroll.tsx";
 import type { DeliveryStatus } from "../../types.ts";
 
 export type Section = "chat" | "diff" | "close";
@@ -10,7 +11,9 @@ export type ThreadAction = "delivery" | `close:${string}` | "target" | "preview"
 export function isThreadFinishing(action: ThreadAction | undefined) {
   return action === "delivery" || action?.startsWith("close:") === true;
 }
+
 export type WorkspaceState = {
+  positions: Map<string, ReadingPosition>;
   project: string;
   thread: string | undefined;
   requestedThread: string | undefined;

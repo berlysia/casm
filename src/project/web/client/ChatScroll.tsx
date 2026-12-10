@@ -1,0 +1,124 @@
+import { ArrowDown } from "lucide-react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+
+export type ReadingPosition = {
+  current: boolean;
+  top: number;
+  anchor?: string;
+  offset: number;
+  firstSeq?: number;
+  reveal?: (seq: number) => void;
+};
+
+export function readingPosition(positions: Map<string, ReadingPosition>, id: string) {
+  let position = positions.get(id);
+  if (!position) {
+    position = { current: true, top: 0, offset: 0 };
+    positions.set(id, position);
+  }
+  return position;
+}
+
+export function rememberRow(el: HTMLElement, position: ReadingPosition) {
+  position.top = el.scrollTop;
+  delete position.anchor;
+  const top = el.getBoundingClientRect().top;
+  const rows = el.querySelectorAll<HTMLElement>("[data-row]");
+  // The visible rows are chronological. Only measure log(n) rectangles during a scroll.
+  let lo = 0;
+  let hi = rows.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (rows[mid]!.getBoundingClientRect().bottom <= top) lo = mid + 1;
+    else hi = mid;
+  }
+  const row = rows[lo];
+  if (row) {
+    position.anchor = row.dataset.row!;
+    position.offset = row.getBoundingClientRect().top - top;
+  }
+}
+
+export function ChatScroll({
+  children,
+  position,
+}: {
+  children: ReactNode;
+  position: ReadingPosition;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [away, setAway] = useState(!position.current);
+  const geometry = useRef({ height: 0, content: 0, following: false });
+  const align = useCallback(
+    (force = false) => {
+      const el = ref.current;
+      if (!el) return;
+      const height = el.clientHeight;
+      const content = el.scrollHeight;
+      const changed = height !== geometry.current.height || content !== geometry.current.content;
+      const resume = !geometry.current.following;
+      geometry.current = { height, content, following: position.current };
+      if (!height) return; // display:none panes have no scroll geometry.
+      if (position.current) {
+        if (force || changed || resume) el.scrollTop = content;
+        setAway(false);
+      } else {
+        const row =
+          position.anchor && el.querySelector<HTMLElement>(`[data-row="${position.anchor}"]`);
+        if (row) {
+          el.scrollTop +=
+            row.getBoundingClientRect().top - el.getBoundingClientRect().top - position.offset;
+        } else if (position.anchor) {
+          // The query cache may have expired while another thread was open.
+          position.current = true;
+          el.scrollTop = content;
+          setAway(false);
+        } else {
+          el.scrollTop = position.top;
+        }
+      }
+    },
+    [position],
+  );
+  useLayoutEffect(align);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const observer = new ResizeObserver(() => align());
+    observer.observe(el);
+    observer.observe(el.firstElementChild!);
+    return () => observer.disconnect();
+  }, [align]);
+  return (
+    <>
+      <div
+        ref={ref}
+        className="pane-scroll chat-scroll conversation-scroll"
+        tabIndex={-1}
+        onScroll={({ currentTarget: el }) => {
+          if (!el.clientHeight) return;
+          position.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          setAway(!position.current);
+          if (!position.current) rememberRow(el, position);
+        }}
+      >
+        <div>{children}</div>
+      </div>
+      {away && (
+        <div className="chat-jump-wrap">
+          <button
+            type="button"
+            className="btn-sm btn-primary chat-jump"
+            onClick={() => {
+              position.current = true;
+              ref.current?.focus({ preventScroll: true });
+              align(true);
+            }}
+          >
+            <ArrowDown className="size-4" aria-hidden="true" />
+            最新へ
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
