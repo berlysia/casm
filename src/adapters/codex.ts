@@ -29,7 +29,7 @@ export const codex: Adapter = {
     },
     efforts: ["low", "medium", "high", "xhigh", "max"],
   },
-  argv: ({ prompt, write, nativeId, model, effort, steerHook = null }) => {
+  argv: ({ prompt, write, nativeId, model, effort, steerHook = null, images = [] }) => {
     const mode = write ? "workspace-write" : "read-only";
     return [
       "exec",
@@ -51,6 +51,7 @@ export const codex: Adapter = {
       ...(model === null ? [] : ["-m", model]),
       ...(effort == null ? [] : ["-c", `model_reasoning_effort=${effort}`]),
       // "--" keeps a prompt that starts with "-" from being read as an option.
+      ...images.flatMap((path) => ["-i", path]),
       "--",
       prompt,
     ];

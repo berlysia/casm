@@ -58,7 +58,7 @@ export const opencode: Adapter = {
     efforts: [],
   },
   instructionsOnFirstTurnOnly: true,
-  argv: ({ prompt, write, nativeId, model, instructions }) => [
+  argv: ({ prompt, write, nativeId, model, instructions, files = [] }) => [
     "run",
     // Without --standalone, `run` hands the turn to a resident `opencode serve` started with the
     // user's environment: casm's config (and its agents) would be unknown there, and the tools would
@@ -72,6 +72,7 @@ export const opencode: Adapter = {
     "--auto",
     ...(model === null ? [] : ["-m", model]),
     ...(nativeId === null ? [] : ["--session", nativeId]),
+    ...files.flatMap((path) => ["-f", path]),
     "--",
     // opencode has no system-prompt flag; the role text leads the first turn's message.
     nativeId === null ? `${instructions}\n\n${prompt}` : prompt,

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { createServer, IncomingMessage, request, ServerResponse } from "node:http";
 import type { Server } from "node:http";
 import { Socket } from "node:net";
+import { duplexPair } from "node:stream";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -117,11 +118,12 @@ test("enroll tokens: only the hash is kept, 0600, single use, and they expire", 
 });
 
 // A running window on an ephemeral port plus a soft passkey enrolled through it.
-async function windowBox() {
+async function windowBox(transport: "tcp" | "memory" = "tcp") {
   const box = projectBox();
   const server: Server = createServer(await createWebHandler(box.dir, config, { outdir }));
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const port = (server.address() as { port: number }).port;
+  if (transport === "tcp")
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as { port: number } | null)?.port;
   const call = (
     method: string,
     path: string,
@@ -133,10 +135,19 @@ async function windowBox() {
       const req = request(
         {
           host: "127.0.0.1",
-          port,
+          ...(transport === "tcp"
+            ? { port }
+            : {
+                createConnection: () => {
+                  const [client, peer] = duplexPair();
+                  server.emit("connection", peer);
+                  return client as Socket;
+                },
+              }),
           method,
           path,
           headers: {
+            connection: "close",
             ...headers,
             ...(data === undefined ? {} : { "content-type": "application/json" }),
           },
@@ -667,14 +678,14 @@ test("a merge close is refused before signing when there is no branch, and binds
 });
 
 test("a thread read carries the hub's check and the shelf pictures, which the window serves", async () => {
-  const w = await windowBox();
+  const w = await windowBox("memory");
   try {
     seedCard(w.box.dir);
     const shots = join(shelfRoot(w.box.dir, "demo"), T, "shots");
-    mkdirSync(shots, { recursive: true });
+    mkdirSync(shots, { recursive: true, mode: 0o700 });
     const png = Buffer.from("89504e470d0a1a0a", "hex");
-    writeFileSync(join(shots, "main.png"), png);
-    writeFileSync(join(shots, "evil.svg"), "<svg onload='x'/>");
+    writeFileSync(join(shots, "main.png"), png, { mode: 0o600 });
+    writeFileSync(join(shots, "evil.svg"), "<svg onload='x'/>", { mode: 0o600 });
     appendEvents(w.box.dir, "demo", () => [
       { kind: "file.put", origin: "agent", thread: T, path: "shots/main.png", from: "a.png" },
       { kind: "file.put", origin: "agent", thread: T, path: "shots/evil.svg", from: "a.svg" },
@@ -710,12 +721,12 @@ test("a thread read carries the hub's check and the shelf pictures, which the wi
     const image = await w.call("GET", `/api/p/demo/shelf/${T}/shots/main.png`);
     assert.equal(image.status, 200);
     assert.equal(image.headers["content-type"], "image/png");
-    assert.match(String(image.headers["content-security-policy"]), /default-src 'self'/);
-    // Raster pictures only, and only inside the shelf.
-    assert.equal((await w.call("GET", `/api/p/demo/shelf/${T}/shots/evil.svg`)).status, 404);
+    assert.match(String(image.headers["content-security-policy"]), /sandbox/);
+    const svg = await w.call("GET", `/api/p/demo/shelf/${T}/shots/evil.svg`);
+    assert.match(String(svg.headers["content-disposition"]), /^attachment/);
     assert.equal(
       (await w.call("GET", `/api/p/demo/shelf/${T}/..%2f..%2fproject.json`)).status,
-      404,
+      400,
     );
     assert.equal((await w.call("GET", `/api/p/demo/shelf/${T}/shots/none.png`)).status, 404);
   } finally {

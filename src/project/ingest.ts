@@ -6,7 +6,7 @@ import { errorMessage } from "../state.ts";
 import type { SessionRecord } from "../state.ts";
 import { failedTurnProblem, recordLookup } from "./thread.ts";
 import { currentSession, deriveThread } from "./derive.ts";
-import { putFromBranch } from "./files.ts";
+import { putFromBranch, snapshotAttachments } from "./files.ts";
 import { PREFIX, read, splitLines } from "./protocol.ts";
 import type { Budget, Proto } from "./protocol.ts";
 import { appendEvents, COORD, readConfig } from "./store.ts";
@@ -157,7 +157,19 @@ function eventsFor(context: Context, events: Event[], parsed: ReturnType<typeof 
     );
   const out: NewEvent[] = [];
   for (const proto of parsed.events) {
-    const event = toEvent(proto, context, events);
+    let event = toEvent(proto, context, events);
+    if (typeof event !== "string" && Array.isArray(proto.files) && proto.files.length) {
+      try {
+        event.attachments = snapshotAttachments(
+          context.dir,
+          context.record.project!.name,
+          proto.files,
+          "shelf",
+        );
+      } catch (error) {
+        event = errorMessage(error as Error);
+      }
+    }
     if (typeof event === "string")
       out.push(
         rejection(context, event, Buffer.byteLength(`${PREFIX}${JSON.stringify(proto)}`, "utf8")),

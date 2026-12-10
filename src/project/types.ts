@@ -1,6 +1,8 @@
 // Project data shared by the CLI, server, and browser.
 
 export type Origin = "human" | "agent" | "hub";
+export type Attachment = { id: string; name: string; bytes: number; mime: string; sha256: string };
+export const MAX_ATTACHMENTS = 4;
 export type Event = {
   v: number;
   seq: number;
@@ -8,6 +10,7 @@ export type Event = {
   kind: string;
   origin: Origin;
   thread?: string;
+  attachments?: Attachment[];
   [key: string]: unknown;
 };
 

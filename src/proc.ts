@@ -53,6 +53,8 @@ import type { Launch } from "./sandbox.ts";
 import { snapshot } from "./worktree.ts";
 import { ingestLive, ingestTurn } from "./project/ingest.ts";
 import type { LiveLines } from "./project/ingest.ts";
+import { prepareAttachmentInput } from "./project/body.ts";
+import { ensureShelfRoot } from "./project/files.ts";
 import { projectReadable } from "./project/store.ts";
 import { projectAppendix, withAppendix } from "./project/instructions.ts";
 import {
@@ -61,7 +63,7 @@ import {
   type ProjectInstructions,
 } from "./project/project-instructions.ts";
 import { steerHookFor } from "./project/steer.ts";
-import { CLOUD_AGENT, cloudAppendix } from "./cloud.ts";
+import { CLOUD_AGENT, cloudAppendix, MAX_CLOUD_PROMPT_BYTES } from "./cloud.ts";
 import type { CloudJob, CloudLine } from "./cloud.ts";
 
 export function interruptMarker(dir: string, record: SessionRecord): string {
@@ -201,6 +203,7 @@ async function launchDetached(
     cwd: record.cwd,
     env: {
       ...env,
+      ...(record.attachments?.length && { CASM_PROJECT_TAINTED: "1" }),
       CASM_SELF: record.aliases[0]!,
       CASM_PARENT: record.parent ?? "",
       CASM_DEPTH: String(record.depth),
@@ -344,10 +347,16 @@ export async function worker(dir: string, id: string): Promise<void> {
     env.CODEX_HOME = prepared.home;
     profileNote = prepared.note;
   }
+  const input = prepareAttachmentInput(dir, record);
+  if (input.directory) process.once("exit", input.cleanup);
+  if (input.text) prompt += "\n\n" + input.text;
   const argv = cloud
     ? []
     : adapter.argv({
         prompt,
+        images: input.images,
+        files: input.files,
+        inputDirectory: input.directory,
         write: record.write,
         nativeId: record.resume ? record.nativeId : null,
         model: record.model,
@@ -355,13 +364,36 @@ export async function worker(dir: string, id: string): Promise<void> {
         instructions,
         steerHook: steerHookFor(dir, record, env),
       });
+  // Linux limits a single argv string to 128 KiB. Multiple inline attachments
+  // can exceed it even when each file is small. Use the CLI's print-mode stdin.
+  let attachmentStdin: string | null = null;
+  const lastArg = argv.at(-1);
+  if (input.text && lastArg && Buffer.byteLength(lastArg) >= 120 * 1024) {
+    argv.pop();
+    attachmentStdin = lastArg;
+    if (record.agent === "agy") {
+      attachmentStdin =
+        JSON.stringify({
+          event: "user",
+          message: { role: "user", content: lastArg.slice("-p=".length) },
+        }) + "\n";
+      argv.push("--input-format", "stream-json", "-p=");
+    } else if (record.agent === "codex") argv.push("-");
+    else if (record.agent === "grok") {
+      argv.splice(argv.indexOf("-p"), 1);
+      argv.splice(argv.indexOf("--"), 1, "--prompt-file", "/dev/stdin");
+    }
+  }
   let launch: Launch = { command: adapter.command, args: argv };
   if (cloud) {
     const job = cloudJob(dir, record);
+    const cloudBody = cloudPrompt(record, job, projectInstructions?.text ?? null, input.text);
+    if (input.text && Buffer.byteLength(cloudBody) > MAX_CLOUD_PROMPT_BYTES)
+      throw failure(2, "添付を含む本文が cloud の上限を超えています");
     env = {
       ...env,
       CASM_CLOUD_JOB: JSON.stringify(job),
-      CASM_CLOUD_PROMPT: cloudPrompt(record, job, projectInstructions?.text ?? null),
+      CASM_CLOUD_PROMPT: cloudBody,
     };
     launch = { command: process.execPath, args: [cliPath, "__cloud-turn"] };
   } else if (record.agent === "opencode") {
@@ -371,7 +403,11 @@ export async function worker(dir: string, id: string): Promise<void> {
         {
           home: homeOf(process.env),
           writable: opencodeStateDirs(env),
-          exposedReadOnly: [env.XDG_CONFIG_HOME!, ...projectReadable(dir, record.project)],
+          exposedReadOnly: [
+            env.XDG_CONFIG_HOME!,
+            ...projectReadable(dir, record.project),
+            ...(input.directory ? [input.directory] : []),
+          ],
           exposedWritable: [record.cwd],
           hiddenExtra: [
             ...(env.XDG_RUNTIME_DIR ? [env.XDG_RUNTIME_DIR] : []),
@@ -393,7 +429,9 @@ export async function worker(dir: string, id: string): Promise<void> {
         record.write,
         process.env,
       );
+      if (record.project) ensureShelfRoot(dir, record.project.name);
       plan.exposedReadOnly.push(...projectReadable(dir, record.project));
+      if (input.directory) plan.exposedReadOnly.push(input.directory);
       launch = sandboxed(plan, adapter.command, argv);
     }
   }
@@ -414,8 +452,15 @@ export async function worker(dir: string, id: string): Promise<void> {
     shell: false,
     cwd: record.cwd,
     env,
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: [attachmentStdin === null ? "ignore" : "pipe", "pipe", "pipe"],
   });
+  if (attachmentStdin !== null && child.stdin) {
+    child.stdin.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "EPIPE") writeSync(err, error.message);
+    });
+    if (record.agent === "agy") child.stdin.write(attachmentStdin);
+    else child.stdin.end(attachmentStdin);
+  }
   const rememberId = (nativeId: string | null): void => {
     if (nativeId === null || nativeId === record.nativeId) return;
     record.nativeId = nativeId;
@@ -465,6 +510,8 @@ export async function worker(dir: string, id: string): Promise<void> {
     let event;
     try {
       event = adapter.events(line);
+      if (attachmentStdin !== null && record.agent === "agy" && JSON.parse(line).event === "result")
+        child.stdin?.end();
     } catch (error) {
       if (error instanceof SyntaxError) return;
       rethrow(error as Error);
@@ -577,9 +624,9 @@ export async function worker(dir: string, id: string): Promise<void> {
   };
   process.on("SIGTERM", () => beginTerminate("cancelled"));
   const timer = setTimeout(() => beginTerminate("timeout"), timeout);
-  child.stdout.setEncoding("utf8");
-  child.stderr.setEncoding("utf8");
-  child.stdout.on("data", (data: string) => {
+  child.stdout!.setEncoding("utf8");
+  child.stderr!.setEncoding("utf8");
+  child.stdout!.on("data", (data: string) => {
     if (data.length > 0) noteOutput();
     output += data;
     writeSync(out, data);
@@ -597,7 +644,7 @@ export async function worker(dir: string, id: string): Promise<void> {
       }
     }
   });
-  child.stderr.on("data", (data: string) => {
+  child.stderr!.on("data", (data: string) => {
     if (data.length > 0) noteOutput();
     stderr = (stderr + data).slice(-2000);
     writeSync(err, data);
@@ -656,12 +703,18 @@ async function readProjectInstructions(
 }
 // The cloud session has no place for a role text, so the project appendix leads the prompt; the
 // turn-file instructions close it.
-function cloudPrompt(record: SessionRecord, job: CloudJob, projectText: string | null): string {
+function cloudPrompt(
+  record: SessionRecord,
+  job: CloudJob,
+  projectText: string | null,
+  attachments: string,
+): string {
   if (job.op === "collect") return "";
   return [
     record.project === null ? null : projectAppendix(record.project),
     projectText,
     record.prompt,
+    attachments || null,
     cloudAppendix(record.casmId, job.turn),
   ]
     .filter((part) => part !== null)

@@ -4,7 +4,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  chmodSync,
   closeSync,
   constants,
   fstatSync,
@@ -14,12 +13,21 @@ import {
   readFileSync,
   readdirSync,
   readSync,
+  rmSync,
+  unlinkSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import { atomicWrite, failure, isMissing } from "../state.ts";
+import {
+  acquireKeyedLock,
+  atomicWrite,
+  ensurePrivateSubdir,
+  failure,
+  isMissing,
+} from "../state.ts";
 import type { SessionRecord } from "../state.ts";
-import { projectPath } from "./store.ts";
+import { MAX_ATTACHMENTS, type Attachment } from "./types.ts";
+import { projectPath, requireActiveProject } from "./store.ts";
 import type { Event, NewEvent } from "./store.ts";
 
 export const FILE_BYTES = 8 * 1024 * 1024;
@@ -31,87 +39,109 @@ export function shelfPath(value: string): string | null {
   if (parts.length > 8 || parts.some((part) => !SEGMENT.test(part) || part === "..")) return null;
   return parts.join("/");
 }
-function ensureDirs(root: string, relative: string): string {
-  let current = root;
-  for (const part of relative.split("/")) {
-    current = join(current, part);
-    try {
-      const stat = lstatSync(current);
-      if (stat.isSymbolicLink() || !stat.isDirectory())
-        throw failure(3, `Unsafe shelf directory: ${current}`);
-    } catch (error) {
-      if (!isMissing(error as NodeJS.ErrnoException)) throw error;
-      mkdirSync(current, { mode: 0o700 });
-      chmodSync(current, 0o700);
-    }
-  }
-  return current;
+export function ensureShelfRoot(dir: string, project: string) {
+  return ensurePrivateSubdir(projectPath(dir, project), "files");
 }
 export function shelfRoot(dir: string, project: string): string {
   return join(projectPath(dir, project), "files");
 }
-export function readShelfFile(
-  dir: string,
-  project: string,
-  relativePath: string,
-): {
-  path: string;
-  text: string | null;
-  bytes: number;
-  truncated: boolean;
-  binary: boolean;
-} | null {
-  const [owner = "", ...parts] = relativePath.split("/");
-  if ((owner !== "human" && !/^t-[0-9a-f]{8}$/.test(owner)) || shelfPath(parts.join("/")) === null)
-    throw failure(2, "Invalid shelf path");
+export function validShelfPath(relativePath: string): boolean {
+  if (SNAPSHOT.test(relativePath) && Buffer.byteLength(basename(relativePath)) <= 100) return true;
+  const [owner, ...parts] = relativePath.split("/");
+  return (
+    (owner === "human" || /^t-[0-9a-f]{8}$/.test(owner ?? "")) &&
+    shelfPath(parts.join("/")) !== null
+  );
+}
 
-  const file = parts.pop()!;
-  let parent = shelfRoot(dir, project);
-  let fd: number;
+// Hold the directory descriptors during the operation. Linux resolves subsequent
+// components against the pinned parent even if another process renames it.
+function inDirectory<T>(
+  root: string,
+  parts: string[],
+  create: boolean,
+  use: (parent: string) => T,
+): T {
+  let parent = root;
+  const dirs: number[] = [];
   try {
-    // Include the shelf root itself in the directory checks.
-    for (const segment of ["", owner, ...parts]) {
-      parent = join(parent, segment);
-      if (!lstatSync(parent).isDirectory()) throw failure(3, `Unsafe shelf directory: ${parent}`);
+    for (const part of ["", ...parts]) {
+      parent = join(parent, part);
+      if (create && part) {
+        try {
+          mkdirSync(parent, { mode: 0o700 });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        }
+      }
+      const fd = openSync(
+        parent,
+        constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+      );
+      dirs.push(fd);
+      if ((fstatSync(fd).mode & 0o022) !== 0) throw failure(3, "Unsafe shelf directory");
+      if (process.platform === "linux") parent = "/proc/self/fd/" + fd;
     }
-    // A FIFO must not block the server before fstat can reject it.
-    fd = openSync(
-      join(parent, file),
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
+    return use(parent);
   } catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    if (code === "ENOENT") return null;
-    if (code === "ELOOP" || code === "ENXIO")
-      throw failure(3, `Unsafe shelf file: ${relativePath}`);
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ELOOP" || code === "ENXIO" || code === "ENOTDIR")
+      throw failure(3, "Unsafe shelf path");
     throw error;
+  } finally {
+    for (const fd of dirs) closeSync(fd);
   }
-
+}
+function readLeaf(path: string, limit: number, preview: boolean) {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || (stat.mode & 0o077) !== 0)
-      throw failure(3, `Unsafe shelf file: ${relativePath}`);
-
-    const bytes = stat.size;
-    const truncated = bytes > SHELF_READ_LIMIT;
-    const buffer = Buffer.allocUnsafe(Math.min(bytes, SHELF_READ_LIMIT));
+    if (!stat.isFile() || (stat.mode & 0o077) !== 0 || stat.nlink !== 1)
+      throw failure(3, "Unsafe shelf file");
+    if (!preview && stat.size > limit) throw failure(2, "File exceeds " + limit + " bytes");
+    const data = Buffer.alloc(Math.min(stat.size, limit));
     let offset = 0;
-    while (offset < buffer.length) {
-      const count = readSync(fd, buffer, offset, buffer.length - offset, null);
-      if (count === 0) break;
+    while (offset < data.length) {
+      const count = readSync(fd, data, offset, data.length - offset, null);
+      if (!count) throw failure(3, "File changed during read");
       offset += count;
     }
-    const data = buffer.subarray(0, offset);
-    const binary = data.includes(0);
-    const text = binary
-      ? null
-      : truncated
-        ? new StringDecoder("utf8").write(data)
-        : data.toString("utf8");
-    return { path: relativePath, text, bytes, truncated, binary };
+    const after = fstatSync(fd);
+    if (stat.size !== after.size || stat.mtimeMs !== after.mtimeMs)
+      throw failure(3, "File changed during read");
+    return { data, bytes: stat.size, mtime: stat.mtimeMs };
   } finally {
     closeSync(fd);
   }
+}
+
+function privateBytes(root: string, parts: string[], limit: number, preview = false) {
+  try {
+    return inDirectory(root, parts.slice(0, -1), false, (parent) =>
+      readLeaf(join(parent, parts.at(-1)!), limit, preview),
+    );
+  } catch (error) {
+    if (isMissing(error as NodeJS.ErrnoException)) return null;
+    throw error;
+  }
+}
+export function shelfBytes(dir: string, project: string, path: string) {
+  if (!validShelfPath(path)) throw failure(2, "Invalid shelf path");
+  return privateBytes(shelfRoot(dir, project), path.split("/"), FILE_BYTES)?.data ?? null;
+}
+export function readShelfFile(dir: string, project: string, path: string) {
+  if (!validShelfPath(path)) throw failure(2, "Invalid shelf path");
+  const file = privateBytes(shelfRoot(dir, project), path.split("/"), SHELF_READ_LIMIT, true);
+  if (!file) return null;
+  const { data, bytes } = file;
+  const truncated = bytes > SHELF_READ_LIMIT;
+  const binary = data.includes(0);
+  const text = binary
+    ? null
+    : truncated
+      ? new StringDecoder("utf8").write(data)
+      : data.toString("utf8");
+  return { path, text, bytes, truncated, binary };
 }
 function store(
   dir: string,
@@ -120,10 +150,10 @@ function store(
   path: string,
   data: Buffer,
 ): { sha256: string; bytes: number } {
-  const root = ensureDirs(projectPath(dir, project), "files");
-  const parent = dirname(`${owner}/${path}`);
-  ensureDirs(root, parent);
-  atomicWrite(join(root, owner, path), data);
+  const parts = path.split("/");
+  inDirectory(projectPath(dir, project), ["files", owner, ...parts.slice(0, -1)], true, (parent) =>
+    atomicWrite(join(parent, parts.at(-1)!), data),
+  );
   return { sha256: createHash("sha256").update(data).digest("hex"), bytes: data.length };
 }
 function git(
@@ -177,7 +207,8 @@ export function putFromBranch(
 }
 export function putByPerson(dir: string, project: string, path: string, src: string): NewEvent {
   const target = shelfPath(path);
-  if (target === null) throw failure(2, "Invalid shelf path");
+  if (target === null || target === "att" || target.startsWith("att/"))
+    throw failure(2, "Invalid or reserved shelf path");
   const stat = lstatSync(src);
   if (!stat.isFile()) throw failure(2, "Source must be a regular file");
   if (stat.size > FILE_BYTES) throw failure(2, `Source is over ${FILE_BYTES} bytes`);
@@ -217,6 +248,7 @@ function shelfFiles(dir: string, project: string): { path: string; bytes: number
   const walk = (current: string, prefix: string): void => {
     let names: string[];
     try {
+      if (!lstatSync(current).isDirectory()) throw failure(3, "Unsafe shelf directory");
       names = readdirSync(current);
     } catch (error) {
       if (isMissing(error as NodeJS.ErrnoException)) return;
@@ -230,4 +262,195 @@ function shelfFiles(dir: string, project: string): { path: string; bytes: number
   };
   walk(root, "");
   return out;
+}
+
+export const STAGE_TTL_MS = 24 * 60 * 60 * 1000;
+const STAGE_QUOTA = FILE_BYTES * 16;
+// Protocol shelf names remain ASCII. Only the final filename in the reserved snapshot
+// namespace also accepts Unicode letters and numbers, so Japanese names stay readable.
+const ATTACHMENT_NAME = String.raw`([\p{L}\p{N}_][\p{L}\p{M}\p{N}._-]{0,99})`;
+const SNAPSHOT = new RegExp("^human/att/([0-9a-f]{64})/" + ATTACHMENT_NAME + "$", "u");
+const STAGED = new RegExp("^stage:([0-9a-f]{64})/" + ATTACHMENT_NAME + "$", "u");
+
+function safeName(input: string): string {
+  const cleaned = input
+    .normalize("NFKC")
+    .split(/[\\/]/)
+    .at(-1)!
+    .replace(/[^\p{L}\p{M}\p{N}._-]+/gu, "_")
+    .replace(/^[.\p{M}-]+/u, "");
+  let name = "";
+  for (const char of cleaned) {
+    if (Buffer.byteLength(name + char) > 100) break;
+    name += char;
+  }
+  return name || "attachment";
+}
+
+export function rasterMime(name: string, data: Buffer): string | null {
+  switch (extname(name).toLowerCase()) {
+    case ".png":
+      return data.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))
+        ? "image/png"
+        : null;
+    case ".jpeg":
+    case ".jpg":
+      return data.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])) ? "image/jpeg" : null;
+    case ".webp":
+      return data.length >= 12 &&
+        data.toString("latin1", 0, 4) === "RIFF" &&
+        data.toString("latin1", 8, 12) === "WEBP"
+        ? "image/webp"
+        : null;
+    case ".gif":
+      return ["GIF87a", "GIF89a"].includes(data.toString("latin1", 0, 6)) ? "image/gif" : null;
+    default:
+      return null;
+  }
+}
+
+function describe(name: string, data: Buffer): Attachment {
+  const sha256 = createHash("sha256").update(data).digest("hex");
+  const types: Record<string, string> = {
+    ".txt": "text/plain",
+    ".md": "text/markdown",
+    ".pdf": "application/pdf",
+    ".html": "text/html",
+    ".svg": "image/svg+xml",
+  };
+  return {
+    id: `human/att/${sha256}/${name}`,
+    name,
+    bytes: data.length,
+    mime:
+      rasterMime(name, data) ?? types[extname(name).toLowerCase()] ?? "application/octet-stream",
+    sha256,
+  };
+}
+
+function scanStaging(root: string, now: number) {
+  let bytes = 0;
+  let count = 0;
+  try {
+    for (const entry of readdirSync(root)) {
+      const path = join(root, entry);
+      const stat = lstatSync(path, { throwIfNoEntry: false });
+      if (!stat) continue;
+      if (stat.isDirectory()) {
+        // A supervisor normally removes its input copies on exit. Reclaim killed
+        // supervisors' directories too, without expiring a still-running long turn.
+        const input = /^input-([1-9]\d*)-[A-Za-z0-9]{6}$/.exec(entry);
+        if (input && stat.mtimeMs + STAGE_TTL_MS <= now) {
+          try {
+            process.kill(Number(input[1]), 0);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ESRCH")
+              rmSync(path, { recursive: true });
+          }
+        }
+        continue;
+      }
+      if (stat.mtimeMs + STAGE_TTL_MS <= now) unlinkSync(path);
+      else {
+        bytes += stat.size;
+        count++;
+      }
+    }
+  } catch (error) {
+    if (!isMissing(error as NodeJS.ErrnoException)) throw error;
+  }
+  return { bytes, count };
+}
+
+export function cleanStaging(dir: string, project: string, now = Date.now()) {
+  const release = acquireKeyedLock(dir, `project:${project}`);
+  try {
+    inDirectory(projectPath(dir, project), [".staging"], false, (root) => scanStaging(root, now));
+  } catch (error) {
+    if (!isMissing(error as NodeJS.ErrnoException)) throw error;
+  } finally {
+    release();
+  }
+}
+
+export function stageAttachment(
+  dir: string,
+  project: string,
+  filename: string,
+  data: Buffer,
+): Attachment {
+  if (data.length > FILE_BYTES) throw failure(2, `File exceeds ${FILE_BYTES} bytes`);
+  const release = acquireKeyedLock(dir, `project:${project}`);
+  try {
+    requireActiveProject(dir, project);
+    return inDirectory(projectPath(dir, project), [".staging"], true, (root) => {
+      const usage = scanStaging(root, Date.now());
+      const ref = describe(safeName(filename), data);
+      const path = join(root, ref.sha256 + "-" + ref.name);
+      const existing = lstatSync(path, { throwIfNoEntry: false });
+      if (existing && !existing.isFile()) throw failure(3, "Unsafe staging file");
+      if (!existing && (usage.bytes + data.length > STAGE_QUOTA || usage.count >= 256))
+        throw failure(4, "Staging storage is full");
+      atomicWrite(path, data);
+      return { ...ref, id: `stage:${ref.sha256}/${ref.name}` };
+    });
+  } finally {
+    release();
+  }
+}
+
+export function attachmentIds(value: unknown): string[] {
+  if (
+    !Array.isArray(value) ||
+    value.length > MAX_ATTACHMENTS ||
+    value.some((v) => typeof v !== "string") ||
+    new Set(value).size !== value.length
+  )
+    throw failure(2, `Expected up to ${MAX_ATTACHMENTS} distinct attachment IDs`);
+  return value;
+}
+
+// Called under the ledger lock. Validate the complete selection before installing any
+// immutable files. A retried stage ID resolves to its promoted snapshot after a failed append.
+export function snapshotAttachments(
+  dir: string,
+  project: string,
+  ids: string[],
+  source: "message" | "shelf",
+): Attachment[] {
+  const items = attachmentIds(ids).map((id) => {
+    if (Buffer.byteLength(basename(id)) > 100) throw failure(2, "Attachment name too long");
+    const staged = source === "message" ? STAGED.exec(id) : null;
+    const snapshot = SNAPSHOT.exec(id);
+    let data: Buffer | null;
+    let stageFile: string | null = null;
+    if (staged) {
+      const leaf = staged[1] + "-" + staged[2];
+      const root = projectPath(dir, project);
+      const entry = privateBytes(root, [".staging", leaf], FILE_BYTES);
+      if (entry && entry.mtime + STAGE_TTL_MS <= Date.now())
+        throw failure(2, "Staged attachment expired");
+      data = entry?.data ?? shelfBytes(dir, project, "human/att/" + staged[1] + "/" + staged[2]);
+      if (entry) stageFile = leaf;
+    } else {
+      if (source === "message" && !snapshot) throw failure(2, "Invalid attachment ID");
+      data = shelfBytes(dir, project, id);
+    }
+    if (!data) throw failure(2, "Shelf file not found");
+    const ref = describe(basename(id), data);
+    if ((staged || snapshot) && ref.sha256 !== (staged ?? snapshot)![1])
+      throw failure(3, "Attachment digest mismatch");
+    return { ref, data, stageFile };
+  });
+  for (const { ref, data } of items) {
+    const existing = shelfBytes(dir, project, ref.id);
+    if (existing === null) store(dir, project, "human", ref.id.slice("human/".length), data);
+    else if (!existing.equals(data)) throw failure(3, "Attachment digest mismatch");
+  }
+  const consumed = items.flatMap(({ stageFile }) => (stageFile ? [stageFile] : []));
+  if (consumed.length)
+    inDirectory(projectPath(dir, project), [".staging"], false, (root) => {
+      for (const leaf of consumed) unlinkSync(join(root, leaf));
+    });
+  return items.map(({ ref }) => ref);
 }
