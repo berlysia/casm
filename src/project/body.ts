@@ -180,7 +180,9 @@ export function wakeBody(
   verify: string | null = null,
   interrupted = false,
 ): Rendered {
-  const ordered = [...events.filter(human), ...events.filter((e) => !human(e))];
+  const ordered = [...events.filter(human), ...events.filter((e) => !human(e))].toSorted(
+    (a, b) => Number(b.interrupt === true) - Number(a.interrupt === true),
+  );
   const parts = ordered.map((event) => eventBody(event, cards, views, all, verify));
   const tainted = parts.some((part) => part.tainted);
   return {

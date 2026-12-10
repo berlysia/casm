@@ -1,5 +1,12 @@
 import type { SshState } from "../types.ts";
-import type { DeliveryPlan, Event, InboxJson, ThreadView, VerifyView } from "../types.ts";
+import type {
+  DeliveryPlan,
+  Event,
+  QueueMessage,
+  InboxJson,
+  ThreadView,
+  VerifyView,
+} from "../types.ts";
 
 // JSON data exchanged by the server and browser.
 export type ThreadDiff = {
@@ -116,7 +123,15 @@ export type DiagnosticsResponse = {
   threads: Record<string, ThreadDiagnostic>;
 };
 
+export type QueueChangeResponse = {
+  seq: number;
+  operationSeq: number;
+  message: QueueMessage;
+  draft: { thread: string; text: string; replyTo: number | null } | null;
+};
 export type HistoryPage = {
+  cursor?: number;
+  queueUpdates?: QueueMessage[];
   events: Event[];
   olderBefore?: number | null;
   replySources?: Record<number, { thread: string; label: string }>;

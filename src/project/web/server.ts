@@ -1,3 +1,5 @@
+import { changeMessage } from "../queue-control.ts";
+import { changedMessages, detailOnly, watchQueue } from "./queue.ts";
 // casm web: the person's window onto the projects on this machine, served on 127.0.0.1 behind
 // Tailscale Serve. Reads go through the same functions as inbox and thread read; the person's
 // word goes through recordMessage/recordAnswer/recordClose, with a passkey for answers and closes.
@@ -55,7 +57,8 @@ import {
   readEvents,
   setCoordinator,
 } from "../store.ts";
-import { allThreads, threadView } from "../thread.ts";
+import { projectMessages } from "../queue-view.ts";
+import { allThreads, threadView, recordLookup } from "../thread.ts";
 import { checkRequest, Forbidden } from "./auth.ts";
 import { buildWeb, ensureWebBuild } from "./build.ts";
 import { Challenges, signedChallenge } from "./challenges.ts";
@@ -91,6 +94,7 @@ import type {
   InboxResponse,
   ModelsResponse,
   RegistrationCredential,
+  QueueChangeResponse,
   ThreadResponse,
 } from "./types.ts";
 
@@ -108,8 +112,29 @@ const MODELS_TTL_MS = 10 * 60 * 1000;
 
 class NotFound extends Error {}
 type Json = Record<string, unknown>;
-function historyPage(all: ReturnType<typeof readEvents>, thread: string, query: URLSearchParams) {
-  const page = eventPage(threadEvents(all, thread), query);
+function historyPage(
+  projection: ReturnType<typeof projectMessages>,
+  all: ReturnType<typeof readEvents>,
+  thread: string,
+  query: URLSearchParams,
+) {
+  const rows = threadEvents(all, thread);
+  const raw = eventPage(
+    query.get("detail") === "1"
+      ? rows
+      : rows.filter((e) => !projection.index.withdrawn.has(e.seq) && !detailOnly(e)),
+    query,
+  );
+  const page = {
+    ...raw,
+    events: raw.events.map((e) => (e.kind === "message" ? projection.message(e) : e)),
+    cursor: all.at(-1)?.seq ?? 0,
+    ...(query.has("afterSeq") && {
+      queueUpdates: changedMessages(all, Number(query.get("afterSeq")), projection.index)
+        .filter((e) => e.thread === thread)
+        .map(projection.message),
+    }),
+  };
   if (page.olderBefore === undefined) return page;
   const refs = new Set(page.events.map((e) => e.replyTo).filter((n) => typeof n === "number"));
   if (!refs.size) return page;
@@ -449,11 +474,12 @@ export async function createWebHandler(
       run: ([name]): InboxResponse => {
         const p = project(name!);
         const metadata = readConfig(dir, p);
+        const all = readEvents(dir, p);
         return {
           ...(metadata.archivedAt && {
             archived: { projectId: metadata.projectId, revision: metadata.revision },
           }),
-          ...inboxJson(allThreads(dir, p), readEvents(dir, p)),
+          ...inboxJson(allThreads(dir, p, all), all),
           hub: { running: keyedLockHeld(dir, "casm-hub") },
           coordinator: {
             agent: metadata.coordinator,
@@ -476,8 +502,16 @@ export async function createWebHandler(
     {
       method: "GET",
       pattern: /^\/api\/p\/([^/]+)\/threads\/([^/]+)\/events$/,
-      run: ([name, thread], { query }) =>
-        historyPage(readEvents(dir, project(name!)), checkThread(thread!), query),
+      run: ([name, thread], { query }) => {
+        const p = project(name!);
+        const all = readEvents(dir, p);
+        return historyPage(
+          projectMessages(dir, p, all, recordLookup(dir)),
+          all,
+          checkThread(thread!),
+          query,
+        );
+      },
     },
     {
       method: "GET",
@@ -485,11 +519,13 @@ export async function createWebHandler(
       run: ([name, thread], { query }): ThreadResponse => {
         const p = project(name!);
         checkThread(thread!);
-        const view = threadView(dir, p, thread!);
         const all = readEvents(dir, p);
+        const projection = projectMessages(dir, p, all, recordLookup(dir));
+        const view = projection.messages(projection.view(thread!));
+        if (thread !== COORD && view.createdSeq === null) throw new NotFound(thread);
         return {
           view,
-          ...historyPage(all, thread!, query),
+          ...historyPage(projection, all, thread!, query),
           ...(query.size > 0 &&
             view.state === "done" && {
               closedVerdict: String(
@@ -551,6 +587,32 @@ export async function createWebHandler(
         const file = readShelfFile(dir, p, relativePath);
         if (file === null) throw new NotFound(relativePath);
         return file;
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/threads\/([^/]+)\/messages\/(\d+)\/(withdraw|promote)$/,
+      run: ([name, thread, seq, action], { login }): QueueChangeResponse =>
+        changeMessage(
+          dir,
+          project(name!),
+          checkThread(thread!),
+          Number(seq),
+          action as "withdraw" | "promote",
+          login,
+        ),
+    },
+    {
+      method: "GET",
+      pattern: /^\/api\/p\/([^/]+)\/threads\/([^/]+)\/messages\/(\d+)$/,
+      run: ([name, thread, seq]) => {
+        const all = readEvents(dir, project(name!));
+        const id = checkThread(thread!);
+        const original = all.find(
+          (e) => e.kind === "message" && e.thread === id && e.seq === Number(seq),
+        );
+        if (!original) throw new NotFound(seq);
+        return { message: projectMessages(dir, name!, all, recordLookup(dir)).message(original) };
       },
     },
     {
@@ -992,6 +1054,8 @@ export async function createWebHandler(
         : "";
     };
     let last = size();
+    let all = readEvents(dir, name);
+    const queueChanges = watchQueue(dir, name, all);
     let lastSsh = sshWait();
     res.writeHead(200, {
       "content-type": "text/event-stream",
@@ -1009,7 +1073,10 @@ export async function createWebHandler(
           return end("archived");
         const now = size();
         const ssh = sshWait();
-        if (now !== last || ssh !== lastSsh) {
+        if (now !== last) all = readEvents(dir, name);
+        const changes = queueChanges(all, now !== last);
+        if (changes) res.write(`event: queue\ndata: ${JSON.stringify(changes)}\n\n`);
+        if (changes || now !== last || ssh !== lastSsh) {
           last = now;
           lastSsh = ssh;
           res.write(`event: changed\ndata: ${now}\n\n`);

@@ -1,5 +1,6 @@
 // casm project: thread and card state, derived from the ledger and each thread's casm record.
 // Nothing here writes; the hub and the CLI act on what this returns.
+import { queueIndex } from "./queue-state.ts";
 import { deliveryState } from "./delivery-state.ts";
 import { createHash } from "node:crypto";
 import type { SessionRecord } from "../state.ts";
@@ -39,6 +40,10 @@ export const KNOWN = new Set([
   "protocol.rejected",
   "turn.finished",
   "message",
+  "message.withdrawn",
+  "message.promoted",
+  "queue.claimed",
+  "queue.released",
   "card.answered",
   "delivered",
   "verify.started",
@@ -156,7 +161,10 @@ export function threadIds(events: Event[]): string[] {
 // A message the person typed, or one their own interactive session sent on their behalf
 // (`vouched`: not a casm worker, and agent-board shows it had not read outside content).
 export function isPersonMessage(event: Event): boolean {
-  return event.kind === "message" && (event.origin === "human" || event.vouched === true);
+  return (
+    event.kind === "message" &&
+    (event.origin === "human" || (event.origin === "agent" && event.vouched === true))
+  );
 }
 export function isHumanInput(event: Event): boolean {
   return isPersonMessage(event) || event.kind === "card.answered";
@@ -184,7 +192,9 @@ export function deriveThread(
   recordOf: RecordLookup,
   cards = cardsOf(all),
 ): ThreadView {
-  const events = visible(all);
+  const known = visible(all);
+  const queue = queueIndex(known);
+  const events = known.filter((e) => !queue.withdrawn.has(e.seq));
   const session = currentSession(events, thread);
   const created = events.find((e) => e.kind === "thread.created" && e.thread === thread) ?? null;
   const casmId = (session?.casmId as string | undefined) ?? null;
@@ -192,18 +202,7 @@ export function deriveThread(
   const mine = events.filter((e) => e.thread === thread);
   const turnsFinished = mine.filter((e) => e.kind === "turn.finished" && e.casmId === casmId);
   const lastTurn = turnsFinished.at(-1) ?? null;
-  const delivered = new Set<number>();
-  const interrupted = mine.filter((e) => e.kind === "turn.finished" && e.status === "interrupted");
-  for (const event of mine)
-    if (
-      event.kind === "delivered" &&
-      !interrupted.some((e) => e.casmId === event.casmId && e.turn === event.turn)
-    )
-      for (const seq of event.seqs as number[]) delivered.add(seq);
-  const refused = new Set<number>();
-  for (const event of events)
-    if (event.kind === "thread.refused" && typeof event.about === "number")
-      refused.add(event.about);
+  const { delivered, refused } = queue;
   const myCards = [...cards.values()].filter((card) => card.thread === thread);
   const openCards = myCards.filter(isOpen);
   let lastHumanSeq = session?.seq ?? 0;
@@ -239,12 +238,14 @@ export function deriveThread(
     ) ?? null;
   const undelivered = closed
     ? []
-    : events.filter(
-        (e) =>
-          deliverable(e, thread, cards) &&
-          !delivered.has(e.seq) &&
-          !(e.kind === "message" && refused.has(e.seq)),
-      );
+    : events
+        .filter(
+          (e) =>
+            deliverable(e, thread, cards) &&
+            !delivered.has(e.seq) &&
+            !(e.kind === "message" && refused.has(e.seq)),
+        )
+        .map((e) => (queue.promoted.has(e.seq) ? { ...e, interrupt: true } : e));
   let state: ThreadState;
   let reason: string | null = null;
   const missingTurn =

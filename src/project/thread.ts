@@ -1,8 +1,9 @@
+import { projectMessages } from "./queue-view.ts";
 import type { SshGate } from "./ssh-watch.ts";
 // casm project: creating a thread (a casm worker bound to the project) and reading thread state.
 import { statSync } from "node:fs";
 import { cloneOutstanding } from "./delivery-state.ts";
-import { defaultBranch, isSshLocked, latestBase, repoGit } from "./git.ts";
+import { defaultBranch, isSshLocked, latestBase, repoGit, resumeLocationProblem } from "./git.ts";
 export { repoGit } from "./git.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { getAdapter } from "../adapters/index.ts";
@@ -84,26 +85,7 @@ export function failedTurnProblem(
     turn.turn !== record.turns.length
   )
     return "起動またはスレッド自体が失敗したため再開できません";
-  const tree = record.worktree;
-  if (
-    record.mode === "worktree" &&
-    (!tree ||
-      tree.removed ||
-      tree.path !== record.cwd ||
-      repoGit(tree.path, ["symbolic-ref", "-q", "HEAD"]).stdout?.trim() !==
-        "refs/heads/" + tree.branch ||
-      !repoGit(tree.repo, ["worktree", "list", "--porcelain", "-z"])
-        .stdout?.split("\0\0")
-        .some(
-          (entry) =>
-            entry.split("\0")[0] === "worktree " + tree.path &&
-            entry.split("\0").includes("branch refs/heads/" + tree.branch),
-        ))
-  )
-    return "再開に必要な worktree が失われています";
-  if (!statSync(record.cwd, { throwIfNoEntry: false })?.isDirectory())
-    return "再開に必要な作業ディレクトリがありません";
-  return null;
+  return resumeLocationProblem(record);
 }
 export function threadView(dir: string, project: string, thread: string): ThreadView {
   const events = readEvents(dir, project);
@@ -111,9 +93,14 @@ export function threadView(dir: string, project: string, thread: string): Thread
     throw failure(2, `Thread not found: ${thread}`);
   return deriveThread(events, thread, recordLookup(dir));
 }
-export function allThreads(dir: string, project: string): ThreadView[] {
-  const events = readEvents(dir, project);
-  const list = deriveAll(events, recordLookup(dir));
+export function allThreads(
+  dir: string,
+  project: string,
+  events = readEvents(dir, project),
+): ThreadView[] {
+  const lookup = recordLookup(dir);
+  const projection = projectMessages(dir, project, events, lookup);
+  const list = deriveAll(events, lookup).map(projection.messages);
   const config = readConfig(dir, project);
   const coord = list.find((v) => v.thread === COORD)!;
   const last = events.findLast(
@@ -130,6 +117,7 @@ export function allThreads(dir: string, project: string): ThreadView[] {
 }
 
 export type NewThreadOptions = {
+  casmId?: string;
   project: string;
   agent: string;
   brief: string;
@@ -165,7 +153,7 @@ export async function newThread(
   if (overlapsState(dir, cwd))
     throw failure(2, `--cwd must not contain or lie inside the casm state directory: ${cwd}`);
   const role = options.role ?? "thread";
-  const casmId = randomUUID();
+  const casmId = options.casmId ?? randomUUID();
   const handle = `${options.agent}:casm-${casmId}`;
   const mode: WorkerMode =
     role === "coordinator"

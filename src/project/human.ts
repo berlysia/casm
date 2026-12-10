@@ -1,3 +1,4 @@
+import { queueIndex } from "./queue-state.ts";
 import { approvedDelivery } from "./delivery-state.ts";
 // casm project: entry points that record the person's own word (answer, close, human send/say).
 // The check is a fence, not a boundary: a process with the user's uid can allocate a terminal and
@@ -193,10 +194,10 @@ function writeMessage(
     if (!interrupt) return [message];
     if (thread !== COORD || (author.origin !== "human" && !author.vouched))
       throw failure(13, "Interrupt needs the person or their interactive session");
-    const previous = events.findLast(
-      (e) => e.kind === "message" && e.thread === COORD && e.interrupt === true,
-    );
-    if (author.assurance === "tailnet" && previous && Date.now() - Date.parse(previous.at) < 3000)
+    if (
+      author.assurance === "tailnet" &&
+      Date.now() < (queueIndex(visible(events)).nextInterrupt.get(thread) ?? 0)
+    )
       throw failure(4, "Wait three seconds between interrupts");
     const record = view.casmId ? lookup(view.casmId) : null;
     return record?.status === "running"
