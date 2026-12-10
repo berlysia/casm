@@ -322,16 +322,18 @@ export function coordinatorTimeline(
   }
   // A delivery waiting for approval follows the report that the thread became ready, the way a
   // thread's card follows its ask; without such a report it sits at the end.
-  const approvals = inbox.threads.filter(awaitsDeliveryApproval);
-  approvals.forEach((owner, index) => {
+  const deliveries = inbox.threads.filter(
+    (owner) => awaitsDeliveryApproval(owner) || owner.delivery?.owner === "hub",
+  );
+  deliveries.forEach((owner, index) => {
     const report = list.findLast((e) => e.kind === "report" && e.about === owner.thread);
     items.push({
       kind: "delivery",
-      seq: report ? report.seq + 0.5 : Number.MAX_SAFE_INTEGER - approvals.length + index,
+      seq: report ? report.seq + 0.5 : Number.MAX_SAFE_INTEGER - deliveries.length + index,
       at: null,
       owner,
     });
-    waitingDeliveries.push(owner.thread);
+    if (awaitsDeliveryApproval(owner)) waitingDeliveries.push(owner.thread);
   });
   if (!owners.has("coord")) {
     for (const card of view.cards ?? []) {

@@ -34,6 +34,15 @@ function markdownFragment(value: string, openTopic?: (slug: string) => void) {
       link.replaceWith(span);
     }
   }
+  for (const table of fragment.querySelectorAll("table")) {
+    const scroll = document.createElement("div");
+    scroll.className = "md-table-scroll";
+    scroll.tabIndex = 0;
+    scroll.setAttribute("role", "region");
+    scroll.setAttribute("aria-label", "表の横スクロール領域");
+    table.replaceWith(scroll);
+    scroll.append(table);
+  }
   return fragment;
 }
 

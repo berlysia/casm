@@ -4,7 +4,14 @@
 import { approveDelivery, deliveryPlan, prepareDelivery } from "../delivery.ts";
 import { readFileSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { prepareRestart, restartStatus, startHub, systemStatus, versions } from "../runtime.ts";
+import {
+  hubRuntime,
+  prepareRestart,
+  restartStatus,
+  startHub,
+  systemStatus,
+  versions,
+} from "../runtime.ts";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
@@ -946,7 +953,15 @@ export async function createWebHandler(
     const ledger = join(projectPath(dir, name), "events.jsonl");
     const initial = readConfig(dir, name);
     const size = (): number => statSync(ledger).size;
+    // The Hub records SSH waiting in its runtime state, independently of the ledger.
+    const sshWait = () => {
+      const wait = hubRuntime(dir)?.sshWait;
+      return wait?.state.locked && Object.hasOwn(wait.operations, name)
+        ? JSON.stringify([wait.state.command, wait.operations[name]])
+        : "";
+    };
     let last = size();
+    let lastSsh = sshWait();
     res.writeHead(200, {
       "content-type": "text/event-stream",
       "cache-control": "no-store",
@@ -962,8 +977,10 @@ export async function createWebHandler(
         if (metadata.archivedAt !== undefined || metadata.revision !== initial.revision)
           return end("archived");
         const now = size();
-        if (now !== last) {
+        const ssh = sshWait();
+        if (now !== last || ssh !== lastSsh) {
           last = now;
+          lastSsh = ssh;
           res.write(`event: changed\ndata: ${now}\n\n`);
         } else if (beats % 15 === 0) res.write(": keepalive\n\n");
       } catch {

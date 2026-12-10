@@ -1,6 +1,6 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import { clsx, type ClassValue } from "clsx";
-import { Check, Copy, type LucideIcon } from "lucide-react";
+import { Check, Copy, Loader2, type LucideIcon } from "lucide-react";
 import {
   useId,
   useState,
@@ -55,11 +55,72 @@ export const buttonVariants = cva(
 );
 
 export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> &
-  VariantProps<typeof buttonVariants>;
+  VariantProps<typeof buttonVariants> & { pending?: string | undefined };
 
-export function Button({ className, variant, size, type = "button", ...props }: ButtonProps) {
+export function PendingContent({ children }: { children: ReactNode }) {
   return (
-    <button type={type} className={cn(buttonVariants({ variant, size }), className)} {...props} />
+    <span className="pending-content">
+      <span className="pending-spinner" aria-hidden="true">
+        <Loader2 />
+      </span>
+      <span>{children}</span>
+    </span>
+  );
+}
+
+export function Button({
+  className,
+  variant,
+  size,
+  type = "button",
+  pending,
+  disabled,
+  children,
+  ...props
+}: ButtonProps) {
+  return (
+    <button
+      type={type}
+      className={
+        variant === null && size === null
+          ? className
+          : cn(buttonVariants({ variant, size }), className)
+      }
+      {...props}
+      disabled={disabled || !!pending}
+      aria-busy={pending ? true : props["aria-busy"]}
+    >
+      {pending ? <PendingContent>{pending}</PendingContent> : children}
+    </button>
+  );
+}
+
+export function AsyncButton({
+  onClick,
+  busyLabel = "読み込み中…",
+  ...props
+}: Omit<ButtonProps, "onClick" | "pending"> & {
+  onClick: () => Promise<void>;
+  busyLabel?: string;
+}) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button
+      {...props}
+      pending={busy ? busyLabel : undefined}
+      aria-label={
+        busy && props["aria-label"] ? props["aria-label"] + " " + busyLabel : props["aria-label"]
+      }
+      onClick={async () => {
+        if (busy) return;
+        setBusy(true);
+        try {
+          await onClick();
+        } finally {
+          setBusy(false);
+        }
+      }}
+    />
   );
 }
 
@@ -143,8 +204,10 @@ export function CopyCommandButton({
       <code className="border-none bg-transparent p-0 text-xs font-mono text-[var(--fg)] truncate">
         {command}
       </code>
-      <button
-        type="button"
+      <AsyncButton
+        variant={null}
+        size={null}
+        busyLabel="コピー中…"
         onClick={copy}
         aria-label={label ?? `コマンドをコピー: ${command}`}
         title={copied ? "コピーしました" : `${command} をコピー`}
@@ -161,7 +224,7 @@ export function CopyCommandButton({
             <span>コピー</span>
           </>
         )}
-      </button>
+      </AsyncButton>
     </div>
   );
 }
@@ -169,8 +232,10 @@ export function CopyCommandButton({
 export function CopyIconButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
   return (
-    <button
-      type="button"
+    <AsyncButton
+      variant={null}
+      size={null}
+      busyLabel="コピー中…"
       className="copy-icon"
       aria-label={`${label}をコピー`}
       title={copied ? "コピーしました" : `${text} をコピー`}
@@ -189,7 +254,7 @@ export function CopyIconButton({ text, label }: { text: string; label: string })
       ) : (
         <Copy className="size-3" aria-hidden="true" />
       )}
-    </button>
+    </AsyncButton>
   );
 }
 

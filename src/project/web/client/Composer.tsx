@@ -1,6 +1,6 @@
 import { CornerUpLeft, Send, X } from "lucide-react";
 import type { ThreadView } from "../../types.ts";
-import type { DeliveryDiagnostic } from "./model/diagnostics.ts";
+import { canSendToThread, type DeliveryDiagnostic } from "./model/diagnostics.ts";
 import { DeliveryStatusBanner } from "./DeliveryStatusBanner.tsx";
 import { Button } from "./ui/index.tsx";
 import {
@@ -22,7 +22,7 @@ import { api, errorText, projectKey, threadBase } from "./data.ts";
 import { projectBase } from "./model/routes.ts";
 import type { ConversationItem } from "./model/timeline.ts";
 import { useStatus } from "./Shell.tsx";
-import { useWorkspace } from "./workspace-context.ts";
+import { useThreadOperation, useWorkspace } from "./workspace-context.ts";
 
 type Outgoing = { attempt: number; text: string };
 type Receipt = Outgoing & { seq: number };
@@ -154,12 +154,14 @@ export function Composer({
   follow: { current: boolean };
 }) {
   const { project, threadSwitching, archived } = useWorkspace();
+  const { locked, label } = useThreadOperation(view.thread);
   const state = useContext(DraftContext)!;
   const recipient = thread ? "スレッド" : "調整役";
   const key = draftKey(thread);
   const draft = state.values[key] ?? emptyDraft;
   const [interruptMode, setInterruptMode] = useState(false);
   const canInterrupt = !thread && diagnostic.block?.action === "interrupt_coord";
+  const resuming = !!thread && view.state === "failed";
   const interrupting = interruptMode && canInterrupt;
   const switching = thread !== undefined && threadSwitching;
   const update = (change: (value: Draft) => Draft) =>
@@ -168,7 +170,7 @@ export function Composer({
   const cache = useQueryClient();
   const say = useStatus();
   const [, submit, pending] = useActionState(async (_: null, form: FormData) => {
-    if (archived || switching || state.sends.active.has(key)) return null;
+    if (archived || locked || switching || state.sends.active.has(key)) return null;
     const preset = form.has("preset");
     const original = String(form.get("text") ?? "");
     const text = original.trim();
@@ -199,7 +201,13 @@ export function Composer({
         ...(!preset && { text: original }),
         settledAttempt: message.attempt,
       }));
-      say(`送れなかった　${errorText(error)}`, "error");
+      const detail = errorText(error);
+      say(
+        resuming
+          ? "スレッドを再開できませんでした。" + detail.replace(/^Thread is failed: /, "")
+          : "送れなかった　" + detail,
+        "error",
+      );
       return null;
     } finally {
       state.sends.active.delete(key);
@@ -216,8 +224,8 @@ export function Composer({
     return null;
   }, null);
   const busy = draft.sending !== undefined || (pending && state.sends.active.has(key));
-  const disabled = busy || switching || archived;
-  const banner = (
+  const disabled = busy || switching || archived || locked;
+  const banner = (!label || diagnostic.block?.action === "unlock_ssh") && (
     <DeliveryStatusBanner
       view={view}
       diagnostic={diagnostic}
@@ -239,7 +247,7 @@ export function Composer({
       }}
     />
   );
-  if (thread && (view.state === "failed" || view.state === "done")) return banner;
+  if (thread && !canSendToThread(view, diagnostic.block)) return banner;
   return (
     <>
       {banner}
@@ -286,7 +294,13 @@ export function Composer({
             value={draft.text}
             disabled={disabled}
             aria-label={recipient + "への発言"}
-            placeholder={thread ? "このスレッドに指示する…" : "調整役に頼む…"}
+            placeholder={
+              resuming
+                ? "再開するための指示を入力…"
+                : thread
+                  ? "このスレッドに指示する…"
+                  : "調整役に頼む…"
+            }
             onChange={(e) => {
               const text = e.target.value;
               update((value) => ({ ...value, text }));
@@ -305,9 +319,10 @@ export function Composer({
               type="submit"
               title="Ctrl+Enter / Cmd+Enter"
               disabled={disabled}
+              pending={busy ? "送信中…" : undefined}
             >
               <Send className="size-3.5" aria-hidden="true" />
-              {busy ? "送信中…" : interrupting ? "割り込んで送る" : recipient + "に送る"}
+              {interrupting ? "割り込んで送る" : recipient + "に送る"}
             </Button>
             {canInterrupt && draft.text.trim() && !interrupting && (
               <Button

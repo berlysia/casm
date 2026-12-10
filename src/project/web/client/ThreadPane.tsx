@@ -1,5 +1,5 @@
 import { FileDiff, GitMerge, MessagesSquare, X } from "lucide-react";
-import { Button, Icon } from "./ui/index.tsx";
+import { Button, Icon, PendingContent } from "./ui/index.tsx";
 import { Composer } from "./Composer.tsx";
 import { Suspense, useMemo, useRef, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -7,14 +7,15 @@ import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import type { ThreadResponse } from "../types.ts";
 import { Chat, ChatScroll, DetailToggle, StateBadge } from "./Chat.tsx";
 import { errorText, hubPolling, threadQuery } from "./data.ts";
-import { diagnosticFor } from "./model/diagnostics.ts";
+import { canSendToThread, diagnosticFor } from "./model/diagnostics.ts";
 import { diffFiles } from "./model/diff.ts";
 import { projectHash } from "./model/routes.ts";
 import { verdictLabel } from "./model/status.ts";
 import { threadTimeline } from "./model/timeline.ts";
 import { CloseSection, DiffSection, Verify } from "./Review.tsx";
 import { AgentModel } from "./Models.tsx";
-import { useWorkspace, type Section } from "./workspace-context.ts";
+import { SectionButton, ThreadProcessingBadge } from "./ThreadOperation.tsx";
+import { useThreadOperation, useWorkspace, type Section } from "./workspace-context.ts";
 
 function ClearButton() {
   const { project, setTab } = useWorkspace();
@@ -43,7 +44,9 @@ export function ThreadError({ error }: { error: unknown }) {
           <h2 className="pane-title">{thread}</h2>
           <ClearButton />
         </div>
+        {thread && <ThreadProcessingBadge id={thread} />}
       </div>
+      {thread && <ProcessingGuide id={thread} />}
       <div className="sub-guide">
         <div className="notice notice-error small">
           <p className="guide-title">スレッドを読み込めませんでした</p>
@@ -68,21 +71,41 @@ export function RetryThread({ id }: { id: string }) {
   );
 }
 
+function ProcessingGuide({ id }: { id: string }) {
+  const { hubDown } = useWorkspace();
+  const { label, delivery } = useThreadOperation(id);
+  if (!label) return null;
+  return (
+    <div className="sub-guide">
+      <div className="guide-box" role="status">
+        <p className="guide-title">
+          <PendingContent>{label}</PendingContent>
+        </p>
+        {delivery && (
+          <p className="guide-body small">
+            {hubDown ? "Hub 起動待ち" : delivery.label}
+            {delivery.reason && `（${delivery.reason}）`}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function guideButton(section: Section, label: string, primary = false) {
+  return (
+    <SectionButton size="sm" variant={primary ? "primary" : "secondary"} section={section}>
+      {label}
+    </SectionButton>
+  );
+}
+
 function Guide({ data }: { data: ThreadResponse }) {
-  const { setSection, setTab, startThreadTransition } = useWorkspace();
+  const { setSection, setTab } = useWorkspace();
   const { view } = data;
   let title = "待機中";
   let body: string | null = null;
   let actions: ReactNode;
-  const button = (section: Section, label: string, primary = false) => (
-    <button
-      type="button"
-      className={primary ? "btn-sm btn-primary" : "btn-sm"}
-      onClick={() => startThreadTransition(() => setSection(section))}
-    >
-      {label}
-    </button>
-  );
   switch (view.state) {
     case "blocked":
       title = "質問に回答する";
@@ -105,8 +128,8 @@ function Guide({ data }: { data: ThreadResponse }) {
       title = "変更差分を確かめて閉じる";
       actions = (
         <>
-          {data.diff && button("diff", "変更差分を見る", true)}
-          {button("close", "スレッドを閉じる", !data.diff)}
+          {data.diff && guideButton("diff", "変更差分を見る", true)}
+          {guideButton("close", "スレッドを閉じる", !data.diff)}
         </>
       );
       break;
@@ -125,8 +148,8 @@ function Guide({ data }: { data: ThreadResponse }) {
           >
             調整役にやり直しを頼む
           </button>
-          {button("diff", "変更差分を見る")}
-          {button("close", "スレッドを閉じる")}
+          {guideButton("diff", "変更差分を見る")}
+          {guideButton("close", "スレッドを閉じる")}
         </>
       );
       break;
@@ -174,14 +197,14 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
     inbox,
     diagnostics,
     section: requested,
-    setSection,
     detail,
     detailShown,
     setDetail,
-    startThreadTransition,
   } = useWorkspace();
+  const { locked, label } = useThreadOperation(id);
   const { view, diff } = data;
   const diagnostic = diagnosticFor(project, inbox, view, diagnostics, data);
+  const canSend = canSendToThread(view, diagnostic.block);
   const follow = useRef(true);
   const section = requested === "close" && view.state === "done" ? "chat" : requested;
   const conversation = useMemo(
@@ -201,7 +224,7 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
           <ClearButton />
         </div>
         <div className="marks">
-          <StateBadge state={view.state} />
+          {label ? <ThreadProcessingBadge id={id} /> : <StateBadge state={view.state} />}
           <AgentModel agent={view.agent} model={view.model} effort={view.effort} />
           {[id, view.branch, view.turns > 0 && view.turns + " ターン"].map(
             (v, i) =>
@@ -215,27 +238,34 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
         </div>
       </div>
       {/* The diff and close tabs carry their own merge and close actions. */}
-      {section === "chat" &&
+      {label ? (
+        <ProcessingGuide id={id} />
+      ) : (
+        section === "chat" &&
         (["review_ready", "done"].includes(view.state) ||
           !diagnostic.block ||
-          (view.state === "failed" && diagnostic.block.kind !== "failed")) && <Guide data={data} />}
+          (view.state === "failed" && !canSend && diagnostic.block.kind !== "failed")) && (
+          <Guide data={data} />
+        )
+      )}
       <div className="sub-toolbar">
         <div className="segmented" role="tablist" aria-label="スレッドの表示">
           {sections.map((s) => (
-            <button
+            <SectionButton
               key={s.id}
-              type="button"
               role="tab"
+              variant={null}
+              size={null}
+              section={s.id}
               aria-selected={section === s.id}
               className={section === s.id ? "seg-btn is-active" : "seg-btn"}
               onClick={() => {
                 follow.current = true;
-                startThreadTransition(() => setSection(s.id));
               }}
             >
               <Icon glyph={s.glyph} />
               {s.label}
-            </button>
+            </SectionButton>
           ))}
         </div>
         {section === "chat" && <DetailToggle checked={detail} change={setDetail} />}
@@ -248,7 +278,7 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
               conversation={conversation}
               thread={id}
               turn={view.turns}
-              writable={data.view.state !== "done" && data.view.state !== "failed"}
+              writable={!locked && canSend}
             />
           </ChatScroll>
         ) : (
@@ -257,7 +287,7 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
           </div>
         )}
         {section === "chat" && (
-          <Composer key={id} thread={id} view={view} diagnostic={diagnostic} follow={follow} />
+          <Composer thread={id} view={view} diagnostic={diagnostic} follow={follow} />
         )}
       </Suspense>
     </>

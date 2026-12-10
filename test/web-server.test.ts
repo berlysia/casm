@@ -3,14 +3,16 @@ import { STATE_LABELS } from "../src/project/thread-state.ts";
 import { VERDICTS } from "../src/project/web/client/model/status.ts";
 import { acquireKeyedLock } from "../src/state.ts";
 import assert from "node:assert/strict";
-import { createServer, request } from "node:http";
+import { createServer, IncomingMessage, request, ServerResponse } from "node:http";
 import type { Server } from "node:http";
+import { Socket } from "node:net";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after as afterAll, before as beforeAll, test } from "node:test";
 import { appendEvents, readEvents } from "../src/project/store.ts";
 import { inboxJson } from "../src/project/render.ts";
+import { registerRuntime, setHubSsh } from "../src/project/runtime.ts";
 import { shelfRoot } from "../src/project/files.ts";
 import { allThreads } from "../src/project/thread.ts";
 import { checkRequest, Forbidden } from "../src/project/web/auth.ts";
@@ -415,6 +417,52 @@ test("the events stream says when the ledger changed", async () => {
     assert.match(seen, /event: changed\ndata: \d+/);
   } finally {
     await w.close();
+  }
+});
+
+test("SSH waiting changes refresh the event stream without a ledger write or socket", async (t) => {
+  const box = projectBox();
+  const finish = registerRuntime(box.dir, "hub", {});
+  const req = new IncomingMessage(new Socket());
+  req.url = "/api/p/demo/events";
+  req.headers = good;
+  const res = new ServerResponse(req);
+  const writes = t.mock.method(res, "write", () => true);
+  try {
+    const handler = await createWebHandler(box.dir, config, { outdir });
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    handler(req, res);
+    assert.match(String(writes.mock.calls[0]?.arguments[0]), /^retry:/);
+    const changed = () =>
+      writes.mock.calls.filter(({ arguments: [chunk] }) =>
+        String(chunk).startsWith("event: changed"),
+      );
+    const state = {
+      locked: true,
+      watcher: "keys" as const,
+      command: "keys ssh unlock",
+      since: new Date().toISOString(),
+      error: null,
+    };
+    setHubSsh(box.dir, { state, operations: { other: ["checkout"] } });
+    t.mock.timers.tick(1000);
+    assert.equal(changed().length, 0);
+    setHubSsh(box.dir, { state, operations: { demo: ["checkout"] } });
+    t.mock.timers.tick(1000);
+    assert.equal(changed().length, 1);
+    setHubSsh(box.dir, {
+      state: { ...state, command: "ssh-add" },
+      operations: { demo: ["checkout"] },
+    });
+    t.mock.timers.tick(1000);
+    assert.equal(changed().length, 2);
+    setHubSsh(box.dir, null);
+    t.mock.timers.tick(1000);
+    assert.equal(changed().length, 3);
+  } finally {
+    res.emit("close");
+    finish();
+    box.cleanup();
   }
 });
 

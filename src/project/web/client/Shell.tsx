@@ -13,7 +13,7 @@ import { SystemMenu } from "./System.tsx";
 import { errorText } from "./data.ts";
 import { HOME_HASH, projectHash } from "./model/routes.ts";
 import { initTheme } from "./theme.ts";
-import { buttonVariants, cn } from "./ui/index.tsx";
+import { Button } from "./ui/index.tsx";
 
 initTheme();
 
@@ -115,7 +115,7 @@ export function Shell({
   }, [thread, project, enroll]);
 
   const reload = async () => {
-    if (!refresh) return;
+    if (!refresh || busy) return;
     setBusy(true);
     try {
       await refresh();
@@ -174,22 +174,30 @@ export function Shell({
             hidden={!connection}
             title="リアルタイム更新ストリームの状態"
           >
-            {connection &&
-              { connecting: "接続中…", connected: "接続中", reconnecting: "再接続中" }[connection]}
+            {connection && (
+              <span className="max-[440px]:sr-only">
+                {
+                  { connecting: "接続中…", connected: "接続中", reconnecting: "再接続中" }[
+                    connection
+                  ]
+                }
+              </span>
+            )}
           </span>
           {!enroll && <SystemMenu />}
-          <button
-            type="button"
+          <Button
             id="refresh"
-            aria-label="最新状態を再取得"
+            aria-label={busy ? "最新状態を取得中…" : "最新状態を再取得"}
             title={busy ? "最新状態を取得中…" : "最新状態を再取得"}
-            className={cn(buttonVariants({ variant: "secondary", size: "icon" }), "shrink-0")}
+            variant="secondary"
+            size={busy ? "xs" : "icon"}
+            className="shrink-0"
             hidden={enroll || !refresh}
-            disabled={busy}
+            pending={busy ? "取得中…" : undefined}
             onClick={reload}
           >
-            <RefreshCw className={cn("size-3.5", busy && "animate-spin")} aria-hidden="true" />
-          </button>
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+          </Button>
         </div>
       </header>
       <main id="main">{children}</main>

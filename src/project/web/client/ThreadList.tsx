@@ -1,6 +1,6 @@
 import { diagnosticFor, needsAction, shortReason } from "./model/diagnostics.ts";
 import { BookOpen, FolderOpen, ListTree } from "lucide-react";
-import { Badge, Button } from "./ui/index.tsx";
+import { AsyncButton, Badge } from "./ui/index.tsx";
 import { STATE_LABELS } from "../../thread-state.ts";
 import type { ThreadView } from "../../types.ts";
 import { StateBadge } from "./Chat.tsx";
@@ -10,7 +10,8 @@ import { openCardsOf } from "./model/cards.ts";
 import { threadHash } from "./model/routes.ts";
 import { ATTENTION_STATES, stateLabel } from "./model/status.ts";
 import { clip } from "./model/text.ts";
-import { useWorkspace } from "./workspace-context.ts";
+import { ThreadProcessingBadge } from "./ThreadOperation.tsx";
+import { isThreadFinishing, useThreadOperation, useWorkspace } from "./workspace-context.ts";
 
 function LibraryEntry() {
   const { memory, shelf } = useLibraryCounts();
@@ -19,16 +20,16 @@ function LibraryEntry() {
     <div className="list-extras">
       <h3 className="list-extras-title">記憶と棚</h3>
       <div className="library-entry">
-        <Button variant="secondary" size="sm" onClick={() => open("memory")}>
+        <AsyncButton variant="secondary" size="sm" onClick={() => open("memory")}>
           <BookOpen className="size-3.5" aria-hidden="true" />
           <span>記憶</span>
           {memory.data && <span className="muted">{memory.data.topics.length}</span>}
-        </Button>
-        <Button variant="secondary" size="sm" onClick={() => open("shelf")}>
+        </AsyncButton>
+        <AsyncButton variant="secondary" size="sm" onClick={() => open("shelf")}>
           <FolderOpen className="size-3.5" aria-hidden="true" />
           <span>棚</span>
           {shelf.data && <span className="muted">{shelf.data.files.length}</span>}
-        </Button>
+        </AsyncButton>
       </div>
     </div>
   );
@@ -36,6 +37,7 @@ function LibraryEntry() {
 
 function ThreadRow({ t }: { t: ThreadView }) {
   const { project, inbox, diagnostics, requestedThread, openThread } = useWorkspace();
+  const { label } = useThreadOperation(t.thread);
   const cards = openCardsOf(t).length;
   const { block, verifyState, undelivered } = diagnosticFor(project, inbox, t, diagnostics);
   const hint =
@@ -63,7 +65,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
           openThread(t.thread);
         }}
         aria-current={selected || undefined}
-        className={`thread-row${selected ? " is-selected" : ""}${ATTENTION_STATES.has(t.state) || needsAction(block, diagnostics) ? " needs-you" : ""}`}
+        className={`thread-row${selected ? " is-selected" : ""}${!label && (ATTENTION_STATES.has(t.state) || needsAction(block, diagnostics)) ? " needs-you" : ""}`}
       >
         <div className="thread-row-head">
           <span className="thread-row-title">{t.title || t.thread}</span>
@@ -72,10 +74,14 @@ function ThreadRow({ t }: { t: ThreadView }) {
         <div className="thread-row-meta">
           <span>{t.thread}</span>
           <AgentModel agent={t.agent} model={t.model} effort={t.effort} className="" />
-          {t.delivery && (
-            <Badge tone="amber" className="whitespace-nowrap">
-              {t.delivery.label}
-            </Badge>
+          {label ? (
+            <ThreadProcessingBadge id={t.thread} />
+          ) : (
+            t.delivery && (
+              <Badge tone="amber" className="whitespace-nowrap">
+                {t.delivery.label}
+              </Badge>
+            )
           )}
           {t.tainted && <span className="badge badge-tainted">外を読んだ</span>}
         </div>
@@ -102,9 +108,15 @@ function ThreadRow({ t }: { t: ThreadView }) {
 }
 
 export function ThreadList({ threads }: { threads: ThreadView[] }) {
+  const { inFlightByThread, hubDeliveryByThread } = useWorkspace();
   const groups = new Map<string, ThreadView[]>();
   for (const t of threads) {
-    const key = Object.hasOwn(STATE_LABELS, t.state) ? t.state : "other";
+    const key =
+      hubDeliveryByThread.has(t.thread) || isThreadFinishing(inFlightByThread.get(t.thread))
+        ? "processing"
+        : Object.hasOwn(STATE_LABELS, t.state)
+          ? t.state
+          : "other";
     const group = groups.get(key);
     if (group) group.push(t);
     else groups.set(key, [t]);
@@ -124,7 +136,9 @@ export function ThreadList({ threads }: { threads: ThreadView[] }) {
           {Array.from(groups, ([state, group]) => {
             const heading = (
               <div className="group-head">
-                {state === "other" ? (
+                {state === "processing" ? (
+                  <Badge tone="teal">処理中</Badge>
+                ) : state === "other" ? (
                   <span className="badge">その他</span>
                 ) : (
                   <StateBadge state={state} />

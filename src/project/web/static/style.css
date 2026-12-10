@@ -191,6 +191,7 @@
     padding: 0 1rem 5.5rem;
     background-color: var(--bg-canvas);
     color: var(--fg);
+    overflow-wrap: anywhere;
     -webkit-font-smoothing: antialiased;
   }
 
@@ -241,6 +242,7 @@
   input[type="text"],
   input:not([type]) {
     width: 100%;
+    min-width: 0;
     font: inherit;
     font-size: 0.9rem;
     padding: 0.55rem 0.75rem;
@@ -489,6 +491,7 @@
   }
 
   .ws-tab > span:first-of-type {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -543,6 +546,7 @@
   }
   .notice .delivery-title {
     min-height: 0;
+    min-width: 0;
     margin: 0;
     padding: 0;
     border: none;
@@ -597,9 +601,17 @@
      ============================================================ */
   .marks {
     display: inline-flex;
+    min-width: 0;
+    max-width: 100%;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.32rem;
+  }
+
+  .marks > .badge {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .badge {
@@ -775,6 +787,39 @@
 
   .option-btn:hover:not(:disabled) {
     background-color: var(--bg-hover);
+  }
+
+  .pending-content {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375em;
+  }
+
+  .pending-spinner {
+    display: inline-flex;
+    flex: none;
+    animation: pending-spin 0.85s linear infinite;
+  }
+
+  .pending-spinner svg {
+    width: 1em;
+    height: 1em;
+  }
+
+  .sys-text .thread-processing {
+    margin-inline-start: 0.5em;
+  }
+
+  @keyframes pending-spin {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .pending-spinner {
+      animation-duration: 6s;
+    }
   }
 
   .option-btn:disabled {
@@ -1156,6 +1201,7 @@
     flex-wrap: wrap;
     gap: 0.5rem;
     min-width: 0;
+    max-width: 100%;
   }
 
   .pane-title {
@@ -1219,6 +1265,10 @@
 
   .ws-tab:hover {
     color: var(--fg);
+  }
+
+  .ws-tab > svg {
+    flex-shrink: 0;
   }
 
   .ws-tab.is-active {
@@ -2174,6 +2224,14 @@
     margin-bottom: 0.45rem;
   }
 
+  .diff-branch > code {
+    min-width: 0;
+  }
+
+  .diff-branch > .muted {
+    flex: none;
+  }
+
   .diff-file-list {
     list-style: none;
     margin: 0.35rem 0 0;
@@ -2403,6 +2461,7 @@
 
   .plan-value {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.35rem;
     min-width: 0;
@@ -2415,14 +2474,8 @@
     padding: 0;
     font-size: 0.76rem;
     color: var(--fg);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     min-width: 0;
-  }
-
-  .plan-value code.plan-path {
-    white-space: normal;
+    max-width: 100%;
     overflow-wrap: anywhere;
   }
 
@@ -2645,11 +2698,15 @@
   }
 
   .md table {
-    display: block;
-    max-width: 100%;
-    overflow-x: auto;
     border-collapse: collapse;
     font-size: 0.84rem;
+    overflow-wrap: normal;
+    word-break: normal;
+  }
+
+  .md-table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
   }
 
   .md th,
@@ -2662,6 +2719,7 @@
   .md th {
     background-color: var(--bg-hover);
     font-weight: 700;
+    white-space: nowrap;
   }
 
   .md hr {
@@ -2733,6 +2791,11 @@
   to {
     background-position: 0% 0;
   }
+}
+
+button[aria-busy="true"]:disabled {
+  opacity: 1;
+  cursor: wait;
 }
 
 /* ============================================================
@@ -2807,6 +2870,13 @@
     padding: 0 0.65rem;
   }
 
+  .system-actions {
+    inset-inline: 0.65rem;
+    width: auto;
+    max-width: 23rem;
+    margin-inline-start: auto;
+  }
+
   .crumb-link {
     max-width: 6rem;
   }
@@ -2835,6 +2905,7 @@
 
   .ws-grid {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
     flex: 1;
     min-height: 0;
@@ -2849,11 +2920,16 @@
 
   .pane {
     border-radius: 0.7rem;
-    overflow: hidden;
   }
 
-  .msg {
+  .msg:not(.msg-card) {
     max-width: 94%;
+  }
+
+  .project-card .marks > span {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .verdict-grid {
@@ -2876,22 +2952,21 @@
 }
 @media (max-width: 440px) {
   .ws-tab-list {
-    flex-grow: 1.25;
+    flex-grow: 1.55;
   }
   .ws-tab {
     gap: 0.2rem;
     padding-inline: 0.25rem;
   }
   .system-actions {
-    inset: 3.25rem 0.65rem auto auto;
+    top: 3.25rem;
   }
   .static-update-label {
     display: none;
   }
 
   .conn {
-    padding: 0.2rem 0.45rem;
-    font-size: 0.7rem;
+    padding: 0.25rem;
   }
 
   .system-trigger {
@@ -3116,6 +3191,7 @@
   }
   .coord-model-form label {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.2rem;
     font-size: 0.85rem;
   }

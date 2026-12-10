@@ -10,11 +10,12 @@ import {
   Loader2,
   ShieldAlert,
 } from "lucide-react";
-import { useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { ThreadResponse } from "../types.ts";
 import { useOutgoingMessages, useReply } from "./Composer.tsx";
 import { DeliveryApproval } from "./DeliveryApproval.tsx";
+import { SectionButton, ThreadProcessingBadge } from "./ThreadOperation.tsx";
 import { LiveOutput } from "./LiveOutput.tsx";
 import { SanitizedContent } from "./SanitizedContent.tsx";
 import { useStatus } from "./Shell.tsx";
@@ -29,9 +30,9 @@ import type {
   DividerAction,
   ThreadMention,
 } from "./model/timeline.ts";
-import { Badge, Button, Card, StateBadge } from "./ui/index.tsx";
+import { AsyncButton, Badge, Card, PendingContent, StateBadge } from "./ui/index.tsx";
 import { useLibrary } from "./Library.tsx";
-import { useWorkspace } from "./workspace-context.ts";
+import { useThreadOperation, useWorkspace } from "./workspace-context.ts";
 
 export { StateBadge };
 
@@ -66,17 +67,17 @@ function Time({ at }: { at: string | null }) {
 function OpenShelfFile({ path }: { path: string }) {
   const { open } = useLibrary();
   return (
-    <Button variant="secondary" size="xs" onClick={() => open("shelf", path)}>
+    <AsyncButton variant="secondary" size="xs" onClick={() => open("shelf", path)}>
       <FolderOpen className="size-3" aria-hidden="true" />
       <span>開く</span>
-    </Button>
+    </AsyncButton>
   );
 }
 
 function OpenThread({ id }: { id: string }) {
   const { openThread } = useWorkspace();
   return (
-    <Button
+    <AsyncButton
       variant="secondary"
       size="xs"
       className="btn-open-thread"
@@ -84,21 +85,22 @@ function OpenThread({ id }: { id: string }) {
     >
       <span>スレッドを開く</span>
       <ArrowUpRight className="size-3" aria-hidden="true" />
-    </Button>
+    </AsyncButton>
   );
 }
 
 function ThreadLink({ id, label }: { id: string; label: string }) {
   const { openThread } = useWorkspace();
   return (
-    <button
-      type="button"
+    <AsyncButton
+      variant={null}
+      size={null}
       className="thread-link"
       title="スレッドを開く"
       onClick={() => openThread(id)}
     >
       {label}
-    </button>
+    </AsyncButton>
   );
 }
 
@@ -111,6 +113,7 @@ function DividerText({ text, action }: { text: string; action: DividerAction | n
       {text.slice(0, at)}
       <ThreadLink id={action.thread} label={action.label} />
       {text.slice(at + action.label.length)}
+      <ThreadProcessingBadge id={action.thread} />
     </span>
   );
 }
@@ -118,9 +121,10 @@ function DividerText({ text, action }: { text: string; action: DividerAction | n
 function MentionedThreads({ mentions }: { mentions: readonly ThreadMention[] }) {
   const { openThread } = useWorkspace();
   return mentions.map((m) => (
-    <button
+    <AsyncButton
       key={m.thread}
-      type="button"
+      variant={null}
+      size={null}
       className="open-mention"
       title={`スレッド「${m.title}」を開く`}
       aria-label={`スレッド「${m.title}」を開く`}
@@ -128,7 +132,7 @@ function MentionedThreads({ mentions }: { mentions: readonly ThreadMention[] }) 
     >
       <ArrowUpRight className="size-3" aria-hidden="true" />
       <span className="open-mention-label">{clip(m.title, 18)}</span>
-    </button>
+    </AsyncButton>
   ));
 }
 
@@ -149,17 +153,21 @@ function Question({
   main: boolean;
 }) {
   const { archived, project, signing, setSigning, passkey, threadSwitching } = useWorkspace();
+  const [answering, setAnswering] = useState<number>();
+  const { locked } = useThreadOperation(owner.thread);
   const say = useStatus();
   const cache = useQueryClient();
   const active = useRef<AbortController | null>(null);
   const answerable = isCardAnswerable(card, owner);
-  const disabled = archived || signing || (!main && threadSwitching);
+  const disabled =
+    archived || locked || signing || answering !== undefined || (!main && threadSwitching);
   // A ledger update can withdraw this question during the challenge or the native prompt.
   useLayoutEffect(() => () => active.current?.abort(), [answerable]);
   const answer = async (option: number) => {
     if (!answerable || disabled || passkey.current) return;
     const controller = new AbortController();
     passkey.current = active.current = controller;
+    setAnswering(option);
     setSigning(true);
     say("passkey で確かめています…", "progress");
     const base = `${projectBase(project)}/cards/${encodeURIComponent(card.card)}`;
@@ -178,6 +186,7 @@ function Question({
       active.current = passkey.current = null;
       setSigning(false);
       await cache.invalidateQueries({ queryKey: projectKey(project) });
+      setAnswering(undefined);
     }
   };
   const coordinator = owner.thread === "coord" || owner.role === "coordinator";
@@ -205,6 +214,7 @@ function Question({
                 </>
               ))}
             <Badge tone="subtle">{card.card}</Badge>
+            {main && <ThreadProcessingBadge id={owner.thread} />}
             {card.tainted && <TaintedBadge />}
           </div>
           {main && !coordinator && <OpenThread id={owner.thread} />}
@@ -238,11 +248,16 @@ function Question({
                   <button
                     type="button"
                     disabled={disabled}
+                    aria-busy={answering === option.number || undefined}
                     className={option.recommended ? "option-btn recommended" : "option-btn"}
                     title={option.consequence}
                     onClick={() => answer(option.number)}
                   >
-                    {"　" + label.slice(0, 100)}
+                    {answering === option.number ? (
+                      <PendingContent>回答中…</PendingContent>
+                    ) : (
+                      "　" + label.slice(0, 100)
+                    )}
                   </button>
                 ) : (
                   <div className="option-static-label">
@@ -328,7 +343,6 @@ function Row({
   main: boolean;
   onReply?: (() => void) | undefined;
 }) {
-  const { setSection, startThreadTransition } = useWorkspace();
   switch (item.kind) {
     case "message":
       return (
@@ -384,14 +398,10 @@ function Row({
             <Time at={item.at} />
             {item.action?.kind === "file" && <OpenShelfFile path={item.action.path} />}
             {item.action?.kind === "diff" && (
-              <Button
-                variant="secondary"
-                size="xs"
-                onClick={() => startThreadTransition(() => setSection("diff"))}
-              >
+              <SectionButton variant="secondary" size="xs" section="diff">
                 <FileDiff className="size-3" aria-hidden="true" />
                 <span>変更差分を見る</span>
-              </Button>
+              </SectionButton>
             )}
           </div>
         </div>
