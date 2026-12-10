@@ -519,12 +519,6 @@
     background: var(--amber-bg);
     color: var(--amber-fg);
   }
-  .pane-notice .notice {
-    margin: 0.4rem 0.65rem;
-  }
-  .pane-notice {
-    flex-shrink: 0;
-  }
   .delivery-notice {
     padding: 0.45rem 0.8rem;
     font-size: 0.84rem;
@@ -1019,6 +1013,25 @@
     justify-content: space-between;
     gap: 0.5rem;
     flex-wrap: wrap;
+  }
+
+  .queue-actions,
+  .draft-choices {
+    display: flex;
+    flex-wrap: wrap;
+    max-inline-size: 100%;
+    gap: 0.25rem;
+  }
+
+  .queue-actions {
+    justify-content: flex-end;
+    margin-top: 0.25rem;
+  }
+
+  @media (pointer: coarse) {
+    :is(.queue-actions, .draft-choices) > button {
+      min-block-size: 44px;
+    }
   }
 
   .reply-preview {

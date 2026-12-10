@@ -1,5 +1,5 @@
 import { CornerUpLeft, Send, X } from "lucide-react";
-import type { ThreadView } from "../../types.ts";
+import type { QueueMessage, ThreadView } from "../../types.ts";
 import { canSendToThread, type DeliveryDiagnostic } from "./model/diagnostics.ts";
 import { DeliveryStatusBanner } from "./DeliveryStatusBanner.tsx";
 import { Button } from "./ui/index.tsx";
@@ -18,17 +18,21 @@ import {
   type ReactNode,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { api, errorText, projectKey, threadBase } from "./data.ts";
+import { api, errorText, HttpError, projectKey, threadBase, updateQueue } from "./data.ts";
 import { projectBase } from "./model/routes.ts";
-import type { ConversationItem } from "./model/timeline.ts";
+import type { QueueChangeResponse, ThreadResponse } from "../types.ts";
 import { useStatus } from "./Shell.tsx";
 import { useThreadOperation, useWorkspace } from "./workspace-context.ts";
 
 type Outgoing = { attempt: number; text: string };
 type Receipt = Outgoing & { seq: number };
-type Draft = {
-  text: string;
-  reply?: { seq: number; label: string } | undefined;
+type DraftContent = { text: string; reply?: { seq: number; label: string } | undefined };
+type DraftChoice = "combined" | "restored" | "original";
+type Recovery = { restored: DraftContent; original: DraftContent; choice: DraftChoice };
+type QueueAction = "withdraw" | "promote";
+type Draft = DraftContent & {
+  recovery?: Recovery | undefined;
+  queueAction?: { seq: number; action: QueueAction } | undefined;
   settledAttempt: number;
   awaiting: Receipt[];
   sending?: Outgoing;
@@ -53,7 +57,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
       return Object.fromEntries(
         Object.entries(saved).map(([key, draft]) => [
           key,
-          { ...emptyDraft, text: draft.text, reply: draft.reply },
+          { ...emptyDraft, text: draft.text, reply: draft.reply, recovery: draft.recovery },
         ]),
       );
     } catch {
@@ -98,7 +102,7 @@ export function DraftProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function useOutgoingMessages(thread: string | undefined, items: ConversationItem[]) {
+export function useOutgoingMessages(thread: string | undefined, history: ThreadResponse) {
   const { values, setValues } = useContext(DraftContext)!;
   const key = draftKey(thread);
   const { awaiting, sending } = values[key] ?? emptyDraft;
@@ -106,10 +110,14 @@ export function useOutgoingMessages(thread: string | undefined, items: Conversat
     () =>
       new Set(
         awaiting
-          .filter(({ seq }) => items.some((item) => item.kind === "message" && item.seq === seq))
+          .filter(
+            ({ seq }) =>
+              // A withdrawn receipt can already be absent from the first normal history read.
+              seq <= (history.cursor ?? 0) || history.events.some((event) => event.seq === seq),
+          )
           .map(({ seq }) => seq),
       ),
-    [awaiting, items],
+    [awaiting, history.cursor, history.events],
   );
   useEffect(() => {
     if (!recorded.size) return;
@@ -132,7 +140,11 @@ export function useReply(thread?: string) {
     const clean = label.replace(/\s+/g, " ").trim().slice(0, 200);
     setValues((previous) => ({
       ...previous,
-      [key]: { ...(previous[key] ?? emptyDraft), reply: { seq, label: clean } },
+      [key]: {
+        ...(previous[key] ?? emptyDraft),
+        reply: { seq, label: clean },
+        recovery: undefined,
+      },
     }));
     requestAnimationFrame(() => {
       document
@@ -140,6 +152,100 @@ export function useReply(thread?: string) {
         ?.focus();
     });
   };
+}
+
+function recoveryContent({ restored, original, choice }: Recovery): DraftContent {
+  if (choice === "combined")
+    return {
+      text: restored.text + (original.text ? "\n" + original.text : ""),
+      reply: restored.reply ?? original.reply,
+    };
+  return choice === "restored" ? restored : original;
+}
+
+export function useQueueControl(thread: string | undefined, data: ThreadResponse) {
+  const { project } = useWorkspace();
+  const { values, setValues, sends } = useContext(DraftContext)!;
+  const cache = useQueryClient();
+  const say = useStatus();
+  const key = draftKey(thread);
+  const id = thread ?? "coord";
+  const update = (apply: (draft: Draft) => Draft) =>
+    setValues((previous) => ({ ...previous, [key]: apply(previous[key] ?? emptyDraft) }));
+
+  function restore(text: string, replyTo: number | null) {
+    const source = data.events.find((event) => event.seq === replyTo);
+    const label = replyTo && (data.replySources?.[replyTo]?.label ?? source?.text);
+    const restored = {
+      text,
+      reply: replyTo ? { seq: replyTo, label: String(label ?? "") } : undefined,
+    };
+    update((draft) => {
+      const original = { text: draft.text, reply: draft.reply };
+      const recovery: Recovery = { restored, original, choice: "combined" };
+      return {
+        ...draft,
+        ...recoveryContent(recovery),
+        recovery: original.text || original.reply ? recovery : undefined,
+      };
+    });
+  }
+
+  async function change(seq: number, action: QueueAction) {
+    if (sends.active.has(key)) return;
+    sends.active.add(key);
+    update((draft) => ({ ...draft, queueAction: { seq, action } }));
+    const path = threadBase(project, id) + "/messages/" + seq;
+    try {
+      const result = await api<QueueChangeResponse>(path + "/" + action, {});
+      updateQueue(cache, project, [result.message], result.operationSeq);
+      if (result.draft) {
+        restore(result.draft.text, result.draft.replyTo);
+        say("");
+      } else say("割り込みに変更しました", "ok");
+    } catch (error) {
+      try {
+        const { message } = await api<{ message: QueueMessage }>(path);
+        updateQueue(cache, project, [message]);
+        if (
+          action === "withdraw" &&
+          message.deliveryState === "withdrawn" &&
+          !(error instanceof HttpError && error.status < 500)
+        ) {
+          restore(
+            String(message.text ?? ""),
+            typeof message.replyTo === "number" ? message.replyTo : null,
+          );
+          say("取り下げを確認し、投稿を編集欄に戻しました", "ok");
+        } else {
+          const state = {
+            delivering: "配達が始まっています",
+            delivered: "配達済みです",
+            redelivering: "再配達中です",
+            refused: "配達が見送られました",
+            withdrawn: "取り下げ済みです",
+            queued: message.interrupt ? "割り込みの届け待ちです" : "届け待ちです",
+          }[message.deliveryState];
+          say("投稿の状態を確認しました。" + state, "info");
+        }
+      } catch {
+        try {
+          await cache.invalidateQueries(
+            { queryKey: [...projectKey(project), "thread", id] },
+            { throwOnError: true },
+          );
+          say("応答を確認できなかったため、会話を再取得しました", "error");
+        } catch (refreshError) {
+          say("投稿の状態を確認できませんでした　" + errorText(refreshError), "error");
+        }
+      }
+    } finally {
+      sends.active.delete(key);
+      update((draft) => ({ ...draft, queueAction: undefined }));
+      void cache.invalidateQueries({ queryKey: projectKey(project) });
+    }
+  }
+  return { pending: values[key]?.queueAction, busy: sends.active.has(key), change };
 }
 
 export function Composer({
@@ -216,7 +322,7 @@ export function Composer({
     }
     update((value) => ({
       ...value,
-      ...(!preset && { text: "", reply: undefined }),
+      ...(!preset && { text: "", reply: undefined, recovery: undefined }),
       settledAttempt: message.attempt,
       awaiting: [...value.awaiting, { ...message, seq }],
     }));
@@ -232,7 +338,7 @@ export function Composer({
       view={view}
       diagnostic={diagnostic}
       controls={{
-        disabled,
+        disabled: disabled || !!draft.queueAction,
         focus(interrupt = false) {
           setInterruptMode(interrupt);
           box.current?.focus();
@@ -281,12 +387,42 @@ export function Composer({
                 type="button"
                 disabled={disabled}
                 aria-label="返信を解除"
-                onClick={() => update((value) => ({ ...value, reply: undefined }))}
+                onClick={() =>
+                  update((value) => ({ ...value, reply: undefined, recovery: undefined }))
+                }
                 className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-[var(--muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--fg)] min-h-6 shrink-0 cursor-pointer"
               >
                 <X className="size-3.5" aria-hidden="true" />
                 <span>返信を解除</span>
               </button>
+            </div>
+          )}
+          {draft.recovery && (
+            <div className="draft-choices" role="group" aria-label="編集欄に残す本文">
+              {(
+                [
+                  ["restored", "取り戻した文だけ"],
+                  ["original", "元の下書きだけ"],
+                  ["combined", "連結のまま"],
+                ] as const
+              ).map(([choice, choiceLabel]) => (
+                <Button
+                  key={choice}
+                  size="xs"
+                  disabled={disabled}
+                  variant={draft.recovery?.choice === choice ? "tealSoft" : "subtle"}
+                  aria-pressed={draft.recovery?.choice === choice}
+                  onClick={() =>
+                    update((value) => {
+                      if (!value.recovery) return value;
+                      const recovery = { ...value.recovery, choice };
+                      return { ...value, ...recoveryContent(recovery), recovery };
+                    })
+                  }
+                >
+                  {choiceLabel}
+                </Button>
+              ))}
             </div>
           )}
           <textarea
@@ -306,7 +442,7 @@ export function Composer({
             }
             onChange={(e) => {
               const text = e.target.value;
-              update((value) => ({ ...value, text }));
+              update((value) => ({ ...value, text, recovery: undefined }));
             }}
             onKeyDown={(e) => {
               if (!e.nativeEvent.isComposing && (e.ctrlKey || e.metaKey) && e.key === "Enter") {
@@ -321,7 +457,7 @@ export function Composer({
               size="sm"
               type="submit"
               title="Ctrl+Enter / Cmd+Enter"
-              disabled={disabled}
+              disabled={disabled || !!draft.queueAction}
               pending={busy ? "送信中…" : undefined}
             >
               <Send className="size-3.5" aria-hidden="true" />
@@ -333,7 +469,7 @@ export function Composer({
                 size="sm"
                 name="interrupt"
                 value="yes"
-                disabled={disabled}
+                disabled={disabled || !!draft.queueAction}
                 type="submit"
               >
                 割り込んで送る

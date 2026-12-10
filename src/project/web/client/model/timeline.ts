@@ -1,4 +1,4 @@
-import type { Card, Event, ThreadView } from "../../../types.ts";
+import type { Card, Event, QueueMessage, QueueMessageState, ThreadView } from "../../../types.ts";
 import type { InboxResponse, ThreadResponse } from "../../types.ts";
 import { awaitsDeliveryApproval, isCardAnswerable, isCardOpen } from "./cards.ts";
 import { stateLabel, verdictLabel } from "./status.ts";
@@ -7,6 +7,10 @@ import { modelLabel } from "./models.ts";
 
 const INTERNAL_EVENTS = new Set([
   "delivered",
+  "message.promoted",
+  "message.withdrawn",
+  "queue.claimed",
+  "queue.released",
   "turn.finished",
   "progress",
   "report",
@@ -41,6 +45,7 @@ type Item =
       text: string;
       tainted: boolean;
       undelivered: boolean;
+      queue?: QueueMessageState;
       tone: "relay" | "proxy" | null;
       mentions?: ThreadMention[];
     }
@@ -64,6 +69,10 @@ export function eventSummary(event: Event): string {
   if (event.origin) parts.push(event.origin);
   if (event.kind === "delivered" && Array.isArray(event.seqs)) {
     parts.push(`配達　${event.seqs.map((s) => `#${s}`).join(", ")}`);
+  } else if (event.kind === "message.withdrawn" || event.kind === "message.promoted") {
+    parts.push(
+      `投稿 #${event.about} を${event.kind === "message.withdrawn" ? "取り下げ" : "割り込みに変更"}`,
+    );
   } else if (event.kind === "turn.finished") {
     if (event.turn !== undefined) parts.push(`turn ${event.turn}`);
     if (event.status) parts.push(`status: ${event.status}`);
@@ -129,6 +138,7 @@ function message(
     tone,
     tainted: Boolean(event.tainted),
     undelivered,
+    ...(isQueueMessage(event) && { queue: event }),
   };
 }
 
@@ -167,8 +177,21 @@ function withMentions(
   return mentions.length ? { ...item, mentions } : item;
 }
 
+function isQueueMessage(event: Event): event is QueueMessage {
+  return event.kind === "message" && typeof event.canWithdraw === "boolean";
+}
+
 function messageItem(event: Event, pending: ReadonlySet<number>): ConversationItem {
-  const undelivered = pending.has(event.seq);
+  if (event.deliveryState === "withdrawn")
+    return {
+      ...logItem(event),
+      kind: "log",
+      eventKind: "取り下げ済み",
+      text: String(event.text ?? ""),
+    };
+  const undelivered = isQueueMessage(event)
+    ? event.deliveryState === "queued"
+    : pending.has(event.seq);
   if (event.origin === "human") return message(event, "あなた", "right", null, undelivered);
   if (event.vouched === true) {
     const agent = String(event.from ?? "").split(":")[0] || "手元";

@@ -11,10 +11,10 @@ import {
   Loader2,
   ShieldAlert,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { ThreadResponse } from "../types.ts";
-import { useOutgoingMessages, useReply } from "./Composer.tsx";
+import { useOutgoingMessages, useQueueControl, useReply } from "./Composer.tsx";
 import { readingPosition, rememberRow } from "./ChatScroll.tsx";
 import { DeliveryApproval } from "./DeliveryApproval.tsx";
 import { SectionButton, ThreadProcessingBadge } from "./ThreadOperation.tsx";
@@ -42,7 +42,7 @@ import {
   type DividerAction,
   type ThreadMention,
 } from "./model/timeline.ts";
-import { AsyncButton, Badge, Card, Icon, PendingContent, StateBadge } from "./ui/index.tsx";
+import { AsyncButton, Badge, Button, Card, Icon, PendingContent, StateBadge } from "./ui/index.tsx";
 import { useLibrary } from "./Library.tsx";
 import { useThreadOperation, useWorkspace } from "./workspace-context.ts";
 
@@ -337,7 +337,18 @@ function Question({
 }
 
 function MessageBubble({
-  item: { text, side = "right", who = "あなた", tone, at = null, tainted, undelivered, mentions },
+  item: {
+    text,
+    side = "right",
+    who = "あなた",
+    tone,
+    at = null,
+    tainted,
+    undelivered,
+    mentions,
+    queue,
+  },
+  children,
   sending = false,
   reason,
   deliveredAt,
@@ -345,6 +356,7 @@ function MessageBubble({
   onReply,
 }: {
   item: Partial<Extract<ConversationItem, { kind: "message" }>> & { text: string };
+  children?: ReactNode;
   sending?: boolean;
   reason?: string;
   deliveredAt?: string | undefined;
@@ -375,10 +387,15 @@ function MessageBubble({
       )}
       {(undelivered || recorded) && (
         <div className="msg-flag msg-flag-pending" role="note">
-          届け待ち（{reason ?? "配達待ち"}）
+          {queue?.interrupt ? "割り込みの届け待ち" : "届け待ち"}（{reason ?? "配達待ち"}）
         </div>
       )}
-      {!undelivered && deliveredAt && (
+      {queue?.deliveryState === "delivering" && <span className="delivery-receipt">配達中</span>}
+      {queue?.deliveryState === "redelivering" && (
+        <span className="delivery-receipt">再配達中</span>
+      )}
+      {children}
+      {!undelivered && deliveredAt && (!queue || queue.deliveryState === "delivered") && (
         <div className="delivery-receipt">
           <Check className="size-3" aria-hidden="true" /> 配達済み{" "}
           <time dateTime={deliveredAt} title={formatTime(deliveredAt)}>
@@ -397,9 +414,11 @@ function Row({
   diagnostic,
   item,
   main,
+  controls,
   onReply,
 }: {
   diagnostic: DeliveryDiagnostic;
+  controls?: ReactNode;
   item: ConversationItem;
   main: boolean;
   onReply?: (() => void) | undefined;
@@ -414,7 +433,9 @@ function Row({
           deliveredAt={
             item.side === "right" && !item.tone ? diagnostic.deliveredAt[item.seq] : undefined
           }
-        />
+        >
+          {controls}
+        </MessageBubble>
       );
     case "answer":
       return (
@@ -505,6 +526,8 @@ export function Chat({
 }) {
   const {
     archived,
+    detailShown,
+    mainDetailShown,
     project,
     positions,
     diagnostics,
@@ -514,6 +537,7 @@ export function Chat({
   } = useWorkspace();
   const cache = useQueryClient();
   const id = thread ?? "coord";
+  const detail = main ? mainDetailShown : detailShown;
   const position = readingPosition(positions, id);
   const recent = Math.max(data.olderBefore ?? 0, conversation.items.at(-historyPageSize)?.seq ?? 0);
   const [expanded, setFirst] = useState<number | undefined>(() =>
@@ -539,10 +563,10 @@ export function Chat({
   useEffect(() => {
     if (visible.length || !data.olderBefore) return;
     let active = true;
-    void loadOlder(cache, project, id)
+    void loadOlder(cache, project, id, detail)
       .then(() => {
         if (active)
-          setFirst(cache.getQueryData(threadQuery(project, id).queryKey)?.olderBefore ?? 0);
+          setFirst(cache.getQueryData(threadQuery(project, id, detail).queryKey)?.olderBefore ?? 0);
       })
       .catch((error) => {
         if (active) say("過去ログを読み込めませんでした　" + errorText(error), "error");
@@ -550,7 +574,7 @@ export function Chat({
     return () => {
       active = false;
     };
-  }, [cache, project, id, visible.length, data.olderBefore, say]);
+  }, [cache, project, id, detail, visible.length, data.olderBefore, say]);
   async function older(control: HTMLButtonElement) {
     const scroll = control.closest<HTMLElement>(".chat-scroll");
     if (scroll) {
@@ -561,8 +585,8 @@ export function Chat({
     try {
       const previous = conversation.items[Math.max(0, earlier - historyPageSize)]?.seq ?? 0;
       if (data.olderBefore && (!earlier || previous < data.olderBefore)) {
-        await loadOlder(cache, project, id);
-        const cursor = cache.getQueryData(threadQuery(project, id).queryKey)?.olderBefore;
+        await loadOlder(cache, project, id, detail);
+        const cursor = cache.getQueryData(threadQuery(project, id, detail).queryKey)?.olderBefore;
         setFirst(Math.max(previous < first ? previous : 0, cursor ?? 0));
       } else setFirst(previous);
     } catch (error) {
@@ -581,7 +605,7 @@ export function Chat({
     const source =
       other &&
       cache
-        .getQueryData<ThreadResponse>([...projectKey(project), "thread", other])
+        .getQueryData(threadQuery(project, other, main ? detailShown : mainDetailShown).queryKey)
         ?.events.find((event) => event.seq === seq);
     const reference = data.replySources?.[seq];
     const owner = target ? id : (reference?.thread ?? (source ? other : undefined));
@@ -595,11 +619,12 @@ export function Chat({
         type="button"
         className={side === "right" ? "quote-link quote-right" : "quote-link quote-left"}
         onClick={async () => {
-          const key = threadQuery(project, owner).queryKey;
+          const ownerDetail = owner === "coord" ? mainDetailShown : detailShown;
+          const key = threadQuery(project, owner, ownerDetail).queryKey;
           try {
             let before = target ? null : cache.getQueryData(key)?.olderBefore;
             while (before && seq < before) {
-              await loadOlder(cache, project, owner);
+              await loadOlder(cache, project, owner, ownerDetail);
               const next = cache.getQueryData(key)?.olderBefore;
               if (next === before) break;
               before = next;
@@ -638,7 +663,8 @@ export function Chat({
     );
   };
   const reply = useReply(thread);
-  const outgoing = useOutgoingMessages(thread, conversation.items);
+  const queue = useQueueControl(thread, data);
+  const outgoing = useOutgoingMessages(thread, data);
   const canReply = writable && !archived;
 
   return (
@@ -671,6 +697,42 @@ export function Chat({
             diagnostic={diagnostic}
             item={item}
             main={main}
+            controls={
+              item.kind === "message" &&
+              canReply &&
+              (item.queue?.canPromote || item.queue?.canWithdraw) && (
+                <div className="queue-actions" role="group" aria-label="届け待ちの投稿">
+                  {item.queue.canPromote && (
+                    <Button
+                      size="xs"
+                      disabled={queue.busy}
+                      pending={
+                        queue.pending?.seq === item.seq && queue.pending.action === "promote"
+                          ? "変更中…"
+                          : undefined
+                      }
+                      onClick={() => queue.change(item.seq, "promote")}
+                    >
+                      割り込みに変更
+                    </Button>
+                  )}
+                  {item.queue.canWithdraw && (
+                    <Button
+                      size="xs"
+                      disabled={queue.busy}
+                      pending={
+                        queue.pending?.seq === item.seq && queue.pending.action === "withdraw"
+                          ? "取り戻し中…"
+                          : undefined
+                      }
+                      onClick={() => queue.change(item.seq, "withdraw")}
+                    >
+                      編集欄に戻す
+                    </Button>
+                  )}
+                </div>
+              )
+            }
             onReply={
               item.kind === "message" && item.replyable && canReply
                 ? () => reply(item.seq, item.text)
