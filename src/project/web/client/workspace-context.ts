@@ -50,6 +50,7 @@ export function useThreadOperation(id: string) {
   const { inFlightByThread, hubDeliveryByThread } = useWorkspace();
   const action = inFlightByThread.get(id);
   const delivery = hubDeliveryByThread.get(id);
+  const checkingPlan = action === "preview" || action === "refresh-plan";
   const label = delivery
     ? "統合処理中…（納品中）"
     : action === "delivery"
@@ -57,5 +58,5 @@ export function useThreadOperation(id: string) {
       : action?.startsWith("close:")
         ? "終了処理中…"
         : undefined;
-  return { action, delivery, label, locked: !!(action || delivery) };
+  return { action, checkingPlan, delivery, label, locked: !!(action || delivery) };
 }
