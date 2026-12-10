@@ -1,13 +1,15 @@
 import { FileDiff, GitMerge, MessagesSquare, X } from "lucide-react";
 import { Button, Icon, PendingContent } from "./ui/index.tsx";
 import { Composer } from "./Composer.tsx";
-import { Suspense, useMemo, useRef, type ReactNode } from "react";
+import { Suspense, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import type { ThreadResponse } from "../types.ts";
-import { Chat, ChatScroll, DetailToggle, StateBadge } from "./Chat.tsx";
+import { Chat, DetailToggle, StateBadge } from "./Chat.tsx";
+import { ChatScroll, readingPosition } from "./ChatScroll.tsx";
 import { errorText, hubPolling, threadQuery } from "./data.ts";
 import { canSendToThread, diagnosticFor } from "./model/diagnostics.ts";
+import { openCardsOf } from "./model/cards.ts";
 import { diffFiles } from "./model/diff.ts";
 import { projectHash } from "./model/routes.ts";
 import { verdictLabel } from "./model/status.ts";
@@ -101,7 +103,7 @@ function guideButton(section: Section, label: string, primary = false) {
 }
 
 function Guide({ data }: { data: ThreadResponse }) {
-  const { setSection, setTab } = useWorkspace();
+  const { jumpCard, setTab } = useWorkspace();
   const { view } = data;
   let title = "待機中";
   let body: string | null = null;
@@ -114,10 +116,8 @@ function Guide({ data }: { data: ThreadResponse }) {
           type="button"
           className="btn-sm btn-primary"
           onClick={() => {
-            flushSync(() => setSection("chat"));
-            document
-              .querySelector(".pane-sub .card:not(.card-closed)")
-              ?.scrollIntoView({ block: "center" });
+            const card = openCardsOf(view)[0];
+            if (card) jumpCard(card.card, true);
           }}
         >
           質問を開く
@@ -154,7 +154,8 @@ function Guide({ data }: { data: ThreadResponse }) {
       );
       break;
     case "done": {
-      const verdict = data.events.findLast((e) => e.kind === "thread.closed")?.verdict;
+      const verdict =
+        data.closedVerdict ?? data.events.findLast((e) => e.kind === "thread.closed")?.verdict;
       title = verdict ? `「${verdictLabel(String(verdict))}」で閉じました` : "閉じました";
       break;
     }
@@ -191,9 +192,45 @@ export function ThreadPane({ id }: { id: string }) {
   return <ThreadContent id={id} data={data} />;
 }
 
+function SectionScroll({
+  id,
+  section,
+  children,
+}: {
+  id: string;
+  section: Section;
+  children: ReactNode;
+}) {
+  const { positions } = useWorkspace();
+  const position = readingPosition(positions, id + "/" + section);
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const restore = () => {
+      if (el.clientHeight) el.scrollTop = position.top;
+    };
+    restore();
+    const observer = new ResizeObserver(restore);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [position]);
+  return (
+    <div
+      ref={ref}
+      className="pane-scroll chat-scroll"
+      onScroll={({ currentTarget: el }) => {
+        if (el.clientHeight) position.top = el.scrollTop;
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
 function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
   const {
     project,
+    positions,
     inbox,
     diagnostics,
     section: requested,
@@ -205,7 +242,7 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
   const { view, diff } = data;
   const diagnostic = diagnosticFor(project, inbox, view, diagnostics, data);
   const canSend = canSendToThread(view, diagnostic.block);
-  const follow = useRef(true);
+  const follow = readingPosition(positions, id);
   const section = requested === "close" && view.state === "done" ? "chat" : requested;
   const conversation = useMemo(
     () => (section === "chat" ? threadTimeline(data, detailShown) : null),
@@ -259,9 +296,6 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
               section={s.id}
               aria-selected={section === s.id}
               className={section === s.id ? "seg-btn is-active" : "seg-btn"}
-              onClick={() => {
-                follow.current = true;
-              }}
             >
               <Icon glyph={s.glyph} />
               {s.label}
@@ -272,9 +306,10 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
       </div>
       <Suspense fallback={<div className="pane-scroll chat-scroll muted small">読み込み中…</div>}>
         {conversation ? (
-          <ChatScroll key={id} follow={follow} resetOnMobileShow>
+          <ChatScroll position={follow}>
             <Chat
               diagnostic={diagnostic}
+              data={data}
               conversation={conversation}
               thread={id}
               turn={view.turns}
@@ -282,9 +317,9 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
             />
           </ChatScroll>
         ) : (
-          <div key={section} className="pane-scroll chat-scroll">
+          <SectionScroll key={section} id={id} section={section}>
             {section === "diff" ? <DiffSection data={data} /> : <CloseSection data={data} />}
-          </div>
+          </SectionScroll>
         )}
         {section === "chat" && (
           <Composer thread={id} view={view} diagnostic={diagnostic} follow={follow} />

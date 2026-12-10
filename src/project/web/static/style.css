@@ -3335,3 +3335,25 @@ button[aria-busy="true"]:disabled {
     scroll-margin-block: 5.5rem 7rem;
   }
 }
+
+.conversation-scroll {
+  overflow-anchor: none;
+}
+
+.history-control {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 0.65rem;
+}
+
+.chat-jump-wrap {
+  position: relative;
+  height: 0;
+}
+
+.chat-jump {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.5rem;
+  z-index: 1;
+}

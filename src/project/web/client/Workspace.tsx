@@ -6,7 +6,7 @@ import { flushSync } from "react-dom";
 import { useDeferredValue, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Outlet, useNavigate } from "@tanstack/react-router";
-import { Chat, ChatScroll, DetailToggle, StateBadge } from "./Chat.tsx";
+import { Chat, DetailToggle, StateBadge } from "./Chat.tsx";
 import {
   diagnosticsQuery,
   hubPolling,
@@ -15,6 +15,7 @@ import {
   threadQuery,
   useProjectEvents,
 } from "./data.ts";
+import { ChatScroll, readingPosition, type ReadingPosition } from "./ChatScroll.tsx";
 import { ATTENTION_STATES, workerThreads } from "./model/status.ts";
 import { clip } from "./model/text.ts";
 import { coordinatorTimeline } from "./model/timeline.ts";
@@ -164,7 +165,8 @@ export function Workspace({
       setInFlightByThread(new Map(activeActions.current));
     }
   }
-  const follow = useRef(true);
+  const positions = useRef(new Map<string, ReadingPosition>()).current;
+  const follow = readingPosition(positions, "coord");
   const mainPane = useRef<HTMLElement>(null);
   const mainPending = mainDetail !== mainDetailShown;
   const threadSwitching = requestedThread !== thread;
@@ -218,6 +220,12 @@ export function Workspace({
     const selector = `[data-card="${CSS.escape(id)}"]`;
     const localCard = inThread && document.querySelector(".pane-sub " + selector);
     flushSync(() => setTab(localCard ? "thread" : "coord"));
+    const target = conversation.items.find(
+      (item) =>
+        (item.kind === "card" && item.card.card === id) ||
+        (item.kind === "delivery" && "delivery:" + item.owner.thread === id),
+    );
+    if (!localCard && target) follow.reveal?.(target.seq);
     const node = localCard || mainPane.current?.querySelector(selector);
     if (node) {
       node.querySelector<HTMLElement>("button.option-btn")?.focus({ preventScroll: true });
@@ -250,6 +258,7 @@ export function Workspace({
         value={{
           project,
           thread,
+          positions,
           requestedThread,
           threadSwitching,
           hubDown,
@@ -360,8 +369,9 @@ export function Workspace({
                     </button>
                   )}
                 </div>
-                <ChatScroll follow={follow}>
+                <ChatScroll position={follow}>
                   <Chat
+                    data={coord}
                     conversation={conversation}
                     turn={view.turns}
                     diagnostic={diagnostic}

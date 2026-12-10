@@ -422,12 +422,12 @@ test("a thread waiting for delivery approval shows in the coordinator pane after
   const deliveries = result.items.filter((item) => item.kind === "delivery");
   assert.deepEqual(
     deliveries.map((item) => item.kind === "delivery" && item.owner.thread),
-    ["ready", "later"],
+    ["ready", "later", "pushing"],
   );
   const order = result.items.map((item) =>
     item.kind === "delivery" ? `delivery:${item.owner.thread}` : item.seq,
   );
   assert.ok(order.indexOf("delivery:ready") === order.indexOf(5) + 1);
-  assert.equal(order.at(-1), "delivery:later");
+  assert.deepEqual(order.slice(-2), ["delivery:later", "delivery:pushing"]);
   assert.deepEqual(result.waitingDeliveries, ["ready", "later"]);
 });

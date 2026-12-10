@@ -227,7 +227,7 @@ test("working conversations stream into a disclosure and provide interruption an
   page,
   windowServer,
 }) => {
-  await page.route("**/threads/coord", async (route) => {
+  await page.route("**/threads/coord\\?*", async (route) => {
     const response = await route.fetch();
     const data = await response.json();
     await route.fulfill({ json: { ...data, view: { ...data.view, state: "working" } } });
