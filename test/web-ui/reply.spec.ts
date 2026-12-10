@@ -108,9 +108,11 @@ for (const { target, kind, paneName, endpoint, recipient, shot } of [
       `${base}/threads/${worker}`,
       endpoint,
     ]) {
-      await page.route(`**${path}`, async (route) => {
-        const body = path === endpoint ? route.request().postDataJSON() : undefined;
-        await route.fulfill({ json: await webJson(server, path, body) });
+      await page.route((url) => url.pathname === path, async (route) => {
+        const request = route.request();
+        const { pathname, search } = new URL(request.url());
+        const body = path === endpoint ? request.postDataJSON() : undefined;
+        await route.fulfill({ json: await webJson(server, pathname + search, body) });
       });
     }
 
