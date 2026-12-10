@@ -1,0 +1,133 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { CheckCircle2, ChevronDown, Settings2 } from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { describePlan, type Decision, type DecisionsResponse, type DeliveryPlan } from "../../types.ts";
+import type { ChallengeResponse } from "../types.ts";
+import { api, errorText, inboxQuery, projectKey, sign, threadBase, useProjectEvents } from "./data.ts";
+import { decisionHash, decisionQuery, useDecisionAction } from "./decision-data.ts";
+import { DecisionPolicy } from "./DecisionPolicy.tsx";
+import { cardOptions } from "./model/cards.ts";
+import { projectBase, projectHash, threadHash } from "./model/routes.ts";
+import { Shell } from "./Shell.tsx";
+import { Badge, Button } from "./ui/index.tsx";
+
+const labels = { ask: "質問", delivery: "納品の承認", stop: "要確認の停止" } as const;
+
+export function DecisionsScreen({ project, settings = false }: { project: string; settings?: boolean }) {
+  const cache = useQueryClient();
+  const inbox = useQuery(inboxQuery(project));
+  const archived = !!inbox.data?.archived;
+  const { connection, refreshError } = useProjectEvents(project, archived);
+  const title = settings ? "自律ポリシー" : "判断集中ビュー";
+  const readOnly = archived || !inbox.data || inbox.isError;
+  return (
+    <Shell project={project} thread={title} connection={connection} refreshError={refreshError ?? inbox.error}
+      refresh={() => cache.invalidateQueries({ queryKey: projectKey(project) }, { throwOnError: true })}>
+      <div className="decision-page">
+        <div className="decision-heading">
+          <h1>{title}</h1>
+          <a href={decisionHash(project) + (settings ? "" : "/policy")}>
+            {!settings && <Settings2 size={16} aria-hidden="true" />}
+            {settings ? "判断一覧へ" : "自律ポリシー"}
+          </a>
+        </div>
+        {archived && <p>アーカイブ済みのため、閲覧のみできます。</p>}
+        {settings ? <DecisionPolicy project={project} readOnly={readOnly} /> : <Queue project={project} readOnly={readOnly} />}
+      </div>
+    </Shell>
+  );
+}
+
+function Queue({ project, readOnly }: { project: string; readOnly: boolean }) {
+  const query = useQuery(decisionQuery<DecisionsResponse>(project, "decisions"));
+  if (query.isError) return <p role="alert">判断一覧を取得できませんでした　{errorText(query.error)}</p>;
+  if (!query.data) return <p role="status">判断一覧を読み込み中…</p>;
+  return <DecisionList project={project} readOnly={readOnly} data={query.data} />;
+}
+
+function DecisionList({ project, readOnly, data: { items, counts } }: { project: string; readOnly: boolean; data: DecisionsResponse }) {
+  const [selection, setSelection] = useState({ id: items[0]?.id, index: 0 });
+  const present = items.findIndex((item) => item.id === selection.id);
+  const index = present >= 0 ? present : Math.min(selection.index, items.length - 1);
+  const current = items[index];
+  const focus = useRef<HTMLButtonElement>(null);
+  const empty = useRef<HTMLHeadingElement>(null);
+  const previous = useRef(current?.id);
+  if (current?.id !== selection.id || (current && index !== selection.index))
+    setSelection({ id: current?.id, index: Math.max(0, index) });
+  useLayoutEffect(() => {
+    if (previous.current && previous.current !== current?.id) (focus.current ?? empty.current)?.focus();
+    previous.current = current?.id;
+  }, [current?.id]);
+
+  if (!items.length)
+    return <section className="decision-sheet decision-empty"><CheckCircle2 aria-hidden="true" /><h2 ref={empty} tabIndex={-1}>すべて判断済み</h2><a href={projectHash(project)}>調整役に戻る</a></section>;
+  return <>
+    <p className="decision-total" aria-live="polite">未判断 <strong>{counts.total}</strong> 件</p>
+    <ul className="decision-sheet decision-list">
+      {items.map((item, i) => {
+        const expanded = item.id === current?.id;
+        return <li key={item.id} className={expanded ? "is-current" : undefined}>
+          <h2><button type="button" className="decision-summary" aria-expanded={expanded} ref={expanded ? focus : undefined}
+            onClick={() => setSelection({ id: item.id, index: i })}>
+            <span className="decision-meta"><Badge tone={item.kind === "stop" ? "amber" : item.kind === "delivery" ? "teal" : "accent"}>{labels[item.kind]}</Badge><span>{item.title}</span></span>
+            <span className="decision-question">{item.kind === "delivery" ? (item.stage === "conflict" ? "取り込み時の衝突を確認" : "この作業を取り込みますか？") : item.reason}</span>
+            <ChevronDown size={16} aria-hidden="true" />
+          </button></h2>
+          {expanded && <DecisionDetail key={item.kind === "ask" ? item.card.cardSha256 : item.stage + item.reason} project={project} item={item} readOnly={readOnly} />}
+        </li>;
+      })}
+    </ul>
+  </>;
+}
+
+function DecisionDetail({ project, item, readOnly }: { project: string; item: Decision; readOnly: boolean }) {
+  const [plan, setPlan] = useState<DeliveryPlan>();
+  const { pending, error, run } = useDecisionAction(project, String(readOnly));
+  const thread = item.thread;
+  const disabled = readOnly || !!pending;
+  const href = thread && thread !== "coord" ? threadHash(project, thread) : projectHash(project);
+  return <div className="decision-detail">
+    {item.kind === "ask" && <>
+      {item.card.tainted && <Badge tone="amber">外部参照あり</Badge>}
+      {cardOptions(item.card).map((option) =>
+        <div className="decision-option" key={option.number}>
+          <Button size="sm" variant={option.recommended ? "primary" : "secondary"} disabled={disabled}
+            pending={pending === String(option.number) ? "回答中…" : undefined}
+            onClick={() => run(String(option.number), async (signal) => {
+              const base = projectBase(project) + "/cards/" + encodeURIComponent(item.card.card);
+              const credential = await sign(base + "/challenge", { option: option.number }, signal);
+              signal.throwIfAborted();
+              await api(base + "/answer", { credential });
+            })}>{option.label}{option.recommended && "（推奨）"}</Button>
+          <p>{option.consequence}</p>
+        </div>)}
+    </>}
+    {item.kind === "delivery" && <>
+      <p className="decision-reason">{item.reason}</p>
+      {thread && item.stage !== "conflict" && <>
+        {plan && <pre className="decision-plan">{describePlan(plan)}</pre>}
+        <Button variant="merge" disabled={disabled} pending={pending ? (plan ? "承認中…" : "納品案を確認中…") : undefined}
+          onClick={() => run("delivery", async (signal) => {
+            const base = threadBase(project, thread);
+            const body = { verdict: "adopted", merge: true };
+            if (!plan) {
+              const result = await api<ChallengeResponse>(base + "/close-challenge", body, signal);
+              if (!result.plan) throw new Error("納品案を取得できません");
+              setPlan(result.plan);
+              return;
+            }
+            try {
+              const credential = await sign(base + "/close-challenge", { ...body, planId: plan.id }, signal);
+              signal.throwIfAborted();
+              await api(base + "/close", { credential });
+            } finally {
+              setPlan(undefined);
+            }
+          })}>{plan ? (plan.intermediate ? plan.target + " に中間統合する" : plan.defaultBranch + " に納品して枝を消す") : "納品案を確認"}</Button>
+      </>}
+    </>}
+    {item.kind !== "ask" && <a href={href}>{thread && thread !== "coord" ? "スレッドを開く" : "調整役を開く"}</a>}
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
