@@ -11,7 +11,7 @@ import type { ThreadState } from "./types.ts";
 import { registerRuntime } from "./runtime.ts";
 import { milliseconds } from "../proc.ts";
 import { cancel, resume } from "../run.ts";
-import { acquireKeyedLock, errorMessage } from "../state.ts";
+import { acquireKeyedLock, keyedLockHeld, failure, errorMessage } from "../state.ts";
 import type { Failure, SessionRecord } from "../state.ts";
 import { wakeBody } from "./body.ts";
 import { compactStep, compacting } from "./compact.ts";
@@ -44,8 +44,10 @@ import {
 import type { Event, NewEvent, ProjectConfig } from "./store.ts";
 import { memoryHead, processProposals } from "./memory.ts";
 import { record as recordOutcome } from "./route.ts";
-import { newThread, recordLookup, startWaiting } from "./thread.ts";
-import { observeCheckout } from "./git.ts";
+import { failedTurnProblem, newThread, recordLookup, startWaiting } from "./thread.ts";
+import { sshWatcher } from "./ssh-watch.ts";
+import type { SshGate } from "./ssh-watch.ts";
+import { isSshLocked, observeCheckout } from "./git.ts";
 import { observedDelivery, resumeDeliveries } from "./delivery.ts";
 import { startVerifies, verifyConfig, verifyOf } from "./verify.ts";
 import { collectClaims, retractStale, steerRunning } from "./steer.ts";
@@ -75,10 +77,11 @@ function failOrphans(dir: string, project: string, list: ThreadView[], graceMs: 
   for (const view of list) {
     if (view.thread === COORD || view.casmId === null || view.createdAt === null) continue;
     if (view.state !== "working" || view.after.length > 0) continue;
-    if (lookup(view.casmId) !== null) continue;
+    if (lookup(view.casmId) !== null || keyedLockHeld(dir, "launch:" + view.casmId)) continue;
     if (now - Date.parse(view.createdAt) < graceMs) continue;
     appendEvents(dir, project, (events) =>
-      events.some((e) => e.thread === view.thread && e.kind === "thread.failed")
+      recordLookup(dir)(view.casmId!) ||
+      deriveThread(events, view.thread, recordLookup(dir)).state !== "working"
         ? []
         : [{ kind: "thread.failed", origin: "hub", thread: view.thread, reason: "no record" }],
     );
@@ -153,6 +156,7 @@ function reportAndClose(
   project: string,
   config: ProjectConfig,
   env: NodeJS.ProcessEnv,
+  ssh?: SshGate,
 ): void {
   const { events: initialEvents, list } = views(dir, project);
   // All recipients of a completion are written in one append. A restart can skip that whole fan-out.
@@ -173,8 +177,9 @@ function reportAndClose(
     const observed =
       candidate.state !== "done" &&
       candidate.casmId &&
+      !ssh?.blocked(candidate.thread) &&
       !approvedDelivery(initialEvents, candidate.thread)
-        ? observedDelivery(recordLookup(dir)(candidate.casmId), config.defaultBranch, env)
+        ? observedDelivery(recordLookup(dir)(candidate.casmId), config.defaultBranch, env, ssh)
         : null;
     appendEvents(dir, project, (events) => {
       const lookup = recordLookup(dir);
@@ -314,7 +319,7 @@ async function wake(
       );
       continue;
     }
-    const recovering = view.state === "failed";
+    const recovering = view.thread === COORD && view.state === "failed";
     const previous = view.casmId ? recordLookup(dir)(view.casmId) : null;
     const interrupted = previous?.reason === "interrupted" && !recovering;
     const coordPrevious = view.thread === COORD ? previous : null;
@@ -403,6 +408,10 @@ async function wake(
           turn: 1,
         });
       } else {
+        if (view.state === "failed") {
+          const problem = failedTurnProblem(events, view, previous);
+          if (problem) throw failure(2, problem);
+        }
         const record = await resume(view.handle!, body.text, 1800, workerEnv, dir, undefined, true);
         append(dir, project, {
           kind: "delivered",
@@ -416,7 +425,7 @@ async function wake(
       woke += 1;
     } catch (error) {
       const failed = error as Failure;
-      if (failed.exitCode === 4 || view.state === "failed") continue;
+      if (failed.exitCode === 4 || recovering) continue;
       const reason = errorMessage(failed).slice(0, 500);
       if (view.thread === COORD) {
         // Failed wakes are kept in the ledger so --once runs and restarts count them too.
@@ -500,6 +509,7 @@ export async function sweep(
   project: string,
   options: HubOptions,
   stopping = () => false,
+  ssh?: SshGate,
 ): Promise<number> {
   const release = acquireKeyedLock(dir, `sweep:${project}`);
   try {
@@ -516,20 +526,21 @@ export async function sweep(
       const deps = waitingDependencies(view, byThread);
       return deps.length === 0 || deps.some((dep) => dep.state === "failed");
     });
-    if (startable) await startWaiting(dir, env, project, canStart);
+    if (startable) await startWaiting(dir, env, project, canStart, ssh);
     if (stopping()) return 0;
     const requestEvents = visible(startable ? readEvents(dir, project) : snapshot.events);
     if (unhandledRequests(requestEvents).some((request) => request.cardId === null))
-      await processRequests(dir, env, project, config, canStart);
+      await processRequests(dir, env, project, config, canStart, ssh);
     if (stopping()) return 0;
     limitSends(dir, project, config, readEvents(dir, project));
     try {
-      observeCheckout(config.repo, config.defaultBranch, env);
+      if (!ssh?.blocked("checkout")) observeCheckout(config.repo, config.defaultBranch, env);
     } catch (error) {
+      if (isSshLocked(error)) ssh?.wait("checkout", error);
       options.report?.(project + " の既定の枝を確認できません: " + errorMessage(error as Error));
     }
-    resumeDeliveries(dir, project, views(dir, project).list, env);
-    reportAndClose(dir, project, config, env);
+    resumeDeliveries(dir, project, views(dir, project).list, env, ssh);
+    reportAndClose(dir, project, config, env, ssh);
     const review = views(dir, project);
     startVerifies(
       dir,
@@ -620,12 +631,14 @@ export async function runHub(
       report(`${project}: 状態を読めない（${errorMessage(error as Error)}）`);
     }
   };
-  const controller = new AbortController();
+  let sleeper = new AbortController();
+  const watcher = options.once ? null : sshWatcher(dir, env, () => sleeper.abort());
   let stop = false;
   const onSignal = (): void => {
     if (!stop) report("止める（動いている巡回が終わるまで待つ。エージェントは止めない）");
     stop = true;
-    controller.abort();
+    sleeper.abort();
+    watcher?.abort();
   };
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
@@ -649,11 +662,19 @@ export async function runHub(
       );
     for (const project of first) tell(project);
     for (;;) {
+      watcher?.check();
       const projects = options.project === undefined ? listProjects(dir) : [options.project];
       for (const project of projects) {
         if (stop) break;
         try {
-          result.woke += await sweep(dir, env, project, options, () => stop);
+          result.woke += await sweep(
+            dir,
+            env,
+            project,
+            options,
+            () => stop,
+            watcher?.project(project),
+          );
         } catch (error) {
           if (options.project !== undefined) throw error;
           report(`${project}: ${errorMessage(error as Error)}`);
@@ -665,22 +686,27 @@ export async function runHub(
         return result;
       }
       try {
-        await delay(pollMs, undefined, { signal: controller.signal });
+        await delay(pollMs, undefined, { signal: sleeper.signal });
       } catch (error) {
-        if (!stop) throw error;
+        if (!sleeper.signal.aborted) throw error;
       }
+      sleeper = new AbortController();
       if (stop) {
         report(`止まった（起こしたエージェント ${result.woke} 回）`);
         return result;
       }
     }
   } finally {
-    process.off("SIGINT", onSignal);
-    process.off("SIGTERM", onSignal);
-    release();
-    if (stopped?.()) {
-      result.relaunch = true;
-      report("新しいコードで起き直すために終わる（サービス管理が起こし直す）");
+    try {
+      await watcher?.stop();
+    } finally {
+      process.off("SIGINT", onSignal);
+      process.off("SIGTERM", onSignal);
+      release();
+      if (stopped?.()) {
+        result.relaunch = true;
+        report("新しいコードで起き直すために終わる（サービス管理が起こし直す）");
+      }
     }
   }
 }

@@ -1,3 +1,4 @@
+import { registerRuntime, setHubSsh } from "../src/project/runtime.ts";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { statSync } from "node:fs";
@@ -191,4 +192,35 @@ test("ntfySender posts the body with a Click header", async () => {
   } finally {
     server.close();
   }
+});
+
+test("one SSH notice per wait, including a web restart with no ledger movement", async (t) => {
+  const box = projectBox();
+  const finish = registerRuntime(box.dir, "hub", box.env);
+  t.after(() => {
+    finish();
+    box.cleanup();
+  });
+  const r = recorder();
+  const ssh = {
+    locked: true,
+    since: "first",
+    watcher: "keys" as const,
+    command: "keys ssh unlock",
+    error: "private Git error",
+  };
+  const wait = (since: string) =>
+    setHubSsh(box.dir, { state: { ...ssh, since }, operations: { demo: ["checkout"] } });
+  const run = (now: number) => notifyOnce(box.dir, config, r.send, { now: () => now });
+  await run(0);
+  wait("first");
+  await run(1);
+  await run(2 * RATE_MS);
+  assert.equal(r.sent.length, 1);
+  assert.match(r.sent[0]!.body, /SSH 鍵の解錠/);
+  assert.ok(!r.sent[0]!.body.includes("private"));
+  setHubSsh(box.dir, null);
+  wait("second");
+  await run(3 * RATE_MS);
+  assert.equal(r.sent.length, 2);
 });

@@ -18,6 +18,11 @@ export const KNOWN = new Set([
   "project.archived",
   "project.unarchived",
   "thread.created",
+  "thread.deferred",
+  "thread.started",
+  "thread.base",
+  "delivery.rechecked",
+  "delivery.prepare",
   "thread.failed",
   "thread.closed",
   "delivery.approved",
@@ -252,11 +257,22 @@ export function deriveThread(
     state = "failed";
     reason = (coordFailed.reason as string) ?? null;
   } else if (record !== null && record.status === "running") state = "working";
-  else if (record === null)
+  else if (
+    record === null &&
+    thread !== COORD &&
+    (lastTurn?.status === "failed" ||
+      mine.some((e) => e.kind === "thread.started") ||
+      (lastTurn && (created?.awaitingBase || mine.some((e) => e.kind === "thread.deferred"))))
+  ) {
+    state = "failed";
+    reason = "スレッドのセッション記録がありません";
+  } else if (record === null)
     state =
       session === null
         ? "idle"
-        : Array.isArray(created?.after) && (created.after as string[]).length > 0
+        : created?.awaitingBase === true ||
+            (Array.isArray(created?.after) && created.after.length > 0) ||
+            mine.some((e) => e.kind === "thread.deferred")
           ? "waiting"
           : "working";
   else if (missingTurn || (record.status === "failed" && record.turns.length === 0)) {
@@ -284,7 +300,10 @@ export function deriveThread(
     (e) =>
       e.kind === "thread.target" || (e.kind === "delivery.progress" && e.stage === "integrated"),
   );
-  const target = selection?.kind === "thread.target" ? selection : created;
+  const target =
+    selection?.kind === "thread.target"
+      ? selection
+      : (mine.findLast((e) => e.kind === "thread.base") ?? created);
   return {
     thread,
     delivery: deliveryState(mine, record, state),

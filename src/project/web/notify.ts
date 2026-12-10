@@ -5,6 +5,7 @@
 // not send the same event twice, and a failed send does not hold the ledger up.
 import { join } from "node:path";
 import { acquireKeyedLock, atomicWrite, isMissing, privateRead } from "../../state.ts";
+import { hubRuntime } from "../runtime.ts";
 import { visible } from "../derive.ts";
 import { COORD, listProjects, requireActiveProject, readEvents } from "../store.ts";
 import type { Event } from "../store.ts";
@@ -16,7 +17,7 @@ const TITLE_CHARS = 40;
 const RETRIES = 3;
 
 type Position = { seq: number; last: Record<string, number> };
-type NotifyState = { projects: Record<string, Position> };
+type NotifyState = { ssh?: { since: string; at: number }; projects: Record<string, Position> };
 export type Notice = { project: string; thread: string; kind: string; title: string };
 export type Sender = (body: string, click: string) => Promise<void>;
 
@@ -37,6 +38,7 @@ function writeState(dir: string, state: NotifyState): void {
 }
 
 const LABELS: Record<string, string> = {
+  ssh_locked: "SSH 鍵の解錠を待っています",
   card: "カード",
   review_ready: "確認待ち",
   failed: "失敗",
@@ -168,18 +170,41 @@ function takeNotices(dir: string, project: string, now: number): Notice[] {
     const tail = events.at(-1)?.seq ?? 0;
     return withNotifyState(dir, (state) => {
       const position = Object.hasOwn(state.projects, project) ? state.projects[project] : undefined;
+      const ssh = hubRuntime(dir)?.sshWait;
+      const notices: Notice[] = [];
+      if (
+        ssh?.state.locked &&
+        Object.hasOwn(ssh.operations, project) &&
+        state.ssh?.since !== ssh.state.since
+      ) {
+        const previous = state.ssh?.at ?? -Infinity;
+        if (now - previous >= RATE_MS) {
+          notices.push({
+            project,
+            thread: COORD,
+            kind: "ssh_locked",
+            title: "端末で鍵を解錠してください",
+          });
+          state.ssh = { since: ssh.state.since, at: now };
+        }
+      }
       if (!position) {
         state.projects[project] = { seq: tail, last: {} };
         writeState(dir, state);
-        return [];
+        return notices;
       }
-      if (tail <= position.seq) return [];
-      const notices = pick(project, events, position.seq).filter((notice) => {
-        const key = `${notice.thread}\n${notice.kind}`;
-        if (now - (position.last[key] ?? -Infinity) < RATE_MS) return false;
-        position.last[key] = now;
-        return true;
-      });
+      if (tail <= position.seq) {
+        if (notices.length) writeState(dir, state);
+        return notices;
+      }
+      notices.push(
+        ...pick(project, events, position.seq).filter((notice) => {
+          const key = `${notice.thread}\n${notice.kind}`;
+          if (now - (position.last[key] ?? -Infinity) < RATE_MS) return false;
+          position.last[key] = now;
+          return true;
+        }),
+      );
       for (const [key, at] of Object.entries(position.last))
         if (now - at >= RATE_MS) delete position.last[key];
       position.seq = tail;

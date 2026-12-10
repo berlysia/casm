@@ -1,3 +1,4 @@
+import type { SshState } from "../types.ts";
 import type { DeliveryPlan, Event, InboxJson, ThreadView, VerifyView } from "../types.ts";
 
 // JSON data exchanged by the server and browser.
@@ -49,10 +50,11 @@ export type DiagnosticBlock = {
   summary: string;
   resolution: string;
 } & (
+  | { kind: "ssh_locked"; action: "unlock_ssh"; command: string }
   | { kind: "hub_stopped"; action: "start_hub"; command: string }
   | { kind: "project_archived"; action: "unarchive_project" }
   | { kind: "failed"; action: "renew_coord"; command: string; error: string | null }
-  | { kind: "failed"; action: "close_or_redo"; error: string | null }
+  | { kind: "failed"; action: "close_or_redo" | "send_to_resume"; error: string | null }
   | { kind: "working"; action: "wait" | "interrupt_coord" }
   | { kind: "compacting"; action: "interrupt_coord" }
   | { kind: "blocked_card"; action: "answer_card"; cardId: string }
@@ -69,13 +71,18 @@ export type DiagnosticBlock = {
     }
 );
 
+export type DeliveryBlockCode = DiagnosticBlock["kind"];
+export type DeliveryActionKind = DiagnosticBlock["action"];
+
 export type PendingRequestItem = {
   seq: number;
   title: string;
   agent: string;
-  reason: "approval_card" | "concurrency_full" | "hub_stopped" | "pending_sweep";
   cardId: string | null;
-};
+} & (
+  | { reason: "approval_card" | "concurrency_full" | "hub_stopped" | "pending_sweep" }
+  | ({ reason: "ssh_locked" } & Extract<DiagnosticBlock, { kind: "ssh_locked" }>)
+);
 export type ThreadDiagnostic = {
   thread: string;
   block: DiagnosticBlock | null;
@@ -88,6 +95,7 @@ export type ThreadDiagnostic = {
 };
 export type DiagnosticsResponse = {
   hub: {
+    ssh: SshState | null;
     running: boolean;
     maxConcurrent: number | null;
     activeCount: number;

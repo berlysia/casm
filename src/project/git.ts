@@ -12,11 +12,12 @@ export function repoGit(repo: string, args: string[], env = process.env) {
 }
 export function git(repo: string, args: string[], env = process.env): string {
   const result = repoGit(repo, args, env);
-  if (result.status !== 0)
-    throw failure(
-      4,
-      (result.stderr?.trim() || result.error?.message || "git " + args[0] + " failed").slice(-600),
-    );
+  if (result.status !== 0) {
+    const message = result.stderr?.trim() || result.error?.message || "git " + args[0] + " failed";
+    // Keep an actionable SSH diagnostic even when Git appends a long generic footer.
+    const diagnostic = message.split("\n").find(isSshLocked);
+    throw failure(4, diagnostic ? diagnostic.slice(0, 600) : message.slice(-600));
+  }
   return result.stdout.trim();
 }
 export function hasOrigin(repo: string, env = process.env): boolean {
@@ -58,9 +59,22 @@ export function observeCheckout(
   if ((lastObservation.get(repo) ?? 0) + 60_000 > Date.now()) return;
   lastObservation.set(repo, Date.now());
   if (!hasOrigin(repo, env)) return;
-  const base = defaultBranch(repo, fallback, env);
-  if (repoGit(repo, ["symbolic-ref", "-q", "--short", "HEAD"], env).stdout?.trim() === base) return;
-  latestBase(repo, base, env);
-  if (repoGit(repo, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"], env).status !== 0)
-    git(repo, ["remote", "set-head", "origin", base], env);
+  try {
+    const base = defaultBranch(repo, fallback, env);
+    if (repoGit(repo, ["symbolic-ref", "-q", "--short", "HEAD"], env).stdout?.trim() === base)
+      return;
+    latestBase(repo, base, env);
+    if (repoGit(repo, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"], env).status !== 0)
+      git(repo, ["remote", "set-head", "origin", base], env);
+  } catch (error) {
+    if (isSshLocked(error)) lastObservation.delete(repo);
+    throw error;
+  }
+}
+
+export function isSshLocked(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /\bssh-route:\s*no key in the agent\b|\bkeys\s+ssh\s+unlock\b|\bpermission denied\s*\(publickey(?:,[\w-]+)*\)/i.test(
+    message,
+  );
 }

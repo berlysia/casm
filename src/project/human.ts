@@ -12,7 +12,7 @@ import type { Card } from "./derive.ts";
 import { textProblem } from "./protocol.ts";
 import { appendEvents, checkCard, checkThread, COORD, requireActiveProject } from "./store.ts";
 import type { Event, NewEvent, Origin } from "./store.ts";
-import { branchRef, recordLookup, threadView } from "./thread.ts";
+import { branchRef, failedTurnProblem, recordLookup, threadView } from "./thread.ts";
 
 export type Tty = { stdin: boolean; stderr: boolean };
 const AGENT_MARKERS = ["CASM_DEPTH", "CASM_SELF", "CASM_PARENT", ...AGENT_HINTS];
@@ -174,8 +174,14 @@ function writeMessage(
     const view = deriveThread(events, thread, lookup);
     if (thread !== COORD && view.createdSeq === null)
       throw failure(2, "Thread not found: " + thread);
-    if (thread !== COORD && (view.state === "done" || view.state === "failed"))
+    if (thread !== COORD && view.state === "done")
       throw failure(2, "Thread is " + view.state + "; start a new thread — 続きは調整役に頼む");
+    if (thread !== COORD && view.state === "failed") {
+      const problem = failedTurnProblem(events, view, view.casmId ? lookup(view.casmId) : null);
+      if (problem) throw failure(2, "Thread is failed: " + problem);
+      if (author.origin !== "human" && !author.vouched && author.from !== COORD)
+        throw failure(2, "再開には人または調整役からの追送が必要です");
+    }
     const message: NewEvent = {
       kind: "message",
       ...author,
@@ -281,7 +287,9 @@ export function recordTarget(
     const view = deriveThread(events, thread, lookup);
     if (!view.createdSeq || view.state === "done") throw failure(2, "Expected an open thread");
     const record = view.casmId ? lookup(view.casmId) : null;
-    const created = events.find((e) => e.seq === view.createdSeq)!;
+    const created = events.findLast(
+      (e) => e.seq === view.createdSeq || (e.kind === "thread.base" && e.thread === thread),
+    )!;
     const repo =
       record?.worktree?.repo ??
       (typeof created.cwd === "string" ? created.cwd : requireActiveProject(dir, project).repo);

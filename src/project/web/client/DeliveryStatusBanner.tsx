@@ -157,6 +157,7 @@ function BlockActions({
 }
 
 const requestLabels = {
+  ssh_locked: "SSH 鍵の解錠待ち",
   approval_card: "承認待ち",
   concurrency_full: "同時実行枠待ち",
   hub_stopped: "Hub 起動待ち",

@@ -30,11 +30,23 @@ function status(stage: keyof typeof stages, reason?: unknown): DeliveryStatus {
     reason: typeof reason === "string" ? reason : null,
   };
 }
+export function preparationWait(events: Event[], thread?: string) {
+  const last = events.findLast(
+    (e) =>
+      (thread === undefined || e.thread === thread) &&
+      ["delivery.prepare", "delivery.progress", "delivery.approved", "thread.closed"].includes(
+        e.kind,
+      ),
+  );
+  return last?.kind === "delivery.prepare" && last.waiting === true ? last : null;
+}
 export function deliveryState(
   mine: Event[],
   record: SessionRecord | null,
   state: ThreadState,
 ): DeliveryStatus | undefined {
+  const waiting = preparationWait(mine);
+  if (waiting) return status("review", waiting.reason);
   const last = mine.findLast((e) =>
     ["delivery.approved", "delivery.progress", "thread.closed"].includes(e.kind),
   );
