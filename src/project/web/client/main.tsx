@@ -23,6 +23,14 @@ import { Workspace } from "./Workspace.tsx";
 import { ThreadError, ThreadPane, RetryThread } from "./ThreadPane.tsx";
 import "../static/style.css";
 
+const preventZoom = (event: Event) => event.preventDefault();
+if (navigator.maxTouchPoints > 0) {
+  // iOS Safari can ignore viewport scale limits. Cancel its multi-touch gesture events.
+  const options = { capture: true, passive: false };
+  document.addEventListener("gesturestart", preventZoom, options);
+  document.addEventListener("gesturechange", preventZoom, options);
+}
+
 const cache = new QueryClient({
   defaultOptions: {
     queries: {
