@@ -5,13 +5,13 @@ import type { DeliveryPlan } from "../../src/project/types.ts";
 import type { DiagnosticsResponse } from "../../src/project/web/types.ts";
 import {
   at,
-  base,
   event,
   origin,
-  project,
+  project as fixtureProject,
   response,
   serveWorkspace,
   shots,
+  staticHash,
   thread,
 } from "./shot-fixture.ts";
 
@@ -19,9 +19,12 @@ test.use({
   browserName: "firefox",
   launchOptions: process.env.FIREFOX_BIN ? { executablePath: process.env.FIREFOX_BIN } : {},
   colorScheme: "light",
+  hasTouch: true,
 });
 
 const secure = origin.replace("http:", "https:");
+const project = fixtureProject + "-release-integration-work";
+const base = "/api/p/" + project;
 const workspace = secure + "/#/p/" + project;
 const workerId = "t-00000001";
 const otherId = "t-00000002";
@@ -52,7 +55,7 @@ const plan: DeliveryPlan = {
 };
 
 async function fixture(page: Page) {
-  const coord = thread("coord", "調整役", "idle");
+  const coord = { ...thread("coord", "調整役", "idle"), model: "codex-long-context-" + token };
   const worker = {
     ...thread(workerId, "モバイル表示の修正 " + token, "failed"),
     branch,
@@ -79,6 +82,8 @@ async function fixture(page: Page) {
     recommended: 0,
   });
   coord.cards = [...cardsOf([question]).values()];
+  const topic = "mobile-layout-regression";
+  const file = workerId + "/" + path;
   const coordEvents = [
     event(1, "thread.requested", {
       title: "端末表示の動作確認 " + token.slice(0, 56),
@@ -87,10 +92,13 @@ async function fixture(page: Page) {
     event(2, "report", { about: otherId, state: "review_ready", origin: "hub" }),
     question,
     event(4, "reply", {
+      replyTo: 3,
       text: [
         "長い URL・コード・表の表示例",
         "",
         url,
+        "",
+        "参照ファイル `" + path + "`",
         "",
         "\x60\x60\x60ts",
         'const address = "' + url + '";',
@@ -164,7 +172,7 @@ async function fixture(page: Page) {
       repos: [plan.repo],
       proposals: [],
     },
-    "/api/system": { staticHash: "fixture", web: service, hub: service },
+    "/api/system": { staticHash, web: service, hub: service },
     "/api/models": { agents: [] },
     [base + "/inbox"]: {
       hub: { running: true },
@@ -173,8 +181,10 @@ async function fixture(page: Page) {
       coordinator: { agent: "codex", model: null, effort: null },
     },
     [base + "/diagnostics"]: diagnostics,
-    [base + "/memory"]: { topics: [] },
-    [base + "/files"]: { files: [] },
+    [base + "/memory"]: { topics: [{ topic, description: url, at }] },
+    [base + "/memory/" + topic]: { body: coordEvents.at(-1)!.text },
+    [base + "/files"]: { files: [{ path: file, thread: workerId, bytes: 1024, at }] },
+    [base + "/files/" + file]: { text: path },
     [base + "/threads/coord"]: response(coord, coordEvents),
     [base + "/threads/" + otherId]: response(other, []),
     [workerPath]: { ...response(worker, workerEvents), diff },
@@ -195,26 +205,34 @@ async function fixture(page: Page) {
     window.EventSource = class extends Native {
       constructor(streamUrl: string | URL) {
         super(streamUrl);
-        if (!String(streamUrl).startsWith("/api/p/")) return;
+        if (!String(streamUrl).endsWith("/events") || !String(streamUrl).startsWith("/api/p/"))
+          return;
         this.close();
         window.addEventListener("fixture-change", () => this.dispatchEvent(new Event("changed")));
       }
     };
   });
   await serveWorkspace(page, responses, secure);
-  return { errors, copied, diagnostics, failed, worker, workerEvents };
+  return { errors, copied, diagnostics, failed, worker, workerEvents, coord };
 }
 
 async function fits(page: Page, state: string) {
   const metrics = await page.evaluate(() => {
-    const width = window.innerWidth;
-    const localScroll = "pre, .md-table-scroll, .d2h-file-diff, select";
+    const width = document.documentElement.clientWidth;
+    const localScroll = "pre, .md-table-scroll, .d2h-file-diff";
     const outside = [...document.querySelectorAll("body *")].flatMap((element) => {
       // These descendants can intentionally extend into their local scrollport.
-      if (element.parentElement?.closest(localScroll)) return [];
+      const local = element.parentElement?.closest(localScroll);
+      if (local && ["auto", "scroll"].includes(getComputedStyle(local).overflowX)) return [];
+      if (element instanceof HTMLOptionElement) return []; // The native select popup has its own window.
       const rect = element.getBoundingClientRect();
       if (!rect.width || !rect.height || !element.checkVisibility()) return [];
-      if (rect.right <= width && rect.left >= 0) return [];
+      const pane = element.closest(".pane")?.getBoundingClientRect();
+      if (
+        rect.right <= Math.min(width, pane?.right ?? width) &&
+        rect.left >= Math.max(0, pane?.left ?? 0)
+      )
+        return [];
       return [
         element.tagName +
           "." +
@@ -227,19 +245,31 @@ async function fits(page: Page, state: string) {
       ];
     });
     const panes = [
-      ...document.querySelectorAll(".pane, .pane-scroll, .delivery-banner, .system-actions"),
+      ...document.querySelectorAll(
+        "html, body, #root, #main, .topbar, .workspace, .ws-tabs, .ws-grid, .pane, .pane-scroll, .pane-head, .pane-foot, .delivery-banner, .system-actions, .library, .library-body, .library-list, .library-reader, .chat, .project-card, .composer",
+      ),
     ]
       .filter((element) => element.checkVisibility() && element.clientWidth)
       .filter((element) => element.scrollWidth > element.clientWidth)
       .map(
         (element) =>
-          element.className + " (" + element.scrollWidth + " > " + element.clientWidth + ")",
+          (element.id || element.className || element.tagName) +
+          " (" +
+          element.scrollWidth +
+          " > " +
+          element.clientWidth +
+          ")",
       );
-    return { width, scrollWidth: document.documentElement.scrollWidth, outside, panes };
+    const scrolling = document.scrollingElement!;
+    scrolling.scrollLeft = width;
+    const pageScroll = scrolling.scrollLeft;
+    scrolling.scrollLeft = 0;
+    return { inner: window.innerWidth, outside, panes, pageScroll };
   });
-  expect(metrics.scrollWidth, state).toBeLessThanOrEqual(metrics.width);
-  expect(metrics.outside, state).toEqual([]);
+  expect(metrics.inner, state).toBe(page.viewportSize()!.width);
+  expect(metrics.pageScroll, state).toBe(0);
   expect(metrics.panes, state).toEqual([]);
+  expect(metrics.outside, state).toEqual([]);
   await expect(page.locator("style, [style]")).toHaveCount(0);
 }
 
@@ -269,6 +299,8 @@ async function capture(page: Page, name: string) {
 }
 
 for (const [width, height] of [
+  [320, 740],
+  [430, 932],
   [360, 800],
   [375, 812],
   [390, 844],
@@ -276,9 +308,13 @@ for (const [width, height] of [
   test(`mobile screens fit within ${width}×${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     const { errors, copied } = await fixture(page);
+    await page.goto(secure + "/enroll#fixture");
+    await page.getByRole("textbox").fill(token);
+    await fits(page, "端末の登録");
     await page.goto(secure + "/");
     await expect(page.locator(".project-card")).toBeVisible();
     await fits(page, "プロジェクト一覧");
+    if (width === 320) await capture(page, "overflow-projects-320");
     await page.getByText("プロジェクト管理", { exact: true }).click();
     await page.getByText("新しいプロジェクト", { exact: true }).click();
     await expect(page.locator('select[name="repo"]')).toContainText(plan.repo);
@@ -293,6 +329,10 @@ for (const [width, height] of [
       "端末で鍵を解錠すると自動で動き出します（画面での再操作は不要です）",
     );
     await expect(banner).toContainText("SSH 鍵の解錠待ち");
+    await main.locator(".coord-model > summary").click();
+    await expect(main.locator(".coord-model-form")).toBeVisible();
+    await fits(page, "調整役のモデル選択");
+    await main.locator(".coord-model > summary").click();
     const copy = banner.getByRole("button", { name: "SSH 解錠コマンドをコピー" });
     await copy.click();
     await expect.poll(() => copied).toEqual([command]);
@@ -301,10 +341,12 @@ for (const [width, height] of [
     await horizontalScroll(content.locator("pre"));
     await horizontalScroll(content.locator(".md-table-scroll"));
     await fits(page, "調整役の Markdown と SSH 待機");
-    if (width === 360) {
-      await content.scrollIntoViewIfNeeded();
-      await capture(page, "mobile-fit-360");
-    }
+    await main.locator(".quote-link").click();
+    await main.locator(".reply-action").last().click();
+    await expect(main.locator(".reply-preview")).toBeVisible();
+    await main.getByRole("textbox").fill(path);
+    await fits(page, "引用返信の入力欄");
+    await main.getByRole("button", { name: "返信を解除" }).click();
     await main.getByRole("button", { name: "未回答の質問 1 件へ移動" }).click();
     await expect(main.getByRole("button", { name: /こちらを確認する/ })).toContainText(
       url.slice(0, 60),
@@ -325,6 +367,18 @@ for (const [width, height] of [
     const list = page.locator(".pane-list");
     await expect(list.getByText("統合処理中…（納品中）", { exact: true })).toBeVisible();
     await fits(page, "スレッド一覧");
+    if (width === 360) await capture(page, "overflow-threads-360");
+    const library = page.getByRole("dialog", { name: "記憶と棚" });
+    for (const name of ["記憶", "棚"]) {
+      await list.getByRole("button", { name: new RegExp(name) }).click();
+      const item = library.locator(".library-item");
+      await expect(item).toBeVisible();
+      await fits(page, name + "の一覧");
+      await item.click();
+      await expect(library.locator(".library-reader-body")).toContainText(path);
+      await fits(page, name + "の本文");
+      await library.getByRole("button", { name: "閉じる" }).click();
+    }
     await list.getByRole("link", { name: /長い題のスレッド/ }).click();
     const sub = page.locator(".pane-sub");
     await expect(sub.locator(".thread-processing")).toContainText("統合処理中…（納品中）");
@@ -342,7 +396,7 @@ for (const [width, height] of [
     await fits(page, "長いパスと差分");
     if (width === 390 && process.env.CASM_CAPTURE_MOBILE_SHOTS) {
       await sub.locator(".diff-file-block").scrollIntoViewIfNeeded();
-      await capture(page, "mobile-fit-diff");
+      await capture(page, "overflow-diff-390");
     }
 
     const preview = Promise.withResolvers<void>();
@@ -398,7 +452,6 @@ for (const [width, height] of [
     await expect(input).toBeEnabled();
     await expect(sub.locator(".delivery-banner")).toContainText(waiting);
     await fits(page, "SSH 待機中の失敗スレッド");
-    if (width === 390) await capture(page, "ssh-locked-failed-resume");
 
     failed.block = resume;
     diagnostics.hub.ssh = null;
@@ -460,5 +513,90 @@ for (const width of [760, 900, 1099, 1440]) {
     if (width === 1440) await expect(left).toBeVisible();
     else await expect(left).toBeHidden();
     await fits(page, "タブレットと PC のペイン");
+    await page.locator(".pane-sub").getByRole("tab", { name: /^差分/ }).click();
+    await horizontalScroll(page.locator(".d2h-file-diff"));
+    await fits(page, "複数ペインの差分");
+    await page.locator(".pane-sub").getByRole("tab", { name: "閉じる", exact: true }).click();
+    await fits(page, "複数ペインの閉じるタブ");
+    if (width < 1100) await page.getByRole("tab", { name: /スレッド一覧/ }).click();
+    await expect(left).toBeVisible();
+    await fits(page, "複数ペインのスレッド一覧");
   });
 }
+
+for (const width of [320, 390, 900]) {
+  test(`expanded live work log and Markdown at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const { coord, diagnostics } = await fixture(page);
+    coord.state = "working";
+    coord.model = "codex-long-context-preview";
+    diagnostics.coordinator.pendingRequests = [];
+    diagnostics.coordinator.block = null;
+    diagnostics.hub.ssh = null;
+    const text = [
+      "### 変更内容",
+      "対象のファイルは `" + path + "` です。",
+      "\x60\x60\x60ts",
+      'const address = "' + url + '";',
+      "\x60\x60\x60",
+      "| 対象 | リビジョン | 参照先 |",
+      "| --- | --- | --- |",
+      "| WebUI | " + sha + " | " + url + " |",
+    ].join("\n");
+    const snapshot = {
+      running: true,
+      text,
+      truncated: false,
+      steps: [{ id: "1", state: "done", kind: "command", label: path, detail: url }],
+    };
+    await page.route("**/threads/coord/live", (route) =>
+      route.fulfill({
+        contentType: "text/event-stream",
+        body: "retry: 600000\n\nevent: live\ndata: " + JSON.stringify(snapshot) + "\n\n",
+      }),
+    );
+    await page.goto(workspace);
+    const live = page.locator(".working");
+    await expect(live.getByRole("heading", { name: "変更内容" })).toBeVisible();
+    await horizontalScroll(live.locator("pre").first());
+    await horizontalScroll(live.locator(".md-table-scroll"));
+    await fits(page, "ライブログ内の Markdown");
+    if (width === 390 && process.env.CASM_CAPTURE_MOBILE_SHOTS) {
+      await live.locator(".msg-bubble").scrollIntoViewIfNeeded();
+      await capture(page, "overflow-chat-390");
+    }
+    await live.getByText("作業ログ", { exact: true }).click();
+    await expect(live.locator(".working-panel pre")).toHaveText(url);
+    await fits(page, "展開した作業ログ");
+  });
+}
+
+test("a newer first system event offers the new page and preserves a draft on reload", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await fixture(page);
+  await page.route("**/api/events", (route) =>
+    route.fulfill({
+      contentType: "text/event-stream",
+      body: 'retry: 600000\n\nevent: system\ndata: {"staticHash":"new-version","hub":{},"web":{}}\n\n',
+    }),
+  );
+  await page.goto(workspace);
+  const input = page.locator(".pane-main textarea");
+  await input.fill(path);
+  const update = page.getByRole("button", { name: "新しい画面を読み込む（静的更新）" });
+  await expect(update).toBeEnabled();
+  await page.locator(".coord-model > summary").click();
+  const agent = page.locator(".coord-model-form select").first();
+  await agent.selectOption("claude");
+  await expect(update).toBeDisabled();
+  await agent.selectOption("codex");
+  await expect(update).toBeEnabled();
+  await page.locator(".coord-model > summary").click();
+  await fits(page, "静的更新を検知したヘッダー");
+  await page.unroute("**/api/events");
+  await Promise.all([page.waitForEvent("load"), update.click()]);
+  await expect(input).toHaveValue(path);
+  await expect(update).toHaveCount(0);
+});

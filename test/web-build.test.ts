@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { webStaticHash } from "../src/project/runtime.ts";
 import { buildWeb, ensureWebBuild } from "../src/project/web/build.ts";
 import { createWebHandler } from "../src/project/web/server.ts";
 
@@ -75,6 +76,7 @@ test("the handler serves the built pages and only manifest assets", async (t) =>
       .toSorted(),
   );
   const html = readFileSync(join(dir, "index.html"));
+  assert.ok(html.includes('data-static-hash="' + webStaticHash() + '"'));
   const script = Object.keys(assets).find((path) => /^\/assets\/app-[A-Z0-9]+\.js$/.test(path));
   const style = Object.keys(assets).find((path) => /^\/assets\/app-[A-Z0-9]+\.css$/.test(path));
   const diffStyle = Object.keys(assets).find((path) =>
@@ -141,9 +143,17 @@ test("handler startup builds missing output and reuses fresh output", async (t) 
   assert.equal(after.mtimeMs, before.mtimeMs);
   assert.equal(readdirSync(outdir).filter((name) => name.startsWith("build-")).length, 1);
 
+  // Restoring a previous build can leave all mtimes newer than the checkout.
+  const index = join(outdir, "current", "index.html");
+  writeFileSync(index, readFileSync(index, "utf8").replace(webStaticHash(), "0".repeat(64)));
+  await createWebHandler(outdir, config, { outdir });
+  assert.ok(readFileSync(index, "utf8").includes(webStaticHash()));
+  const repaired = statSync(manifest);
+  assert.notEqual(repaired.ino, before.ino);
+
   utimesSync(manifest, 0, 0);
   const rebuilt = await ensureWebBuild({ outdir });
-  assert.notEqual(statSync(manifest).ino, before.ino);
+  assert.notEqual(statSync(manifest).ino, repaired.ino);
   assert.equal(statSync(manifest).ino, statSync(join(rebuilt.dir, "manifest.json")).ino);
   assert.equal((await get(t, handler, "/enroll")).status, 200);
 });

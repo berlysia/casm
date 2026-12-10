@@ -31,12 +31,16 @@ const System = createContext<{
 
 export function SystemProvider({ children }: { children: ReactNode }) {
   const [state, refresh] = useState<Snapshot | null>(null);
-  const initial = useRef<string | null>(null);
+  // A server running the previous builder can still serve the new HTML template.
+  const stamp = document.documentElement.dataset.staticHash ?? "";
+  const loadedHash = useRef(/^[a-f0-9]{64}$/.test(stamp) ? stamp : null);
   useEffect(() => {
     const controller = new AbortController();
     const source = new EventSource("/api/events");
+    let received = false;
     const accept = (snapshot: Snapshot) => {
-      initial.current ??= snapshot.staticHash;
+      loadedHash.current ??= snapshot.staticHash;
+      received = true;
       refresh(snapshot);
     };
     source.addEventListener("system", (event) => {
@@ -44,10 +48,10 @@ export function SystemProvider({ children }: { children: ReactNode }) {
       accept(snapshot);
     });
     source.addEventListener("error", () => {
-      if (initial.current === null)
+      if (!received)
         void api<Snapshot>("/api/system", undefined, controller.signal)
           .then((snapshot) => {
-            if (!controller.signal.aborted && initial.current === null) accept(snapshot);
+            if (!controller.signal.aborted && !received) accept(snapshot);
           })
           .catch(() => {});
     });
@@ -58,7 +62,7 @@ export function SystemProvider({ children }: { children: ReactNode }) {
   }, []);
   return (
     <System.Provider
-      value={{ state, refresh, changed: !!state && initial.current !== state.staticHash }}
+      value={{ state, refresh, changed: !!state && loadedHash.current !== state.staticHash }}
     >
       {children}
     </System.Provider>
@@ -71,6 +75,8 @@ function formEdited() {
       "form:not(.composer) input,form select,form:not(.composer) textarea",
     ),
   ).some((field) => {
+    // Controlled forms compare to their saved settings, which may select a later option.
+    if (field.form?.hasAttribute("data-dirty")) return false;
     if (field instanceof HTMLSelectElement)
       return (
         field.selectedIndex !==

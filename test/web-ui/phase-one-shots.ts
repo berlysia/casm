@@ -10,6 +10,7 @@ import {
   response,
   serveWorkspace,
   shots,
+  staticHash,
   thread,
   workspace,
 } from "./shot-fixture.ts";
@@ -46,7 +47,7 @@ const diff = {
 async function serve(page: Page) {
   const web = { running: true, generation: "A", gitHead: "426a97b80f5c", updateAvailable: true };
   const system = {
-    staticHash: "initial",
+    staticHash,
     web,
     hub: { ...web, gitHead: null, running: false, updateAvailable: false },
   };

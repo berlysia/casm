@@ -52,6 +52,7 @@ export function CoordinatorModel({
   const [effort, setEffort] = useState(configured.effort ?? "");
   const [saving, setSaving] = useState(false);
   const pending = running !== null && !sameSetting(running, configured);
+  const dirty = !sameSetting({ agent, model: model || null, effort: effort || null }, configured);
   const options = data?.agents.find((a) => a.agent === agent);
   const fallback = options?.default.model;
   const submit = async (event: FormEvent) => {
@@ -96,7 +97,7 @@ export function CoordinatorModel({
           </span>
         )}
       </summary>
-      <form className="coord-model-form" onSubmit={submit}>
+      <form className="coord-model-form" data-dirty={dirty} onSubmit={submit}>
         <label>
           エージェント
           <select
@@ -148,11 +149,7 @@ export function CoordinatorModel({
           variant="primary"
           size="sm"
           pending={saving ? "切り替え中…" : undefined}
-          disabled={
-            archived ||
-            signing ||
-            sameSetting({ agent, model: model || null, effort: effort || null }, configured)
-          }
+          disabled={archived || signing || !dirty}
         >
           切り替える
         </Button>

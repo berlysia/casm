@@ -13,6 +13,7 @@ import {
   response,
   serveWorkspace,
   shots,
+  staticHash,
   thread,
   origin,
 } from "./shot-fixture.ts";
@@ -60,7 +61,7 @@ const events = [
 ];
 coord.undelivered = [events[3]!, events[4]!];
 const web = { running: true, generation: "A", gitHead: null, updateAvailable: false };
-const system = { staticHash: "phase-two", web, hub: web };
+const system = { staticHash, web, hub: web };
 const responses: Record<string, unknown> = { "/api/system": system };
 function sync() {
   responses[base + "/inbox"] = {

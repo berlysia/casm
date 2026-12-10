@@ -1,6 +1,15 @@
 import { expect, test as baseTest, type Locator, type Page } from "@playwright/test";
 import type { Event } from "../../src/project/types.ts";
-import { base, event, response, serveWorkspace, shots, thread, workspace } from "./shot-fixture.ts";
+import {
+  base,
+  event,
+  response,
+  serveWorkspace,
+  shots,
+  staticHash,
+  thread,
+  workspace,
+} from "./shot-fixture.ts";
 
 const coord = thread("coord", "調整役", "idle");
 const design = thread("t-0000000a", "配色を確認", "blocked");
@@ -89,7 +98,7 @@ async function fixture(page: Page) {
     [base + "/threads/coord"]: response(coord, events),
     [base + "/threads/" + design.thread]: response(design, designEvents),
     [base + "/threads/" + layout.thread]: response(layout, history(layout.thread, 201)),
-    "/api/system": { staticHash: "scroll-and-toast", web: system, hub: system },
+    "/api/system": { staticHash, web: system, hub: system },
   };
   await serveWorkspace(page, data);
   await page.route("**/live", (route) =>

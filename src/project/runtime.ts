@@ -42,6 +42,31 @@ function digest(path: string): string {
   }
 }
 
+function hashFiles(root: string, paths: string[], hash = createHash("sha256")) {
+  for (const path of paths)
+    hash.update(relative(root, path)).update("\0").update(digest(path)).update("\0");
+  return hash;
+}
+
+export function webStaticHash(root = source): string {
+  const files = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const path = join(dir, entry.name);
+      return entry.isDirectory() ? files(path) : [path];
+    });
+  const paths = [
+    ...files(join(root, "project/web/client")).toSorted(),
+    ...files(join(root, "project/web/static")).toSorted(),
+    join(root, "project/thread-state.ts"),
+    join(root, "project/types.ts"),
+    join(root, "project/web/build.ts"),
+    join(root, "../pnpm-lock.yaml"),
+    join(root, "../package.json"),
+    join(root, "../tsconfig.json"),
+  ];
+  return hashFiles(root, paths).digest("hex");
+}
+
 export function versions(root = source) {
   const ts = (sub: string) =>
     readdirSync(join(root, sub))
@@ -64,29 +89,12 @@ export function versions(root = source) {
   const project = ts("project");
   const hubLoop = join(root, "project/hub.ts");
   const terminalWatch = join(root, "project/watch.ts");
-  const group = (paths: string[], hash = createHash("sha256")) => {
-    for (const path of paths)
-      hash.update(relative(root, path)).update("\0").update(digest(path)).update("\0");
-    return hash;
-  };
-  const files = (dir: string): string[] =>
-    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-      const path = join(dir, entry.name);
-      return entry.isDirectory() ? files(path) : [path];
-    });
-  const assets = group([
-    ...files(join(root, "project/web/client")).toSorted(),
-    ...files(join(root, "project/web/static")).toSorted(),
-    join(root, "project/thread-state.ts"),
-    join(root, "../pnpm-lock.yaml"),
-    join(root, "../package.json"),
-    join(root, "../tsconfig.json"),
-  ]);
-  const shared = group([...workers, ...ts("adapters")]);
+  const shared = hashFiles(root, [...workers, ...ts("adapters")]);
   return {
-    staticHash: assets.digest("hex"),
-    hubCodeHash: group(project, shared.copy()).digest("hex"),
-    webCodeHash: group(
+    staticHash: webStaticHash(root),
+    hubCodeHash: hashFiles(root, project, shared.copy()).digest("hex"),
+    webCodeHash: hashFiles(
+      root,
       [
         ...project.filter((path) => path !== hubLoop && path !== terminalWatch),
         ...ts("project/web"),

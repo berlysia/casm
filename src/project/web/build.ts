@@ -15,6 +15,7 @@ import {
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { acquireKeyedLock, ensureState, isMissing } from "../../state.ts";
+import { webStaticHash } from "../runtime.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const client = join(import.meta.dirname, "client");
@@ -44,6 +45,7 @@ export type WebBuild = { dir: string; assets: Readonly<Record<string, string>> }
 
 export async function buildWeb({ outdir = defaultOutdir }: BuildOptions = {}): Promise<WebBuild> {
   outdir = resolve(outdir);
+  const staticHash = webStaticHash();
   const [{ build }, { default: postcss }, { default: tailwindcss }] = await Promise.all([
     import("esbuild"),
     import("postcss"),
@@ -112,9 +114,15 @@ export async function buildWeb({ outdir = defaultOutdir }: BuildOptions = {}): P
     const scriptSrc = 'src="/app.js"';
     const styleHref = 'href="/style.css"';
     const diffHref = 'data-diff-css="/diff.css"';
-    if (![scriptSrc, styleHref, diffHref].every((placeholder) => template.includes(placeholder)))
-      throw new Error("Web index template is missing its script or stylesheet reference");
+    const stamp = 'data-static-hash="__STATIC_HASH__"';
+    if (
+      ![scriptSrc, styleHref, diffHref, stamp].every((placeholder) =>
+        template.includes(placeholder),
+      )
+    )
+      throw new Error("Web index template is missing a build placeholder");
     const html = template
+      .replace(stamp, `data-static-hash="${staticHash}"`)
       .replace(scriptSrc, `src="${scriptPath}"`)
       .replace(styleHref, `href="${stylePath}"`)
       .replace(diffHref, `data-diff-css="${diffStylePath}"`);
@@ -184,7 +192,9 @@ function freshBuild(outdir: string): WebBuild | undefined {
       const stat = statSync(path, { throwIfNoEntry: false });
       return stat !== undefined && stat.isFile() && stat.mtimeMs >= newest;
     };
-    if (!fresh(manifest) || !fresh(join(dir, "index.html"))) return;
+    const index = join(dir, "index.html");
+    if (!fresh(manifest) || !fresh(index)) return;
+    if (!readFileSync(index, "utf8").includes(`data-static-hash="${webStaticHash()}"`)) return;
     const assets = JSON.parse(readFileSync(manifest, "utf8")) as WebBuild["assets"] | null;
     if (assets === null || typeof assets !== "object" || Array.isArray(assets)) return;
     const files = Object.entries(assets);
