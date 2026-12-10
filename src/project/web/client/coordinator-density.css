@@ -1,0 +1,175 @@
+@layer components {
+  .coordinator-status {
+    display: grid;
+    min-width: 0;
+  }
+
+  .coordinator-status > .delivery-banner {
+    margin-block: 0.25rem;
+  }
+
+  .coordinator-status .delivery-notice {
+    margin: 0.25rem 0.65rem;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    background: var(--bg-subtle);
+    font-size: 0.8rem;
+  }
+
+  .coordinator-status summary,
+  .thread-start-request > summary {
+    display: flex;
+    list-style: none;
+    cursor: pointer;
+  }
+
+  .coordinator-status summary::-webkit-details-marker,
+  .thread-start-request > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .coordinator-status summary {
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 2rem;
+    padding: 0.15rem 0.5rem;
+    white-space: nowrap;
+  }
+
+  .coordinator-status summary svg,
+  .thread-start-request summary svg {
+    flex: none;
+    rotate: -90deg;
+  }
+
+  .coordinator-status details[open] > summary svg,
+  .thread-start-request[open] > summary svg {
+    rotate: 0deg;
+  }
+
+  .coordinator-status summary > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding-inline: 0.35rem;
+    border-radius: 0.3rem;
+  }
+
+  .coordinator-status .delivery-count,
+  .coordinator-status [data-attention="human"] summary > span {
+    color: var(--amber-fg);
+    background: var(--amber-bg);
+  }
+
+  .coordinator-status [data-attention="auto"] .queue-count {
+    color: var(--teal-fg);
+    background: var(--teal-bg);
+  }
+
+  .coordinator-status-details {
+    max-height: min(16rem, 34dvh);
+    overflow: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+    padding: 0.35rem 0.6rem 0.6rem;
+    border-top: 1px solid var(--border);
+    --status-line: var(--border);
+  }
+
+  .coordinator-status .delivery-list {
+    max-height: none;
+    margin: 0 0 0.35rem;
+    overflow: visible;
+  }
+
+  .coordinator-status .delivery-chips {
+    margin-block: 0 0.35rem;
+  }
+
+  .coordinator-status .delivery-item:first-child {
+    border-top: 0;
+  }
+
+  .coordinator-status .delivery-title {
+    min-width: 0;
+    color: var(--accent-fg);
+    text-align: start;
+    text-decoration: underline;
+  }
+
+  .thread-start::before,
+  .thread-start::after {
+    content: none;
+  }
+
+  .thread-start .thread-start-row,
+  .thread-start-request .thread-start-row {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: 0.4rem;
+    padding-inline: 0.5rem;
+    border-radius: 0.45rem;
+    color: var(--muted);
+    font-size: 0.76rem;
+  }
+
+  .thread-start .sys-text {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 0.4rem;
+    min-width: 0;
+  }
+
+  .thread-start-label,
+  .thread-start-row time {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .thread-start-title,
+  .thread-start-agent,
+  .thread-start-row .pending-content > span:last-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: start;
+  }
+
+  .thread-start-title {
+    flex: 1;
+  }
+
+  .thread-start .thread-start-title {
+    min-height: 1.5rem;
+  }
+
+  .thread-start-agent {
+    flex: 0 1 auto;
+    max-width: 10ch;
+    padding-inline: 0.2rem;
+    border-radius: 0.25rem;
+    background: var(--bg-hover);
+  }
+
+  .thread-start-row .thread-processing {
+    min-width: 0;
+    max-width: 36%;
+    margin-inline-start: 0;
+  }
+
+  .thread-start-row .pending-content {
+    min-width: 0;
+  }
+
+  .thread-start-request > p {
+    margin: 0.25rem 0.55rem 0;
+    overflow-wrap: anywhere;
+    font-size: 0.8rem;
+  }
+}

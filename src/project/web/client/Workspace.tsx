@@ -23,84 +23,14 @@ import { CoordinatorModel } from "./Models.tsx";
 import { Shell } from "./Shell.tsx";
 import { Library } from "./Library.tsx";
 import { ThreadList } from "./ThreadList.tsx";
-import { ThreadProcessingBadge } from "./ThreadOperation.tsx";
-import type { DeliveryStatus, ThreadView } from "../../types.ts";
+import type { DeliveryStatus } from "../../types.ts";
 import {
   WorkspaceContext,
   isThreadFinishing,
-  useThreadOperation,
-  useWorkspace,
   type Pane,
   type Section,
   type ThreadAction,
 } from "./workspace-context.ts";
-
-// Undelivered work stays one collapsed line above the conversation, so a long backlog of
-// threads cannot push the coordinator's conversation out of the pane.
-function DeliveryNotice({
-  clone,
-  threads,
-  open,
-}: {
-  clone: string | undefined;
-  threads: ThreadView[];
-  open: (thread: string) => Promise<void>;
-}) {
-  const { hubDeliveryByThread } = useWorkspace();
-  const pending = threads.filter((t) => t.delivery || hubDeliveryByThread.has(t.thread));
-  if (!clone && pending.length === 0) return null;
-  const byOwner = new Map<string, number>();
-  for (const t of pending) {
-    const owner = (hubDeliveryByThread.get(t.thread) ?? t.delivery)?.owner;
-    if (owner) byOwner.set(owner, (byOwner.get(owner) ?? 0) + 1);
-  }
-  return (
-    <details className="notice notice-warn delivery-notice">
-      <summary>
-        未納品 {pending.length + (clone ? 1 : 0)} 件
-        <span className="muted small">
-          {[...byOwner].map(([owner, n]) => `${owner} ${n}`).join("・")}
-        </span>
-      </summary>
-      <ul className="delivery-list">
-        {clone && <li className="delivery-item">{clone}</li>}
-        {pending.map((t) => (
-          <li key={t.thread} className="delivery-item">
-            <AsyncButton
-              variant={null}
-              size={null}
-              className="delivery-title"
-              onClick={() => open(t.thread)}
-            >
-              {t.title || t.thread}
-            </AsyncButton>
-            <DeliveryLabel thread={t} />
-          </li>
-        ))}
-      </ul>
-    </details>
-  );
-}
-
-function DeliveryLabel({ thread }: { thread: ThreadView }) {
-  const { label, delivery } = useThreadOperation(thread.thread);
-  const status = delivery ?? (!label ? thread.delivery : undefined);
-  return (
-    <>
-      {label ? (
-        <ThreadProcessingBadge id={thread.thread} />
-      ) : (
-        <span className="delivery-label">{thread.delivery?.label}</span>
-      )}
-      {status && (
-        <span className="muted small">
-          {delivery ? status.label : `${status.owner}が${status.next}`}
-          {status.reason && `（${status.reason}）`}
-        </span>
-      )}
-    </>
-  );
-}
 
 export function Workspace({
   project,
@@ -348,38 +278,32 @@ export function Workspace({
                   </div>
                   <DetailToggle checked={mainDetail} change={setMainDetail} />
                 </div>
-                <div className="pane-notice">
-                  <DeliveryNotice
-                    clone={inbox.threads.find((v) => v.role === "coordinator")?.cloneOutstanding}
-                    threads={threads}
-                    open={openThread}
-                  />
-                </div>
-                <div className="attention-banner" hidden={!waiting.length}>
-                  {waiting.length > 0 && (
-                    <button
-                      type="button"
-                      className="btn-sm btn-primary"
-                      onClick={() => jumpCard(waiting[0]!)}
-                    >
-                      {deliveryApprovals.length
-                        ? conversation.waitingCards.length
-                          ? `未回答の質問と納品の承認 ${waiting.length} 件へ移動`
-                          : `納品の承認 ${waiting.length} 件へ移動`
-                        : `未回答の質問 ${waiting.length} 件へ移動`}
-                    </button>
-                  )}
-                </div>
-                <ChatScroll position={follow}>
-                  <Chat
-                    data={coord}
-                    conversation={conversation}
-                    turn={view.turns}
-                    diagnostic={diagnostic}
-                    main
-                  />
-                </ChatScroll>
-                <Composer view={view} diagnostic={diagnostic} follow={follow} />
+                <Composer view={view} diagnostic={diagnostic} follow={follow}>
+                  <div className="attention-banner" hidden={!waiting.length}>
+                    {waiting.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn-sm btn-primary"
+                        onClick={() => jumpCard(waiting[0]!)}
+                      >
+                        {deliveryApprovals.length
+                          ? conversation.waitingCards.length
+                            ? `未回答の質問と納品の承認 ${waiting.length} 件へ移動`
+                            : `納品の承認 ${waiting.length} 件へ移動`
+                          : `未回答の質問 ${waiting.length} 件へ移動`}
+                      </button>
+                    )}
+                  </div>
+                  <ChatScroll position={follow}>
+                    <Chat
+                      data={coord}
+                      conversation={conversation}
+                      turn={view.turns}
+                      diagnostic={diagnostic}
+                      main
+                    />
+                  </ChatScroll>
+                </Composer>
               </section>
               <section
                 className={threadPending ? "pane pane-sub is-pending" : "pane pane-sub"}

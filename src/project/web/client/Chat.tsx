@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight,
   Check,
+  ChevronDown,
   CornerDownRight,
   CornerUpLeft,
   FileDiff,
@@ -34,13 +35,14 @@ import { cardOptions, isCardAnswerable } from "./model/cards.ts";
 import { needsAction, shortReason, type DeliveryDiagnostic } from "./model/diagnostics.ts";
 import { projectBase } from "./model/routes.ts";
 import { chatTime, clip, formatTime } from "./model/text.ts";
-import type {
-  Conversation,
-  ConversationItem,
-  DividerAction,
-  ThreadMention,
+import {
+  THREAD_CREATED_PREFIX,
+  type Conversation,
+  type ConversationItem,
+  type DividerAction,
+  type ThreadMention,
 } from "./model/timeline.ts";
-import { AsyncButton, Badge, Button, Card, PendingContent, StateBadge } from "./ui/index.tsx";
+import { AsyncButton, Badge, Button, Card, Icon, PendingContent, StateBadge } from "./ui/index.tsx";
 import { useLibrary } from "./Library.tsx";
 import { useThreadOperation, useWorkspace } from "./workspace-context.ts";
 
@@ -99,18 +101,67 @@ function OpenThread({ id }: { id: string }) {
   );
 }
 
-function ThreadLink({ id, label }: { id: string; label: string }) {
+function ThreadLink({ id, label, compact }: { id: string; label: string; compact?: boolean }) {
   const { openThread } = useWorkspace();
   return (
     <AsyncButton
       variant={null}
       size={null}
-      className="thread-link"
-      title="スレッドを開く"
+      className={compact ? "thread-link thread-start-title" : "thread-link"}
+      title={compact ? label : "スレッドを開く"}
       onClick={() => openThread(id)}
     >
       {label}
     </AsyncButton>
+  );
+}
+
+function ThreadCreated({
+  item,
+  action,
+}: {
+  item: Extract<ConversationItem, { kind: "divider" }>;
+  action: Extract<DividerAction, { kind: "thread" }>;
+}) {
+  const agent = item.text.slice(THREAD_CREATED_PREFIX.length + action.label.length);
+  return (
+    <div role="separator" className="sys-divider thread-start">
+      <div className="sys-body thread-start-row">
+        <span className="sys-text">
+          <span className="thread-start-label">
+            <span className="max-[420px]:sr-only">スレッド</span>作成
+            <span className="sr-only">　</span>
+          </span>
+          <ThreadLink id={action.thread} label={action.label} compact />
+          <span className="thread-start-agent" title={action.thread}>
+            {agent || action.thread}
+          </span>
+          <ThreadProcessingBadge id={action.thread} />
+        </span>
+        <Time at={item.at} />
+      </div>
+    </div>
+  );
+}
+
+function ThreadRequested({
+  action: { title, agent },
+  at,
+}: {
+  action: Extract<DividerAction, { kind: "thread-request" }>;
+  at: string | null;
+}) {
+  return (
+    <details className="thread-start-request">
+      <summary className="sys-body thread-start-row">
+        <Icon glyph={ChevronDown} />
+        <span className="thread-start-label">起票依頼</span>
+        <span className="thread-start-title">{title}</span>
+        {agent && <span className="thread-start-agent">{agent}</span>}
+        <Time at={at} />
+      </summary>
+      <p>{title}</p>
+    </details>
   );
 }
 
@@ -422,6 +473,15 @@ function Row({
         </div>
       );
     case "divider":
+      if (
+        main &&
+        item.action?.kind === "thread" &&
+        item.text.startsWith(THREAD_CREATED_PREFIX) &&
+        !item.tone
+      )
+        return <ThreadCreated item={item} action={item.action} />;
+      if (main && item.action?.kind === "thread-request")
+        return <ThreadRequested action={item.action} at={item.at} />;
       return (
         <div role="separator" className={`sys-divider${item.tone ? " sys-" + item.tone : ""}`}>
           <div className="sys-body">

@@ -25,11 +25,13 @@ const INTERNAL_EVENTS = new Set([
 ]);
 const REPORT_DIVIDER_STATES = new Set(["review_ready", "failed", "paused", "done"]);
 export const UNDELIVERED_LABEL = "未配達";
+export const THREAD_CREATED_PREFIX = "スレッド作成　";
 
 type CardOwner = Pick<ThreadView, "thread" | "role" | "title" | "state">;
 export type DeliveryOwner = CardOwner & Pick<ThreadView, "branch" | "targetRef" | "delivery">;
 export type DividerAction =
   | { kind: "thread"; thread: string; label: string }
+  | { kind: "thread-request"; title: string; agent: string | null }
   | { kind: "diff" }
   | { kind: "file"; path: string };
 export type ThreadMention = { thread: string; title: string };
@@ -252,8 +254,15 @@ function coordinatorEvent(
         about ? { kind: "thread", thread: about, label: name } : null,
       );
     }
-    case "thread.requested":
-      return divider(event, `調整役がスレッドを手配　${event.title || event.agent || ""}`);
+    case "thread.requested": {
+      const agent = stringOrNull(event.agent);
+      const title = String(event.title || agent || "");
+      return divider(event, "調整役がスレッドを手配　" + title, null, {
+        kind: "thread-request",
+        title,
+        agent,
+      });
+    }
     case "thread.refused":
       return divider(event, `スレッドの手配が見送られました${reasonSuffix(event)}`, "failed");
     case "coordinator.failed":
@@ -333,7 +342,9 @@ export function coordinatorTimeline(
       items.push(
         divider(
           { seq: owner.createdSeq, at: owner.createdAt },
-          `スレッド作成　${owner.title || owner.thread}${owner.agent ? `（${owner.agent}）` : ""}`,
+          THREAD_CREATED_PREFIX +
+            (owner.title || owner.thread) +
+            (owner.agent ? `（${owner.agent}）` : ""),
           null,
           { kind: "thread", thread: owner.thread, label: owner.title || owner.thread },
         ),

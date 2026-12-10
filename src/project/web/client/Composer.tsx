@@ -249,11 +249,13 @@ export function useQueueControl(thread: string | undefined, data: ThreadResponse
 }
 
 export function Composer({
+  children,
   thread,
   follow,
   view,
   diagnostic,
 }: {
+  children?: ReactNode;
   thread?: string;
   view: ThreadView;
   diagnostic: DeliveryDiagnostic;
@@ -357,6 +359,7 @@ export function Composer({
   return (
     <>
       {banner}
+      {children}
       <div className="pane-foot">
         <form
           className="composer"

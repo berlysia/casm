@@ -519,12 +519,6 @@
     background: var(--amber-bg);
     color: var(--amber-fg);
   }
-  .pane-notice .notice {
-    margin: 0.4rem 0.65rem;
-  }
-  .pane-notice {
-    flex-shrink: 0;
-  }
   .delivery-notice {
     padding: 0.45rem 0.8rem;
     font-size: 0.84rem;
