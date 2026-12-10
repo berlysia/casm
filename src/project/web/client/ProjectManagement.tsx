@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { useStatus } from "./Shell.tsx";
 import { api, errorText, projectKey, projectsQuery, sign } from "./data.ts";
 import { projectBase, projectHash } from "./model/routes.ts";
-import { Badge, Button } from "./ui/index.tsx";
+import { Badge, Button, PendingContent } from "./ui/index.tsx";
 
 type ManagedProject = {
   name: string;
@@ -26,17 +26,26 @@ type Management = {
   proposals: Proposal[];
   repos: string[];
 };
-type Action = (path: string, payload: Record<string, unknown>) => Promise<boolean>;
+type Action = (path: string, payload: Record<string, unknown>, key?: string) => Promise<boolean>;
 
 async function signedAction(path: string, payload: Record<string, unknown>) {
   const credential = await sign(path + "-challenge", payload);
   await api(path, { credential });
 }
 
-function ProjectActions({ project, act }: { project: ManagedProject; act: Action }) {
+function ProjectActions({
+  project,
+  act,
+  pending,
+}: {
+  project: ManagedProject;
+  act: Action;
+  pending: string | undefined;
+}) {
   const [confirmation, setConfirmation] = useState("");
   const version = { projectId: project.projectId, revision: project.revision };
   const base = projectBase(project.name);
+  const archivePath = base + (project.archivedAt ? "/unarchive" : "/archive");
   return (
     <div className="panel space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -52,7 +61,10 @@ function ProjectActions({ project, act }: { project: ManagedProject; act: Action
         <Button
           variant="secondary"
           size="xs"
-          onClick={() => act(base + (project.archivedAt ? "/unarchive" : "/archive"), version)}
+          pending={
+            pending === archivePath ? (project.archivedAt ? "復元中…" : "アーカイブ中…") : undefined
+          }
+          onClick={() => act(archivePath, version)}
         >
           {project.archivedAt ? (
             <>
@@ -94,6 +106,7 @@ function ProjectActions({ project, act }: { project: ManagedProject; act: Action
               variant="danger"
               size="xs"
               disabled={confirmation !== project.name}
+              pending={pending === base + "/delete" ? "削除中…" : undefined}
             >
               <Trash2 className="size-3.5" aria-hidden="true" />
               <span>削除（passkey）</span>
@@ -107,7 +120,7 @@ function ProjectActions({ project, act }: { project: ManagedProject; act: Action
 
 export function ProjectManagement() {
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [pendingKey, setPendingKey] = useState<string>();
   const pending = useRef(false);
   const query = useQuery({
     queryKey: ["project-management"],
@@ -116,10 +129,10 @@ export function ProjectManagement() {
   });
   const cache = useQueryClient();
   const say = useStatus();
-  const act: Action = async (path, payload) => {
+  const act: Action = async (path, payload, key = path) => {
     if (pending.current) return false;
     pending.current = true;
-    setBusy(true);
+    setPendingKey(key);
     try {
       await signedAction(path, payload);
       await Promise.all([
@@ -133,15 +146,24 @@ export function ProjectManagement() {
       return false;
     } finally {
       pending.current = false;
-      setBusy(false);
+      setPendingKey(undefined);
     }
   };
   const data = query.data;
   return (
     <details className="panel" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary className="cursor-pointer font-semibold text-sm inline-flex items-center gap-1.5">
-        <Settings2 className="size-4 text-[var(--muted)]" aria-hidden="true" />
-        <span>プロジェクト管理</span>
+      <summary
+        className="cursor-pointer font-semibold text-sm inline-flex items-center gap-1.5"
+        aria-busy={query.isLoading || undefined}
+      >
+        {query.isLoading ? (
+          <PendingContent>プロジェクト管理を読み込み中…</PendingContent>
+        ) : (
+          <>
+            <Settings2 className="size-4 text-[var(--muted)]" aria-hidden="true" />
+            <span>プロジェクト管理</span>
+          </>
+        )}
       </summary>
       {query.error && (
         <p role="alert" className="notice notice-error small">
@@ -150,8 +172,8 @@ export function ProjectManagement() {
       )}
       {data && (
         <fieldset
-          disabled={busy}
-          data-pending={busy}
+          disabled={pendingKey !== undefined}
+          data-pending={pendingKey !== undefined}
           className="mt-3 border-none p-0 m-0 space-y-3"
         >
           <legend className="sr-only">プロジェクト管理</legend>
@@ -225,7 +247,12 @@ export function ProjectManagement() {
                     ))}
                   </div>
                 </fieldset>
-                <Button type="submit" variant="primary" size="sm">
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  pending={pendingKey === "/api/projects/create" ? "作成中…" : undefined}
+                >
                   作成（passkey）
                 </Button>
               </form>
@@ -235,47 +262,62 @@ export function ProjectManagement() {
               </p>
             )}
           </details>
-          {data.proposals.map((p) => (
-            <article
-              key={p.id}
-              className="rounded-lg border border-[var(--amber-border)] bg-[var(--amber-bg)] p-3 space-y-2"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="m-0 text-sm font-bold">{p.name}</h3>
-                <Badge tone="amber">プロジェクト提案</Badge>
-              </div>
-              <p className="m-0 text-xs">{p.why}</p>
-              <p className="m-0 text-xs text-[var(--muted)] font-mono">
-                {p.repo} · {p.coordinator} · {p.agents.join("、")}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="primary"
-                  size="xs"
-                  onClick={() => act("/api/projects/create", { proposalId: p.id })}
-                >
-                  承認して作成（passkey）
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  onClick={() =>
-                    act(`/api/project-proposals/${encodeURIComponent(p.id)}/reject`, {})
-                  }
-                >
-                  却下（passkey）
-                </Button>
-              </div>
-            </article>
-          ))}
+          {data.proposals.map((p) => {
+            const proposalPath = `/api/project-proposals/${encodeURIComponent(p.id)}`;
+            return (
+              <article
+                key={p.id}
+                className="rounded-lg border border-[var(--amber-border)] bg-[var(--amber-bg)] p-3 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="m-0 text-sm font-bold">{p.name}</h3>
+                  <Badge tone="amber">プロジェクト提案</Badge>
+                </div>
+                <p className="m-0 text-xs">{p.why}</p>
+                <p className="m-0 text-xs text-[var(--muted)] font-mono">
+                  {p.repo} · {p.coordinator} · {p.agents.join("、")}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    pending={pendingKey === proposalPath + "/approve" ? "承認中…" : undefined}
+                    onClick={() =>
+                      act("/api/projects/create", { proposalId: p.id }, proposalPath + "/approve")
+                    }
+                  >
+                    承認して作成（passkey）
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="xs"
+                    pending={pendingKey === proposalPath + "/reject" ? "却下中…" : undefined}
+                    onClick={() => act(proposalPath + "/reject", {})}
+                  >
+                    却下（passkey）
+                  </Button>
+                </div>
+              </article>
+            );
+          })}
           {data.active.map((project) => (
-            <ProjectActions key={project.projectId} project={project} act={act} />
+            <ProjectActions
+              key={project.projectId}
+              project={project}
+              act={act}
+              pending={pendingKey}
+            />
           ))}
           {!!data.archived.length && (
             <section className="space-y-2 pt-2 border-t border-[var(--border)]">
               <h3 className="m-0 text-xs font-bold text-[var(--muted)]">アーカイブ済み</h3>
               {data.archived.map((project) => (
-                <ProjectActions key={project.projectId} project={project} act={act} />
+                <ProjectActions
+                  key={project.projectId}
+                  project={project}
+                  act={act}
+                  pending={pendingKey}
+                />
               ))}
             </section>
           )}
@@ -315,7 +357,7 @@ export function RestoreProject({
   };
   return (
     <div data-pending={busy} className="inline-flex items-center gap-1.5">
-      <Button variant="primary" size="xs" disabled={busy} onClick={restore}>
+      <Button variant="primary" size="xs" pending={busy ? "復元中…" : undefined} onClick={restore}>
         <ArchiveRestore className="size-3.5" aria-hidden="true" />
         <span>復元</span>
       </Button>

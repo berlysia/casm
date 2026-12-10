@@ -22,7 +22,7 @@ import { api, errorText, projectKey, threadBase } from "./data.ts";
 import { projectBase } from "./model/routes.ts";
 import type { ConversationItem } from "./model/timeline.ts";
 import { useStatus } from "./Shell.tsx";
-import { useWorkspace } from "./workspace-context.ts";
+import { useThreadOperation, useWorkspace } from "./workspace-context.ts";
 
 type Outgoing = { attempt: number; text: string };
 type Receipt = Outgoing & { seq: number };
@@ -154,6 +154,7 @@ export function Composer({
   follow: { current: boolean };
 }) {
   const { project, threadSwitching, archived } = useWorkspace();
+  const { locked, label } = useThreadOperation(view.thread);
   const state = useContext(DraftContext)!;
   const recipient = thread ? "スレッド" : "調整役";
   const key = draftKey(thread);
@@ -168,7 +169,7 @@ export function Composer({
   const cache = useQueryClient();
   const say = useStatus();
   const [, submit, pending] = useActionState(async (_: null, form: FormData) => {
-    if (archived || switching || state.sends.active.has(key)) return null;
+    if (archived || locked || switching || state.sends.active.has(key)) return null;
     const preset = form.has("preset");
     const original = String(form.get("text") ?? "");
     const text = original.trim();
@@ -216,8 +217,8 @@ export function Composer({
     return null;
   }, null);
   const busy = draft.sending !== undefined || (pending && state.sends.active.has(key));
-  const disabled = busy || switching || archived;
-  const banner = (
+  const disabled = busy || switching || archived || locked;
+  const banner = !label && (
     <DeliveryStatusBanner
       view={view}
       diagnostic={diagnostic}
@@ -305,9 +306,10 @@ export function Composer({
               type="submit"
               title="Ctrl+Enter / Cmd+Enter"
               disabled={disabled}
+              pending={busy ? "送信中…" : undefined}
             >
               <Send className="size-3.5" aria-hidden="true" />
-              {busy ? "送信中…" : interrupting ? "割り込んで送る" : recipient + "に送る"}
+              {interrupting ? "割り込んで送る" : recipient + "に送る"}
             </Button>
             {canInterrupt && draft.text.trim() && !interrupting && (
               <Button

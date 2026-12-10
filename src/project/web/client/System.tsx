@@ -94,7 +94,8 @@ const THEME_OPTIONS: readonly { id: ThemeMode; label: string; Icon: typeof Monit
 export function SystemMenu() {
   const { state, changed, refresh } = useContext(System);
   const [theme, setTheme] = useTheme();
-  const [busy, setBusy] = useState(false);
+  const [restarting, setRestarting] = useState<"web" | "hub">();
+  const busy = restarting !== undefined;
   const [webRestarted, setWebRestarted] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const composing = useRef(false);
@@ -148,7 +149,7 @@ export function SystemMenu() {
   async function restart(target: "web" | "hub") {
     const generation = state?.[target].generation;
     if (!generation || busy) return;
-    setBusy(true);
+    setRestarting(target);
     try {
       const options = await api<ChallengeResponse & { opId: string }>(
         "/api/system/restart-challenge",
@@ -171,7 +172,7 @@ export function SystemMenu() {
     } catch (error) {
       say(errorText(error), "error");
     } finally {
-      setBusy(false);
+      setRestarting(undefined);
     }
   }
 
@@ -249,12 +250,10 @@ export function SystemMenu() {
                         variant={svc.updateAvailable && svc.running ? "primary" : "secondary"}
                         size="xs"
                         disabled={!svc.running || !svc.generation || busy}
+                        pending={restarting === target ? "再起動中…" : undefined}
                         onClick={() => restart(target)}
                       >
-                        <RotateCw
-                          className={cn("size-3", busy && "animate-spin")}
-                          aria-hidden="true"
-                        />
+                        <RotateCw className="size-3" aria-hidden="true" />
                         <span>{title} 再起動</span>
                       </Button>
                     </div>

@@ -1,9 +1,15 @@
 import { createContext, useContext, type RefObject } from "react";
 
 import type { DiagnosticsResponse, InboxResponse } from "../types.ts";
+import type { DeliveryStatus } from "../../types.ts";
 
 export type Section = "chat" | "diff" | "close";
 export type Pane = "coord" | "list" | "thread";
+export type ThreadAction = "delivery" | `close:${string}` | "target" | "preview" | "refresh-plan";
+
+export function isThreadFinishing(action: ThreadAction | undefined) {
+  return action === "delivery" || action?.startsWith("close:") === true;
+}
 export type WorkspaceState = {
   project: string;
   thread: string | undefined;
@@ -14,14 +20,18 @@ export type WorkspaceState = {
   inbox: InboxResponse;
   jumpCard: (id: string, inThread?: boolean) => void;
   archived: boolean;
-  openThread: (id: string, section?: Section) => void;
+  openThread: (id: string, section?: Section) => Promise<void>;
   setTab: (tab: Pane) => void;
   section: Section;
   setSection: (section: Section) => void;
   detail: boolean;
   detailShown: boolean;
   setDetail: (checked: boolean) => void;
-  startThreadTransition: (action: () => void) => void;
+  changeSection: (section: Section, source: string) => void;
+  pendingSectionSource: string | undefined;
+  inFlightByThread: ReadonlyMap<string, ThreadAction>;
+  hubDeliveryByThread: ReadonlyMap<string, DeliveryStatus>;
+  runThreadAction: (id: string, action: ThreadAction, run: () => Promise<void>) => Promise<void>;
   passkey: RefObject<AbortController | null>;
   signing: boolean;
   setSigning: (busy: boolean) => void;
@@ -31,4 +41,18 @@ export function useWorkspace() {
   const workspace = useContext(WorkspaceContext);
   if (!workspace) throw new Error("Project workspace required");
   return workspace;
+}
+
+export function useThreadOperation(id: string) {
+  const { inFlightByThread, hubDeliveryByThread } = useWorkspace();
+  const action = inFlightByThread.get(id);
+  const delivery = hubDeliveryByThread.get(id);
+  const label = delivery
+    ? "統合処理中…（納品中）"
+    : action === "delivery"
+      ? "統合処理中…"
+      : action?.startsWith("close:")
+        ? "終了処理中…"
+        : undefined;
+  return { action, delivery, label, locked: !!(action || delivery) };
 }

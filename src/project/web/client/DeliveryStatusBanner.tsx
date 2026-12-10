@@ -1,14 +1,16 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowUpRight, Clock3, Inbox, Layers, Zap } from "lucide-react";
 import { flushSync } from "react-dom";
+import { useState } from "react";
 import type { ThreadView } from "../../types.ts";
 import type { DiagnosticBlock } from "../types.ts";
 import { RestoreProject } from "./ProjectManagement.tsx";
+import { SectionButton } from "./ThreadOperation.tsx";
 import { useStatus } from "./Shell.tsx";
 import { actionError, api, inboxQuery, projectKey, sign } from "./data.ts";
 import { needsAction, queueLabels, type DeliveryDiagnostic } from "./model/diagnostics.ts";
 import { projectBase } from "./model/routes.ts";
-import { Badge, Button, CopyCommandButton, Icon, StateBadge } from "./ui/index.tsx";
+import { AsyncButton, Badge, Button, CopyCommandButton, Icon, StateBadge } from "./ui/index.tsx";
 import { useWorkspace } from "./workspace-context.ts";
 
 function Recover({
@@ -21,11 +23,13 @@ function Recover({
   const { project, signing, setSigning, passkey } = useWorkspace();
   const cache = useQueryClient();
   const say = useStatus();
+  const [busy, setBusy] = useState(false);
   async function recover() {
-    if (passkey.current) return;
+    if (busy || passkey.current) return;
     const controller = new AbortController();
     passkey.current = controller;
     setSigning(true);
+    setBusy(true);
     say("passkey で確かめています…", "progress");
     try {
       const start = action === "start";
@@ -47,10 +51,16 @@ function Recover({
     } finally {
       passkey.current = null;
       setSigning(false);
+      setBusy(false);
     }
   }
   return (
-    <Button size="xs" disabled={signing} onClick={recover}>
+    <Button
+      size="xs"
+      disabled={signing}
+      pending={busy ? (action === "start" ? "起動中…" : "復旧中…") : undefined}
+      onClick={recover}
+    >
       {action === "start" ? "hub を起動する" : "調整役を立て直す"}
     </Button>
   );
@@ -119,17 +129,17 @@ function BlockActions({
       );
     case "open_dependency":
       return block.dependencies.map((dep) => (
-        <Button size="xs" key={dep.thread} onClick={() => openThread(dep.thread)}>
+        <AsyncButton size="xs" key={dep.thread} onClick={() => openThread(dep.thread)}>
           {dep.title || dep.thread} <StateBadge state={dep.state} />
           <Icon glyph={ArrowUpRight} />
-        </Button>
+        </AsyncButton>
       ));
     case "close_or_redo":
       return (
         <>
-          <Button size="xs" onClick={() => openThread(view.thread, "close")}>
+          <SectionButton size="xs" section="close">
             「閉じる」を開く
-          </Button>
+          </SectionButton>
           <Button
             size="xs"
             onClick={() => {

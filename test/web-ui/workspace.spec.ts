@@ -130,8 +130,10 @@ test("a registered passkey binds delivery to the displayed plan and leaves execu
     await expect(plan.getByText("計画 ID", { exact: true })).toBeVisible();
     await expect(plan.getByText(/merge commit/).first()).toBeVisible();
     await Promise.all([page.waitForRequest(close), merge.click()]);
-    await expect(merge).toBeDisabled();
-    await expect(pending).toBeVisible();
+    const merging = pane.getByRole("button", { name: "統合中…" });
+    await expect(merging).toBeDisabled();
+    await expect(merging).toHaveAttribute("aria-busy", "true");
+    await expect(pane.locator(".sub-head").getByText("統合処理中…", { exact: true })).toBeVisible();
     await expect(pane.getByText("完了", { exact: true })).toHaveCount(0);
     await expect(pane.getByText(/「採用（adopted）」で閉じました/)).toHaveCount(0);
   } finally {
@@ -170,8 +172,8 @@ test("the coordinator pane approves a thread's delivery plan without opening the
     assurance: "passkey",
     plan: { target: "main", method: "merge commit" },
   });
-  // The hub owns the delivery now, so the card leaves the coordinator pane.
-  await expect(card).toHaveCount(0);
+  await expect(card.getByText("統合処理中…（納品中）", { exact: true })).toBeVisible();
+  await expect(card.getByRole("button", { name: "統合中…" })).toBeDisabled();
   await expect(page).toHaveURL(new RegExp(`${project}$`));
 });
 
