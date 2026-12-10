@@ -1,3 +1,4 @@
+import type { SshState } from "./types.ts";
 // Runtime identity, source versions and generation-bound restarts shared by the CLI and Web.
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
@@ -98,6 +99,7 @@ export function versions(root = source) {
 type Runtime = {
   target: Target;
   maxConcurrent?: number;
+  sshWait?: SshRuntime;
   pid: number;
   processStart: string;
   generation: string;
@@ -110,6 +112,16 @@ type Runtime = {
   argv: string[];
   cwd: string;
 };
+
+export type SshRuntime = { state: SshState; operations: Record<string, string[]> };
+
+export function setHubSsh(dir: string, wait: SshRuntime | null) {
+  const runtime = hubRuntime(dir);
+  if (runtime?.pid !== process.pid) return;
+  if (wait) runtime.sshWait = wait;
+  else delete runtime.sshWait;
+  write(dir, "hub", runtime);
+}
 
 function pathFor(dir: string, name: string) {
   return join(ensurePrivateSubdir(dir, "runtime"), name + ".json");

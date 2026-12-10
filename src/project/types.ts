@@ -202,3 +202,11 @@ export function describePlan(plan: DeliveryPlan): string {
     )
     .join("\n");
 }
+
+export type SshState = {
+  locked: boolean;
+  watcher: "keys" | "ssh-add" | "backoff";
+  command: string;
+  since: string;
+  error: string | null;
+};

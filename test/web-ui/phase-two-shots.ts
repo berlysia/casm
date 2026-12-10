@@ -35,6 +35,7 @@ const verify = thread("t-0000000c", "配色のコントラスト確認", "review
 const rows = [coord, design, list, verify];
 list.after = [design.thread];
 const hub: DiagnosticsResponse["hub"] = {
+  ssh: null,
   running: true,
   activeCount: 1,
   maxConcurrent: 3,

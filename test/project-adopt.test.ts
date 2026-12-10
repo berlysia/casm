@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   chmodSync,
+  mkdirSync,
   symlinkSync,
   copyFileSync,
   existsSync,
@@ -13,6 +14,7 @@ import { sweep } from "../src/project/hub.ts";
 import { close, recordTarget } from "../src/project/human.ts";
 import { readEvents, setVerify, append } from "../src/project/store.ts";
 import { newThread, allThreads, threadView } from "../src/project/thread.ts";
+import { approvedDelivery } from "../src/project/delivery-state.ts";
 import { deliveryPlan, prepareDelivery, resumeDeliveries } from "../src/project/delivery.ts";
 import { digest } from "../src/project/coordinator.ts";
 import { inboxText } from "../src/project/render.ts";
@@ -20,7 +22,11 @@ import { readRecord, saveRecord } from "../src/state.ts";
 import { snapshot } from "../src/worktree.ts";
 import { startVerifies, verifyOf } from "../src/project/verify.ts";
 import { git, IDENTITY, until } from "./helpers.ts";
-import { human, projectBox, settle } from "./project-helpers.ts";
+import { createServer } from "node:http";
+import { createWebHandler } from "../src/project/web/server.ts";
+import { createEnrollToken } from "../src/project/web/credentials.ts";
+import { SoftAuthenticator } from "./soft-authenticator.ts";
+import { human, projectBox, settle, webJson } from "./project-helpers.ts";
 
 async function fixture(t: { after(fn: () => void): void }) {
   const box = projectBox(IDENTITY);
@@ -388,4 +394,104 @@ test("legacy adopted work keeps a worktree with changes or commits beyond the de
   assert.match(w.view().delivery!.reason!, /worktree に未コミットの変更があります/);
   assert.equal(existsSync(join(w.tree.path, "note.txt")), true);
   assert.notEqual(git(w.repo, "branch", "--list", w.tree.branch), "");
+});
+
+test("preparation distinguishes SSH unlock hints from session locks and reports other errors verbatim", async (t) => {
+  const w = await fixture(t);
+  const gate = {
+    blocked: () => false,
+    wait(key: string, error: unknown) {
+      assert.equal(key, w.thread);
+      assert.match(String(error), /keys ssh unlock/);
+      called++;
+    },
+  };
+  let called = 0;
+  const bin = join(w.root, "git-wrapper");
+  mkdirSync(bin);
+  const path = join(bin, "git");
+  const env = { ...w.env, PATH: bin + ":" + w.bin };
+  writeFileSync(
+    path,
+    '#!/bin/sh\nif [ "$3" = ls-remote ]; then echo "keys ssh unlock" >&2; exit 1; fi\nexec /usr/bin/git "$@"',
+    { mode: 0o700 },
+  );
+  resumeDeliveries(w.dir, "demo", [w.view()], env, gate);
+  assert.equal(called, 1);
+  assert.equal(w.view().delivery?.stage, "review");
+  writeFileSync(
+    path,
+    '#!/bin/sh\nif [ "$3" = ls-remote ]; then echo "unlock quota exceeded" >&2; exit 1; fi\nexec /usr/bin/git "$@"',
+  );
+  resumeDeliveries(w.dir, "demo", [w.view()], env, gate);
+  assert.equal(w.view().delivery?.reason, "unlock quota exceeded");
+});
+
+test("a signed plan survives SSH lock before approval recording, lost push response and cleanup", async (t) => {
+  const w = await fixture(t);
+  const plan = w.plan();
+  const bin = join(w.root, "git-wrapper");
+  mkdirSync(bin);
+  const step = join(w.root, "step");
+  const pushes = join(w.root, "pushes");
+  const env = { ...w.env, STEP: step, PUSHES: pushes, PATH: bin + ":" + w.bin };
+  writeFileSync(
+    join(bin, "git"),
+    `#!/bin/sh
+step=$(/bin/cat "$STEP")
+if [ "$3" = ls-remote ] && [ "$step" = locked ]; then echo 'keys ssh unlock' >&2; exit 1; fi
+if [ "$3" = push ]; then
+  echo "$*" >> "$PUSHES"
+  if [ "$step" = cleanup ]; then echo 'Permission denied (publickey)' >&2; exit 1; fi
+  /usr/bin/git "$@" || exit 1
+  if [ "$step" = lost ]; then echo 'remote end hung up unexpectedly' >&2; exit 1; fi
+  exit 0
+fi
+exec /usr/bin/git "$@"`,
+    { mode: 0o700 },
+  );
+  writeFileSync(step, "ready");
+  const server = createServer(
+    await createWebHandler(
+      w.dir,
+      {
+        host: "hub.test",
+        owner: "owner",
+        httpsPort: 443,
+        port: 0,
+        notify: { ntfy: null },
+      },
+      { env, outdir: join(w.root, "web") },
+    ),
+  );
+  const auth = new SoftAuthenticator("hub.test", "https://hub.test");
+  const token = createEnrollToken(w.dir);
+  const enrollment = await webJson(server, "/api/enroll/options", { token });
+  await webJson(server, "/api/enroll", { token, credential: auth.register(enrollment.challenge) });
+  const path = "/api/p/demo/threads/" + w.thread + "/close";
+  const challenge = await webJson(server, path + "-challenge", { planId: plan.id });
+  writeFileSync(step, "locked");
+  const approval = await webJson(server, path, { credential: auth.assert(challenge.challenge) });
+  assert.equal(approvedDelivery(w.events(), w.thread)?.assurance, "passkey");
+  const run = () => resumeDeliveries(w.dir, "demo", [w.view()], env);
+  run();
+  assert.equal(approvedDelivery(w.events(), w.thread)?.seq, approval.seq);
+  writeFileSync(step, "lost");
+  run();
+  assert.ok(w.remote().startsWith(plan.head));
+  writeFileSync(step, "cleanup");
+  run();
+  assert.equal(approvedDelivery(w.events(), w.thread)?.seq, approval.seq);
+  assert.ok(!existsSync(w.tree.path));
+  writeFileSync(step, "ready");
+  run();
+  run();
+  assert.equal(w.view().state, "done");
+  assert.equal(w.events().filter((e) => e.kind === "thread.closed").length, 1);
+  assert.equal(
+    readFileSync(pushes, "utf8")
+      .split("\n")
+      .filter((s) => s.includes("origin " + plan.head + ":")).length,
+    1,
+  );
 });

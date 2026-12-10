@@ -25,6 +25,7 @@ export const queueLabels = {
 } as const;
 
 const reasons = {
+  ssh_locked: "SSH 鍵の解錠待ち",
   hub_stopped: "Hub 停止中",
   project_archived: "アーカイブ済み",
   failed: "実行失敗",

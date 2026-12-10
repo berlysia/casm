@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { createServer, get } from "node:http";
-import type { IncomingMessage, Server } from "node:http";
-import type { Socket } from "node:net";
+import { createServer } from "node:http";
 import { join } from "node:path";
-import { duplexPair } from "node:stream";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { acquireKeyedLock, findRecord, processStart, saveRecord } from "../src/state.ts";
@@ -12,7 +9,7 @@ import { deriveAll } from "../src/project/derive.ts";
 import { diagnoseProject, projectDiagnostics } from "../src/project/diagnostics.ts";
 import { sweep } from "../src/project/hub.ts";
 import { inboxJson } from "../src/project/render.ts";
-import { hubRuntime, registerRuntime } from "../src/project/runtime.ts";
+import { hubRuntime, registerRuntime, setHubSsh } from "../src/project/runtime.ts";
 import {
   append,
   appendEvents,
@@ -30,11 +27,12 @@ import type {
   ThreadDiagnostic,
 } from "../src/project/web/types.ts";
 import { parentRecord } from "./helpers.ts";
-import { hubOnce, projectBox } from "./project-helpers.ts";
+import { hubOnce, projectBox, webJson } from "./project-helpers.ts";
 
 const T = "t-0123abcd";
 const DEP = "t-0123abce";
 const hub: DiagnosticsResponse["hub"] = {
+  ssh: null,
   running: true,
   maxConcurrent: 1,
   activeCount: 0,
@@ -316,31 +314,6 @@ test("the Hub sweep applies the diagnosed dependency failure and opens the reque
   assert.equal(readEvents(box.dir, "demo").filter((e) => e.kind === "ask").length, 1);
 });
 
-// Exercise Node's HTTP parser and the authenticated route over an in-memory connection.
-async function getJson(server: Server, path: string) {
-  const [client, peer] = duplexPair();
-  server.emit("connection", peer);
-  try {
-    const response = await new Promise<IncomingMessage>((resolve, reject) => {
-      get(
-        {
-          path,
-          headers: { host: "hub.test", "tailscale-user-login": "owner", connection: "close" },
-          createConnection: () => client as Socket,
-        },
-        resolve,
-      ).on("error", reject);
-    });
-    const chunks: Buffer[] = [];
-    for await (const chunk of response) chunks.push(chunk);
-    assert.equal(response.statusCode, 200, Buffer.concat(chunks).toString());
-    return JSON.parse(Buffer.concat(chunks).toString());
-  } finally {
-    client.destroy();
-    peer.destroy();
-  }
-}
-
 test("HTTP diagnostics count live workers across projects and preserve the inbox response", async (t) => {
   const box = projectBox();
   const release = acquireKeyedLock(box.dir, "casm-hub");
@@ -389,9 +362,10 @@ test("HTTP diagnostics count live workers across projects and preserve the inbox
       { outdir: join(box.root, "web") },
     ),
   );
-  const response = (await getJson(server, "/api/p/demo/diagnostics")) as DiagnosticsResponse;
+  const response = (await webJson(server, "/api/p/demo/diagnostics")) as DiagnosticsResponse;
   assert.deepEqual(response, projectDiagnostics(box.dir, "demo"));
   assert.deepEqual(response.hub, {
+    ssh: null,
     running: true,
     maxConcurrent: 1,
     activeCount: 1,
@@ -400,21 +374,54 @@ test("HTTP diagnostics count live workers across projects and preserve the inbox
     ],
   });
   block(response.coordinator, "concurrency_full", "wait", false);
-  assert.deepEqual(await getJson(server, "/api/p/demo/inbox"), {
+  assert.deepEqual(await webJson(server, "/api/p/demo/inbox"), {
     ...JSON.parse(
       JSON.stringify(inboxJson(allThreads(box.dir, "demo"), readEvents(box.dir, "demo"))),
     ),
     coordinator: { agent: "claude", model: null, effort: null },
     hub: { running: true },
   });
+  const request = append(box.dir, "demo", {
+    kind: "thread.requested",
+    origin: "agent",
+    thread: "coord",
+    title: "SSH",
+    agent: "codex",
+    brief: "wait",
+  });
+  const inboxBefore = await webJson(server, "/api/p/demo/inbox");
+  const ssh = {
+    locked: true,
+    watcher: "keys" as const,
+    command: "keys ssh unlock",
+    since: new Date().toISOString(),
+    error: "no key",
+  };
+  setHubSsh(box.dir, { state: ssh, operations: { demo: ["request:" + request.seq] } });
+  const locked = (await webJson(server, "/api/p/demo/diagnostics")) as DiagnosticsResponse;
+  assert.deepEqual(locked.hub.ssh, ssh);
+  const item = locked.coordinator.pendingRequests[0];
+  assert.ok(item?.reason === "ssh_locked");
+  assert.equal(item.command, ssh.command);
+  assert.equal(item.needsHuman, true);
+  assert.deepEqual(locked.coordinator.block, {
+    kind: "ssh_locked",
+    action: "unlock_ssh",
+    needsHuman: true,
+    summary: "SSH 鍵の解錠を待っています",
+    resolution: "端末で鍵を解錠すると自動で動き出します（画面での再操作は不要です）。",
+    command: ssh.command,
+  });
+  assert.deepEqual(await webJson(server, "/api/p/demo/inbox"), inboxBefore);
+  setHubSsh(box.dir, null);
   const archived = archiveProject(box.dir, "demo", { assurance: "tty" });
   block(
-    (await getJson(server, "/api/p/demo/diagnostics")).coordinator,
+    (await webJson(server, "/api/p/demo/diagnostics")).coordinator,
     "project_archived",
     "unarchive_project",
     true,
   );
-  assert.deepEqual(await getJson(server, "/api/p/demo/inbox"), {
+  assert.deepEqual(await webJson(server, "/api/p/demo/inbox"), {
     ...JSON.parse(
       JSON.stringify(inboxJson(allThreads(box.dir, "demo"), readEvents(box.dir, "demo"))),
     ),
