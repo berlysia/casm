@@ -1,0 +1,354 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { agyToolUse } from "../src/adapters/agy.ts";
+import { taints } from "../src/board.ts";
+import { processRequests } from "../src/project/coordinator.ts";
+import {
+  append,
+  policyOf,
+  readConfig,
+  readEvents,
+  setVerify,
+  setPolicy,
+} from "../src/project/store.ts";
+import { fixture } from "./project-delivery-fixture.ts";
+import { decisionsOf } from "../src/project/derive.ts";
+import { resumeDeliveries } from "../src/project/delivery.ts";
+import { startVerifies, verifyOf } from "../src/project/verify.ts";
+import { snapshot } from "../src/worktree.ts";
+import { readRecord, saveRecord } from "../src/state.ts";
+import { git, until } from "./helpers.ts";
+import { putFromBranch } from "../src/project/files.ts";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { allThreads, newThread } from "../src/project/thread.ts";
+import { projectBox, settle } from "./project-helpers.ts";
+
+const outside = (tool: string) =>
+  taints({ nativeId: null, tools: null, texts: [], toolUses: [agyToolUse(tool, {})] });
+
+test("agy session planning is local, unknown tools remain tainted", () => {
+  assert.equal(outside("update_steps"), false);
+  assert.equal(outside("unknown_tool"), true);
+});
+
+test("a tainted request launches locally, keeps its floor, and a subsequent direct read is observed", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  box.setResult('@casm {"kind":"post","text":"ready"}');
+  for (const direct of [false, true]) {
+    const config = readConfig(box.dir, "demo");
+    append(box.dir, "demo", {
+      kind: "thread.requested",
+      origin: "agent",
+      thread: "coord",
+      title: "test",
+      brief: "local",
+      agent: "claude",
+      mode: "read-only",
+      tainted: true,
+    });
+    const env = {
+      ...box.env,
+      FAKE_EVENTS: JSON.stringify(
+        direct
+          ? [
+              {
+                type: "assistant",
+                message: { content: [{ type: "tool_use", name: "WebFetch", input: {} }] },
+              },
+            ]
+          : [],
+      ),
+    };
+    assert.equal(await processRequests(box.dir, env, "demo", config), 1);
+    await settle(box.dir);
+    const view = allThreads(box.dir, "demo").at(-1)!;
+    assert.equal(view.tainted, true);
+    assert.equal(view.directTainted, direct);
+    assert.equal(view.inheritedTainted, true);
+    const events = readEvents(box.dir, "demo").filter((e) => e.thread === view.thread);
+    assert.equal(events.find((e) => e.kind === "thread.created")?.taintSource, "inherited");
+    assert.equal(
+      events.find((e) => e.kind === "turn.finished")?.taintSource,
+      direct ? "direct" : "inherited",
+    );
+  }
+});
+
+test("tainted routed cloud, manual requests and the autonomous launch limit create durable gates", async (t) => {
+  const box = projectBox({}, { agents: ["claude-cloud", "claude"] });
+  t.after(box.cleanup);
+  const config = readConfig(box.dir, "demo");
+  const policy = policyOf(config);
+  assert.deepEqual(policy, {
+    spawnPolicy: "auto",
+    autonomousSpawnLimit: 12,
+    delivery: { mode: "manual" },
+  });
+  const configure = (spawnPolicy: typeof policy.spawnPolicy) => {
+    const c = readConfig(box.dir, "demo");
+    setPolicy(
+      box.dir,
+      "demo",
+      { ...policy, spawnPolicy, autonomousSpawnLimit: 1 },
+      { assurance: "tty" },
+      { ...c, policyRevision: c.policyRevision ?? 0 },
+    );
+  };
+  configure("auto");
+  const ask = (agent: string, tainted = false) =>
+    append(box.dir, "demo", {
+      kind: "thread.requested",
+      origin: "agent",
+      thread: "coord",
+      agent,
+      mode: "read-only",
+      title: "test",
+      brief: "local",
+      tainted,
+      workKind: "code",
+      size: "small",
+    });
+  const run = () => processRequests(box.dir, box.env, "demo", readConfig(box.dir, "demo"));
+  const cloud = ask("auto", true);
+  await run();
+  assert.match(
+    String(
+      readEvents(box.dir, "demo").find((e) => e.kind === "ask" && e.about === cloud.seq)?.question,
+    ),
+    /cloud/,
+  );
+  ask("claude");
+  const limited = ask("claude");
+  assert.equal(await run(), 1);
+  await settle(box.dir);
+  assert.match(
+    String(
+      readEvents(box.dir, "demo").find((e) => e.kind === "ask" && e.about === limited.seq)
+        ?.question,
+    ),
+    /上限/,
+  );
+  assert.equal(await run(), 0);
+  configure("manual");
+  const manual = ask("claude");
+  await run();
+  assert.match(
+    String(
+      readEvents(box.dir, "demo").find((e) => e.kind === "ask" && e.about === manual.seq)?.question,
+    ),
+    /手動/,
+  );
+  assert.equal(readEvents(box.dir, "demo").filter((e) => e.kind === "ask").length, 3);
+});
+
+function enableAuto(w: Awaited<ReturnType<typeof fixture>>) {
+  const config = readConfig(w.dir, "demo");
+  return setPolicy(
+    w.dir,
+    "demo",
+    { ...policyOf(config), delivery: { mode: "auto" } },
+    { assurance: "tty" },
+    { ...config, policyRevision: config.policyRevision ?? 0 },
+  );
+}
+
+test("automatic delivery rechecks an integrated head and serializes approvals through cleanup", async (t) => {
+  const w = await fixture(t);
+  enableAuto(w);
+  const second = await newThread(
+    w.dir,
+    { ...w.env, FAKE_WRITE: "second.txt" },
+    {
+      project: "demo",
+      origin: "human",
+      agent: "codex",
+      brief: "second",
+      mode: "worktree",
+    },
+  );
+  await settle(w.dir);
+  w.advance("advanced");
+  const config = setVerify(w.dir, "demo", { command: ["node", "-e", "process.exit(0)"] });
+  const run = (over = {}) =>
+    resumeDeliveries(w.dir, "demo", allThreads(w.dir, "demo"), { ...w.env, ...over });
+  run();
+  assert.notEqual(readRecord(w.dir, w.casmId).worktree?.head, w.tree.head);
+  assert.equal(w.events().filter((e) => e.kind === "delivery.approved").length, 0);
+  startVerifies(w.dir, w.env, "demo", config, allThreads(w.dir, "demo"));
+  await until(
+    () => [w.thread, second.thread].every((id) => verifyOf(w.events(), id)?.state === "passed"),
+    10000,
+  );
+  run({ WAIT_CHECKS: "1" });
+  run({ WAIT_CHECKS: "1" });
+  const approvals = w.events().filter((e) => e.kind === "delivery.approved");
+  assert.equal(approvals.length, 1);
+  assert.equal(approvals[0]?.origin, "hub");
+  assert.equal(w.view().delivery?.stage, "checks");
+  run();
+  assert.equal(w.view().state, "done");
+  assert.equal(existsSync(w.tree.path), false);
+  assert.equal(w.remote(), "");
+  assert.equal(git(w.repo, "branch", "--list", w.tree.branch), "");
+  assert.equal(w.events().filter((e) => e.kind === "delivery.approved").length, 1);
+});
+
+for (const [gate, expected] of [
+  ["direct", /直接外部/],
+  ["conflict", /衝突/],
+  ["protected", /保護パス/],
+  ["ui", /ラスタ画像/],
+  ["rejected", /プロトコル拒否/],
+  ["mail", /未配達/],
+  ["verify", /verify/],
+  ["empty", /コミット/],
+] as const) {
+  test("auto delivery queues " + gate + " without publishing or touching the index", async (t) => {
+    const w = await fixture(t);
+    const policy = enableAuto(w);
+    if (gate === "direct")
+      append(w.dir, "demo", {
+        kind: "post",
+        thread: w.thread,
+        origin: "agent",
+        tainted: true,
+        taintSource: "direct",
+      });
+    if (gate === "conflict") w.advance("out.txt");
+    if (gate === "protected" || gate === "ui") {
+      const path = gate === "ui" ? "page.tsx" : ".github/CODEOWNERS";
+      if (gate === "protected") mkdirSync(join(w.tree.path, ".github"));
+      writeFileSync(join(w.tree.path, path), "changed");
+      const record = readRecord(w.dir, w.casmId);
+      snapshot(record, w.env);
+      saveRecord(w.dir, record);
+    }
+    if (gate === "rejected")
+      append(w.dir, "demo", { kind: "protocol.rejected", origin: "agent", thread: w.thread });
+    if (gate === "mail")
+      append(w.dir, "demo", { kind: "message", origin: "human", thread: w.thread, text: "wait" });
+    if (gate === "verify") setVerify(w.dir, "demo", { command: ["false"] });
+    if (gate === "empty") {
+      const r = readRecord(w.dir, w.casmId);
+      r.worktree!.head = r.worktree!.base;
+      git(r.worktree!.path, "reset", "--hard", r.worktree!.base);
+      saveRecord(w.dir, r);
+    }
+    w.run();
+    w.run();
+    assert.equal(w.events().filter((e) => e.kind === "delivery.gate").length, 1);
+    assert.match(decisionsOf(w.events(), [w.view()], policy).items[0]!.reason, expected);
+    assert.equal(w.remote(), "");
+    assert.equal(git(w.tree.path, "ls-files", "-u"), "");
+    assert.equal(existsSync(join(w.bare, "calls")), false);
+  });
+}
+
+test("inherited input and verified UI evidence can be automatically delivered", async (t) => {
+  const w = await fixture(t);
+  const policy = enableAuto(w);
+  const record = readRecord(w.dir, w.casmId);
+  const shot = "screen.png";
+  const image = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAfgAAAAASUVORK5CYII=",
+    "base64",
+  );
+  writeFileSync(join(w.tree.path, shot), image);
+  writeFileSync(join(w.tree.path, "page.html"), "<title>hello</title>");
+  snapshot(record, w.env);
+  saveRecord(w.dir, record);
+  const put = putFromBranch(w.dir, record, shot, shot, true);
+  assert.ok(typeof put !== "string");
+  append(w.dir, "demo", put);
+  append(w.dir, "demo", {
+    kind: "post",
+    origin: "agent",
+    thread: w.thread,
+    tainted: true,
+    taintSource: "inherited",
+  });
+  const config = setVerify(w.dir, "demo", { command: [process.execPath, "-e", "process.exit(0)"] });
+  startVerifies(w.dir, w.env, "demo", config, [w.view()]);
+  await until(() => verifyOf(w.events(), w.thread)?.state === "passed", 5000);
+  w.run();
+  assert.equal(w.view().state, "done");
+  assert.equal(decisionsOf(w.events(), [w.view()], policy).counts.total, 0);
+});
+
+test("a pending card, unfinished process or locked key prevents automatic publication", async (t) => {
+  const w = await fixture(t);
+  const policy = enableAuto(w);
+  const rec = readRecord(w.dir, w.casmId);
+  const ask = append(w.dir, "demo", {
+    kind: "ask",
+    origin: "agent",
+    thread: w.thread,
+    question: "確認",
+    options: [{ label: "承認", consequence: "続行" }],
+  });
+  w.run();
+  assert.equal(decisionsOf(w.events(), [w.view()], policy).items[0]?.kind, "ask");
+  append(w.dir, "demo", {
+    kind: "card.answered",
+    origin: "human",
+    thread: w.thread,
+    card: "c-" + ask.seq,
+    option: 1,
+    label: "承認",
+  });
+  append(w.dir, "demo", {
+    kind: "delivered",
+    origin: "hub",
+    thread: w.thread,
+    seqs: [w.events().at(-1)!.seq],
+  });
+  saveRecord(w.dir, { ...rec, status: "running" });
+  w.run();
+  assert.equal(w.remote(), "");
+  saveRecord(w.dir, rec);
+  const queue = decisionsOf(w.events(), [w.view()], policy, {
+    operations: [w.thread],
+    command: "keys ssh unlock",
+  });
+  assert.equal(queue.items[0]?.kind, "stop");
+  resumeDeliveries(w.dir, "demo", [w.view()], w.env, {
+    blocked: () => true,
+    wait: () => assert.fail(),
+  });
+  assert.equal(w.events().filter((e) => e.kind === "delivery.approved").length, 0);
+});
+
+test("an unsigned config edit cannot authorize a delivery", async (t) => {
+  const w = await fixture(t);
+  const config = readConfig(w.dir, "demo");
+  writeFileSync(
+    join(w.dir, "projects", "demo", "project.json"),
+    JSON.stringify({ ...config, delivery: { mode: "auto" } }),
+  );
+  w.run();
+  assert.equal(w.remote(), "");
+  assert.match(
+    decisionsOf(w.events(), [w.view()], policyOf(readConfig(w.dir, "demo"))).items[0]!.reason,
+    /設定承認/,
+  );
+});
+
+test("the policy CLI requires the person's terminal to change settings", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const { main } = await import("../src/cli.ts");
+  t.mock.method(process.stdout, "write", () => true);
+  t.mock.method(process.stderr, "write", () => true);
+  const saved = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = dirname(box.dir);
+  try {
+    assert.equal(await main(["project", "policy", "demo"]), 0);
+    assert.equal(await main(["project", "policy", "demo", "--delivery", "auto"]), 13);
+    assert.equal(readEvents(box.dir, "demo").length, 0);
+  } finally {
+    if (saved === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = saved;
+  }
+});

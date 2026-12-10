@@ -35,7 +35,7 @@ import { topicBody, topicEntries } from "../memory.ts";
 import { verifyConfig, verifyOf } from "../verify.ts";
 import { projectDiagnostics } from "../diagnostics.ts";
 import { recordRenew } from "../coordinator.ts";
-import { isOpen } from "../derive.ts";
+import { decisionsOf, isOpen } from "../derive.ts";
 import { inboxJson, threadEvents, threadListJson } from "../render.ts";
 import { cliDefault, listModels } from "../../models.ts";
 import { getAdapter } from "../../adapters/index.ts";
@@ -56,6 +56,9 @@ import {
   requireActiveProject,
   readEvents,
   setCoordinator,
+  setPolicy,
+  checkPolicy,
+  policyOf,
 } from "../store.ts";
 import { projectMessages } from "../queue-view.ts";
 import { allThreads, threadView, recordLookup } from "../thread.ts";
@@ -319,6 +322,65 @@ export async function createWebHandler(
   };
   const system = () => systemStatus(dir, options.sourceRoot);
   const routes: Route[] = [
+    {
+      method: "GET",
+      pattern: /^\/api\/p\/([^/]+)\/(decisions(?:\/summary)?)$/,
+      run: ([name, resource]) => {
+        const p = project(name!);
+        const events = readEvents(dir, p);
+        const wait = hubRuntime(dir)?.sshWait;
+        const result = decisionsOf(
+          events,
+          allThreads(dir, p, events),
+          policyOf(readConfig(dir, p)),
+          wait?.state.locked
+            ? { operations: wait.operations[p] ?? [], command: wait.state.command }
+            : null,
+        );
+        return resource === "decisions/summary"
+          ? { counts: result.counts, cursor: result.cursor }
+          : result;
+      },
+    },
+    {
+      method: "GET",
+      pattern: /^\/api\/p\/([^/]+)\/policy$/,
+      run: ([name]) => policyOf(readConfig(dir, name!)),
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/policy-challenge$/,
+      run: ([name], { body }) => {
+        const projectConfig = requireActiveProject(dir, name!);
+        const policy = checkPolicy(body);
+        return issue({
+          kind: "policy",
+          project: name!,
+          projectId: projectConfig.projectId,
+          revision: projectConfig.revision,
+          policyRevision: projectConfig.policyRevision ?? 0,
+          policy,
+        });
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/policy$/,
+      run: ([name], { body, login }) => {
+        const { bound, challenge, proof } = approve(body, "policy", (candidate) => {
+          if (candidate.project !== name)
+            throw new WebAuthnError("challenge was issued for another project");
+        });
+        consume(challenge);
+        return setPolicy(
+          dir,
+          name!,
+          bound.policy,
+          { ...proof, assurance: "passkey", by: login },
+          bound,
+        );
+      },
+    },
     { method: "GET", pattern: /^\/api\/system$/, run: system },
     {
       method: "POST",

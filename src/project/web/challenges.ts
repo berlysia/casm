@@ -4,7 +4,17 @@ import { createHash, randomBytes } from "node:crypto";
 
 import type { DeliveryPlan } from "../types.ts";
 
+import type { AutonomyPolicy } from "../store.ts";
+
 export type Bound =
+  | {
+      kind: "policy";
+      project: string;
+      projectId: string;
+      revision: number;
+      policyRevision: number;
+      policy: AutonomyPolicy;
+    }
   | { kind: "hub.start" }
   | { kind: "coordinator.renew"; project: string; casmId: string }
   | { kind: "system.restart"; target: "web" | "hub"; generation: string | null; opId: string }
