@@ -206,7 +206,7 @@ test("approval stays locked across threads and sections until Hub finishes the d
     await main.getByText("未納品 1 件", { exact: false }).click();
     await pane.getByRole("tab", { name: "閉じる", exact: true }).click();
     await pane.getByRole("button", { name: "納品案を確認" }).click();
-    await checkBusy(pane.getByRole("button", { name: "確認中…" }));
+    await checkBusy(pane.getByRole("button", { name: "納品案を確認中…" }));
     preview.resolve();
     await pane.getByRole("button", { name: "main に納品して枝を消す" }).click();
     const merging = pane.getByRole("button", { name: "統合中…" });

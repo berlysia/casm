@@ -257,10 +257,17 @@ function TargetRef({ data, disabled }: { data: ThreadResponse; disabled: boolean
 
 function MergeBox({ data }: { data: ThreadResponse }) {
   const { threadSwitching } = useWorkspace();
-  const { disabled, close, action, delivery } = useThreadClose(data.view.thread, threadSwitching);
-  const { plan, preview, clearPlan } = useDeliveryPlan(data.view);
+  const { disabled, close, checkingPlan, delivery } = useThreadClose(
+    data.view.thread,
+    threadSwitching,
+  );
+  const { plan, preview, clearPlan, pending, refreshPending, verifying } = useDeliveryPlan(
+    data.view,
+    data.verify?.state,
+  );
   if (
     !delivery &&
+    !checkingPlan &&
     ((!data.view.branch && !data.diff) || ["working", "waiting", "done"].includes(data.view.state))
   )
     return null;
@@ -274,8 +281,9 @@ function MergeBox({ data }: { data: ThreadResponse }) {
           <Button
             variant="secondary"
             size="sm"
-            disabled={disabled}
-            pending={action === "refresh-plan" ? "確認中…" : undefined}
+            className="delivery-plan-action"
+            disabled={disabled || verifying}
+            pending={refreshPending}
             onClick={() => preview("refresh-plan")}
           >
             納品案を更新
@@ -284,15 +292,9 @@ function MergeBox({ data }: { data: ThreadResponse }) {
         <Button
           variant="merge"
           size="md"
-          className="btn-merge"
-          disabled={disabled}
-          pending={
-            delivery || action === "delivery"
-              ? "統合中…"
-              : action === "preview"
-                ? "確認中…"
-                : undefined
-          }
+          className="btn-merge delivery-plan-action"
+          disabled={disabled || verifying}
+          pending={pending}
           onClick={plan ? () => close(VERDICTS[0], plan, clearPlan) : () => preview("preview")}
         >
           <GitMerge className="size-4 shrink-0" aria-hidden="true" />
@@ -372,7 +374,7 @@ function PlanView({ plan }: { plan: DeliveryPlan }) {
 }
 
 export function DiffSection({ data }: { data: ThreadResponse }) {
-  const { delivery, action } = useThreadOperation(data.view.thread);
+  const { delivery, action, checkingPlan } = useThreadOperation(data.view.thread);
   return (
     <>
       <Shots data={data} />
@@ -383,7 +385,9 @@ export function DiffSection({ data }: { data: ThreadResponse }) {
           <p className="guide-title">変更差分なし</p>
         </div>
       )}
-      {!data.diff && (delivery || action === "delivery") && <MergeBox data={data} />}
+      {!data.diff && (delivery || action === "delivery" || checkingPlan) && (
+        <MergeBox data={data} />
+      )}
       {data.view.state !== "done" && (
         <div className="cta">
           <span className="text-xs text-[var(--fg-secondary)]">

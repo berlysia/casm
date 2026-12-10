@@ -2807,6 +2807,21 @@ button[aria-busy="true"]:disabled {
   cursor: wait;
 }
 
+.delivery-plan-action[aria-busy="true"]:disabled {
+  border-color: var(--border);
+  background-color: var(--bg-subtle);
+  color: var(--fg-secondary);
+  box-shadow: none;
+  opacity: 0.85;
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .delivery-plan-action .pending-spinner {
+    animation: none;
+  }
+}
+
 /* ============================================================
    Responsive workspace breakpoints (unlayered for cascade priority)
    ============================================================ */
