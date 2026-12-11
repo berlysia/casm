@@ -30,8 +30,10 @@ export async function api<T>(path: string, body?: unknown, signal?: AbortSignal)
       ? {}
       : {
           method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
+          headers: {
+            "content-type": body instanceof Blob ? "application/octet-stream" : "application/json",
+          },
+          body: body instanceof Blob ? body : JSON.stringify(body),
         }),
     ...(signal && { signal }),
   });
