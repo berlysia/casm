@@ -1,3 +1,4 @@
+import { MessageAttachments } from "./Attachments.tsx";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight,
@@ -346,6 +347,7 @@ function MessageBubble({
     tainted,
     undelivered,
     mentions,
+    attachments,
     queue,
   },
   children,
@@ -379,7 +381,8 @@ function MessageBubble({
         <Time at={at} />
         {tainted && <span className="badge badge-tainted">外を読んだ</span>}
       </div>
-      <SanitizedContent className="msg-bubble" text={text} />
+      {text && <SanitizedContent className="msg-bubble" text={text} />}
+      {!!attachments?.length && <MessageAttachments files={attachments} />}
       {sending && (
         <div className="msg-flag msg-flag-sending" role="status">
           <Loader2 className="size-3 animate-spin" aria-hidden="true" /> 送信中
@@ -470,6 +473,7 @@ function Row({
           <span className="log-time">{chatTime(item.at)}</span>
           <span className="log-kind">{item.eventKind}</span>
           <span className="log-text">{item.text}</span>
+          {!!item.attachments?.length && <MessageAttachments files={item.attachments} />}
         </div>
       );
     case "divider":
