@@ -85,7 +85,8 @@ export function useDeliveryPlan(
       );
     }
   }, [cache, project, thread, obsolete, previewed]);
-  const plan = obsolete ? undefined : previewed?.plan;
+  // Publish the first plan together with its enabled approval after the refetch.
+  const plan = obsolete || action === "preview" ? undefined : previewed?.plan;
   const verifying =
     detailVerifyState === "running" || diagnostics?.threads[thread]?.verifyState === "running";
   const pending =

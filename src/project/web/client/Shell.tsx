@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { DecisionBadge } from "./DecisionBadge.tsx";
 import { SystemMenu } from "./System.tsx";
 import { errorText } from "./data.ts";
 import { HOME_HASH, projectHash } from "./model/routes.ts";
@@ -167,6 +168,7 @@ export function Shell({
           </span>
         </nav>
         <div className="header-actions">
+          {project && <DecisionBadge project={project} />}
           <span
             id="connection"
             className={connection ? `conn conn-${connection}` : "conn"}

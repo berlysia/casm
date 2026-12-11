@@ -1,3 +1,4 @@
+import { DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -5,13 +6,12 @@ import {
   ExternalLink,
   FileCode2,
   GitBranch,
-  GitMerge,
   Image as ImageIcon,
   Loader2,
   Trash2,
   XCircle,
 } from "lucide-react";
-import { Fragment, useRef } from "react";
+import { Fragment, useRef, useState } from "react";
 import { describePlan, planGroups, type DeliveryPlan, type PlanRow } from "../../types.ts";
 import type { ThreadResponse } from "../types.ts";
 import { SanitizedDiff } from "./SanitizedContent.tsx";
@@ -93,9 +93,11 @@ function Patch({
   data: ThreadResponse;
   diff: NonNullable<ThreadResponse["diff"]>;
 }) {
+  const [detailsAtTop, setDetailsAtTop] = useState(false);
   const refs = useRef(new Map<string, HTMLDetailsElement>());
   const files = diffFiles(diff.files);
   const patches = patchFiles(diff.patch);
+  const longPatch = patches.reduce((n, file) => n + file.lines.length, 0) > LONG_PATCH_LINES;
   function go(path: string) {
     const target =
       refs.current.get(path) ??
@@ -140,8 +142,8 @@ function Patch({
       </div>
       {/** On a long patch the merge controls also sit above it, so they are reachable without
        * scrolling past the whole diff; a short one keeps a single set below. */}
-      {patches.reduce((n, file) => n + file.lines.length, 0) > LONG_PATCH_LINES && (
-        <MergeBox data={data} />
+      {longPatch && (
+        <MergeBox data={data} showDetails={detailsAtTop} onPreview={() => setDetailsAtTop(true)} />
       )}
       {diff.truncated && (
         <p className="notice notice-warn small">差分が大きいため途中まで表示しています</p>
@@ -173,7 +175,11 @@ function Patch({
           </details>
         );
       })}
-      <MergeBox data={data} />
+      <MergeBox
+        data={data}
+        showDetails={!longPatch || !detailsAtTop}
+        onPreview={() => setDetailsAtTop(false)}
+      />
     </>
   );
 }
@@ -255,9 +261,19 @@ function TargetRef({ data, disabled }: { data: ThreadResponse; disabled: boolean
   );
 }
 
-function MergeBox({ data }: { data: ThreadResponse }) {
+function MergeBox({
+  data,
+  showDetails = true,
+  onPreview,
+  onlyWithPlan = false,
+}: {
+  data: ThreadResponse;
+  showDetails?: boolean;
+  onPreview?: () => void;
+  onlyWithPlan?: boolean;
+}) {
   const { threadSwitching } = useWorkspace();
-  const { disabled, close, checkingPlan, delivery } = useThreadClose(
+  const { disabled, close, checkingPlan, delivery, action } = useThreadClose(
     data.view.thread,
     threadSwitching,
   );
@@ -265,6 +281,7 @@ function MergeBox({ data }: { data: ThreadResponse }) {
     data.view,
     data.verify?.state,
   );
+  if (onlyWithPlan && !plan && !checkingPlan && !delivery && action !== "delivery") return null;
   if (
     !delivery &&
     !checkingPlan &&
@@ -275,38 +292,33 @@ function MergeBox({ data }: { data: ThreadResponse }) {
     <div className="merge-box">
       <Verify data={data} />
       <TargetRef data={data} disabled={disabled} />
-      {plan && <PlanView plan={plan} />}
-      <div className="merge-actions">
-        {plan && (
+      <DeliveryPlanButton
+        plan={plan}
+        size="md"
+        className="btn-merge"
+        disabled={disabled || verifying}
+        pending={pending}
+        onClick={() => {
+          if (plan) return close(VERDICTS[0], plan, clearPlan);
+          onPreview?.();
+          return preview("preview");
+        }}
+      />
+      {plan && showDetails && (
+        <>
+          <PlanView plan={plan} />
           <Button
             variant="secondary"
             size="sm"
-            className="delivery-plan-action"
+            className="delivery-plan-action self-start"
             disabled={disabled || verifying}
             pending={refreshPending}
             onClick={() => preview("refresh-plan")}
           >
             納品案を更新
           </Button>
-        )}
-        <Button
-          variant="merge"
-          size="md"
-          className="btn-merge delivery-plan-action"
-          disabled={disabled || verifying}
-          pending={pending}
-          onClick={plan ? () => close(VERDICTS[0], plan, clearPlan) : () => preview("preview")}
-        >
-          <GitMerge className="size-4 shrink-0" aria-hidden="true" />
-          <span>
-            {plan
-              ? plan.intermediate
-                ? plan.target + " に中間統合する"
-                : plan.defaultBranch + " に納品して枝を消す"
-              : "納品案を確認"}
-          </span>
-        </Button>
-      </div>
+        </>
+      )}
     </div>
   );
 }
@@ -374,7 +386,6 @@ function PlanView({ plan }: { plan: DeliveryPlan }) {
 }
 
 export function DiffSection({ data }: { data: ThreadResponse }) {
-  const { delivery, action, checkingPlan } = useThreadOperation(data.view.thread);
   return (
     <>
       <Shots data={data} />
@@ -385,9 +396,7 @@ export function DiffSection({ data }: { data: ThreadResponse }) {
           <p className="guide-title">変更差分なし</p>
         </div>
       )}
-      {!data.diff && (delivery || action === "delivery" || checkingPlan) && (
-        <MergeBox data={data} />
-      )}
+      {!data.diff && <MergeBox data={data} onlyWithPlan />}
       {data.view.state !== "done" && (
         <div className="cta">
           <span className="text-xs text-[var(--fg-secondary)]">

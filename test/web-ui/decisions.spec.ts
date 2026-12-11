@@ -1,0 +1,393 @@
+import { expect, test, type Page } from "@playwright/test";
+import type { AutonomyPolicy } from "../../src/project/store.ts";
+import type { Card, Decision, DecisionsResponse, DeliveryPlan } from "../../src/project/types.ts";
+import {
+  at,
+  base,
+  event,
+  origin,
+  project,
+  response,
+  serveWorkspace,
+  shots,
+  staticHash,
+  thread,
+} from "./shot-fixture.ts";
+
+test.use({
+  browserName: "firefox",
+  launchOptions: process.env.FIREFOX_BIN ? { executablePath: process.env.FIREFOX_BIN } : {},
+  colorScheme: "light",
+  hasTouch: true,
+});
+
+const secure = origin.replace("http:", "https:");
+const home = secure + "/#/p/" + project;
+const worker = "t-00000001";
+const card: Card = {
+  card: "c-2",
+  seq: 2,
+  thread: "coord",
+  question: "公開前に利用ガイドを更新しますか？",
+  options: [
+    { label: "ガイドを更新する", consequence: "新しい操作を利用ガイドに追記します。" },
+    { label: "今回は見送る", consequence: "現在の利用ガイドを維持します。" },
+  ],
+  recommended: 0,
+  cardSha256: "fixture",
+  origin: "agent",
+  about: null,
+  tainted: false,
+  answered: null,
+  withdrawn: null,
+};
+const ask: Decision = {
+  kind: "ask",
+  id: card.card,
+  thread: card.thread,
+  title: "調整役",
+  reason: card.question,
+  card,
+};
+const delivery: Decision = {
+  kind: "delivery",
+  id: "delivery:" + worker,
+  thread: worker,
+  title: "設定画面の改善",
+  stage: "review",
+  reason: "スレッドが直接外部を参照しました",
+};
+const stop: Decision = {
+  kind: "stop",
+  id: "ssh:request",
+  thread: null,
+  title: "リポジトリの取得",
+  stage: "ssh_locked",
+  reason: "SSH 鍵の解除を待っています: ssh-add -X",
+};
+const plan: DeliveryPlan = {
+  id: "plan-demo",
+  repo: "/work/demo",
+  remote: "origin",
+  remoteId: "team/demo",
+  branch: "casm/settings",
+  head: "a".repeat(40),
+  defaultBranch: "main",
+  target: "main",
+  method: "merge commit",
+  worktree: "/work/settings",
+  localBranch: "casm/settings",
+  remoteBranch: "casm/settings",
+  previousRemoteHead: null,
+  cloudSource: null,
+  intermediate: false,
+};
+const options = {
+  challenge: "AQ",
+  rpId: "casm.local",
+  allowCredentials: [{ type: "public-key", id: "AQ" }],
+};
+const credential = {
+  id: "AQ",
+  response: { clientDataJSON: "AQ", authenticatorData: "AQ", signature: "AQ" },
+};
+const initial: AutonomyPolicy = {
+  spawnPolicy: "gate-tainted",
+  autonomousSpawnLimit: 8,
+  delivery: { mode: "manual" },
+};
+
+async function fixture(page: Page) {
+  const coord = thread("coord", "調整役", "idle");
+  // The coordinator can show a compact status row independently of the decisions feed.
+  const message = event(1, "message", {
+    origin: "human",
+    text: "設定画面の変更を進めてください。",
+    at,
+  });
+  coord.undelivered = [message];
+  const view = thread(worker, delivery.title, "review_ready");
+  const service = { running: true, generation: "a", updateAvailable: false };
+  const responses: Record<string, unknown> = {
+    "/api/system": { staticHash, web: service, hub: service },
+    "/api/models": { agents: [] },
+    [base + "/inbox"]: {
+      threads: [coord, view],
+      hub: service,
+      replies: [],
+      coordinator: { agent: "codex", model: null, effort: null },
+    },
+    [base + "/threads/coord"]: response(coord, [message]),
+    [base + "/diagnostics"]: null,
+    [base + "/files"]: { files: [] },
+    [base + "/memory"]: { topics: [] },
+    [base + "/policy"]: initial,
+  };
+  let cursor = 0;
+  function setItems(items: Decision[]) {
+    const counts = { total: items.length, ask: 0, stop: 0, delivery: 0 };
+    for (const item of items) counts[item.kind]++;
+    cursor++;
+    responses[base + "/decisions"] = { items, counts, cursor } satisfies DecisionsResponse;
+    responses[base + "/decisions/summary"] = { counts, cursor };
+  }
+  setItems([ask, delivery, stop]);
+  await page.addInitScript((path) => {
+    const Native = EventSource;
+    window.EventSource = class extends Native {
+      private changed = () => this.dispatchEvent(new Event("changed"));
+      constructor(url: string | URL) {
+        super(url);
+        if (new URL(url, location.href).pathname === path)
+          window.addEventListener("fixture-changed", this.changed);
+      }
+      override close() {
+        window.removeEventListener("fixture-changed", this.changed);
+        super.close();
+      }
+    };
+    Object.defineProperty(navigator.credentials, "get", {
+      configurable: true,
+      value: async () => {
+        const bytes = new Uint8Array([1]).buffer;
+        return Object.create(PublicKeyCredential.prototype, {
+          id: { value: "AQ" },
+          response: {
+            value: Object.create(AuthenticatorAssertionResponse.prototype, {
+              clientDataJSON: { value: bytes },
+              authenticatorData: { value: bytes },
+              signature: { value: bytes },
+            }),
+          },
+        });
+      },
+    });
+  }, base + "/events");
+  await serveWorkspace(page, responses, secure);
+  return { setItems, responses };
+}
+
+async function changed(page: Page) {
+  await page.evaluate(() => window.dispatchEvent(new Event("fixture-changed")));
+}
+
+async function checkWidth(page: Page) {
+  expect(
+    await page.evaluate(
+      () => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - innerWidth,
+    ),
+  ).toBe(0);
+}
+
+async function capture(page: Page, name: string) {
+  if (process.env.CASM_CAPTURE_DECISION_SHOTS)
+    await page.screenshot({
+      path: new URL("decision-" + name + ".png", shots).pathname,
+      animations: "disabled",
+    });
+}
+
+for (const width of [360, 390]) {
+  test(`decision navigation, SSE and mobile layout at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 780 });
+    const { setItems } = await fixture(page);
+    await page.goto(home);
+    const entry = page.getByRole("link", { name: "判断集中ビュー（未判断 3 件）" });
+    await expect(entry).toBeInViewport();
+    await expect(page.getByRole("region", { name: "調整役との会話" })).toBeInViewport();
+    await checkWidth(page);
+    if (width === 390) await capture(page, "entry-390");
+    setItems([ask, delivery]);
+    await changed(page);
+    await page.getByRole("link", { name: "判断集中ビュー（未判断 2 件）" }).click();
+    await expect(page).toHaveURL(home + "/decisions");
+    await expect(page.getByRole("button", { name: /質問.*公開前/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    await expect(page.getByRole("button", { name: /納品の承認/ })).toBeInViewport();
+    await checkWidth(page);
+    if (width === 360) await capture(page, "queue-360");
+    setItems([{ ...delivery, stage: "conflict", reason: "既定の枝との衝突を解消してください" }]);
+    await changed(page);
+    await expect(page.getByText("既定の枝との衝突を解消してください")).toBeVisible();
+    await expect(page.getByRole("link", { name: "スレッドを開く" })).toHaveAttribute(
+      "href",
+      "#/p/" + project + "/t/" + worker,
+    );
+    await expect(page.getByRole("button", { name: "納品案を確認" })).toHaveCount(0);
+    await page.getByRole("link", { name: "自律ポリシー" }).click();
+    await expect(page.getByRole("combobox")).toHaveValue("gate-tainted");
+    await expect(page.getByRole("spinbutton")).toHaveValue("8");
+    for (const control of await page.locator("form input, form select").all())
+      expect(
+        await control.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
+      ).toBeGreaterThanOrEqual(16);
+    await checkWidth(page);
+    if (width === 390) await capture(page, "policy-390");
+  });
+}
+
+test("signed answers and deliveries advance focus, locks clear only after a project update", async ({
+  page,
+}) => {
+  const { setItems, responses } = await fixture(page);
+  const answer = base + "/cards/c-2";
+  responses[answer + "/challenge"] = options;
+  const release = Promise.withResolvers<void>();
+  await page.route("**" + answer + "/answer", async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ credential });
+    await release.promise;
+    setItems([delivery, stop]);
+    await route.fulfill({ json: { card: card.card, option: 1, label: card.options[0]!.label } });
+  });
+  const close = base + "/threads/" + worker + "/close";
+  const plans: unknown[] = [];
+  await page.route("**" + close + "-challenge", async (route) => {
+    plans.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ...options, plan } });
+  });
+  await page.route("**" + close, async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ credential });
+    setItems([stop]);
+    await route.fulfill({ json: { planId: plan.id } });
+  });
+  await page.goto(home + "/decisions");
+  await expect(page.getByRole("listitem")).toHaveCount(3);
+  const [challenge] = await Promise.all([
+    page.waitForRequest("**" + answer + "/challenge"),
+    page.getByRole("button", { name: "ガイドを更新する（推奨）" }).click(),
+  ]);
+  expect(challenge.postDataJSON()).toEqual({ option: 1 });
+  try {
+    const busy = page.getByRole("button", { name: "回答中…" });
+    await expect(busy).toBeDisabled();
+    await expect(busy).toHaveAttribute("aria-busy", "true");
+    await expect(page.getByRole("button", { name: "今回は見送る" })).toBeDisabled();
+  } finally {
+    release.resolve();
+  }
+  await expect(page.getByRole("button", { name: /納品の承認/ })).toBeFocused();
+  await expect(page.getByText(delivery.reason)).toBeVisible();
+  await page.getByRole("button", { name: "納品案を確認" }).click();
+  await expect(page.locator("pre")).toContainText(plan.head);
+  await page.getByRole("button", { name: "main に納品して枝を消す" }).click();
+  await expect(page.getByRole("button", { name: /要確認の停止/ })).toBeFocused();
+  expect(plans).toEqual([
+    { verdict: "adopted", merge: true },
+    { verdict: "adopted", merge: true, planId: plan.id },
+  ]);
+  await expect(page.getByText(stop.reason, { exact: true })).toBeVisible();
+  setItems([]);
+  await changed(page);
+  await expect(page.getByRole("heading", { name: "すべて判断済み" })).toBeFocused();
+  await expect(page.getByRole("link", { name: "判断集中ビュー（未判断 0 件）" })).toBeVisible();
+});
+
+test("policy changes are bound to a passkey challenge and failure keeps the saved policy", async ({
+  page,
+}) => {
+  const { responses } = await fixture(page);
+  const next: AutonomyPolicy = {
+    spawnPolicy: "auto",
+    autonomousSpawnLimit: 6,
+    delivery: { mode: "auto" },
+  };
+  const challenges: AutonomyPolicy[] = [];
+  await page.route("**" + base + "/policy-challenge", async (route) => {
+    challenges.push(route.request().postDataJSON());
+    await route.fulfill({ json: options });
+  });
+  let writes = 0;
+  const release = Promise.withResolvers<void>();
+  await page.route("**" + base + "/policy", async (route) => {
+    if (route.request().method() === "GET") return route.fallback();
+    expect(route.request().postDataJSON()).toEqual({ credential });
+    writes++;
+    await release.promise;
+    if (writes === 1)
+      return route.fulfill({
+        status: 409,
+        json: { error: "設定が変わりました。再取得してください" },
+      });
+    responses[base + "/policy"] = challenges.at(-1);
+    return route.fulfill({ json: responses[base + "/policy"] });
+  });
+  await page.goto(home + "/decisions/policy");
+  const save = page.getByRole("button", { name: "passkey で変更を保存" });
+  await expect(save).toBeDisabled();
+  await page.getByRole("combobox").selectOption("auto");
+  await page.getByRole("spinbutton").fill("6");
+  await page.getByRole("checkbox").check();
+  await save.click();
+  try {
+    await expect(page.getByRole("button", { name: "passkey で確認中…" })).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+    await expect(page.getByRole("checkbox")).toBeDisabled();
+  } finally {
+    release.resolve();
+  }
+  await expect(page.getByRole("alert")).toContainText("設定が変わりました");
+  expect(responses[base + "/policy"]).toEqual(initial);
+  await save.click();
+  await expect(save).toBeDisabled();
+  await expect.poll(() => writes).toBe(2);
+  await page.reload();
+  await expect(page.getByRole("checkbox")).toBeChecked();
+  await expect(page.getByRole("combobox")).toHaveValue("auto");
+  await page.getByRole("combobox").selectOption("manual");
+  await page.getByRole("checkbox").uncheck();
+  await save.click();
+  await expect.poll(() => writes).toBe(3);
+  await page.reload();
+  await expect(page.getByRole("checkbox")).not.toBeChecked();
+  await expect(page.getByRole("combobox")).toHaveValue("manual");
+  expect(challenges).toEqual([
+    next,
+    next,
+    { ...next, spawnPolicy: "manual", delivery: { mode: "manual" } },
+  ]);
+});
+
+test("a withdrawn question cancels a pending passkey before any answer is posted", async ({
+  page,
+}) => {
+  const { responses, setItems } = await fixture(page);
+  responses[base + "/cards/c-2/challenge"] = options;
+  const started = Promise.withResolvers<void>();
+  const canceled = Promise.withResolvers<void>();
+  await page.exposeFunction("fixturePromptStarted", () => started.resolve());
+  await page.exposeFunction("fixturePromptCanceled", () => canceled.resolve());
+  await page.goto(home + "/decisions");
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.credentials, "get", {
+      configurable: true,
+      value: ({ signal }: CredentialRequestOptions) =>
+        new Promise((_, reject) => {
+          void Reflect.get(window, "fixturePromptStarted")();
+          signal?.addEventListener(
+            "abort",
+            () => {
+              void Reflect.get(window, "fixturePromptCanceled")();
+              reject(new DOMException("Canceled", "AbortError"));
+            },
+            { once: true },
+          );
+        }),
+    });
+  });
+  let writes = 0;
+  await page.route("**/cards/c-2/answer", async (route) => {
+    writes++;
+    await route.fulfill({ json: {} });
+  });
+  await page.getByRole("button", { name: "ガイドを更新する（推奨）" }).click();
+  await started.promise;
+  setItems([stop]);
+  await changed(page);
+  await canceled.promise;
+  await expect(page.getByRole("button", { name: /要確認の停止/ })).toBeFocused();
+  expect(writes).toBe(0);
+});
