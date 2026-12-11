@@ -2410,29 +2410,8 @@
     margin-top: 0;
   }
 
-  .merge-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 0.5rem;
-  }
-
   .btn-merge {
-    max-width: 100%;
-    white-space: normal;
-    text-align: left;
-  }
-
-  @container (max-width: 26rem) {
-    .merge-actions {
-      flex-direction: column-reverse;
-      align-items: stretch;
-    }
-
-    .btn-merge {
-      justify-content: center;
-    }
+    width: 100%;
   }
 
   .plan {

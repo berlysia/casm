@@ -61,7 +61,6 @@ export function ChatScroll({
       if (!height) return; // display:none panes have no scroll geometry.
       if (position.current) {
         if (force || changed || resume) el.scrollTop = content;
-        setAway(false);
       } else {
         const row =
           position.anchor && el.querySelector<HTMLElement>(`[data-row="${position.anchor}"]`);
@@ -72,11 +71,11 @@ export function ChatScroll({
           // The query cache may have expired while another thread was open.
           position.current = true;
           el.scrollTop = content;
-          setAway(false);
         } else {
           el.scrollTop = position.top;
         }
       }
+      setAway(!position.current);
     },
     [position],
   );
