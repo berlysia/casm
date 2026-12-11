@@ -61,7 +61,6 @@ export function ChatScroll({
       if (!height) return; // display:none panes have no scroll geometry.
       if (position.current) {
         if (force || changed || resume) el.scrollTop = content;
-        setAway(false);
       } else {
         const row =
           position.anchor && el.querySelector<HTMLElement>(`[data-row="${position.anchor}"]`);
@@ -72,30 +71,68 @@ export function ChatScroll({
           // The query cache may have expired while another thread was open.
           position.current = true;
           el.scrollTop = content;
-          setAway(false);
         } else {
           el.scrollTop = position.top;
         }
       }
+      setAway(!position.current);
     },
     [position],
   );
-  useLayoutEffect(align);
+  const restoreFrame = useRef<number | null>(null);
+  const cancelRestore = useCallback(() => {
+    if (restoreFrame.current !== null) cancelAnimationFrame(restoreFrame.current);
+    restoreFrame.current = null;
+  }, []);
+  const layout = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const wasHidden = !geometry.current.height;
+    align();
+    if (!el.clientHeight) {
+      cancelRestore();
+    } else if (wasHidden) {
+      // Rebuilding a display:none scroll frame can clamp the offset after the
+      // layout effect even if the final dimensions haven't changed.
+      restoreFrame.current = requestAnimationFrame(() => {
+        restoreFrame.current = null;
+        if (!el.clientHeight) return;
+        align(true);
+        if (
+          !position.current &&
+          position.top > 0 &&
+          !el.scrollTop &&
+          el.scrollHeight > el.clientHeight
+        ) {
+          position.current = true;
+          align(true);
+        }
+      });
+    }
+  }, [align, cancelRestore, position]);
+  useLayoutEffect(layout);
   useLayoutEffect(() => {
     const el = ref.current!;
-    const observer = new ResizeObserver(() => align());
+    const observer = new ResizeObserver(layout);
     observer.observe(el);
     observer.observe(el.firstElementChild!);
-    return () => observer.disconnect();
-  }, [align]);
+    return () => {
+      observer.disconnect();
+      cancelRestore();
+    };
+  }, [layout, cancelRestore]);
   return (
     <>
       <div
         ref={ref}
         className="pane-scroll chat-scroll conversation-scroll"
         tabIndex={-1}
+        onFocusCapture={cancelRestore}
+        onPointerDownCapture={cancelRestore}
+        onWheelCapture={cancelRestore}
+        onKeyDownCapture={cancelRestore}
         onScroll={({ currentTarget: el }) => {
-          if (!el.clientHeight) return;
+          if (!el.clientHeight || restoreFrame.current !== null) return;
           position.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
           setAway(!position.current);
           if (!position.current) rememberRow(el, position);
