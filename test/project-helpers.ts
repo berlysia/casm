@@ -19,7 +19,8 @@ export function projectBox(
   initProject(box.dir, { name: "demo", repo, ...options });
   const resultFile = join(box.root, "result.txt");
   const setResult = (text: string): void => writeFileSync(resultFile, text);
-  return { ...box, repo, resultFile, setResult, env: { ...box.env, FAKE_RESULT_FILE: resultFile } };
+  const env: NodeJS.ProcessEnv = { ...box.env, FAKE_RESULT_FILE: resultFile };
+  return { ...box, repo, resultFile, setResult, env };
 }
 export const human = { stdin: true, stderr: true };
 export const noTty = { stdin: false, stderr: false };
