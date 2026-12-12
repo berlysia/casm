@@ -1,12 +1,13 @@
 import { Maximize2, Minimize2, FileDiff, GitMerge, MessagesSquare, X } from "lucide-react";
 import { Button, Icon, PendingContent } from "./ui/index.tsx";
 import { Composer } from "./Composer.tsx";
-import { Suspense, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { Suspense, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import type { ThreadResponse } from "../types.ts";
 import { Chat, DetailToggle, StateBadge } from "./Chat.tsx";
 import { ChatScroll, readingPosition } from "./ChatScroll.tsx";
+import { LiveMessageTarget } from "./LiveOutput.tsx";
 import { errorText, hubPolling, threadQuery } from "./data.ts";
 import { canSendToThread, diagnosticFor } from "./model/diagnostics.ts";
 import { openCardsOf } from "./model/cards.ts";
@@ -232,6 +233,7 @@ function SectionScroll({
 }
 
 function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
+  const [liveMessageTarget, setLiveMessageTarget] = useState<HTMLDivElement | null>(null);
   const {
     project,
     positions,
@@ -338,14 +340,17 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
       <Suspense fallback={<div className="pane-scroll chat-scroll muted small">読み込み中…</div>}>
         {conversation ? (
           <ChatScroll position={follow}>
-            <Chat
-              diagnostic={diagnostic}
-              data={data}
-              conversation={conversation}
-              thread={id}
-              turn={view.turns}
-              writable={!locked && canSend}
-            />
+            <LiveMessageTarget value={liveMessageTarget}>
+              <Chat
+                diagnostic={diagnostic}
+                data={data}
+                conversation={conversation}
+                thread={id}
+                turn={view.turns}
+                writable={!locked && canSend}
+              />
+              <div ref={setLiveMessageTarget} />
+            </LiveMessageTarget>
           </ChatScroll>
         ) : (
           <SectionScroll key={section} id={id} section={section}>
