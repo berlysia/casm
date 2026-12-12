@@ -167,7 +167,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   web open [<project>] [--print]   (the running window's URL; opens it in this desktop's browser)
   web enroll | web passkeys | web revoke <id>   (enroll and revoke: person only)
   web status [--json] | web restart   (restart: person only)
-  hub run [--project <p>] [--once] [--max-concurrent <n>]
+  hub run [--project <p>] [--once] [--max-concurrent <n>] [--max-human <n>] [--max-coordinators <n>]
   hub status [--json] | hub restart   (restart: person only)
   upgrade [--no-pull]   (person only; pull, install, build, then restart a running web and hub on the new code)
   coordinator renew <project>   (person only)
@@ -352,13 +352,15 @@ ${START}
   hub: `casm hub — 調整役とスレッドを動かす常駐プロセス
 
 使い方:
-  casm hub run [--project <p>] [--once] [--max-concurrent <n>]
+  casm hub run [--project <p>] [--once] [--max-concurrent <n>] [--max-human <n>] [--max-coordinators <n>]
   casm hub status [--json]
   casm hub restart               （本人のみ）
 
   新しい依頼や答えを見つけて、調整役とスレッドのエージェントを起こす。別の端末で起動したままにする。
   --project を省くと全プロジェクトを巡回する。--once は一巡して終わる。
-  --max-concurrent は同時に動かすスレッドの数（1〜16、既定 3）。調整役は枠を使わない。
+  --max-concurrent は同時に動かすスレッドの数（1〜16、既定 3）。回答や人の追送による再開にも使える。
+  --max-human は回答や人の追送による再開の追加枠（0〜16、既定 1）。
+  --max-coordinators は引き継ぎを含む調整役の全体上限（1〜16、既定 3）。
   casm を更新したときは casm upgrade で pull から再起動までまとめて行う。
 
 例:
@@ -991,17 +993,30 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     if (sub === undefined) return help("hub", 2);
     if (sub !== "run")
       throw failure(2, `usage: casm hub run [--project <p>] [--once] (unknown subcommand: ${sub})`);
-    const parsed = parse(rest, ["--project", "--max-concurrent"], ["--once"]);
-    positionals(parsed, 0, "casm hub run [--project <p>] [--once] [--max-concurrent <n>]");
+    const parsed = parse(
+      rest,
+      ["--project", "--max-concurrent", "--max-human", "--max-coordinators"],
+      ["--once"],
+    );
+    positionals(
+      parsed,
+      0,
+      "casm hub run [--project <p>] [--once] [--max-concurrent <n>] [--max-human <n>] [--max-coordinators <n>]",
+    );
     const project = value(parsed, "--project");
     if (project !== undefined) checkName(project);
-    const raw = value(parsed, "--max-concurrent") ?? "3";
-    if (!/^[0-9]+$/.test(raw) || Number(raw) < 1 || Number(raw) > 16)
-      throw failure(2, `--max-concurrent must be 1-16 (got ${raw}); 例: --max-concurrent 3`);
+    const limit = (name: string, min: number, fallback: number) => {
+      const raw = value(parsed, name) ?? String(fallback);
+      if (!/^[0-9]+$/.test(raw) || Number(raw) < min || Number(raw) > 16)
+        throw failure(2, `${name} must be ${min}-16 (got ${raw})`);
+      return Number(raw);
+    };
     const result = await runHub(ensureState(), process.env, {
       ...(project === undefined ? {} : { project }),
       once: parsed.flags.has("--once"),
-      maxConcurrent: Number(raw),
+      maxConcurrent: limit("--max-concurrent", 1, 3),
+      maxHuman: limit("--max-human", 0, 1),
+      maxCoordinators: limit("--max-coordinators", 1, 3),
     });
     json(result);
     return result.relaunch ? RELAUNCH_EXIT : 0;

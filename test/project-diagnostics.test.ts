@@ -174,6 +174,7 @@ test("approved delivery holds a wake until a conflict returns the thread to the 
   add("message", { thread: T, origin: "agent" });
   block(diagnose().threads[T]!, "paused", "send_to_resume", true);
   add("delivery.approved", { thread: T });
+  assert.equal(diagnose().threads[T]!.display?.state, "delivering");
   block(diagnose().threads[T]!, "working", "wait", false);
   add("delivery.progress", { thread: T, stage: "conflict" });
   add("message", { thread: T, deliveryConflict: true });
@@ -391,8 +392,20 @@ test("HTTP diagnostics count live workers across projects and preserve the inbox
     running: true,
     maxConcurrent: 1,
     activeCount: 1,
+    slots: {
+      work: { active: 1, limit: 1 },
+      human: { active: 0, limit: 0 },
+      coordinator: { active: 1, limit: null },
+    },
     activeWorkers: [
-      { project: "other", thread: T, casmId: worker.casmId, agent: "codex", title: "別の作業" },
+      {
+        slot: "work",
+        project: "other",
+        thread: T,
+        casmId: worker.casmId,
+        agent: "codex",
+        title: "別の作業",
+      },
     ],
   });
   block(response.coordinator, "ready_soon", "wait", false);

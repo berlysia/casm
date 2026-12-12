@@ -91,7 +91,22 @@ export type PendingRequestItem = {
   | { reason: "approval_card" | "concurrency_full" | "hub_stopped" | "pending_sweep" }
   | ({ reason: "ssh_locked" } & Extract<DiagnosticBlock, { kind: "ssh_locked" }>)
 );
+export type HubSlots = Record<
+  "work" | "human" | "coordinator",
+  { active: number; limit: number | null }
+>;
+export type ThreadDisplay = {
+  state: ThreadView["state"] | "awaiting_answer" | "resume_pending" | "no_question" | "delivering";
+  label: string;
+  reason: DeliveryBlockCode | "protocol_rejected" | "no_card" | null;
+  summary: string | null;
+  action: DeliveryActionKind | null;
+  cardId: string | null;
+  rejection: string | null;
+};
 export type ThreadDiagnostic = {
+  // Shared by lists, detail and banners. Older servers only return block.
+  display?: ThreadDisplay;
   thread: string;
   block: DiagnosticBlock | null;
   undelivered: UndeliveredCounts;
@@ -106,8 +121,11 @@ export type DiagnosticsResponse = {
     ssh: SshState | null;
     running: boolean;
     maxConcurrent: number | null;
+    // Per-pool occupancy. activeCount and activeWorkers still include all non-coordinators.
+    slots?: HubSlots;
     activeCount: number;
     activeWorkers: {
+      slot?: "work" | "human";
       project: string;
       thread: string;
       title: string;

@@ -283,8 +283,9 @@ export async function processRequests(
   env: NodeJS.ProcessEnv,
   project: string,
   config: ProjectConfig,
-  canStart = () => true,
+  canStart: (request: Event) => boolean = () => true,
   ssh?: SshGate,
+  only?: number,
 ): Promise<number> {
   let opened = 0;
   const events = visible(readEvents(dir, project));
@@ -297,10 +298,9 @@ export async function processRequests(
   }
   const cards = cardsOf(events);
   for (const request of events.filter((e) => e.kind === "thread.requested")) {
-    if (handled.has(request.seq)) continue;
+    if ((only !== undefined && only !== request.seq) || handled.has(request.seq)) continue;
     const key = "request:" + request.seq;
-    if (ssh?.blocked(key)) continue;
-    if (!canStart()) break;
+
     let agent = String(request.agent);
     // The coordinator may name the model and effort of a thread it asks for; a routed request
     // takes the router's instead.
@@ -396,6 +396,7 @@ export async function processRequests(
         continue;
       }
     }
+    if (ssh?.blocked(key) || !canStart(request)) continue;
     try {
       await newThread(
         dir,
