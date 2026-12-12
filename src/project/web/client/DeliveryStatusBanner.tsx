@@ -150,7 +150,7 @@ function BlockActions({
       return (
         <>
           <SectionButton size="xs" section="close">
-            「閉じる」を開く
+            「採否・終了」を開く
           </SectionButton>
           <Button
             size="xs"
@@ -343,6 +343,23 @@ export function DeliveryStatusBanner({
       )}
     </>
   );
+  if (
+    !coordinator &&
+    !human &&
+    !undelivered.total &&
+    block?.kind === "working" &&
+    block.action === "wait"
+  )
+    return (
+      <details
+        className="delivery-banner compact-progress"
+        data-attention="auto"
+        aria-label="状態と届け待ち"
+      >
+        <summary>作業中 · 操作は不要です</summary>
+        {reason}
+      </details>
+    );
   if (!coordinator)
     return (
       <section

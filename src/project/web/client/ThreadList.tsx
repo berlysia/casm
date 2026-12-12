@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { diagnosticFor, needsAction, shortReason } from "./model/diagnostics.ts";
 import { BookOpen, FolderOpen, ListTree } from "lucide-react";
 import { AsyncButton, Badge } from "./ui/index.tsx";
@@ -109,8 +110,13 @@ function ThreadRow({ t }: { t: ThreadView }) {
 
 export function ThreadList({ threads }: { threads: ThreadView[] }) {
   const { inFlightByThread, hubDeliveryByThread } = useWorkspace();
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLowerCase();
+  const matches = threads.filter((t) =>
+    [t.title, t.thread, t.branch].some((field) => field?.toLowerCase().includes(query)),
+  );
   const groups = new Map<string, ThreadView[]>();
-  for (const t of threads) {
+  for (const t of matches) {
     const key =
       hubDeliveryByThread.has(t.thread) || isThreadFinishing(inFlightByThread.get(t.thread))
         ? "processing"
@@ -121,7 +127,7 @@ export function ThreadList({ threads }: { threads: ThreadView[] }) {
     if (group) group.push(t);
     else groups.set(key, [t]);
   }
-  const active = threads.some((t) => t.state !== "done");
+  const active = !query && threads.some((t) => t.state !== "done");
   return (
     <section className="pane pane-list" aria-label="スレッド一覧">
       <div className="pane-head">
@@ -129,9 +135,18 @@ export function ThreadList({ threads }: { threads: ThreadView[] }) {
           <ListTree aria-hidden="true" className="size-4" />
           スレッド
         </h2>
-        <span className="muted small">{threads.length} 件</span>
+        <span className="muted small">{matches.length} 件</span>
       </div>
       <div className="pane-scroll">
+        <input
+          className="thread-search"
+          type="search"
+          aria-label="スレッドを検索"
+          placeholder="スレッドを検索"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        {query && !matches.length && <p className="muted small">一致するスレッドがありません</p>}
         <div className="thread-groups">
           {Array.from(groups, ([state, group]) => {
             const heading = (

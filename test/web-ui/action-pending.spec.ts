@@ -204,7 +204,7 @@ test("approval stays locked across threads and sections until Hub finishes the d
   try {
     await page.goto(workspace + "/t/" + id);
     await main.getByText("未納品 1 件", { exact: false }).click();
-    await pane.getByRole("tab", { name: "閉じる", exact: true }).click();
+    await pane.getByRole("tab", { name: "採否・終了", exact: true }).click();
     await pane.getByRole("button", { name: "納品案を確認" }).click();
     await checkBusy(pane.getByRole("button", { name: "納品案を確認中…" }));
     preview.resolve();
@@ -241,7 +241,7 @@ test("approval stays locked across threads and sections until Hub finishes the d
     await nav.getByRole("tab", { name: /配色の変更/ }).click();
     await expect(header).toBeVisible();
     await expect(header).toHaveText(integrating);
-    const closeTab = pane.getByRole("tab", { name: "閉じる", exact: true });
+    const closeTab = pane.getByRole("tab", { name: "採否・終了", exact: true });
     await closeTab.click();
     await expect(closeTab).toHaveAttribute("aria-selected", "true");
     await expect(pane.getByRole("button", { name: /破棄/ })).toBeVisible();
@@ -268,7 +268,7 @@ test("approval stays locked across threads and sections until Hub finishes the d
       await checkBusy(right.getByRole("button", { name: "統合中…" }));
       await expect(right.locator(".chat")).toHaveCount(0);
       await capture(separate, "action-pending-delivery");
-      await right.getByRole("tab", { name: "閉じる", exact: true }).click();
+      await right.getByRole("tab", { name: "採否・終了", exact: true }).click();
       await checkBusy(right.getByRole("button", { name: "統合中…" }));
       await expect(right.locator(".sub-guide")).toContainText(delivering);
       await separate.reload();
@@ -276,7 +276,7 @@ test("approval stays locked across threads and sections until Hub finishes the d
       server.setDelivery(integrated);
       await separate.getByRole("button", { name: "最新状態を再取得" }).click();
       await expect(right.locator(".sub-head .thread-processing")).toHaveCount(0);
-      await right.getByRole("tab", { name: "閉じる", exact: true }).click();
+      await right.getByRole("tab", { name: "採否・終了", exact: true }).click();
       await expect(right.getByRole("button", { name: "納品案を確認" })).toBeEnabled();
       expect(server.errors).toEqual([]);
     } finally {
@@ -352,7 +352,7 @@ test("answering, closing, and changing the target show progress and release thei
     answer.resolve();
     await expect(pane.getByRole("button", { name: "1. 青（推奨）" })).toBeEnabled();
     await page.getByRole("link", { name: /配色の変更/ }).click();
-    await pane.getByRole("tab", { name: "閉じる", exact: true }).click();
+    await pane.getByRole("tab", { name: "採否・終了", exact: true }).click();
     await pane.getByRole("button", { name: /破棄/ }).click();
     await checkBusy(pane.getByRole("button", { name: "処理中…" }));
     await expect(pane.locator(".sub-head")).toContainText("終了処理中…");

@@ -220,7 +220,7 @@ test("project actions bind passkeys to the project version or proposal and archi
   await expect(page.getByText("接続中", { exact: true })).toBeVisible();
   archiveProject(dir, "demo", { assurance: "tty" });
   await expect(page.locator(".pane-main textarea")).toBeDisabled();
-  await page.getByRole("button", { name: "復元", exact: true }).click();
+  await page.locator(".pane-main").getByRole("button", { name: "復元", exact: true }).click();
   await expect(page.locator(".pane-main textarea")).toBeEnabled();
 });
 test("working conversations stream into a disclosure and provide interruption and scoped replies", async ({
@@ -270,7 +270,7 @@ test("thread review exposes its intermediate target ref and separates discard fr
 }) => {
   await page.goto("/#/p/demo/t/" + review);
   const pane = page.locator(".pane-sub");
-  await pane.getByRole("tab", { name: "閉じる", exact: true }).click();
+  await pane.getByRole("tab", { name: "採否・終了", exact: true }).click();
   await expect(pane.getByLabel("中間統合先", { exact: true })).toBeVisible();
   await expect(pane.getByRole("button", { name: "破棄（discarded）" })).toBeVisible();
   await expect(pane.getByRole("button", { name: /修正して採用/ })).toBeHidden();

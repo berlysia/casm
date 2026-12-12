@@ -1,4 +1,4 @@
-import { FileDiff, GitMerge, MessagesSquare, X } from "lucide-react";
+import { Maximize2, Minimize2, FileDiff, GitMerge, MessagesSquare, X } from "lucide-react";
 import { Button, Icon, PendingContent } from "./ui/index.tsx";
 import { Composer } from "./Composer.tsx";
 import { Suspense, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
@@ -33,7 +33,7 @@ function ClearButton() {
       }}
     >
       <Icon glyph={X} />
-      閉じる
+      <span className="back-label">一覧に戻る</span>
     </Button>
   );
 }
@@ -188,6 +188,10 @@ export function ThreadPane({ id }: { id: string }) {
   const { data } = useSuspenseQuery({
     ...threadQuery(project, id, detailShown),
     ...hubPolling(hubDown),
+    // File edits during a long turn do not generate project events.
+    refetchInterval: hubDown
+      ? hubPolling(true).refetchInterval
+      : (q) => (q.state.data?.view.state === "working" && q.state.data.diff ? 15000 : false),
   });
   return <ThreadContent id={id} data={data} />;
 }
@@ -237,6 +241,8 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
     detail,
     detailShown,
     setDetail,
+    expanded,
+    setExpanded,
   } = useWorkspace();
   const { locked, label } = useThreadOperation(id);
   const { view, diff } = data;
@@ -250,28 +256,53 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
   );
   const sections = [
     { id: "chat", glyph: MessagesSquare, label: "会話" },
-    { id: "diff", glyph: FileDiff, label: diff ? `差分 ${diffFiles(diff.files).length}` : "差分" },
-    { id: "close", glyph: GitMerge, label: view.state === "done" ? "結果" : "閉じる" },
+    {
+      id: "diff",
+      glyph: FileDiff,
+      label: diff?.uncommitted
+        ? `差分 · 未コミット ${diff.uncommitted}件`
+        : diff
+          ? `差分 ${diffFiles(diff.files).length}`
+          : "差分",
+    },
+    { id: "close", glyph: GitMerge, label: view.state === "done" ? "結果" : "採否・終了" },
   ] as const;
   return (
     <>
       <div className="pane-head sub-head">
         <div className="pane-head-row">
-          <h2 className="pane-title">{view.title || id}</h2>
+          <h2 className="pane-title" title={view.title || id}>
+            {view.title || id}
+          </h2>
+          <Button
+            variant="ghost"
+            size="xs"
+            className="expand-thread"
+            aria-label={expanded ? "元の幅に戻す" : "スレッドを拡大"}
+            title={expanded ? "元の幅に戻す" : "スレッドを拡大"}
+            onClick={() => setExpanded(!expanded)}
+          >
+            <Icon glyph={expanded ? Minimize2 : Maximize2} />
+          </Button>
           <ClearButton />
         </div>
-        <div className="marks">
+        <div className="thread-meta">
           {label ? <ThreadProcessingBadge id={id} /> : <StateBadge state={view.state} />}
-          <AgentModel agent={view.agent} model={view.model} effort={view.effort} />
-          {[id, view.branch, view.turns > 0 && view.turns + " ターン"].map(
-            (v, i) =>
-              v && (
-                <span key={i} className="badge badge-subtle">
-                  {v}
-                </span>
-              ),
-          )}
           {view.tainted && <span className="badge badge-tainted">外を読んだ</span>}
+          <details key={id}>
+            <summary>詳細</summary>
+            <div className="marks">
+              <AgentModel agent={view.agent} model={view.model} effort={view.effort} />
+              {[id, view.branch, view.turns > 0 && view.turns + " ターン"].map(
+                (v, i) =>
+                  v && (
+                    <span key={i} className="badge badge-subtle">
+                      {v}
+                    </span>
+                  ),
+              )}
+            </div>
+          </details>
         </div>
       </div>
       {/* The diff and close tabs carry their own merge and close actions. */}

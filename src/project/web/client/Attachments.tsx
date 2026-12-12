@@ -219,7 +219,7 @@ export function AttachmentPicker({
         onClick={() => dialog.current?.showModal()}
       >
         <Plus size={16} />
-        添付
+        <span>添付</span>
       </Button>
       <input
         hidden

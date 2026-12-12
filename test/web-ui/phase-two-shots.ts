@@ -264,8 +264,8 @@ try {
   await changed();
   await side.getByRole("button", { name: "調整役にやり直しを頼む" }).click();
   await expect(draft).toBeFocused();
-  await side.getByRole("button", { name: "「閉じる」を開く" }).click();
-  await expect(sub.getByRole("tab", { name: "閉じる", exact: true })).toHaveAttribute(
+  await side.getByRole("button", { name: "「採否・終了」を開く" }).click();
+  await expect(sub.getByRole("tab", { name: "採否・終了", exact: true })).toHaveAttribute(
     "aria-selected",
     "true",
   );

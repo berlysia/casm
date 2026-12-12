@@ -422,7 +422,7 @@ for (const [width, height] of [
     await deliveryPlan.getByText("全文をテキストで見る").click();
     await expect(deliveryPlan.locator("pre")).toContainText(sha);
     await fits(page, "納品案の SHA・パス");
-    await sub.getByRole("tab", { name: "閉じる", exact: true }).click();
+    await sub.getByRole("tab", { name: "採否・終了", exact: true }).click();
     await expect(sub.getByRole("heading", { name: "取り込まずに閉じる" })).toBeVisible();
     await fits(page, "閉じるタブ");
     expect(errors).toEqual([]);
@@ -520,7 +520,7 @@ for (const width of [760, 900, 1099, 1440]) {
     await page.locator(".pane-sub").getByRole("tab", { name: /^差分/ }).click();
     await horizontalScroll(page.locator(".d2h-file-diff"));
     await fits(page, "複数ペインの差分");
-    await page.locator(".pane-sub").getByRole("tab", { name: "閉じる", exact: true }).click();
+    await page.locator(".pane-sub").getByRole("tab", { name: "採否・終了", exact: true }).click();
     await fits(page, "複数ペインの閉じるタブ");
     if (width < 1100) await page.getByRole("tab", { name: /スレッド一覧/ }).click();
     await expect(left).toBeVisible();

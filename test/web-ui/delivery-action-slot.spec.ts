@@ -168,7 +168,7 @@ for (const width of [360, 390, 1440]) {
       } else if (entry !== "card" && entry !== "decisions") {
         await pane
           .getByRole("tab", {
-            name: entry === "close" ? /^閉じる$/ : /^差分/,
+            name: entry === "close" ? /^採否・終了$/ : /^差分/,
           })
           .click();
       }
@@ -355,7 +355,7 @@ test("a preview opened from Close remains available in a diff without a patch", 
   try {
     await page.goto(`${secure}/#/p/${project}/t/${id}`);
     const pane = page.getByRole("region", { name: "スレッドの会話" });
-    await pane.getByRole("tab", { name: /^閉じる$/ }).click();
+    await pane.getByRole("tab", { name: /^採否・終了$/ }).click();
     await pane.getByRole("button", { name: confirm, exact: true }).click();
     await pane.getByRole("tab", { name: /^差分/ }).click();
     const busy = pane.getByRole("button", { name: checking });

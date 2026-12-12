@@ -94,7 +94,7 @@ test("a registered passkey answers the recommended choice after the POST returns
   try {
     await expect(card.getByRole("button", { name: "2. 白" })).toBeVisible();
     await Promise.all([page.waitForRequest(answer), choice.click()]);
-    await expect(choice).toBeDisabled();
+    await expect(card.getByRole("button", { name: "回答中…" })).toBeDisabled();
     await expect(card.getByText(/回答済み/)).toHaveCount(0);
   } finally {
     release();
@@ -124,7 +124,7 @@ test("a registered passkey binds delivery to the displayed plan and leaves execu
   const merge = pane.getByRole("button", { name: "main に納品して枝を消す" });
   try {
     await expect(pending).toBeVisible();
-    await pane.getByRole("tab", { name: "閉じる", exact: true }).click();
+    await pane.getByRole("tab", { name: "採否・終了", exact: true }).click();
     await pane.getByRole("button", { name: "納品案を確認" }).click();
     const plan = pane.getByRole("region", { name: "納品案" });
     await expect(plan.getByText("計画 ID", { exact: true })).toBeVisible();
@@ -270,7 +270,7 @@ test("signed recovery buttons report completion after the workspace updates", as
     });
     const [request] = await Promise.all([page.waitForRequest(startPath), start.click()]);
     expect(request.postDataJSON().credential.response.signature).toBeTruthy();
-    await expect(start).toBeDisabled();
+    await expect(page.getByRole("button", { name: "起動中…", exact: true })).toBeDisabled();
     await expect(status).toContainText("hub の起動を待っています");
     finish.resolve();
     await expect(status).toContainText("hub が起動しました");

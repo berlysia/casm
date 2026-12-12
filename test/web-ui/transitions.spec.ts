@@ -52,7 +52,7 @@ test("following a thread hash disables the old thread's close actions until it l
   const merge = pane.getByRole("button", { name: "納品案を確認" });
   const close = pane.getByRole("button", { name: /^修正して採用（patched）/ });
   try {
-    await pane.getByRole("tab", { name: "閉じる", exact: true }).click();
+    await pane.getByRole("tab", { name: "採否・終了", exact: true }).click();
     await pane.getByText("その他の結果で閉じる").click();
     await expect(merge).toBeEnabled();
     await expect(close).toBeEnabled();

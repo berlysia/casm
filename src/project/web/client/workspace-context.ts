@@ -13,6 +13,8 @@ export function isThreadFinishing(action: ThreadAction | undefined) {
 }
 
 export type WorkspaceState = {
+  expanded: boolean;
+  setExpanded: (value: boolean) => void;
   positions: Map<string, ReadingPosition>;
   project: string;
   thread: string | undefined;

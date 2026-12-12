@@ -145,7 +145,7 @@ try {
   await page.getByRole("tab", { name: /^差分/ }).click();
   await expect(page.locator(".d2h-code-line-ctn").filter({ hasText: "#e1f4ec" })).toBeVisible();
   await shot("desktop-dark");
-  await page.getByRole("tab", { name: "閉じる", exact: true }).click();
+  await page.getByRole("tab", { name: "採否・終了", exact: true }).click();
   await expect(page.getByRole("button", { name: "納品案を確認" })).toBeVisible();
   await expect(page.getByLabel("中間統合先", { exact: true })).toBeVisible();
   await page.locator(".coord-model > summary").click();

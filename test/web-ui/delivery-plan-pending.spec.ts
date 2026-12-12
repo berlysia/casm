@@ -138,7 +138,7 @@ async function fixture(page: Page, hubRunning = true) {
   const pane = page.getByRole("region", { name: "スレッドの会話" });
   const card = page.locator(`[data-card="delivery:${id}"]`);
   const diffTab = pane.getByRole("tab", { name: /^差分/ });
-  const closeTab = pane.getByRole("tab", { name: "閉じる", exact: true });
+  const closeTab = pane.getByRole("tab", { name: "採否・終了", exact: true });
   return { pane, card, diffTab, closeTab, setState };
 }
 

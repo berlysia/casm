@@ -34,7 +34,9 @@ export function LiveOutput({ thread }: { thread: string }) {
   return (
     <>
       {snapshot?.text && (
-        <SanitizedContent className="msg-bubble mt-2" text={snapshot.text} limit={Infinity} />
+        <div className="live-progress">
+          <SanitizedContent className="msg-bubble mt-2" text={snapshot.text} limit={Infinity} />
+        </div>
       )}
       <details
         className="working-panel mt-2"

@@ -103,3 +103,38 @@ test("a long backlog of undelivered threads stays one line above the coordinator
   await expect(notice.getByRole("button", { name: /過去に採用した/ }).first()).toBeVisible();
   expect((await main.locator(".chat-scroll").boundingBox())!.height).toBeGreaterThan(200);
 });
+
+test("thread focus preserves drafts, and both side panes resize independently", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1366, height: 850 });
+  await page.goto(`/#/p/demo/t/${questions}`);
+  const pane = page.locator(".pane-sub");
+  const draft = pane.getByRole("textbox");
+  await expect(draft).toBeVisible();
+  expect((await pane.boundingBox())!.width).toBeGreaterThan(680);
+  const search = page.getByRole("searchbox", { name: "スレッドを検索" });
+  await search.fill("配色の変更");
+  await expect(page.locator(".thread-row")).toHaveCount(1);
+  await search.clear();
+  for (const name of ["スレッド一覧", "調整役"]) {
+    const handle = page.getByRole("separator", { name: name + "の幅" });
+    const start = (await handle.boundingBox())!;
+    await page.mouse.move(start.x + start.width / 2, start.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 65, start.y + 20, { steps: 3 });
+    await page.mouse.up();
+    expect((await handle.boundingBox())!.x).toBeGreaterThan(start.x + 30);
+    await handle.dblclick();
+    expect((await handle.boundingBox())!.x).toBeCloseTo(start.x);
+    await handle.press("ArrowRight");
+    expect((await handle.boundingBox())!.x).toBeGreaterThan(start.x);
+    await handle.press("Enter");
+    expect((await handle.boundingBox())!.x).toBeCloseTo(start.x);
+  }
+  await draft.fill("下書き");
+  await page.getByRole("button", { name: "スレッドを拡大" }).click();
+  await expect(page.locator(".pane-main")).toBeHidden();
+  await page.getByRole("button", { name: "元の幅に戻す" }).click();
+  await expect(draft).toHaveValue("下書き");
+});

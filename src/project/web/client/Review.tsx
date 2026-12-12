@@ -96,7 +96,7 @@ function Patch({
   const [detailsAtTop, setDetailsAtTop] = useState(false);
   const refs = useRef(new Map<string, HTMLDetailsElement>());
   const files = diffFiles(diff.files);
-  const patches = patchFiles(diff.patch);
+  const patches = diff.patch ? patchFiles(diff.patch) : [];
   const longPatch = patches.reduce((n, file) => n + file.lines.length, 0) > LONG_PATCH_LINES;
   function go(path: string) {
     const target =
@@ -115,7 +115,15 @@ function Patch({
           <span className="muted small">ブランチ</span>
           <code>{diff.branch}</code>
         </div>
-        <div className="muted small font-medium">変更ファイル（{files.length} 件）</div>
+        <div className="muted small font-medium">
+          コミット済みの変更ファイル（{files.length} 件）
+        </div>
+        {!!diff.uncommitted && (
+          <p className="notice notice-warn small">
+            未コミットの変更が {diff.uncommitted}{" "}
+            件あります。以下の差分と取り込み対象には含まれません。
+          </p>
+        )}
         {files.length > 0 ? (
           <ul className="diff-file-list">
             {files.map((f) => (

@@ -2827,7 +2827,6 @@ button[aria-busy="true"]:disabled {
   }
 
   .ws-grid {
-    grid-template-columns: minmax(16.5rem, 20.5rem) minmax(0, 1.15fr) minmax(0, 1fr);
     height: var(--pane-height);
     padding-bottom: 0.6rem;
   }
@@ -3363,4 +3362,220 @@ button[aria-busy="true"]:disabled {
   right: 0.75rem;
   bottom: 0.5rem;
   z-index: 1;
+}
+
+/* The thread gets the remaining width. Keep both side panes usable on small desktops. */
+.pane-divider,
+.expand-thread,
+.back-label {
+  display: none;
+}
+@media (min-width: 1100px) {
+  .ws-grid {
+    gap: 0;
+    --list: clamp(210px, var(--list-width, 18vw), min(340px, 27%));
+    --main: clamp(300px, var(--main-width, 27.5vw), min(540px, 100% - var(--list) - 404px));
+    grid-template-columns: var(--list) 12px var(--main) 12px minmax(0, 1fr);
+  }
+  .ws-grid[data-selected="false"] {
+    --main-width: 40vw;
+  }
+  .ws-grid[data-list-width="210"] {
+    --list-width: 210px;
+  }
+  .ws-grid[data-list-width="240"] {
+    --list-width: 240px;
+  }
+  .ws-grid[data-list-width="270"] {
+    --list-width: 270px;
+  }
+  .ws-grid[data-list-width="300"] {
+    --list-width: 300px;
+  }
+  .ws-grid[data-list-width="330"] {
+    --list-width: 330px;
+  }
+  .ws-grid[data-main-width="300"] {
+    --main-width: 300px;
+  }
+  .ws-grid[data-main-width="330"] {
+    --main-width: 330px;
+  }
+  .ws-grid[data-main-width="360"] {
+    --main-width: 360px;
+  }
+  .ws-grid[data-main-width="390"] {
+    --main-width: 390px;
+  }
+  .ws-grid[data-main-width="420"] {
+    --main-width: 420px;
+  }
+  .ws-grid[data-main-width="450"] {
+    --main-width: 450px;
+  }
+  .ws-grid[data-main-width="480"] {
+    --main-width: 480px;
+  }
+  .ws-grid[data-main-width="510"] {
+    --main-width: 510px;
+  }
+  .ws-grid[data-main-width="540"] {
+    --main-width: 540px;
+  }
+  .pane-divider {
+    display: grid;
+    place-items: center;
+    cursor: col-resize;
+    touch-action: none;
+    user-select: none;
+  }
+  .pane-divider::before {
+    content: "";
+    width: 3px;
+    height: 36px;
+    background: var(--border);
+    border-radius: 3px;
+  }
+  .pane-divider:is(:hover, :focus-visible, :active)::before {
+    background: var(--accent);
+  }
+  .expand-thread {
+    display: inline-flex;
+  }
+  .ws-grid[data-expanded="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ws-grid[data-expanded="true"] > :not(.pane-sub) {
+    display: none;
+  }
+}
+.thread-search {
+  width: 100%;
+  margin-bottom: 0.65rem;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--bg-surface);
+  font-size: 1rem;
+}
+.thread-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+}
+.thread-meta details {
+  margin-left: auto;
+  min-width: 0;
+}
+.thread-meta details[open] {
+  flex-basis: 100%;
+  max-height: 18dvh;
+  overflow: auto;
+}
+.thread-meta summary,
+.compact-progress summary {
+  cursor: pointer;
+  color: var(--fg-secondary);
+}
+.thread-meta .marks {
+  padding-top: 0.4rem;
+  overflow-wrap: anywhere;
+}
+.sub-head .pane-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.sub-head:has(details[open]) .pane-title {
+  display: block;
+  max-height: 14dvh;
+  overflow: auto;
+}
+.compact-progress {
+  padding: 0.35rem 0.65rem;
+  margin: 0 0.65rem 0.3rem;
+}
+.compact-progress summary {
+  font-weight: 600;
+  color: var(--teal-fg);
+}
+.live-progress .md > p:last-child {
+  padding: 0.55rem 0.7rem;
+  border-inline-start: 3px solid var(--accent);
+  background: var(--bg-surface);
+  border-radius: 0.4rem;
+}
+.composer[data-compact="true"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.composer[data-compact="true"] textarea {
+  min-width: 0;
+  min-height: 2.5rem;
+  height: 2.5rem;
+  resize: none;
+  padding: 0.45rem 0.55rem;
+  line-height: 1.4;
+}
+.composer[data-compact="true"] .composer-actions {
+  gap: 0.3rem;
+}
+.composer[data-compact="true"] .composer-actions > button:first-child span {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.pane-foot {
+  padding: 0.45rem 0.6rem;
+}
+.pane-sub,
+.pane-main {
+  container-type: inline-size;
+}
+@container (max-width: 470px) {
+  .sub-toolbar {
+    gap: 0.3rem;
+    padding: 0.25rem 0.45rem 0;
+  }
+  .sub-toolbar .seg-btn {
+    padding: 0.22rem 0.4rem;
+  }
+  .sub-toolbar .seg-btn svg {
+    display: none;
+  }
+  .sub-toolbar .toggle-label span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .sub-toolbar .toggle-label::after {
+    content: "ログ";
+  }
+  .composer[data-compact="true"] .composer-actions > button[type="submit"] {
+    padding-inline: 0.5rem;
+  }
+}
+@media (max-width: 1099px) {
+  .back-label {
+    display: inline;
+  }
+  .sub-head {
+    padding: 0.3rem 0.55rem;
+    gap: 0.15rem;
+  }
+  .sub-head .pane-head-row {
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+  .ws-tab {
+    padding-inline: 0.25rem;
+  }
 }

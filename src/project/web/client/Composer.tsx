@@ -494,6 +494,14 @@ export function Composer({
       <div className="pane-foot">
         <form
           className="composer"
+          data-compact={
+            !draft.text &&
+            !files.length &&
+            !draft.reply &&
+            !draft.attachmentError &&
+            !interrupting &&
+            !busy
+          }
           aria-label={recipient + "への送信"}
           action={submit}
           onDragOver={(e) => {
@@ -600,11 +608,7 @@ export function Composer({
             disabled={disabled}
             aria-label={recipient + "への発言"}
             placeholder={
-              resuming
-                ? "再開するための指示を入力…"
-                : thread
-                  ? "このスレッドに指示する…"
-                  : "調整役に頼む…"
+              resuming ? "再開するための指示を入力…" : thread ? "指示を入力…" : "調整役に頼む…"
             }
             onChange={(e) => {
               const text = e.target.value;

@@ -22,6 +22,7 @@ import { coordinatorTimeline } from "./model/timeline.ts";
 import { CoordinatorModel } from "./Models.tsx";
 import { Shell } from "./Shell.tsx";
 import { Library } from "./Library.tsx";
+import { PaneDivider } from "./PaneDivider.tsx";
 import { ThreadList } from "./ThreadList.tsx";
 import type { DeliveryStatus } from "../../types.ts";
 import {
@@ -57,7 +58,12 @@ export function Workspace({
   const diagnostics = diagnosticQuery.data;
   const diagnostic = diagnosticFor(project, inbox, coord.view, diagnostics, coord);
   const { connection, refreshError } = useProjectEvents(project, !!inbox.archived);
-  const [tab, setTab] = useState<Pane>(thread ? "thread" : "coord");
+  const [expanded, setExpanded] = useState(false);
+  const [tab, selectTab] = useState<Pane>(thread ? "thread" : "coord");
+  function setTab(next: Pane) {
+    if (next !== "thread") setExpanded(false);
+    selectTab(next);
+  }
   const [section, setSection] = useState<Section>("chat");
   const [lastThread, setLastThread] = useState(thread);
   const [panePending, startPaneTransition] = useTransition();
@@ -110,6 +116,7 @@ export function Workspace({
   if (thread !== lastThread) {
     setLastThread(thread);
     setSectionSource(undefined);
+    setExpanded(false);
     setTab(thread ? "thread" : tab === "thread" ? "list" : tab);
     setSection(pending.current && pending.current.id === thread ? pending.current.section : "chat");
   }
@@ -192,6 +199,8 @@ export function Workspace({
     >
       <WorkspaceContext.Provider
         value={{
+          expanded,
+          setExpanded,
           project,
           thread,
           positions,
@@ -251,8 +260,9 @@ export function Workspace({
                 </button>
               ))}
             </nav>
-            <div className="ws-grid">
+            <div className="ws-grid" data-selected={!!thread} data-expanded={!!thread && expanded}>
               <ThreadList threads={threads} />
+              <PaneDivider side="list" />
               <section
                 ref={mainPane}
                 className={mainPending ? "pane pane-main is-pending" : "pane pane-main"}
@@ -311,6 +321,7 @@ export function Workspace({
                   </ChatScroll>
                 </Composer>
               </section>
+              <PaneDivider side="main" />
               <section
                 className={threadPending ? "pane pane-sub is-pending" : "pane pane-sub"}
                 aria-label="スレッドの会話"
