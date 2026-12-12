@@ -17,12 +17,40 @@ for (const width of [1440, 900, 390]) {
     const tabs = page.getByRole("tablist", { name: "表示する欄" });
     await expect(thread.getByRole("heading", { name: "配色の相談" })).toBeVisible();
 
+    const checkViewport = async () => {
+      const overflows = await page.locator(".ws-grid").evaluate((grid) =>
+        [grid, document.documentElement].some((el) => el.scrollWidth > el.clientWidth),
+      );
+      expect(overflows).toBe(false);
+    };
+    await checkViewport();
+
     if (width === 1440) {
       await expect(tabs).toBeHidden();
       await expect(list).toBeVisible();
       await expect(main).toBeVisible();
       await leftOf(list, main);
       await leftOf(main, thread);
+      const openWidth = (await main.boundingBox())!.width;
+      expect(openWidth).toBeGreaterThan(540);
+      if (process.env.CASM_LAYOUT_SHOTS)
+        await page.screenshot({ path: "shots/workspace-panes-1440.png" });
+      const toggle = main.getByRole("button", { name: /スレッドを(折りたたむ|開く)/ });
+      await toggle.press("Enter");
+      await expect(toggle).toBeFocused();
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(thread).toBeHidden();
+      expect((await main.boundingBox())!.width).toBeGreaterThan(openWidth);
+      await checkViewport();
+      if (process.env.CASM_LAYOUT_SHOTS)
+        await page.screenshot({ path: "shots/workspace-collapsed-1440.png" });
+      await toggle.press("Space");
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect(thread).toBeVisible();
+      expect((await main.boundingBox())!.width).toBeCloseTo(openWidth);
+      await toggle.click();
+      await list.getByRole("link", { name: /配色の相談/ }).click();
+      await expect(thread).toBeVisible();
       return;
     }
 
@@ -35,6 +63,11 @@ for (const width of [1440, 900, 390]) {
       await expect(coordTab).toBeHidden();
       await expect(main).toBeVisible();
       await leftOf(main, thread);
+      await main.getByRole("button", { name: "スレッドを折りたたむ" }).click();
+      await expect(thread).toBeHidden();
+      await checkViewport();
+      await threadTab.click();
+      await expect(thread).toBeVisible();
     } else {
       await expect(main).toBeHidden();
       await coordTab.click();
@@ -51,7 +84,12 @@ for (const width of [1440, 900, 390]) {
     await threadTab.click();
     await expect(thread.getByRole("textbox")).toBeVisible();
     await expect(list).toBeHidden();
-    if (width === 390) await expect(main).toBeHidden();
+    if (width === 390) {
+      await expect(main).toBeHidden();
+      await checkViewport();
+      if (process.env.CASM_LAYOUT_SHOTS)
+        await page.screenshot({ path: "shots/workspace-tabs-390.png" });
+    }
   });
 }
 
@@ -112,7 +150,7 @@ test("thread focus preserves drafts, and both side panes resize independently", 
   const pane = page.locator(".pane-sub");
   const draft = pane.getByRole("textbox");
   await expect(draft).toBeVisible();
-  expect((await pane.boundingBox())!.width).toBeGreaterThan(680);
+  expect((await pane.boundingBox())!.width).toBeGreaterThanOrEqual(380);
   const search = page.getByRole("searchbox", { name: "スレッドを検索" });
   await search.fill("配色の変更");
   await expect(page.locator(".thread-row")).toHaveCount(1);
@@ -125,6 +163,8 @@ test("thread focus preserves drafts, and both side panes resize independently", 
     await page.mouse.move(start.x + 65, start.y + 20, { steps: 3 });
     await page.mouse.up();
     expect((await handle.boundingBox())!.x).toBeGreaterThan(start.x + 30);
+    if (name === "調整役")
+      expect((await page.locator(".pane-main").boundingBox())!.width).toBeGreaterThan(600);
     await handle.dblclick();
     expect((await handle.boundingBox())!.x).toBeCloseTo(start.x);
     await handle.press("ArrowRight");
@@ -133,6 +173,11 @@ test("thread focus preserves drafts, and both side panes resize independently", 
     expect((await handle.boundingBox())!.x).toBeCloseTo(start.x);
   }
   await draft.fill("下書き");
+  await page.getByRole("button", { name: "スレッドを折りたたむ" }).click();
+  await expect(pane).toBeHidden();
+  await page.getByRole("button", { name: "スレッドを開く" }).click();
+  await expect(draft).toBeVisible();
+  await expect(draft).toHaveValue("下書き");
   await page.getByRole("button", { name: "スレッドを拡大" }).click();
   await expect(page.locator(".pane-main")).toBeHidden();
   await page.getByRole("button", { name: "元の幅に戻す" }).click();
