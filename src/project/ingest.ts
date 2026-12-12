@@ -16,7 +16,8 @@ import type { Event, NewEvent } from "./store.ts";
 
 export type IngestResult = { result: string | null; note: string | null; ok: boolean };
 // Lines (trimmed) already taken during the turn, with how many times each was seen.
-export type LiveLines = Map<string, number>;
+// Valid puts reserve their budget live, even when absent from the final result.
+export type LiveLines = Map<string, number> & { deferred?: Proto[] };
 type Context = {
   dir: string;
   record: SessionRecord;
@@ -217,7 +218,12 @@ function inheritHook(context: Context, events: Event[]) {
     context.taintSource = "inherited";
   }
 }
-function eventsFor(context: Context, events: Event[], parsed: ReturnType<typeof read>): NewEvent[] {
+function eventsFor(
+  context: Context,
+  events: Event[],
+  parsed: ReturnType<typeof read>,
+  defer?: Proto[],
+): NewEvent[] {
   if (stale(events, context.record))
     return parsed.seen.map((line) =>
       rejection(context, "stale session", Buffer.byteLength(line, "utf8")),
@@ -225,6 +231,10 @@ function eventsFor(context: Context, events: Event[], parsed: ReturnType<typeof 
   inheritHook(context, events);
   const out: NewEvent[] = [];
   for (const proto of parsed.events) {
+    if (defer && proto.kind === "file.put") {
+      defer.push(proto);
+      continue;
+    }
     let event = toEvent(proto, context, events);
     if (typeof event !== "string" && Array.isArray(proto.files) && proto.files.length) {
       try {
@@ -286,7 +296,11 @@ export function ingestLive(
     const context = contextOf(dir, record, tainted, direct);
     const trial = { ...budget };
     const parsed = read(candidates.join("\n"), record.project!.role, trial);
-    appendEvents(dir, record.project!.name, (events) => eventsFor(context, events, parsed));
+    const deferred: Proto[] = [];
+    appendEvents(dir, record.project!.name, (events) =>
+      eventsFor(context, events, parsed, deferred),
+    );
+    if (deferred.length) (live.deferred ??= []).push(...deferred);
     budget.lines = trial.lines;
     budget.bytes = trial.bytes;
     for (const line of candidates) live.set(line, (live.get(line) ?? 0) + 1);
@@ -328,6 +342,13 @@ export function ingestTurn(
   const remaining =
     status === "interrupted" ? "" : withoutLive(text ?? "", options.live ?? new Map());
   const parsed = read(remaining, binding.role, options.budget ?? { lines: 0, bytes: 0 });
+  // After snapshot, replay validated puts with the final taint and session checks.
+  // withoutLive removed any echoes, and read already charged the live budget.
+  const deferred = options.live?.deferred;
+  if (status !== "interrupted" && deferred) {
+    parsed.events.unshift(...deferred);
+    parsed.seen.unshift(...deferred.map((proto) => PREFIX + JSON.stringify(proto)));
+  }
   try {
     const context = contextOf(dir, record, tainted, options.direct);
     appendEvents(dir, binding.name, (events) => {

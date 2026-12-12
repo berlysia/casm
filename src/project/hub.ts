@@ -380,7 +380,6 @@ async function wake(
           .flatMap((e) => e.seqs as number[]),
       )
     : null;
-  const check = verifyConfig(config);
   const body = wakeBody(
     project,
     view.thread,
@@ -393,7 +392,7 @@ async function wake(
       : view.thread === COORD
         ? [deliverySummary(dir, project), head].filter(Boolean).join("\n\n")
         : head,
-    check?.command.join(" ") ?? null,
+    null, // Reports now arrive with the result. Do not announce a future check.
     interrupted,
   );
   const workerEnv =
