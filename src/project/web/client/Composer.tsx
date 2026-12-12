@@ -24,6 +24,7 @@ import {
   useActionState,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useOptimistic,
   useRef,
@@ -368,6 +369,7 @@ export function Composer({
   const update = (change: (value: Draft) => Draft) =>
     state.setValues((previous) => ({ ...previous, [key]: change(previous[key] ?? emptyDraft) }));
   const box = useRef<HTMLTextAreaElement>(null);
+  const sendFocus = useRef<{ attempt: number; href: string; controller: AbortController }>(null);
   const cache = useQueryClient();
   const say = useStatus();
   const [, submit, pending] = useActionState(async (_: null, form: FormData) => {
@@ -387,6 +389,30 @@ export function Composer({
       attempt: ++state.sends.next,
       text: text || files.map((f) => f.name).join("、"),
     };
+    if (!thread) {
+      // Disabling the send controls can drop focus to the body during the request.
+      sendFocus.current?.controller.abort();
+      const controller = new AbortController();
+      const { signal } = controller;
+      const cancel = () => controller.abort();
+      sendFocus.current = { attempt: message.attempt, href: location.href, controller };
+      document.addEventListener(
+        "pointerdown",
+        (event) => {
+          if (!box.current?.form?.contains(event.target as Node)) cancel();
+        },
+        { capture: true, signal },
+      );
+      document.addEventListener(
+        "focusin",
+        (event) => {
+          if (event.target !== box.current && event.target !== document.body) cancel();
+        },
+        { capture: true, signal },
+      );
+      window.addEventListener("hashchange", cancel, { signal });
+      window.addEventListener("blur", cancel, { signal });
+    }
     follow.current = true;
     state.showSending({ key, message, preset });
     let seq: number;
@@ -442,6 +468,26 @@ export function Composer({
   }, null);
   const busy = draft.sending !== undefined || (pending && state.sends.active.has(key));
   const disabled = busy || switching || archived || locked;
+  const { settledAttempt } = draft;
+  useLayoutEffect(() => {
+    return () => sendFocus.current?.controller.abort();
+  }, []);
+  useLayoutEffect(() => {
+    const request = sendFocus.current;
+    if (!request || pending || busy || settledAttempt < request.attempt) return;
+    sendFocus.current = null;
+    const textarea = box.current;
+    const cancelled = request.controller.signal.aborted;
+    request.controller.abort();
+    if (
+      !cancelled &&
+      request.href === location.href &&
+      !disabled &&
+      textarea?.getClientRects().length
+    ) {
+      textarea.focus({ preventScroll: true });
+    }
+  }, [pending, busy, disabled, settledAttempt]);
   const files = draft.files ?? [];
   const tooMany = files.length > MAX_ATTACHMENTS;
   const sendBlocked = disabled || !!draft.queueAction || tooMany || files.some((file) => !file.id);

@@ -160,6 +160,7 @@ for (const { target, kind, paneName, endpoint, recipient, shot } of [
     await pane.getByRole("button", { name: `${recipient}に送る` }).click();
     expect((await request).postDataJSON()).toEqual({ text, replyTo: source.seq });
     await expect(preview).toHaveCount(0);
+    if (target === "coord") await expect(box).toBeFocused();
     const sent = readEvents(dir, project).at(-1)!;
     expect(sent).toMatchObject({ thread: target, text, replyTo: source.seq, origin: "human" });
     const quote = row(sent).getByRole("button", { name: `返信元 #${source.seq}` });
