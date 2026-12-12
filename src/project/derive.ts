@@ -187,6 +187,18 @@ export function isPersonMessage(event: Event): boolean {
 export function isHumanInput(event: Event): boolean {
   return isPersonMessage(event) || event.kind === "card.answered";
 }
+export function reviewReport(events: Event[], view: ThreadView) {
+  return events.findLast(
+    (e) =>
+      e.kind === "report" &&
+      e.thread === COORD &&
+      e.about === view.thread &&
+      e.state === "review_ready" &&
+      e.casmId === view.casmId &&
+      e.turn === view.turns,
+  );
+}
+
 // Events delivered to a thread on waking: messages, card answers and (for coord) reports.
 function deliverable(event: Event, thread: string, cards: Map<string, Card>): boolean {
   if (event.kind === "message" || event.kind === "report") return event.thread === thread;
@@ -254,11 +266,14 @@ export function deriveThread(
         (thread === COORD || e.thread === thread) &&
         e.seq > lastHumanSeq,
     ) ?? null;
-  // Branch checks start before wake scheduling. Hold only the matching report
-  // until the result can travel with it, including across hub restarts.
+  // New branch results wait for an explicit release by their review report.
+  // Older hubs wrote the report first, so still hold those while a check runs.
+  const released = new Set<number>();
   const checking = new Map<number, unknown>();
   if (thread === COORD)
     for (const event of events) {
+      if (event.kind === "report" && typeof event.verifySeq === "number")
+        released.add(event.verifySeq);
       if (event.kind === "verify.started" && event.approval === undefined)
         checking.set(event.seq, event.about);
       if (event.kind === "verify.finished") checking.delete(event.started as number);
@@ -271,6 +286,7 @@ export function deriveThread(
           (e) =>
             deliverable(e, thread, cards) &&
             !delivered.has(e.seq) &&
+            !(e.holdForReview === true && !released.has(e.seq)) &&
             !(e.kind === "report" && e.state === "review_ready" && awaitingCheck.has(e.about)) &&
             !(e.kind === "message" && refused.has(e.seq)),
         )

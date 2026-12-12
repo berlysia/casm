@@ -7,7 +7,7 @@ import {
   finishClaim,
   reconcileLaunches,
 } from "./queue-control.ts";
-import { approvedDelivery } from "./delivery-state.ts";
+import { approvedDelivery, preparationWait } from "./delivery-state.ts";
 // casm project: the hub. A deterministic loop, not an agent: it opens requested threads, reports
 // finished turns to the coordinator, and wakes threads that have undelivered events with one
 // resume each. The ledger reserves each prompt before launch so a restarted hub can reconcile
@@ -49,7 +49,7 @@ import {
   wakeDecision,
   wakeHistory,
 } from "./diagnostics.ts";
-import { cardsOf, deriveAll, deriveThread, isOpen, visible } from "./derive.ts";
+import { cardsOf, deriveAll, deriveThread, isOpen, reviewReport, visible } from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
 import {
   append,
@@ -67,6 +67,7 @@ import { sshWatcher } from "./ssh-watch.ts";
 import type { SshGate } from "./ssh-watch.ts";
 import { isSshLocked, observeCheckout, resumeLocationProblem } from "./git.ts";
 import { observedDelivery, resumeDeliveries } from "./delivery.ts";
+import { reviewEvents, reviewHook, returned } from "./review-hook.ts";
 import { startVerifies, verifyConfig, verifyOf } from "./verify.ts";
 import { collectClaims, retractStale, steerRunning } from "./steer.ts";
 
@@ -169,13 +170,15 @@ function automaticClose(
 }
 
 function reportAndClose(
+  list: ThreadView[],
   dir: string,
   project: string,
   config: ProjectConfig,
   env: NodeJS.ProcessEnv,
   ssh?: SshGate,
 ): void {
-  const { events: initialEvents, list } = views(dir, project);
+  // Use only turns seen by startVerifies. Newly finished turns wait for the next sweep.
+  const initialEvents = readEvents(dir, project);
   // All recipients of a completion are written in one append. A restart can skip that whole fan-out.
   const reportedDone = new Set(
     initialEvents
@@ -191,12 +194,26 @@ function reportAndClose(
       ["working", "waiting"].includes(candidate.state)
     )
       continue;
+    const snapshot = candidate.casmId ? recordLookup(dir)(candidate.casmId) : null;
     const observed =
       candidate.state !== "done" &&
       candidate.casmId &&
       !ssh?.blocked(candidate.thread) &&
       !approvedDelivery(initialEvents, candidate.thread)
-        ? observedDelivery(recordLookup(dir)(candidate.casmId), config.defaultBranch, env, ssh)
+        ? observedDelivery(snapshot, config.defaultBranch, env, ssh)
+        : null;
+    const decision =
+      candidate.state === "review_ready" && !observed && !reviewReport(initialEvents, candidate)
+        ? reviewHook(
+            dir,
+            project,
+            config,
+            initialEvents,
+            candidate,
+            snapshot?.worktree ?? null,
+            env,
+            ssh,
+          )
         : null;
     appendEvents(dir, project, (events) => {
       const lookup = recordLookup(dir);
@@ -207,6 +224,23 @@ function reportAndClose(
       );
       if (!closed) {
         const record = view.casmId ? lookup(view.casmId) : null;
+        if (view.state === "review_ready" && out.length && !observed) {
+          if (
+            !decision ||
+            candidate.casmId !== view.casmId ||
+            candidate.turns !== view.turns ||
+            candidate.targetRef !== view.targetRef ||
+            snapshot?.worktree?.head !== record?.worktree?.head ||
+            verifyOf(initialEvents, view.thread)?.seq !== verifyOf(events, view.thread)?.seq ||
+            approvedDelivery(initialEvents, view.thread)?.seq !==
+              approvedDelivery(events, view.thread)?.seq ||
+            returned(events, view)
+          )
+            return [];
+          const next = reviewEvents(decision, out[0]!, events, view, config);
+          if (decision.kind !== "pass") return next;
+          out[0] = next[0]!;
+        }
         if (view.state === "review_ready" && verifyConfig(config) && record?.worktree) {
           const result = verifyOf(events, view.thread);
           if (result?.state !== "passed" || result.commit !== record.worktree.head) return out;
@@ -614,8 +648,22 @@ async function prepare(
       await processRequests(dir, env, project, config, collect, ssh);
     if (stopping()) return;
     limitSends(dir, project, config);
-    resumeDeliveries(dir, project, views(dir, project).list, env, ssh);
-    reportAndClose(dir, project, config, env, ssh);
+    // A speculative preview can expand a conflict and wake both recipients.
+    // Defer it until the review passes. Never delay an approved or ongoing delivery.
+    const delivery = views(dir, project);
+    const candidates = delivery.list.filter((view) => {
+      if (
+        view.state !== "review_ready" ||
+        view.delivery?.stage !== "review" ||
+        config.delivery?.mode === "auto" ||
+        approvedDelivery(delivery.events, view.thread) ||
+        preparationWait(delivery.events, view.thread)
+      )
+        return true;
+      const report = reviewReport(delivery.events, view);
+      return report !== undefined && !report.reviewIssue;
+    });
+    resumeDeliveries(dir, project, candidates, env, ssh);
     const review = views(dir, project);
     startVerifies(
       dir,
@@ -624,6 +672,7 @@ async function prepare(
       config,
       review.list.filter((view) => verifyCandidate(view, review.events)),
     );
+    reportAndClose(review.list, dir, project, config, env, ssh);
     await interruptCoordinator(dir, project, env);
     // Messages for running threads: claimed injections are recorded, stale inboxes taken back
     // before any wake below can start a later turn, then new messages are steered in.
