@@ -16,11 +16,11 @@ import { ChatScroll, type ReadingPosition } from "./ChatScroll.tsx";
 import { IMAGE, libraryContent, shelfUrl } from "./Library.tsx";
 import { shelfQuery, threadQuery } from "./data.ts";
 import { diagnosticFor } from "./model/diagnostics.ts";
+import { shelfName as nameOf } from "./model/shelf.ts";
 import { threadTimeline } from "./model/timeline.ts";
+import { SanitizedContent } from "./SanitizedContent.tsx";
 import { Button } from "./ui/index.tsx";
 import { useWorkspace } from "./workspace-context.ts";
-
-const nameOf = (path: string) => path.slice(path.indexOf("/") + 1);
 
 function Thumbnail({ path }: { path: string }) {
   const { project } = useWorkspace();
@@ -31,11 +31,10 @@ function Thumbnail({ path }: { path: string }) {
   );
 }
 
-export function Shots({ data }: { data: ThreadResponse }) {
+export function useThreadShelf(data: ThreadResponse): string[] {
   const { project } = useWorkspace();
   const shelf = useQuery(shelfQuery(project));
-  const [selected, select] = useState<string | null>(null);
-  const paths = [
+  return [
     ...new Set([
       ...data.images,
       ...(shelf.data?.files ?? [])
@@ -43,12 +42,24 @@ export function Shots({ data }: { data: ThreadResponse }) {
         .map((file) => file.path),
     ]),
   ];
+}
+
+export function Shots({
+  data,
+  imagesOnly = false,
+}: {
+  data: ThreadResponse;
+  imagesOnly?: boolean;
+}) {
+  const [selected, select] = useState<string | null>(null);
+  const shelf = useThreadShelf(data);
+  const paths = imagesOnly ? shelf.filter((path) => IMAGE.test(path)) : shelf;
   if (!paths.length) return null;
   return (
     <div className="panel shots">
       <div className="flex items-center gap-1.5 muted small font-medium">
         <FolderOpen className="size-3.5" aria-hidden="true" />
-        棚のファイル（{paths.length} 件）
+        {imagesOnly ? "棚の画像" : "棚のファイル"}（{paths.length} 件）
       </div>
       <div className="shot-grid">
         {paths.map((path) => (
@@ -118,6 +129,15 @@ function DocumentSlide({ path }: { path: string }) {
         "読み込み中…"
       ) : content.data?.text == null ? (
         "プレビューできません。「別タブで開く」からダウンロードできます。"
+      ) : /\.md$/i.test(path) ? (
+        <>
+          <SanitizedContent
+            className="library-markdown"
+            text={content.data.text}
+            limit={Infinity}
+          />
+          {content.data.truncated && <p className="muted small">先頭部分のみ表示</p>}
+        </>
       ) : (
         <pre className="whitespace-pre-wrap wrap-anywhere">
           {content.data.text}
@@ -196,12 +216,16 @@ export type ShelfSlidesProps = {
   /** Full shelf paths, including the owner directory, in display order. */
   paths: readonly string[];
   initialPath: string;
+  /** Makes the slide controlled: report the choice here and pass it back as initialPath. */
+  onSelect?: (path: string) => void;
   onClose: () => void;
 };
 
-export function ShelfSlides({ thread, paths, initialPath, onClose }: ShelfSlidesProps) {
+export function ShelfSlides({ thread, paths, initialPath, onSelect, onClose }: ShelfSlidesProps) {
   const { project } = useWorkspace();
-  const [selected, select] = useState(initialPath);
+  const [local, setLocal] = useState(initialPath);
+  const selected = onSelect ? initialPath : local;
+  const select = onSelect ?? setLocal;
 
   const dialog = useRef<HTMLDialogElement>(null);
   const current = useRef<HTMLButtonElement>(null);
@@ -223,7 +247,8 @@ export function ShelfSlides({ thread, paths, initialPath, onClose }: ShelfSlides
       className="shelf-slides"
       aria-label="棚のファイル"
       ref={dialog}
-      onClose={onClose}
+      // React bubbles close events, including those of image previews inside the conversation.
+      onClose={(e) => e.target === e.currentTarget && onClose()}
       onKeyDown={(e) => {
         if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.defaultPrevented) return;
         if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;

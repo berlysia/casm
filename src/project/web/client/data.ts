@@ -9,6 +9,7 @@ import type {
 } from "../types.ts";
 import type { QueueMessage } from "../../types.ts";
 import { projectBase } from "./model/routes.ts";
+import type { ShelfFile } from "./model/shelf.ts";
 import { assertionCredential, assertionOptions } from "./model/webauthn.ts";
 
 export function errorText(error: unknown) {
@@ -229,11 +230,7 @@ export function shelfQuery(p: string) {
   return queryOptions({
     queryKey: [...projectKey(p), "files"],
     queryFn: ({ signal }) =>
-      api<{ files: { path: string; bytes: number; at: string | null; thread: string }[] }>(
-        `${projectBase(p)}/files`,
-        undefined,
-        signal,
-      ),
+      api<{ files: ShelfFile[] }>(`${projectBase(p)}/files`, undefined, signal),
   });
 }
 

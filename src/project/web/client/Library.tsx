@@ -1,9 +1,10 @@
 // The memory and shelf drawer: a modal panel from the right with a list and a reader side by
 // side. What is open lives in the URL (?library=memory|shelf&item=...), so a link can point at it.
+// A thread's shelf file opens as slides next to that thread instead of in the reader.
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, BookOpen, ExternalLink, FolderOpen, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, BookOpen, ChevronRight, ExternalLink, FolderOpen, X } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   api,
   errorText,
@@ -16,7 +17,9 @@ import {
 import type { MemoryTopic } from "../types.ts";
 import { MemoryManager } from "./MemoryManager.tsx";
 import { projectBase } from "./model/routes.ts";
+import { groupShelf, newestFirst, shelfName, shelfOwner, type ShelfGroup } from "./model/shelf.ts";
 import { SanitizedContent } from "./SanitizedContent.tsx";
+import { ShelfSlides } from "./ShelfSlides.tsx";
 import { AsyncButton, Button } from "./ui/index.tsx";
 import { useWorkspace } from "./workspace-context.ts";
 
@@ -35,9 +38,10 @@ export function useLibrary() {
   const cache = useQueryClient();
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as LibrarySearch;
-  const open = async (library: LibraryKind | undefined, item?: string) => {
+  const open = async (library: LibraryKind | undefined, item?: string, replace = false) => {
     const navigation = navigate({
       to: ".",
+      replace,
       search: (prev: LibrarySearch): LibrarySearch => {
         const { library: _library, item: _item, ...rest } = prev;
         return { ...rest, ...(library && { library }), ...(library && item && { item }) };
@@ -111,7 +115,7 @@ function Reader({ kind, item, back }: { kind: LibraryKind; item: string; back: (
     ...libraryContent(project, kind, item),
     enabled: !image,
   });
-  const name = kind === "shelf" ? item.split("/").slice(1).join("/") : item;
+  const name = kind === "shelf" ? shelfName(item) : item;
   return (
     <>
       <div className="library-reader-head">
@@ -166,40 +170,124 @@ function Reader({ kind, item, back }: { kind: LibraryKind; item: string; back: (
   );
 }
 
+function ShelfSection({
+  group,
+  item,
+  expanded,
+  toggle,
+}: {
+  group: ShelfGroup;
+  item: string | undefined;
+  expanded: boolean;
+  toggle: () => void;
+}) {
+  const { openThread } = useWorkspace();
+  const { open } = useLibrary();
+  const { thread } = group;
+  const body = useId();
+  return (
+    <li className="library-group">
+      <button
+        type="button"
+        className="library-group-head"
+        aria-expanded={expanded}
+        aria-controls={body}
+        onClick={toggle}
+      >
+        <ChevronRight className="size-4" aria-hidden="true" />
+        <span className="library-group-title">{group.title}</span>
+        <span className="library-item-meta">
+          {[`${group.files.length} 件`, when(group.files[0]!.at)].filter(Boolean).join("　")}
+        </span>
+      </button>
+      <div id={body} className="library-group-body" hidden={!expanded}>
+        {expanded && (
+          <>
+            {thread && (
+              <AsyncButton
+                variant="secondary"
+                size="xs"
+                onClick={async () => {
+                  await open(undefined);
+                  await openThread(thread, "shelf");
+                }}
+              >
+                <FolderOpen className="size-3" aria-hidden="true" />
+                <span>スレッドの棚へ移動</span>
+              </AsyncButton>
+            )}
+            <ul className="library-items">
+              {group.files.map((f) => (
+                <li key={f.path}>
+                  <AsyncButton
+                    variant={null}
+                    size={null}
+                    className="library-item"
+                    aria-current={item === f.path || undefined}
+                    aria-haspopup={thread ? "dialog" : undefined}
+                    onClick={() => open("shelf", f.path)}
+                  >
+                    <span className="library-item-name library-path">{shelfName(f.path)}</span>
+                    <span className="library-item-meta">
+                      {[size(f.bytes), when(f.at)].filter(Boolean).join("　")}
+                    </span>
+                  </AsyncButton>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+    </li>
+  );
+}
+
 export function Library() {
   const { project } = useWorkspace();
   const { kind, item, open } = useLibrary();
   const dialog = useRef<HTMLDialogElement>(null);
   const [filter, setFilter] = useState("");
+  // Groups whose state differs from the default: project files open, the rest closed, and
+  // everything open while a filter narrows the list.
+  const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
   const { memory, shelf } = useLibraryCounts();
   const inbox = useQuery(inboxQuery(project));
   const titles = useMemo(() => {
-    const map = new Map<string, string>([["human", "あなた"]]);
-    for (const t of inbox.data?.threads ?? []) map.set(t.thread, t.title || t.thread);
-    return map;
+    return new Map((inbox.data?.threads ?? []).map((t) => [t.thread, t.title] as const));
   }, [inbox.data]);
+  const owner = kind === "shelf" && item ? shelfOwner(item) : undefined;
+  const slides = useMemo(
+    () =>
+      newestFirst((shelf.data?.files ?? []).filter((f) => owner && f.thread === owner)).map(
+        (f) => f.path,
+      ),
+    [shelf.data, owner],
+  );
+  const slide = item && slides.includes(item) ? item : undefined;
+  const reading = slide ? undefined : item;
+  // A link straight to a thread's file shows the slides alone. Opened from the list, they stack
+  // on the drawer, which stays open to keep its place.
+  const needsDrawer = !!kind && !slide && !(owner && shelf.isPending);
 
   useEffect(() => {
     const node = dialog.current!;
-    if (kind && !node.open) {
+    if (needsDrawer && !node.open) {
       node.showModal();
       node.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
     } else if (!kind && node.open) node.close();
-  }, [kind]);
+  }, [kind, needsDrawer]);
 
-  const files = useMemo(() => {
-    const needle = filter.trim().toLowerCase();
-    return (shelf.data?.files ?? [])
-      .filter((f) => !needle || f.path.toLowerCase().includes(needle))
-      .toSorted((a, b) => (b.at ?? "").localeCompare(a.at ?? "") || a.path.localeCompare(b.path));
-  }, [shelf.data, filter]);
+  const groups = useMemo(
+    () => groupShelf(shelf.data?.files ?? [], titles, filter),
+    [shelf.data, titles, filter],
+  );
   const topics = memory.data?.topics ?? [];
   const tabs = [
     { id: "memory", label: "記憶", glyph: BookOpen, count: memory.data?.topics.length },
     { id: "shelf", label: "棚", glyph: FolderOpen, count: shelf.data?.files.length },
   ] as const;
 
-  return (
+  const drawer = (
     <dialog
       ref={dialog}
       className="library"
@@ -235,19 +323,23 @@ export function Library() {
           </Button>
         </div>
         {kind && (
-          <div className={`library-body${item ? " has-item" : ""}`}>
+          <div className={`library-body is-${kind}${reading ? " has-item" : ""}`}>
             <nav
               className="library-list"
               aria-label={kind === "memory" ? "記憶の一覧" : "棚の一覧"}
             >
               {kind === "shelf" && (
                 <label className="library-filter">
-                  <span className="sr-only">パスで絞り込む</span>
+                  <span className="sr-only">パスやスレッド名で絞り込む</span>
                   <input
                     type="search"
-                    placeholder="パスで絞り込む"
+                    placeholder="パスやスレッド名で絞り込む"
                     value={filter}
-                    onChange={(e) => setFilter(e.target.value)}
+                    onChange={(e) => {
+                      setFilter(e.target.value);
+                      // Reset only when switching between browsing and filtering.
+                      if (!filter.trim() !== !e.target.value.trim()) setToggled(new Set());
+                    }}
                   />
                 </label>
               )}
@@ -281,38 +373,35 @@ export function Library() {
                 )
               ) : !shelf.data ? (
                 loading(shelf.error)
-              ) : files.length === 0 ? (
+              ) : groups.length === 0 ? (
                 <p className="muted small m-0">
                   {filter ? "一致するファイルはありません。" : "棚にファイルはありません。"}
                 </p>
               ) : (
-                <ul className="library-items">
-                  {files.map((f) => (
-                    <li key={f.path}>
-                      <AsyncButton
-                        variant={null}
-                        size={null}
-                        className="library-item"
-                        aria-current={item === f.path || undefined}
-                        onClick={() => open("shelf", f.path)}
-                      >
-                        <span className="library-item-name library-path">
-                          {f.path.split("/").slice(1).join("/")}
-                        </span>
-                        <span className="library-item-meta">
-                          {[titles.get(f.thread) ?? f.thread, size(f.bytes), when(f.at)]
-                            .filter(Boolean)
-                            .join("　")}
-                        </span>
-                      </AsyncButton>
-                    </li>
+                <ul className="library-groups">
+                  {groups.map((group) => (
+                    <ShelfSection
+                      key={group.id}
+                      group={group}
+                      item={item}
+                      expanded={
+                        (!!filter.trim() || group.id === "common") !== toggled.has(group.id)
+                      }
+                      toggle={() =>
+                        setToggled((ids) => {
+                          const next = new Set(ids);
+                          if (!next.delete(group.id)) next.add(group.id);
+                          return next;
+                        })
+                      }
+                    />
                   ))}
                 </ul>
               )}
             </nav>
             <section className="library-reader" aria-label="本文">
-              {item ? (
-                <Reader key={kind + item} kind={kind} item={item} back={() => open(kind)} />
+              {reading ? (
+                <Reader key={kind + reading} kind={kind} item={reading} back={() => open(kind)} />
               ) : (
                 <p className="muted small library-empty">左の一覧から選ぶ</p>
               )}
@@ -321,5 +410,20 @@ export function Library() {
         )}
       </div>
     </dialog>
+  );
+  return (
+    <>
+      {drawer}
+      {slide && owner && (
+        <ShelfSlides
+          key={owner}
+          thread={owner}
+          paths={slides}
+          initialPath={slide}
+          onSelect={(path) => open("shelf", path, true)}
+          onClose={() => open(dialog.current?.open ? "shelf" : undefined)}
+        />
+      )}
+    </>
   );
 }

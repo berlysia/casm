@@ -1653,6 +1653,73 @@
     color: var(--muted);
   }
 
+  /* Thread groups need the width until a file opens in the reader. */
+  .library-body.is-shelf:not(.has-item) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .library-body.is-shelf:not(.has-item) .library-reader {
+    display: none;
+  }
+
+  .library-groups {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .library-group + .library-group {
+    border-top: 1px solid var(--border);
+  }
+
+  .library-group-head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 0.1rem 0.4rem;
+    width: 100%;
+    padding: 0.55rem 0.3rem;
+    border: 0;
+    background: none;
+    color: var(--fg);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .library-group-head:hover {
+    background-color: var(--bg-hover);
+  }
+
+  .library-group-head svg {
+    color: var(--muted);
+  }
+
+  .library-group-head[aria-expanded="true"] svg {
+    transform: rotate(90deg);
+  }
+
+  .library-group-title {
+    font-size: 0.85rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  .library-group-head .library-item-meta {
+    grid-column: 2;
+  }
+
+  .library-group-body:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.45rem;
+    padding: 0 0 0.75rem 1.6rem;
+  }
+
+  .library-group-body > ul {
+    width: 100%;
+  }
+
   .library-reader {
     min-width: 0;
     overflow-y: auto;

@@ -90,7 +90,7 @@ for (const [width, height] of [
     );
     await page.goto(workspace + "/t/" + id);
     const pane = page.locator(".pane-sub");
-    await pane.getByRole("tab", { name: /差分/ }).click();
+    await pane.getByRole("tab", { name: "棚 3" }).click();
     const open = pane.locator(".shot").filter({ hasText: "after 2.png" });
     await open.click();
     const modal = page.getByRole("dialog", { name: "棚のファイル" });

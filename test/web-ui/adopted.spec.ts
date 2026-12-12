@@ -161,21 +161,30 @@ test("the memory and shelf drawer opens from the list, follows topic links and k
   await expect(drawer.locator(".library-markdown strong")).toHaveText("Inter を使う");
 
   await drawer.getByRole("tab", { name: /棚/ }).click();
+  // Thread files stay folded under their thread and open as slides beside its conversation.
+  await expect(drawer.locator(".library-item")).toHaveCount(0);
+  await drawer.locator(".library-group-head").click();
+  const slides = page.getByRole("dialog", { name: "棚のファイル" });
   await drawer.getByRole("button", { name: /^notes\.txt/ }).click();
-  await expect(drawer.locator(".library-text")).toContainText("確認メモ");
+  await expect(slides).toContainText("確認メモ");
+  await page.keyboard.press("Escape");
+  await expect(slides).toHaveCount(0);
+  await drawer.getByLabel("パスやスレッド名で絞り込む").fill("palette");
+  await expect(drawer.locator(".library-item")).toHaveCount(1);
   await drawer.getByRole("button", { name: /^shots\/palette\.png/ }).click();
-  const image = drawer.getByRole("img", { name: "shots/palette.png" });
+  const image = slides.getByRole("img", { name: "shots/palette.png" });
   await expect
     .poll(() => image.evaluate((img) => (img as HTMLImageElement).naturalWidth))
     .toBeGreaterThan(0);
-  await drawer.getByLabel("パスで絞り込む").fill("notes");
-  await expect(drawer.locator(".library-item")).toHaveCount(1);
 
+  // A link straight to the file shows the slides without the drawer underneath.
   await page.reload();
-  await expect(page.getByRole("dialog", { name: "記憶と棚" })).toBeVisible();
+  await expect(slides).toBeVisible();
+  await expect(drawer).toBeHidden();
   await expect(page.getByRole("img", { name: "shots/palette.png" })).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("dialog", { name: "記憶と棚" })).toBeHidden();
+  await expect(slides).toHaveCount(0);
+  await expect(drawer).toBeHidden();
   await expect(page).not.toHaveURL(/library=/);
 });
 test("project actions bind passkeys to the project version or proposal and archive events lock the workspace", async ({
