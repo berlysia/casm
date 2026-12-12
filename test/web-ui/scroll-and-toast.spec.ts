@@ -49,7 +49,7 @@ const distanceFromEnd = (scroll: Locator) =>
   scroll.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
 const expectAtEnd = async (scroll: Locator) => {
   await expect.poll(() => distanceFromEnd(scroll)).toBeLessThanOrEqual(1);
-  expect(await scroll.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await expect.poll(() => scroll.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
 };
 
 const test = baseTest.extend({
@@ -93,6 +93,10 @@ async function fixture(page: Page) {
       coordinator: { agent: "codex", model: null, effort: null },
     },
     [base + "/diagnostics"]: null,
+    [base + "/decisions/summary"]: {
+      counts: { total: 1, ask: 1, delivery: 0, stop: 0 },
+      cursor: 1,
+    },
     [base + "/memory"]: { topics: [] },
     [base + "/files"]: { files: [] },
     [base + "/threads/coord"]: response(coord, events),

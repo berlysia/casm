@@ -45,6 +45,10 @@ async function fixture(page: Page) {
         coordinator: { agent: "codex", model: null, effort: null },
       },
       [base + "/diagnostics"]: null,
+      [base + "/decisions/summary"]: {
+        counts: { total: 0, ask: 0, delivery: 0, stop: 0 },
+        cursor: 1,
+      },
       [base + "/memory"]: { topics: [] },
       [base + "/files"]: { files: [] },
       "/api/system": { staticHash, web: system, hub: system },

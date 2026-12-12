@@ -118,12 +118,18 @@ test("passkey merge binds source OID and target, and records approval without to
     assert.equal((await w.post(w.url + "target", { targetRef: "release" })).status, 200);
     assert.equal((await w.post(w.url + "close", assertion)).status, 409);
     assert.equal((await w.post(w.url + "target", { targetRef: w.targetRef })).status, 200);
+    // Even a rejected approval consumes its challenge. Bind the next attempt to the restored target.
+    assert.equal((await w.post(w.url + "close", assertion)).status, 400);
+    const beforeMove = await w.challenge();
     writeFileSync(join(w.repo, "dirty"), "local");
     git(w.repo, "switch", "-c", "elsewhere");
     git(w.record.worktree!.path, "commit", "--allow-empty", "-m", "moved");
-    assert.equal((await w.post(w.url + "close", assertion)).status, 409);
+    assert.equal((await w.post(w.url + "close", beforeMove)).status, 409);
     git(w.record.worktree!.path, "reset", "--hard", w.head);
-    const result = await w.post(w.url + "close", { ...assertion, targetRef: "elsewhere" });
+    const result = await w.post(w.url + "close", {
+      ...(await w.challenge()),
+      targetRef: "elsewhere",
+    });
     assert.equal(result.status, 200, JSON.stringify(result.json));
     const approved = readEvents(w.dir, "demo").at(-1)!;
     assert.equal(approved.seq, result.json.seq);

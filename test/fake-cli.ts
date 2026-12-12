@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { basename } from "node:path";
 
 // Write JSONL to the inherited descriptor even when Node cannot identify the pipe type.
@@ -194,6 +195,14 @@ if (cmd.startsWith("torifune")) {
     );
     child.unref();
     process.on("SIGTERM", () => {});
+  }
+  const hold = process.env.FAKE_HOLD_FILE;
+  if (hold) {
+    const deadline = Date.now() + 10000;
+    while (existsSync(hold)) {
+      if (Date.now() > deadline) throw new Error("fake worker was not released");
+      await delay(20);
+    }
   }
   if (mode === "hang" || mode === "grandchild") setInterval(() => {}, 1000);
   else

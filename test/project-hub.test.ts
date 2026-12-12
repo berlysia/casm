@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { renameSync, rmSync } from "node:fs";
+import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { TAINT_HEADER } from "../src/project/body.ts";
 import { resume } from "../src/run.ts";
@@ -185,10 +185,19 @@ test("max-concurrent caps the wakes in one sweep", async () => {
       );
     await settle(box.dir);
     for (const id of ids) send(box.dir, "demo", id, "go", {}, human, false);
-    const slow = { ...box.env, FAKE_DELAY_MS: "500" };
-    assert.deepEqual(await runHub(box.dir, slow, hubOnce), { woke: 3 });
+    // The limit covers simultaneous workers. Hold the slots through the first sweep,
+    // even when spawning the next worker takes longer than a simulated turn.
+    const hold = box.resultFile + ".hold";
+    writeFileSync(hold, "");
+    try {
+      assert.deepEqual(await runHub(box.dir, { ...box.env, FAKE_HOLD_FILE: hold }, hubOnce), {
+        woke: 3,
+      });
+    } finally {
+      rmSync(hold);
+    }
     await settle(box.dir);
-    assert.deepEqual(await runHub(box.dir, slow, hubOnce), { woke: 2 });
+    assert.deepEqual(await runHub(box.dir, box.env, hubOnce), { woke: 2 });
     await settle(box.dir);
   } finally {
     box.cleanup();

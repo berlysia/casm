@@ -102,18 +102,22 @@ for (const { target, kind, paneName, endpoint, recipient, shot } of [
     for (const path of [
       `${base}/inbox`,
       `${base}/diagnostics`,
+      `${base}/decisions/summary`,
       `${base}/memory`,
       `${base}/files`,
       `${base}/threads/coord`,
       `${base}/threads/${worker}`,
       endpoint,
     ]) {
-      await page.route((url) => url.pathname === path, async (route) => {
-        const request = route.request();
-        const { pathname, search } = new URL(request.url());
-        const body = path === endpoint ? request.postDataJSON() : undefined;
-        await route.fulfill({ json: await webJson(server, pathname + search, body) });
-      });
+      await page.route(
+        (url) => url.pathname === path,
+        async (route) => {
+          const request = route.request();
+          const { pathname, search } = new URL(request.url());
+          const body = path === endpoint ? request.postDataJSON() : undefined;
+          await route.fulfill({ json: await webJson(server, pathname + search, body) });
+        },
+      );
     }
 
     await page.goto(workspace + (target === worker ? `/t/${worker}` : ""));
@@ -123,7 +127,10 @@ for (const { target, kind, paneName, endpoint, recipient, shot } of [
       row(item).getByRole("button", { name: "返信", exact: true });
     await expect(replyButton(source)).toBeVisible();
     await expect(replyButton(relay)).toBeVisible();
-    for (const [item, text] of [[human, humanText], [proxy, proxyText]] as const) {
+    for (const [item, text] of [
+      [human, humanText],
+      [proxy, proxyText],
+    ] as const) {
       await expect(row(item)).toContainText(text);
       await expect(replyButton(item)).toHaveCount(0);
     }
@@ -131,8 +138,9 @@ for (const { target, kind, paneName, endpoint, recipient, shot } of [
     await expect(row(log).locator(".log-line")).toBeVisible();
     await expect(replyButton(log)).toHaveCount(0);
     await expect(pane.getByRole("separator").first()).toBeVisible();
-    await expect(pane.getByRole("separator").getByRole("button", { name: "返信", exact: true }))
-      .toHaveCount(0);
+    await expect(
+      pane.getByRole("separator").getByRole("button", { name: "返信", exact: true }),
+    ).toHaveCount(0);
     await pane.getByRole("checkbox", { name: "詳細ログを表示" }).uncheck();
 
     await replyButton(source).click();
