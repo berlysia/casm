@@ -300,7 +300,7 @@ test("signed recovery buttons report completion after the workspace updates", as
 test("the empty list points to project creation in the window", async ({ page }) => {
   await page.route("**/api/projects", (route) => route.fulfill({ json: [] }));
   await page.goto("/#/");
-  await expect(page.getByText(/「プロジェクト管理」を開き/)).toBeVisible();
-  await page.getByText("プロジェクト管理", { exact: true }).first().click();
-  await expect(page.getByText("新しいプロジェクト", { exact: true })).toBeVisible();
+  await expect(page.getByText(/「新しいプロジェクト」から作成できます/)).toBeVisible();
+  await page.getByRole("button", { name: "新しいプロジェクト" }).click();
+  await expect(page.getByRole("dialog", { name: "新しいプロジェクト" })).toBeVisible();
 });
