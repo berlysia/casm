@@ -306,7 +306,19 @@ test("hub start selects the user unit on Linux and waits for runtime registratio
 test("manual hub handoff confirms a different live generation and preserves startup arguments", async () => {
   const b = projectBox();
   const path = join(b.dir, "runtime/hub.json");
-  const args = [cliPath, "hub", "run", "--project", "demo", "--max-concurrent", "1"];
+  const args = [
+    cliPath,
+    "hub",
+    "run",
+    "--project",
+    "demo",
+    "--max-concurrent",
+    "1",
+    "--max-human",
+    "0",
+    "--max-coordinators",
+    "2",
+  ];
   const child = spawn(process.execPath, args, { cwd: b.repo, env: b.env, stdio: "ignore" });
   const exited = once(child, "exit");
   try {
@@ -319,6 +331,8 @@ test("manual hub handoff confirms a different live generation and preserves star
     assert.notEqual(next.generation, old.generation);
     assert.ok(processMatches(next.pid, next.processStart));
     assert.deepEqual(next.argv, args);
+    assert.equal(next.maxHuman, 0);
+    assert.equal(next.maxCoordinators, 2);
     assert.equal(next.cwd, b.repo);
     process.kill(next.pid, "SIGTERM");
     await until(() => !systemStatus(b.dir).hub.running, 5000);

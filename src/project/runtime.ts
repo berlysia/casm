@@ -1,3 +1,4 @@
+import type { Limits } from "./scheduler.ts";
 import type { SshState } from "./types.ts";
 // Runtime identity, source versions and generation-bound restarts shared by the CLI and Web.
 import { execFile, spawn, spawnSync } from "node:child_process";
@@ -104,9 +105,8 @@ export function versions(root = source) {
   };
 }
 
-type Runtime = {
+type Runtime = Partial<Limits> & {
   target: Target;
-  maxConcurrent?: number;
   sshWait?: SshRuntime;
   pid: number;
   processStart: string;
@@ -234,7 +234,7 @@ export function registerRuntime(
   dir: string,
   target: Target,
   env = process.env,
-  extra: { maxConcurrent?: number } = {},
+  extra: Partial<Limits> = {},
 ) {
   const start = processStart(process.pid);
   if (!start) throw failure(3, "Cannot identify runtime process");

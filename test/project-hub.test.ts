@@ -165,7 +165,7 @@ test("created without a record fails only after the grace period", async () => {
   }
 });
 
-test("max-concurrent caps thread wakes while a later coordinator post is delivered", async () => {
+test("max-human zero keeps the original cap on thread wakes while a later coordinator post is delivered", async () => {
   const box = projectBox();
   try {
     box.setResult("ok");
@@ -189,11 +189,14 @@ test("max-concurrent caps thread wakes while a later coordinator post is deliver
     const hold = box.resultFile + ".hold";
     writeFileSync(hold, "");
     try {
-      assert.deepEqual(await runHub(box.dir, { ...box.env, FAKE_HOLD_FILE: hold }, hubOnce), {
-        woke: 3,
-      });
+      assert.deepEqual(
+        await runHub(box.dir, { ...box.env, FAKE_HOLD_FILE: hold }, { ...hubOnce, maxHuman: 0 }),
+        {
+          woke: 3,
+        },
+      );
       const message = say(box.dir, "demo", "進捗は？", {}, human, false);
-      assert.deepEqual(await runHub(box.dir, box.env, hubOnce), { woke: 1 });
+      assert.deepEqual(await runHub(box.dir, box.env, { ...hubOnce, maxHuman: 0 }), { woke: 1 });
       const delivered = readEvents(box.dir, "demo").findLast((e) => e.kind === "delivered");
       assert.equal(delivered?.thread, "coord");
       assert.deepEqual(delivered.seqs, [message.seq]);
@@ -201,7 +204,7 @@ test("max-concurrent caps thread wakes while a later coordinator post is deliver
       rmSync(hold);
     }
     await settle(box.dir);
-    await runHub(box.dir, box.env, hubOnce);
+    await runHub(box.dir, box.env, { ...hubOnce, maxHuman: 0 });
     await settle(box.dir);
     const deliveredToThreads = readEvents(box.dir, "demo").filter(
       (e) => e.kind === "delivered" && e.thread !== "coord",

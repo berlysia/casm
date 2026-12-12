@@ -86,7 +86,7 @@ export function claimDelivery(
   expected: ThreadView,
   pending: Event[],
   target: { casmId: string; turn: number } & (
-    | { prompt: string; compact?: boolean; hook?: never }
+    | { prompt: string; slot?: "human"; compact?: boolean; hook?: never }
     | { hook: true; prompt?: never; compact?: never }
   ),
 ) {
@@ -121,6 +121,7 @@ export function claimDelivery(
         seqs: pending.map((e) => e.seq),
         casmId: target.casmId,
         turn: target.turn,
+        ...("slot" in target && { slot: target.slot }),
         ...(target.hook && { hook: true }),
         ...(target.compact && { compact: true }),
         ...(target.prompt !== undefined && { promptSha256: hashPrompt(target.prompt) }),

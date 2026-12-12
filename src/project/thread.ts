@@ -340,15 +340,16 @@ export async function startWaiting(
   dir: string,
   env: NodeJS.ProcessEnv,
   project: string,
-  canStart = () => true,
+  canStart: (created: Event) => boolean = () => true,
   ssh?: SshGate,
+  only?: string,
 ): Promise<void> {
   const events = readEvents(dir, project);
   const lookup = recordLookup(dir);
   const views = new Map(deriveAll(events, lookup).map((view) => [view.thread, view]));
   const config = requireActiveProject(dir, project);
   for (const view of views.values()) {
-    if (view.state !== "waiting") continue;
+    if (view.state !== "waiting" || (only !== undefined && only !== view.thread)) continue;
     const created = events.find((e) => e.kind === "thread.created" && e.thread === view.thread);
     if (created === undefined) continue;
     const deps = view.after
@@ -371,8 +372,7 @@ export async function startWaiting(
       continue;
     }
     if (!deps.every((dep) => dep.state === "review_ready" || dep.state === "done")) continue;
-    if (ssh?.blocked(view.thread)) continue;
-    if (!canStart()) break;
+
     const deferred = events.find((e) => e.kind === "thread.deferred" && e.thread === view.thread);
     const input = created.brief === undefined && deferred ? deferred : created;
     let tainted = input.tainted === true;
@@ -427,6 +427,7 @@ export async function startWaiting(
         continue;
       }
     }
+    if (ssh?.blocked(view.thread) || !canStart(created)) continue;
     const brief =
       view.after.length === 0
         ? String(input.brief)

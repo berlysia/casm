@@ -16,14 +16,25 @@ import { setTimeout as delay } from "node:timers/promises";
 import { stamped } from "../progress.ts";
 import { sanitize } from "./protocol.ts";
 import { STATE_LABELS } from "./thread-state.ts";
-import { MAX_ATTACHMENTS, type ThreadState } from "./types.ts";
+import {
+  activeSlots,
+  deliveryBatch,
+  limits,
+  priorityOf,
+  schedule,
+  selectSlot,
+  type Priority,
+  type Limits,
+  type Slot,
+} from "./scheduler.ts";
+import type { ThreadState } from "./types.ts";
 import { registerRuntime } from "./runtime.ts";
 import { milliseconds } from "../proc.ts";
 import { cancel, resume } from "../run.ts";
 import { acquireKeyedLock, keyedLockHeld, failure, errorMessage } from "../state.ts";
 import type { Failure, SessionRecord } from "../state.ts";
 import { wakeBody } from "./body.ts";
-import { compactStep, compacting } from "./compact.ts";
+import { compactStep, compacting, overThreshold } from "./compact.ts";
 import {
   deliverySummary,
   digest,
@@ -32,8 +43,6 @@ import {
   runsAsConfigured,
 } from "./coordinator.ts";
 import {
-  activeWorkerSlots,
-  slotsFull,
   unhandledRequests,
   verifyCandidate,
   waitingDependencies,
@@ -61,10 +70,9 @@ import { observedDelivery, resumeDeliveries } from "./delivery.ts";
 import { startVerifies, verifyConfig, verifyOf } from "./verify.ts";
 import { collectClaims, retractStale, steerRunning } from "./steer.ts";
 
-export type HubOptions = {
+export type HubOptions = Limits & {
   project?: string;
   once: boolean;
-  maxConcurrent: number;
   // Lines for the person running the hub; stderr by default.
   report?: (text: string) => void;
 };
@@ -281,54 +289,26 @@ function permanent(error: Failure): boolean {
   return error.exitCode === 2 || error.exitCode === 5 || /Session not found/.test(error.message);
 }
 
-function interruptPriority(view: ThreadView): number {
-  return Number(view.undelivered.some((e) => e.interrupt === true));
-}
+type Job = {
+  project: string;
+  priority: Priority;
+  at: string;
+  interrupt?: boolean;
+  run: (slot: Slot) => Promise<"started" | "woke" | null>;
+};
 
-// Bound the disk and CLI inputs for one wake. Later messages keep their own
-// queue controls until the Hub actually reserves their turn.
-function deliveryBatch(events: Event[]): Event[] {
-  if (events.reduce((n, e) => n + (e.attachments?.length ?? 0), 0) <= MAX_ATTACHMENTS)
-    return events;
-  const ordered = events.toSorted(
-    (a, b) => Number(b.interrupt === true) - Number(a.interrupt === true),
-  );
-  let count = 0;
-  const stop = ordered.findIndex((e) => {
-    count += e.attachments?.length ?? 0;
-    return count > MAX_ATTACHMENTS;
-  });
-  return ordered.slice(0, stop);
-}
-
-async function wake(
+function queueWakes(
   dir: string,
   env: NodeJS.ProcessEnv,
   project: string,
   config: ProjectConfig,
-  canStart: (thread: string) => boolean,
-): Promise<number> {
-  const { events, list } = views(dir, project);
-  const cards = cardsOf(visible(events));
-  const byThread = new Map(list.map((view) => [view.thread, view]));
-  let woke = 0;
+  jobs: Job[],
+  { events, list }: ReturnType<typeof views>,
+): void {
   const compact = compacting(events) !== null;
-  const candidates = list
-    .map((view) => ({
-      view,
-      decision: wakeDecision(view, compact, config.autonomy.coordinatorTurns, events),
-    }))
-    .filter(({ decision }) => decision === "ready" || decision === "pause")
-    .toSorted(
-      ({ view: a }, { view: b }) =>
-        // Visit the coordinator before a full thread pool can end the sweep.
-        Number(b.thread === COORD) - Number(a.thread === COORD) ||
-        interruptPriority(b) - interruptPriority(a) ||
-        a.undelivered[0]!.seq - b.undelivered[0]!.seq,
-    );
-  const head = memoryHead(dir, project);
-  for (const { view, decision } of candidates) {
-    if (!canStart(view.thread)) break;
+  for (const view of list) {
+    const decision = wakeDecision(view, compact, config.autonomy.coordinatorTurns, events);
+    if (decision !== "ready" && decision !== "pause") continue;
     const pending = deliveryBatch(view.undelivered);
     if (decision === "pause") {
       const coord = view.thread === COORD;
@@ -350,149 +330,173 @@ async function wake(
       );
       continue;
     }
-    const recovering = view.thread === COORD && view.state === "failed";
-    const previous = view.casmId ? recordLookup(dir)(view.casmId) : null;
-    const interrupted = previous?.reason === "interrupted" && !recovering;
-    const coordPrevious = view.thread === COORD ? previous : null;
-    // A replacement session also needs the complete previous prompt, including handoff or a direct brief.
-    const renewing = interrupted && coordPrevious !== null && coordPrevious.nativeId === null;
-    // The person switched the coordinator's agent, model or effort (setCoordinator): this wake
-    // starts a session on the new choice with the ledger digest instead of resuming the old one.
-    const switching =
-      coordPrevious !== null &&
-      !renewing &&
-      !recovering &&
-      !runsAsConfigured(coordPrevious, config);
-    const replayed = renewing
-      ? new Set(
-          events
-            .filter(
-              (e) =>
-                e.kind === "delivered" &&
-                e.casmId === coordPrevious!.casmId &&
-                e.turn === view.turns,
-            )
-            .flatMap((e) => e.seqs as number[]),
-        )
-      : null;
-    const check = verifyConfig(config);
-    const body = wakeBody(
+    jobs.push({
       project,
-      view.thread,
-      replayed ? pending.filter((e) => !replayed.has(e.seq)) : pending,
-      cards,
-      byThread,
-      events,
-      recovering
-        ? digest(dir, project, "failed")
-        : view.thread === COORD
-          ? [deliverySummary(dir, project), head].filter(Boolean).join("\n\n")
-          : head,
-      check?.command.join(" ") ?? null,
-      interrupted,
-    );
-    const workerEnv =
-      body.tainted || (view.thread !== COORD && view.tainted)
-        ? { ...env, CASM_PROJECT_TAINTED: "1" }
-        : env;
-    const fresh = recovering || renewing || switching || view.casmId === null;
-    const casmId = fresh ? randomUUID() : view.casmId!;
-    const prompt = renewing
-      ? coordPrevious!.prompt + "\n\n" + body.text
-      : switching
-        ? digest(dir, project, "調整役の切り替え") + "\n\n" + body.text
-        : body.text;
-    const claim = claimDelivery(dir, project, view, pending, {
-      casmId,
-      turn: fresh ? 1 : (previous?.turns.length ?? view.turns) + 1,
-      prompt,
+      priority: priorityOf(view.thread, pending),
+      at: pending[0]!.at,
+      interrupt: pending.some((e) => e.interrupt === true),
+      run: (slot) => wake(dir, env, project, config, view, pending, slot),
     });
-    if (!claim) continue;
-    const attachments = [
-      ...(renewing ? (coordPrevious?.attachments ?? []) : []),
-      ...pending
-        .filter((e) => e.kind === "message" && e.thread === view.thread)
-        .flatMap((e) => e.attachments ?? []),
-    ];
-    try {
-      if (recovering || renewing || switching) {
-        await renewCoordinator(
-          dir,
-          workerEnv,
-          project,
-          renewing ? "interrupted" : recovering ? "failed" : "switch",
-          prompt,
-          "hub",
-          {},
-          recovering ? view.casmId! : undefined,
-          casmId,
-          attachments,
-        );
-      } else if (view.thread === COORD && view.casmId === null) {
-        await newThread(dir, workerEnv, {
-          project,
-          casmId,
-          agent: config.coordinator,
-          ...(config.coordinatorModel === undefined ? {} : { model: config.coordinatorModel }),
-          ...(config.coordinatorEffort === undefined ? {} : { effort: config.coordinatorEffort }),
-          brief: prompt,
-          attachments,
-          title: "調整役",
-          role: "coordinator",
-          origin: "hub",
-        });
-      } else {
-        if (view.state === "failed") {
-          const problem = failedTurnProblem(events, view, previous);
-          if (problem) throw failure(2, problem);
-        }
-        if (interrupted && previous && view.thread !== COORD) {
-          const problem = resumeLocationProblem(previous);
-          if (problem) throw failure(2, problem);
-        }
-        await resume(
-          view.handle!,
-          prompt,
-          1800,
-          workerEnv,
-          dir,
-          undefined,
-          true,
-          false,
-          undefined,
-          attachments,
-        );
-      }
-      append(dir, project, finishClaim(claim, true));
-      woke += 1;
-    } catch (error) {
-      reconcileLaunches(dir, project);
-      const failed = error as Failure;
-      if (failed.exitCode === 4 || recovering) continue;
-      const reason = errorMessage(failed).slice(0, 500);
-      if (view.thread === COORD) {
-        // Failed wakes are kept in the ledger so --once runs and restarts count them too.
-        if (view.casmId !== null)
-          appendEvents(dir, project, (latest) => {
-            const before = wakeHistory(visible(latest), COORD).wakeFailures;
-            return [
-              { kind: "wake.failed", origin: "hub", thread: COORD, reason },
-              ...(before + 1 >= COORD_FAILURE_LIMIT
-                ? [{ kind: "coordinator.failed", origin: "hub" as const, reason }]
-                : []),
-            ];
-          });
-      } else if (permanent(failed))
-        appendEvents(dir, project, (latest) =>
-          latest.some((e) => e.thread === view.thread && e.kind === "thread.failed")
-            ? []
-            : [{ kind: "thread.failed", origin: "hub", thread: view.thread, reason }],
-        );
-      else
-        append(dir, project, { kind: "wake.failed", origin: "hub", thread: view.thread, reason });
-    }
   }
-  return woke;
+}
+
+async function wake(
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  project: string,
+  config: ProjectConfig,
+  view: ThreadView,
+  pending: Event[],
+  slot: Slot,
+): Promise<"woke" | null> {
+  const { events, list } = views(dir, project);
+  const current = list.find((v) => v.thread === view.thread);
+  if (
+    !current ||
+    wakeDecision(current, compacting(events) !== null, config.autonomy.coordinatorTurns, events) !==
+      "ready"
+  )
+    return null;
+  const cards = cardsOf(visible(events));
+  const byThread = new Map(list.map((v) => [v.thread, v]));
+  const head = memoryHead(dir, project);
+  const recovering = view.thread === COORD && view.state === "failed";
+  const previous = view.casmId ? recordLookup(dir)(view.casmId) : null;
+  const interrupted = previous?.reason === "interrupted" && !recovering;
+  const coordPrevious = view.thread === COORD ? previous : null;
+  // A replacement session also needs the complete previous prompt, including handoff or a direct brief.
+  const renewing = interrupted && coordPrevious !== null && coordPrevious.nativeId === null;
+  // The person switched the coordinator's agent, model or effort (setCoordinator): this wake
+  // starts a session on the new choice with the ledger digest instead of resuming the old one.
+  const switching =
+    coordPrevious !== null && !renewing && !recovering && !runsAsConfigured(coordPrevious, config);
+  const replayed = renewing
+    ? new Set(
+        events
+          .filter(
+            (e) =>
+              e.kind === "delivered" && e.casmId === coordPrevious!.casmId && e.turn === view.turns,
+          )
+          .flatMap((e) => e.seqs as number[]),
+      )
+    : null;
+  const check = verifyConfig(config);
+  const body = wakeBody(
+    project,
+    view.thread,
+    replayed ? pending.filter((e) => !replayed.has(e.seq)) : pending,
+    cards,
+    byThread,
+    events,
+    recovering
+      ? digest(dir, project, "failed")
+      : view.thread === COORD
+        ? [deliverySummary(dir, project), head].filter(Boolean).join("\n\n")
+        : head,
+    check?.command.join(" ") ?? null,
+    interrupted,
+  );
+  const workerEnv =
+    body.tainted || (view.thread !== COORD && view.tainted)
+      ? { ...env, CASM_PROJECT_TAINTED: "1" }
+      : env;
+  const fresh = recovering || renewing || switching || view.casmId === null;
+  const casmId = fresh ? randomUUID() : view.casmId!;
+  const prompt = renewing
+    ? coordPrevious!.prompt + "\n\n" + body.text
+    : switching
+      ? digest(dir, project, "調整役の切り替え") + "\n\n" + body.text
+      : body.text;
+  const claim = claimDelivery(dir, project, view, pending, {
+    casmId,
+    turn: fresh ? 1 : (previous?.turns.length ?? view.turns) + 1,
+    prompt,
+    ...(slot === "human" && { slot }),
+  });
+  if (!claim) return null;
+  const attachments = [
+    ...(renewing ? (coordPrevious?.attachments ?? []) : []),
+    ...pending
+      .filter((e) => e.kind === "message" && e.thread === view.thread)
+      .flatMap((e) => e.attachments ?? []),
+  ];
+  try {
+    if (recovering || renewing || switching) {
+      await renewCoordinator(
+        dir,
+        workerEnv,
+        project,
+        renewing ? "interrupted" : recovering ? "failed" : "switch",
+        prompt,
+        "hub",
+        {},
+        recovering ? view.casmId! : undefined,
+        casmId,
+        attachments,
+      );
+    } else if (view.thread === COORD && view.casmId === null) {
+      await newThread(dir, workerEnv, {
+        project,
+        casmId,
+        agent: config.coordinator,
+        ...(config.coordinatorModel === undefined ? {} : { model: config.coordinatorModel }),
+        ...(config.coordinatorEffort === undefined ? {} : { effort: config.coordinatorEffort }),
+        brief: prompt,
+        attachments,
+        title: "調整役",
+        role: "coordinator",
+        origin: "hub",
+      });
+    } else {
+      if (view.state === "failed") {
+        const problem = failedTurnProblem(events, view, previous);
+        if (problem) throw failure(2, problem);
+      }
+      if (interrupted && previous && view.thread !== COORD) {
+        const problem = resumeLocationProblem(previous);
+        if (problem) throw failure(2, problem);
+      }
+      await resume(
+        view.handle!,
+        prompt,
+        1800,
+        workerEnv,
+        dir,
+        undefined,
+        true,
+        false,
+        undefined,
+        attachments,
+      );
+    }
+    append(dir, project, finishClaim(claim, true));
+    return "woke";
+  } catch (error) {
+    reconcileLaunches(dir, project);
+    const failed = error as Failure;
+    if (failed.exitCode === 4 || recovering) return null;
+    const reason = errorMessage(failed).slice(0, 500);
+    if (view.thread === COORD) {
+      // Failed wakes are kept in the ledger so --once runs and restarts count them too.
+      if (view.casmId !== null)
+        appendEvents(dir, project, (latest) => {
+          const before = wakeHistory(visible(latest), COORD).wakeFailures;
+          return [
+            { kind: "wake.failed", origin: "hub", thread: COORD, reason },
+            ...(before + 1 >= COORD_FAILURE_LIMIT
+              ? [{ kind: "coordinator.failed", origin: "hub" as const, reason }]
+              : []),
+          ];
+        });
+    } else if (permanent(failed))
+      appendEvents(dir, project, (latest) =>
+        latest.some((e) => e.thread === view.thread && e.kind === "thread.failed")
+          ? []
+          : [{ kind: "thread.failed", origin: "hub", thread: view.thread, reason }],
+      );
+    else append(dir, project, { kind: "wake.failed", origin: "hub", thread: view.thread, reason });
+    return null;
+  }
 }
 
 // Hands each closed thread with a verdict to the project's recorder, once (CP17).
@@ -548,14 +552,15 @@ function recordClosed(
 
 const stagingSweep = new Map<string, number>();
 
-export async function sweep(
+async function prepare(
+  jobs: Job[],
   dir: string,
   env: NodeJS.ProcessEnv,
   project: string,
   options: HubOptions,
   stopping = () => false,
   ssh?: SshGate,
-): Promise<number> {
+): Promise<(() => void) | undefined> {
   const release = acquireKeyedLock(dir, `sweep:${project}`);
   try {
     const config = requireActiveProject(dir, project);
@@ -568,9 +573,34 @@ export async function sweep(
     const graceMs = milliseconds(env, "CASM_HUB_GRACE_MS", 60_000);
     failOrphans(dir, project, views(dir, project).list, graceMs);
     processProposals(dir, project);
-    const canStart = (thread?: string) =>
-      !stopping() &&
-      (thread === COORD || !slotsFull(activeWorkerSlots(dir).length, options.maxConcurrent));
+    // Scan every gate before allocating capacity. Recheck policy and dependencies
+    // when the candidate actually gets a turn, including the autonomous spawn limit.
+    const collect = (event: Event) => {
+      jobs.push({
+        project,
+        priority: "work",
+        at: event.at,
+        run: async () => {
+          const canStart = () =>
+            !stopping() && selectSlot(activeSlots(dir, limits(options)).slots, "work") !== null;
+          if (event.kind === "thread.requested") {
+            const count = await processRequests(
+              dir,
+              env,
+              project,
+              requireActiveProject(dir, project),
+              canStart,
+              ssh,
+              event.seq,
+            );
+            return count ? "started" : null;
+          }
+          await startWaiting(dir, env, project, canStart, ssh, event.thread);
+          return recordLookup(dir)(String(event.casmId)) ? "started" : null;
+        },
+      });
+      return false;
+    };
     const snapshot = views(dir, project);
     const byThread = new Map(snapshot.list.map((v) => [v.thread, v]));
     const startable = snapshot.list.some((view) => {
@@ -578,19 +608,13 @@ export async function sweep(
       const deps = waitingDependencies(view, byThread);
       return deps.length === 0 || deps.some((dep) => dep.state === "failed");
     });
-    if (startable) await startWaiting(dir, env, project, canStart, ssh);
-    if (stopping()) return 0;
+    if (startable) await startWaiting(dir, env, project, collect, ssh);
+    if (stopping()) return;
     const requestEvents = visible(startable ? readEvents(dir, project) : snapshot.events);
     if (unhandledRequests(requestEvents).some((request) => request.cardId === null))
-      await processRequests(dir, env, project, config, canStart, ssh);
-    if (stopping()) return 0;
+      await processRequests(dir, env, project, config, collect, ssh);
+    if (stopping()) return;
     limitSends(dir, project, config);
-    try {
-      if (!ssh?.blocked("checkout")) observeCheckout(config.repo, config.defaultBranch, env);
-    } catch (error) {
-      if (isSshLocked(error)) ssh?.wait("checkout", error);
-      options.report?.(project + " の既定の枝を確認できません: " + errorMessage(error as Error));
-    }
     resumeDeliveries(dir, project, views(dir, project).list, env, ssh);
     reportAndClose(dir, project, config, env, ssh);
     const review = views(dir, project);
@@ -615,14 +639,97 @@ export async function sweep(
     const interrupted =
       latest.events.findLast((e) => e.kind === "turn.finished" && e.thread === COORD)?.status ===
       "interrupted";
-    const compacted =
+    const coord = latest.list.find((v) => v.thread === COORD);
+    if (
       !interrupted &&
-      canStart(COORD) &&
-      (await compactStep(dir, env, project, config, latest.list));
-    return (compacted ? 1 : 0) + (await wake(dir, env, project, config, canStart));
+      coord &&
+      coord.state !== "working" &&
+      coord.state !== "failed" &&
+      !coord.undelivered.some((e) => e.interrupt === true) &&
+      (compacting(latest.events) || overThreshold(latest.events, coord, config))
+    )
+      jobs.push({
+        project,
+        priority: "coordinator",
+        at: coord.createdAt ?? new Date(0).toISOString(),
+        run: async () =>
+          (await compactStep(dir, env, project, config, views(dir, project).list)) ? "woke" : null,
+      });
+    queueWakes(dir, env, project, config, jobs, latest);
+    // Background checkout observation comes after actual requests, so an SSH
+    // wait is registered against the operation that needs the key first.
+    return () => {
+      try {
+        if (!ssh?.blocked("checkout")) observeCheckout(config.repo, config.defaultBranch, env);
+      } catch (error) {
+        if (isSshLocked(error)) ssh?.wait("checkout", error);
+        options.report?.(project + " の既定の枝を確認できません: " + errorMessage(error as Error));
+      }
+    };
   } finally {
     release();
   }
+}
+
+async function dispatch(
+  dir: string,
+  options: HubOptions,
+  jobs: Job[],
+  last: Map<Priority, string>,
+  stopping: () => boolean,
+) {
+  if (!jobs.length || stopping()) return 0;
+  let woke = 0;
+  const completed = new Set<string>();
+  const failed = new Set<string>();
+  const capacity = limits(options);
+  let active = activeSlots(dir, capacity);
+  for (const job of schedule(jobs, last)) {
+    if (stopping()) break;
+    const { project, priority } = job;
+    if (
+      failed.has(project) ||
+      (priority === "coordinator" && (completed.has(project) || active.coordinators.has(project)))
+    )
+      continue;
+    const slot = selectSlot(active.slots, priority);
+    if (!slot) continue;
+    try {
+      const release = acquireKeyedLock(dir, `sweep:${project}`);
+      try {
+        requireActiveProject(dir, project);
+        const result = await job.run(slot);
+        if (result) {
+          last.set(priority, project);
+          if (priority === "coordinator") completed.add(project);
+          if (result === "woke") woke++;
+        }
+      } finally {
+        release();
+      }
+    } catch (error) {
+      if (options.project !== undefined) throw error;
+      failed.add(project);
+      options.report?.(project + ": " + errorMessage(error as Error));
+    }
+    active = activeSlots(dir, capacity);
+  }
+  return woke;
+}
+
+export async function sweep(
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  project: string,
+  options: HubOptions,
+  stopping = () => false,
+  ssh?: SshGate,
+) {
+  const jobs: Job[] = [];
+  const observe = await prepare(jobs, dir, env, project, options, stopping, ssh);
+  const woke = await dispatch(dir, { ...options, project }, jobs, new Map(), stopping);
+  if (!stopping()) observe?.();
+  return woke;
 }
 
 // What the person running the hub reads: each project's states when first seen, then each change.
@@ -700,28 +807,32 @@ export async function runHub(
   const result: { woke: number; relaunch?: true } = { woke: 0 };
   let stopped: (() => boolean) | undefined;
   try {
-    if (!options.once)
-      stopped = registerRuntime(dir, "hub", env, { maxConcurrent: options.maxConcurrent });
+    if (!options.once) stopped = registerRuntime(dir, "hub", env, limits(options));
     const first = options.project === undefined ? listProjects(dir) : [options.project];
     const scope =
       options.project === undefined ? `全プロジェクト ${first.length} 件` : options.project;
     report(
       options.once
         ? `一巡する（対象: ${scope}）`
-        : `動き始めた（対象: ${scope}、${pollMs / 1000} 秒ごとに巡回、同時に動かすスレッドは ${options.maxConcurrent} まで）。状態が変わるたびにここへ書く。Ctrl-C で止まる`,
+        : `動き始めた（対象: ${scope}、${pollMs / 1000} 秒ごとに巡回、作業枠 ${options.maxConcurrent}、人の再開枠 ${limits(options).maxHuman}、調整役枠 ${limits(options).maxCoordinators}）。状態が変わるたびにここへ書く。Ctrl-C で止まる`,
     );
     if (first.length === 0)
       report(
         "プロジェクトがまだない。casm project init <name> --cwd <repo> で作れば次の巡回で拾う",
       );
     for (const project of first) tell(project);
+    const last = new Map<Priority, string>();
     for (;;) {
+      const jobs: Job[] = [];
+      const observations: (() => void)[] = [];
       watcher?.check();
       const projects = options.project === undefined ? listProjects(dir) : [options.project];
       for (const project of projects) {
         if (stop) break;
         try {
-          result.woke += await sweep(
+          const candidates: Job[] = [];
+          const observe = await prepare(
+            candidates,
             dir,
             env,
             project,
@@ -729,12 +840,16 @@ export async function runHub(
             () => stop,
             watcher?.project(project),
           );
+          if (observe) observations.push(observe);
+          jobs.push(...candidates);
         } catch (error) {
           if (options.project !== undefined) throw error;
           report(`${project}: ${errorMessage(error as Error)}`);
         }
-        tell(project);
       }
+      result.woke += await dispatch(dir, { ...options, report }, jobs, last, () => stop);
+      for (const observe of observations) if (!stop) observe();
+      for (const project of projects) tell(project);
       if (options.once || stop) {
         report(`${stop ? "止まった" : "一巡した"}（起こしたエージェント ${result.woke} 回）`);
         return result;

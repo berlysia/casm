@@ -1,5 +1,5 @@
 // Read models for the Hub's scheduling decisions and the project diagnostics endpoint.
-import { isMissing, keyedLockHeld, listRecords, processMatches } from "../state.ts";
+import { isMissing, keyedLockHeld } from "../state.ts";
 import { compacting } from "./compact.ts";
 import { approvedDelivery } from "./delivery-state.ts";
 import {
@@ -23,31 +23,20 @@ import type {
   DiagnosticsResponse,
   PendingRequestItem,
   ThreadDiagnostic,
+  ThreadDisplay,
   UndeliveredCounts,
 } from "./web/types.ts";
 
+import { activeSlots, deliveryBatch, priorityOf, selectSlot, type Priority } from "./scheduler.ts";
+import { STATE_LABELS } from "./thread-state.ts";
+
 type Hub = DiagnosticsResponse["hub"];
 
-export function activeWorkerSlots(dir: string) {
-  return listRecords(dir).flatMap((record) => {
-    if (
-      record.project?.role !== "thread" ||
-      record.status !== "running" ||
-      !processMatches(record.pid, record.processStart)
-    )
-      return [];
-    return [
-      {
-        project: record.project.name,
-        thread: record.project.thread,
-        agent: record.agent,
-        casmId: record.casmId,
-      },
-    ];
-  });
-}
-export function slotsFull(activeCount: number, maxConcurrent: number | null): boolean {
-  return maxConcurrent !== null && activeCount >= maxConcurrent;
+function full(hub: Hub, priority: Priority) {
+  if (hub.slots) return selectSlot(hub.slots, priority) === null;
+  return (
+    priority !== "coordinator" && hub.maxConcurrent !== null && hub.activeCount >= hub.maxConcurrent
+  );
 }
 
 function mayRecover(events: Event[]): boolean {
@@ -222,7 +211,7 @@ function pendingRequests(events: Event[], hub: Hub, operations: string[]): Pendi
       ? "approval_card"
       : !hub.running
         ? "hub_stopped"
-        : slotsFull(hub.activeCount, hub.maxConcurrent)
+        : full(hub, "work")
           ? "concurrency_full"
           : "pending_sweep";
     return { ...item, reason };
@@ -400,16 +389,20 @@ function blockFor(
       resolution: "調整役に依頼を送ってください。",
     };
   if (
-    !coord &&
     (wake === "ready" || wake === "waiting") &&
-    slotsFull(hub.activeCount, hub.maxConcurrent)
+    full(
+      hub,
+      wake === "waiting" ? "work" : priorityOf(view.thread, deliveryBatch(view.undelivered)),
+    )
   )
     return {
       kind: "concurrency_full",
       needsHuman: false,
       action: "wait",
       summary: "同時実行数の上限に達しています",
-      resolution: "実行中のワーカーが終了して枠が空くと、Hub が処理を進めます。",
+      resolution: coord
+        ? "調整役の枠が空くと、Hub が処理を進めます。"
+        : "実行中のワーカーが終了して枠が空くと、Hub が処理を進めます。",
     };
   if (detail.wakeFailures && detail.undelivered.total)
     return {
@@ -458,6 +451,59 @@ function blockFor(
   return null;
 }
 
+function displayFor(
+  view: ThreadView,
+  mine: Event[],
+  block: DiagnosticBlock | null,
+  events: Event[],
+): ThreadDisplay {
+  const base: ThreadDisplay = {
+    state: view.state,
+    label: STATE_LABELS[view.state],
+    reason: block?.kind ?? null,
+    summary: block?.summary ?? view.reason,
+    action: block?.action ?? null,
+    cardId: null,
+    rejection: null,
+  };
+  if (view.state === "done") return base;
+  const card = view.cards.find(isOpen);
+  if (card)
+    return {
+      ...base,
+      state: "awaiting_answer",
+      label: "回答待ち",
+      reason: "blocked_card",
+      summary: "カードの回答を待っています",
+      action: "answer_card",
+      cardId: card.card,
+    };
+  if (view.undelivered.length && !["working", "waiting", "failed"].includes(view.state)) {
+    if (approvedDelivery(events, view.thread))
+      return { ...base, state: "delivering", label: "納品中" };
+    return { ...base, state: "resume_pending", label: "再開待ち" };
+  }
+  if (view.state !== "blocked") return base;
+  const turn = mine.findLast((e) => e.kind === "turn.finished" && e.casmId === view.casmId);
+  const rejected =
+    turn &&
+    mine.findLast(
+      (e) => e.kind === "protocol.rejected" && e.casmId === view.casmId && e.turn === turn.turn,
+    );
+  const rejection = typeof rejected?.reason === "string" ? rejected.reason : null;
+  return {
+    ...base,
+    state: "no_question",
+    label: "質問なし",
+    action: "send_to_resume",
+    rejection,
+    reason: rejection ? "protocol_rejected" : "no_card",
+    summary: rejection
+      ? "指示行が拒否されました（" + rejection + "）。メッセージを送ると再開します。"
+      : "未回答のカードがありません。メッセージを送ると再開します。",
+  };
+}
+
 export function diagnoseProject(
   config: ProjectConfig,
   events: Event[],
@@ -481,7 +527,8 @@ export function diagnoseProject(
       ...wakeHistory(mine, view.thread),
       ...deliveryHistory(mine),
     };
-    return { ...detail, block: blockFor(view, detail, context) };
+    const block = blockFor(view, detail, context);
+    return { ...detail, block, display: displayFor(view, mine, block, events) };
   };
   return {
     hub,
@@ -505,7 +552,16 @@ export function projectDiagnostics(dir: string, project: string): DiagnosticsRes
   const list = deriveAll(events, lookup);
   const runtime = hubRuntime(dir);
   const titles = new Map([[project, new Map(list.map((v) => [v.thread, v.title]))]]);
-  const activeWorkers = activeWorkerSlots(dir).map((worker) => {
+  const { slots, workers } = activeSlots(
+    dir,
+    runtime
+      ? {
+          ...runtime,
+          maxHuman: runtime.maxHuman ?? 0,
+        }
+      : {},
+  );
+  const activeWorkers = workers.map((worker) => {
     if (!titles.has(worker.project)) {
       let ledger: Event[] = [];
       try {
@@ -538,6 +594,7 @@ export function projectDiagnostics(dir: string, project: string): DiagnosticsRes
       ssh: runtime?.sshWait?.state ?? null,
       running: runtime !== null || keyedLockHeld(dir, "casm-hub"),
       maxConcurrent: runtime?.maxConcurrent ?? null,
+      slots,
       activeCount: activeWorkers.length,
       activeWorkers,
     },
