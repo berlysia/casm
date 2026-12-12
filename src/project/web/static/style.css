@@ -1835,6 +1835,17 @@
     margin: 0.22rem 0.2rem 0;
   }
 
+  .msg-right .msg-footer {
+    align-self: stretch;
+    max-width: none;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+  }
+
+  .msg-right .msg-footer > :not(.msg-flag-pending) {
+    flex-shrink: 0;
+  }
+
   @container (min-width: 400px) {
     .msg-left:has(.msg-footer .reply-action) {
       width: 100%;
@@ -1955,7 +1966,6 @@
     display: inline-flex;
     align-items: center;
     gap: 0.28rem;
-    margin: 0.28rem 0.2rem 0;
     padding: 0.12rem 0.45rem;
     border-radius: 999px;
     font-size: 0.72rem;
@@ -1977,6 +1987,9 @@
     border-color: var(--teal-border);
   }
   .msg-flag-pending {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
     background-color: var(--amber-bg);
     color: var(--amber-fg);
     border: 1px solid var(--amber-border);
@@ -3420,6 +3433,7 @@ button[aria-busy="true"]:disabled {
     color: var(--muted);
   }
   .delivery-receipt {
+    flex-wrap: nowrap;
     justify-content: flex-end;
     font-size: 0.72rem;
   }
