@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 
 // Keep the flexible thread column usable even after the window shrinks.
 export function PaneDivider({ side }: { side: "list" | "main" }) {
@@ -6,10 +6,23 @@ export function PaneDivider({ side }: { side: "list" | "main" }) {
   const variable = side === "list" ? "--list-width" : "--main-width";
   const label = side === "list" ? "スレッド一覧" : "調整役";
   const min = side === "list" ? 210 : 300;
-  function resize(handle: HTMLDivElement, width: number) {
+  // The CSP (style-src 'self') rules out inline styles, so each divider owns a
+  // constructed stylesheet that carries its width to the grid.
+  const sheet = useRef<CSSStyleSheet>(null);
+  useEffect(
+    () => () => {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet.current);
+    },
+    [],
+  );
+  function resize(width: number) {
     const target = Math.max(min, Math.round(width));
-    handle.parentElement!.style.setProperty(variable, target + "px");
+    const own = (sheet.current ??= new CSSStyleSheet());
+    if (!document.adoptedStyleSheets.includes(own))
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, own];
+    own.replaceSync(`.ws-grid { ${variable}: ${target}px; }`);
   }
+  const reset = () => sheet.current?.replaceSync("");
   return (
     <div
       className="pane-divider"
@@ -25,22 +38,18 @@ export function PaneDivider({ side }: { side: "list" | "main" }) {
         node.setPointerCapture(e.pointerId);
       }}
       onPointerMove={(e) => {
-        if (e.currentTarget.hasPointerCapture(e.pointerId))
-          resize(e.currentTarget, origin.current + e.clientX);
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(origin.current + e.clientX);
       }}
-      onDoubleClick={(e) => {
-        e.currentTarget.parentElement!.style.removeProperty(variable);
-      }}
+      onDoubleClick={reset}
       onKeyDown={(e) => {
         const node = e.currentTarget;
         if (e.key === "Enter") {
-          node.parentElement!.style.removeProperty(variable);
+          reset();
           return;
         }
         if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
         e.preventDefault();
         resize(
-          node,
           node.previousElementSibling!.getBoundingClientRect().width +
             (e.key === "ArrowLeft" ? -30 : 30),
         );
