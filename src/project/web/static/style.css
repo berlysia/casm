@@ -1227,13 +1227,33 @@
     bottom: auto;
   }
 
+  /* The workspace fills the viewport exactly and only its panes scroll. Flex gives the grid
+     whatever the topbar and tabs leave, so their heights are never repeated here. */
+  .workspace-mode #root {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+  }
+
+  .workspace-mode .topbar,
+  .ws-tabs {
+    flex: none;
+  }
+
+  .workspace-mode #main,
   .workspace {
-    --pane-height: calc(100dvh - 3.9rem);
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
   }
 
   .ws-grid {
     display: grid;
+    grid-template-rows: minmax(0, 1fr);
     gap: 0.75rem;
+    flex: 1;
+    min-height: 0;
   }
 
   .pane {
@@ -1291,6 +1311,9 @@
   }
 
   .pane-scroll {
+    /* Contain absolutely positioned descendants (such as sr-only text), which would otherwise
+       escape this scrollport and stretch the page itself. */
+    position: relative;
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
@@ -2984,7 +3007,6 @@ button[aria-busy="true"]:disabled {
   }
 
   .ws-grid {
-    height: var(--pane-height);
     padding-bottom: 0.6rem;
   }
 
@@ -3006,7 +3028,6 @@ button[aria-busy="true"]:disabled {
 
   .ws-grid {
     grid-template-columns: minmax(300px, 1.1fr) minmax(300px, 1fr);
-    height: calc(var(--pane-height) - 2.9rem);
     padding-bottom: 0.6rem;
   }
 
@@ -3057,34 +3078,8 @@ button[aria-busy="true"]:disabled {
     max-width: 6rem;
   }
 
-  .workspace-mode #root {
-    display: flex;
-    flex-direction: column;
-    height: 100dvh;
-  }
-
-  .workspace-mode .topbar {
-    flex: none;
-  }
-
-  .workspace-mode #main,
-  .workspace {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    min-height: 0;
-  }
-
-  .ws-tabs {
-    flex: none;
-  }
-
   .ws-grid {
-    display: grid;
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-    flex: 1;
-    min-height: 0;
     padding-top: 0.15rem;
   }
 
