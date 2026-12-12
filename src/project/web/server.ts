@@ -250,7 +250,12 @@ export async function createWebHandler(
     const response = credential?.response ?? {};
     const fields = ["clientDataJSON", "authenticatorData", "signature"] as const;
     if (typeof credential?.id !== "string" || fields.some((f) => typeof response[f] !== "string"))
-      throw failure(2, "A passkey assertion is required");
+      throw failure(
+        2,
+        kind === "project.create"
+          ? "作成にはパスキーでの確認が必要です"
+          : "A passkey assertion is required",
+      );
     const assertion = {
       id: credential.id,
       clientDataJSON: response.clientDataJSON as string,
@@ -338,6 +343,67 @@ export async function createWebHandler(
       }),
     };
   };
+  function approveCreation(body: Json) {
+    try {
+      return approve(body, "project.create", (request) => {
+        for (const key of [
+          "name",
+          "repo",
+          "coordinator",
+          "coordinatorModel",
+          "coordinatorEffort",
+          "agents",
+          "proposalId",
+        ] as const)
+          if (body[key] !== undefined && JSON.stringify(body[key]) !== JSON.stringify(request[key]))
+            throw failure(2, "作成内容がパスキーの確認時と異なります。もう一度やり直してください");
+      });
+    } catch (error) {
+      if (error instanceof WebAuthnError)
+        throw failure(2, "パスキーを確認できませんでした。もう一度作成をお試しください");
+      throw error;
+    }
+  }
+
+  function projectCreation(input: Json) {
+    if (typeof input.name !== "string") throw failure(2, "プロジェクト名を入力してください");
+    try {
+      checkName(input.name);
+    } catch {
+      throw failure(
+        2,
+        "プロジェクト名は半角の小文字英数字で始め、小文字英数字とハイフンで40文字以内にしてください",
+      );
+    }
+    if (input.name === "help") throw failure(2, "プロジェクト名に「help」は使えません");
+    const creation = creationOptions(dir, config, input);
+    const model = input.coordinatorModel ?? "";
+    const effort = input.coordinatorEffort ?? "";
+    if (typeof model !== "string") throw failure(2, "モデル名は文字列で入力してください");
+    if (typeof effort !== "string") throw failure(2, "調整役の effort を選び直してください");
+    try {
+      checkCoordinatorChoice({
+        agent: creation.coordinator,
+        ...(model && { model }),
+        ...(effort && { effort }),
+      });
+    } catch {
+      const efforts = getAdapter(creation.coordinator).capabilities.efforts;
+      if (effort && !efforts.includes(effort))
+        throw failure(
+          2,
+          efforts.length
+            ? `調整役の effort は ${efforts.join("、")} から選んでください`
+            : "この調整役では effort を指定できません",
+        );
+      throw failure(2, "半角英数字で始まる100文字以内のモデル ID を入力してください");
+    }
+    return {
+      ...creation,
+      ...(model && { coordinatorModel: model }),
+      ...(effort && { coordinatorEffort: effort }),
+    };
+  }
   const system = () => systemStatus(dir, options.sourceRoot);
   const routes: Route[] = [
     {
@@ -919,6 +985,7 @@ export async function createWebHandler(
           active: rows.filter((p) => p.archivedAt === null),
           archived: rows.filter((p) => p.archivedAt !== null),
           repos: allowedRepos(dir, config),
+          reposConfigured: Boolean(config.repos?.length || config.repoRoots?.length),
           proposals: listProposals(dir).filter((p) => p.status === "pending"),
         };
       },
@@ -934,9 +1001,9 @@ export async function createWebHandler(
       run: (_match, { body }) => {
         const proposal =
           body.proposalId == null ? null : pendingProposal(listProposals(dir), body.proposalId);
-        const creation = creationOptions(dir, config, proposal ?? body);
+        const creation = projectCreation(proposal ?? body);
         if (listProjects(dir, "all").includes(creation.name))
-          throw failure(2, "Project already exists");
+          throw failure(2, "同じ名前のプロジェクトがあります。別の名前を指定してください");
         return issue({ kind: "project.create", ...creation, proposalId: proposal?.id ?? null });
       },
     },
@@ -944,11 +1011,8 @@ export async function createWebHandler(
       method: "POST",
       pattern: /^\/api\/projects\/create$/,
       run: (_match, { body }) => {
-        const { bound, challenge } = approve(body, "project.create");
-        for (const key of ["name", "repo", "coordinator", "agents", "proposalId"] as const)
-          if (body[key] !== undefined && JSON.stringify(body[key]) !== JSON.stringify(bound[key]))
-            throw new WebAuthnError("challenge was issued for another project request");
-        const creation = creationOptions(dir, config, bound);
+        const { bound, challenge } = approveCreation(body);
+        const creation = projectCreation(bound);
         consume(challenge);
         if (bound.proposalId === null)
           return initProject(dir, { ...creation, canonicalRepo: true });
