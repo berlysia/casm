@@ -101,14 +101,14 @@ function OpenThread({ id }: { id: string }) {
   );
 }
 
-function ThreadLink({ id, label, compact }: { id: string; label: string; compact?: boolean }) {
+function ThreadLink({ id, label, className }: { id: string; label: string; className: string }) {
   const { openThread } = useWorkspace();
   return (
     <AsyncButton
       variant={null}
       size={null}
-      className={compact ? "thread-link thread-start-title" : "thread-link"}
-      title={compact ? label : "スレッドを開く"}
+      className={`thread-link ${className}`}
+      title={label}
       onClick={() => openThread(id)}
     >
       {label}
@@ -132,7 +132,7 @@ function ThreadCreated({
             <span className="max-[420px]:sr-only">スレッド</span>作成
             <span className="sr-only">　</span>
           </span>
-          <ThreadLink id={action.thread} label={action.label} compact />
+          <ThreadLink id={action.thread} label={action.label} className="thread-start-title" />
           <span className="thread-start-agent" title={action.thread}>
             {agent || action.thread}
           </span>
@@ -171,9 +171,9 @@ function DividerText({ text, action }: { text: string; action: DividerAction | n
   if (action?.kind !== "thread" || at < 0) return <span className="sys-text">{text}</span>;
   return (
     <span className="sys-text">
-      {text.slice(0, at)}
-      <ThreadLink id={action.thread} label={action.label} />
-      {text.slice(at + action.label.length)}
+      {at > 0 && <span>{text.slice(0, at)}</span>}
+      <ThreadLink id={action.thread} label={action.label} className="sys-thread-title" />
+      <span>{text.slice(at + action.label.length)}</span>
       <ThreadProcessingBadge id={action.thread} />
     </span>
   );
@@ -490,7 +490,7 @@ function Row({
         return <ThreadRequested action={item.action} at={item.at} />;
       return (
         <div role="separator" className={`sys-divider${item.tone ? " sys-" + item.tone : ""}`}>
-          <div className="sys-body">
+          <div className={item.action?.kind === "thread" ? "sys-body sys-thread-row" : "sys-body"}>
             <DividerText text={item.text} action={item.action} />
             <Time at={item.at} />
             {item.action?.kind === "file" && <OpenShelfFile path={item.action.path} />}

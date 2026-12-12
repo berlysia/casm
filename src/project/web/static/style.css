@@ -2023,6 +2023,51 @@
     word-break: break-word;
   }
 
+  .sys-thread-row {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    gap: 0.4rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: 0.45rem;
+    white-space: nowrap;
+  }
+
+  .sys-divider:has(> .sys-thread-row)::before,
+  .sys-divider:has(> .sys-thread-row)::after {
+    content: none;
+  }
+
+  .sys-thread-row .sys-text {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  .sys-thread-row time {
+    flex: none;
+  }
+
+  .sys-thread-row .sys-thread-title,
+  .sys-thread-row .pending-content > span:last-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .sys-thread-row .thread-processing {
+    min-width: 0;
+    max-width: 36%;
+    margin-inline-start: 0;
+  }
+
+  .sys-thread-row .pending-content {
+    min-width: 0;
+  }
+
   .sys-review_ready .sys-body {
     border-color: var(--accent-border);
     background-color: var(--accent-bg);
