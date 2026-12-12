@@ -8,20 +8,22 @@ import {
   response,
   serveWorkspace,
   staticHash,
-  thread,
+  thread as mockThread,
   workspace,
 } from "./shot-fixture.ts";
 
 test.use({ baseURL: undefined });
 
-const questions = thread("t-0000000a", "配色の相談", "idle");
-const review = thread("t-0000000b", "配色の変更", "review_ready");
-const coordinator = thread("coord", "調整役", "idle");
+const questions = mockThread("t-0000000a", "配色の相談", "idle");
+const review = mockThread("t-0000000b", "配色の変更", "review_ready");
+const coordinator = mockThread("coord", "調整役", "idle");
 
 async function mockWorkspace(page: Page, workers: ThreadView[] = [questions, review]) {
   const service = { running: true, generation: "A", gitHead: null, updateAvailable: false };
   await serveWorkspace(page, {
-    "/api/projects": [{ name: project, cards: 0, threads: workers.length, open: 2, outstanding: [] }],
+    "/api/projects": [
+      { name: project, cards: 0, threads: workers.length, open: 2, outstanding: [] },
+    ],
     "/api/system": { staticHash, web: service, hub: service },
     "/api/models": { agents: [] },
     [base + "/inbox"]: {
@@ -39,8 +41,12 @@ async function mockWorkspace(page: Page, workers: ThreadView[] = [questions, rev
     ]),
     [base + "/threads/coord"]: response(coordinator, [
       event(1, "reply", {
-        text: "長い出力の例\n\n```\n" + "x".repeat(400) + "\n```\n\n| 列 |\n|---|\n| " +
-          "長いセル".repeat(80) + " |",
+        text:
+          "長い出力の例\n\n```\n" +
+          "x".repeat(400) +
+          "\n```\n\n| 列 |\n|---|\n| " +
+          "長いセル".repeat(80) +
+          " |",
       }),
     ]),
   });
@@ -63,9 +69,11 @@ for (const width of [1440, 900, 390]) {
     await expect(thread.getByRole("heading", { name: "配色の相談" })).toBeVisible();
 
     const checkViewport = async () => {
-      const overflows = await page.locator(".ws-grid").evaluate((grid) =>
-        [grid, document.documentElement].some((el) => el.scrollWidth > el.clientWidth),
-      );
+      const overflows = await page
+        .locator(".ws-grid")
+        .evaluate((grid) =>
+          [grid, document.documentElement].some((el) => el.scrollWidth > el.clientWidth),
+        );
       expect(overflows).toBe(false);
     };
     await checkViewport();
@@ -157,7 +165,7 @@ test("a long backlog of undelivered threads stays one line above the coordinator
   page,
 }) => {
   const backlog = Array.from({ length: 30 }, (_, i): ThreadView => ({
-    ...thread(`t-backlog${i}`, "過去に採用した長い題のスレッド ".repeat(3) + i, "done"),
+    ...mockThread(`t-backlog${i}`, "過去に採用した長い題のスレッド ".repeat(3) + i, "done"),
     delivery: {
       stage: "legacy",
       label: "未納品（要確認）",
