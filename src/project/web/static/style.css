@@ -1837,21 +1837,27 @@
 
   @container (min-width: 400px) {
     .msg-left:has(.msg-footer .reply-action) {
-      width: 100%;
       max-width: 100%;
     }
 
     .msg-left:has(.msg-footer .reply-action) .msg-content {
-      display: grid;
-      grid-template-columns: minmax(0, 42rem) auto;
-      align-items: end;
-      align-self: stretch;
-      justify-content: space-between;
-      column-gap: 0.5rem;
+      flex-direction: row;
+      align-items: flex-end;
+      gap: 0.5rem;
     }
 
     .msg-left:has(.msg-footer .reply-action) .msg-body {
+      align-items: stretch;
+      max-width: 42rem;
+    }
+
+    .msg-left .msg-footer:has(.reply-action) {
+      flex: none;
+      flex-direction: column;
+      flex-wrap: nowrap;
       align-items: flex-start;
+      gap: 0.1rem;
+      margin: 0;
     }
   }
 

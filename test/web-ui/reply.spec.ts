@@ -163,28 +163,40 @@ for (const { target, kind, paneName, endpoint, recipient, shot, width } of [
 
     const bubble = (item: { seq: number }) => row(item).locator(".msg-bubble");
     const footer = (item: { seq: number }) => row(item).locator(".msg-footer");
-    const [bodyBox, footerBox, humanBody, humanFooter] = await Promise.all([
-      bubble(source).boundingBox(),
-      footer(source).boundingBox(),
+    const [humanBody, humanFooter] = await Promise.all([
       bubble(human).boundingBox(),
       footer(human).boundingBox(),
     ]);
     expect(humanFooter!.y).toBeGreaterThanOrEqual(humanBody!.y + humanBody!.height);
-    await expect(footer(source).locator("time")).toBeVisible();
-    await expect(footer(source).getByRole("button", { name: "返信", exact: true })).toBeVisible();
-    if (width === 390) {
-      expect(footerBox!.y).toBeGreaterThanOrEqual(bodyBox!.y + bodyBox!.height);
-    } else {
-      expect(footerBox!.x).toBeGreaterThanOrEqual(bodyBox!.x + bodyBox!.width);
-      expect(
-        Math.abs(footerBox!.y + footerBox!.height - (bodyBox!.y + bodyBox!.height)),
-      ).toBeLessThan(1);
+    for (const item of [relay, source]) {
+      const time = footer(item).locator("time");
+      await expect(time).toBeVisible();
+      const [bodyBox, footerBox, timeBox, buttonBox] = await Promise.all([
+        bubble(item).boundingBox(),
+        footer(item).boundingBox(),
+        time.boundingBox(),
+        replyButton(item).boundingBox(),
+      ]);
+      const bubbleBottom = bodyBox!.y + bodyBox!.height;
+      if (width === 390) {
+        expect(footerBox!.y).toBeGreaterThanOrEqual(bubbleBottom);
+      } else {
+        const gap = footerBox!.x - (bodyBox!.x + bodyBox!.width);
+        expect(gap).toBeGreaterThan(0);
+        expect(gap).toBeLessThanOrEqual(12);
+        expect(Math.abs(footerBox!.y + footerBox!.height - bubbleBottom)).toBeLessThan(1);
+        expect(buttonBox!.y).toBeGreaterThanOrEqual(timeBox!.y + timeBox!.height);
+        expect(Math.abs(buttonBox!.x - timeBox!.x)).toBeLessThan(1);
+      }
     }
     const timeline = pane.locator(".chat-scroll");
     expect(await timeline.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     if (process.env.CASM_REPLY_PLACEMENT_SHOTS === "1" && target === worker) {
-      await expect(bubble(human)).toBeInViewport({ ratio: 1 });
-      await expect(footer(source)).toBeInViewport({ ratio: 1 });
+      for (const item of [relay, source]) {
+        await expect(bubble(item)).toBeInViewport({ ratio: 1 });
+        await expect(footer(item)).toBeInViewport({ ratio: 1 });
+      }
       await page.screenshot({
         path: new URL(`reply-placement-${width}.png`, shots).pathname,
         animations: "disabled",
