@@ -11,7 +11,7 @@ import { defaultBranch, git, isSshLocked, hasOrigin, latestBase, repoGit } from 
 import { append, appendEvents, autoAuthorized, readConfig, readEvents } from "./store.ts";
 import type { Event, NewEvent } from "./store.ts";
 import { recordLookup, threadView } from "./thread.ts";
-import { verifiedFor, verifyConfig, verifyOf } from "./verify.ts";
+import { integrationVerify, verifiedFor, verifyConfig, verifyOf } from "./verify.ts";
 import type { DeliveryPlan, ThreadView } from "./types.ts";
 import type { Proof } from "./human.ts";
 import { approvedDelivery, preparationWait } from "./delivery-state.ts";
@@ -329,8 +329,7 @@ function updateWorktree(
   }
 }
 
-// Refresh the candidate before showing it. A concurrent advance after signing takes this same
-// path in the hub and leaves the new snapshot waiting for its own approval.
+// Refresh the candidate before showing it for a new approval.
 export function prepareDelivery(
   dir: string,
   project: string,
@@ -524,7 +523,8 @@ function advance(
         progress("review");
         return;
       }
-      throw failure(4, "作業枝の head が承認後に変わりました");
+      progress("review", { reason: "作業枝の head が承認後に変わりました", invalidated: true });
+      return;
     }
     if (plan.intermediate) {
       if (!plan.localBranch) throw failure(4, "中間統合にはローカル枝が必要です");
@@ -557,8 +557,23 @@ function advance(
     };
     if (!cleaning && !reached && !canMerge(base)) return;
     if (!cleaning && !reached && !ancestor(repo, base, head, env)) {
-      updateWorktree(dir, thread, plan, record, env, base, history, progress);
-      return;
+      if (approval.auto || history.some((e) => e.stage === "updating")) {
+        // Finish any worktree update already started by an older hub.
+        updateWorktree(dir, thread, plan, record, env, base, history, progress);
+        return;
+      }
+      const merge = repoGit(repo, ["merge-tree", "--write-tree", base, head], env);
+      if (merge.status === 1) {
+        progress("review", { reason: "納品先との統合で衝突しました", invalidated: true });
+        return;
+      }
+      if (merge.status !== 0) throw failure(4, merge.stderr || "統合結果を確認できません");
+      const result = integrationVerify(dir, project, thread, approval, plan, base, merge.stdout.trim(), env);
+      if (result !== "passed") {
+        if (result === "running") progress("checks", { reason: "納品先との統合結果を verify 中です" });
+        else progress("review", { reason: result, invalidated: true });
+        return;
+      }
     }
     if (!plan.remote) throw failure(4, "origin が未設定のため PR を作成できません");
     if (!cleaning) {
@@ -590,7 +605,12 @@ function advance(
             history.some((e) => e.stage === "merging"),
             progress,
             env,
-            approval.auto ? () => canMerge(latestBase(repo, plan.target, env)) : undefined,
+            () => {
+              checkTree(plan, env);
+              const currentBase = latestBase(repo, plan.target, env);
+              return approval.auto ? canMerge(currentBase) : currentBase === base;
+            },
+            approval.auto ? "checks" : "review",
           )
         )
           return;
@@ -880,11 +900,18 @@ export function resumeDeliveries(
 ) {
   const events = readEvents(dir, project);
   const automatic = readConfig(dir, project).delivery?.mode === "auto";
-  const active = views
+  const approvals = views
     .map((v) => approvedDelivery(events, v.thread))
     .filter((e) => e !== undefined)
-    .toSorted((a, b) => a.seq - b.seq)[0];
-  let busy = Boolean(active);
+    .toSorted((a, b) => a.seq - b.seq);
+  const firstByTarget = new Map<string, Event>();
+  for (const approval of approvals) {
+    const plan = approval.plan as DeliveryPlan;
+    const key = JSON.stringify([plan.intermediate ? plan.repo : (plan.remoteId ?? plan.repo), plan.target]);
+    if (!firstByTarget.has(key)) firstByTarget.set(key, approval);
+  }
+  const active = new Set(automatic ? approvals.slice(0, 1) : firstByTarget.values());
+  let busy = approvals.length > 0;
   for (const view of views) {
     if (ssh?.blocked(view.thread)) continue;
     if (view.delivery?.stage === "legacy") {
@@ -898,13 +925,13 @@ export function resumeDeliveries(
     }
     if (!view.casmId || !view.handle || view.state === "done") continue;
     let approval = approvedDelivery(events, view.thread);
-    if (automatic && approval && approval.seq !== active?.seq) continue;
+    if (approval && !active.has(approval)) continue;
     const last = events.findLast((e) => e.thread === view.thread && e.kind === "delivery.progress");
     const unfinishedUpdate = last?.stage === "updating" ? last : undefined;
     const evaluate =
       automatic && !busy && view.state === "review_ready" && view.delivery?.stage === "review";
     if (!approval && !unfinishedUpdate && !evaluate) {
-      if (automatic) continue;
+      if (automatic || last?.invalidated) continue;
       if (
         (view.state === "review_ready" ||
           (view.state === "idle" && preparationWait(events, view.thread))) &&

@@ -3,13 +3,17 @@
 // The command comes from project.json (the person's file); it runs in the thread's worktree on
 // the host, outside the worker sandbox, so a thread that read outside content is not run.
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, openSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { approvedDelivery } from "./delivery-state.ts";
+import { git } from "./git.ts";
+import { threadView } from "./thread.ts";
 import { cliPath } from "../proc.ts";
 import { errorMessage, processMatches, processStart, readRecord } from "../state.ts";
 import type { ThreadView } from "./derive.ts";
 import { autoAuthorized, appendEvents, COORD, readConfig, readEvents } from "./store.ts";
 import type { Event, ProjectConfig } from "./store.ts";
-import type { VerifyView } from "./types.ts";
+import type { DeliveryPlan, VerifyView } from "./types.ts";
 
 export type { VerifyView } from "./types.ts";
 
@@ -91,6 +95,77 @@ function headOf(path: string): string | null {
   return /^[0-9a-f]{40,64}$/.test(head) ? head : null;
 }
 
+function startVerify(
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  project: string,
+  thread: string,
+  verify: VerifyConfig,
+  cwd: string,
+  commit: string,
+  integration?: { approval: number; base: string },
+) {
+    const child = spawn(process.execPath, [cliPath, "__verify", dir, project, thread], {
+      shell: false,
+      detached: true,
+      cwd,
+      env,
+      stdio: "ignore",
+    });
+    const pid = child.pid ?? null;
+    child.unref();
+    appendEvents(dir, project, () => [
+      {
+        kind: "verify.started",
+        origin: "hub",
+        thread: COORD,
+        about: thread,
+        commit,
+        command: verify.command.join(" "),
+        commandKey: JSON.stringify(verify.command),
+        ...integration,
+        pid,
+        pidStart: pid === null ? null : processStart(pid),
+      },
+    ]);
+}
+
+// Check the merge tree in an isolated checkout. The durable receipt binds the command
+// and both parents so later sweeps can reuse the result while waiting for GitHub.
+export function integrationVerify(
+  dir: string,
+  project: string,
+  thread: string,
+  approval: Event,
+  plan: DeliveryPlan,
+  base: string,
+  tree: string,
+  env: NodeJS.ProcessEnv,
+): string {
+  const config = readConfig(dir, project);
+  if (config.verify === undefined) return "passed";
+  const verify = verifyConfig(config);
+  if (!verify) return "verify の設定を確認できません";
+  const events = readEvents(dir, project);
+  const view = threadView(dir, project, thread);
+  if (view.directTainted || (view.tainted && !autoAuthorized(config, events)))
+    return "外の内容を読んだスレッドのため、統合結果をホストで検査できません";
+  const started = events.findLast((e) =>
+    e.kind === "verify.started" && e.about === thread && e.approval === approval.seq &&
+    e.base === base && e.commandKey === JSON.stringify(verify.command)
+  );
+  if (started) {
+    const finished = events.find((e) => e.kind === "verify.finished" && e.started === started.seq);
+    if (!finished) return "running";
+    return finished.ok ? "passed" : "納品先との統合結果が verify に失敗しました";
+  }
+  if (verifyOf(events, thread)?.state !== "running") {
+    const commit = git(plan.repo, ["commit-tree", tree, "-p", base, "-p", plan.head, "-m", "Verify delivery " + thread], env);
+    startVerify(dir, env, project, thread, verify, plan.repo, commit, { approval: approval.seq, base });
+  }
+  return "running";
+}
+
 // Hub step: start the check for each review_ready worktree thread whose branch head has not been
 // checked yet. The run itself is a detached child, so a long test suite never holds the hub.
 export function startVerifies(
@@ -137,6 +212,9 @@ export function startVerifies(
     const commit = headOf(worktree.path);
     if (commit === null) continue;
     const latest = readEvents(dir, project);
+    const approval = approvedDelivery(latest, view.thread);
+    if (approval && latest.some((e) => e.kind === "verify.started" && e.approval === approval.seq))
+      continue;
     const outside = view.directTainted || (view.tainted && !autoAuthorized(config, latest));
     const last = latest.findLast(
       (e) =>
@@ -165,28 +243,7 @@ export function startVerifies(
       ]);
       continue;
     }
-    const child = spawn(process.execPath, [cliPath, "__verify", dir, project, view.thread], {
-      shell: false,
-      detached: true,
-      cwd: worktree.path,
-      env,
-      stdio: "ignore",
-    });
-    const pid = child.pid ?? null;
-    child.unref();
-    appendEvents(dir, project, () => [
-      {
-        kind: "verify.started",
-        origin: "hub",
-        thread: COORD,
-        about: view.thread,
-        commit,
-        command,
-        commandKey,
-        pid,
-        pidStart: pid === null ? null : processStart(pid),
-      },
-    ]);
+    startVerify(dir, env, project, view.thread, verify, worktree.path, commit);
   }
 }
 
@@ -218,11 +275,29 @@ export async function runVerify(dir: string, project: string, thread: string): P
     if (started === undefined) await new Promise((resolve) => setTimeout(resolve, 50));
   }
   if (started === undefined) return;
+  let checkout: string | undefined;
+  try {
+    if (started.approval !== undefined) {
+      checkout = mkdtempSync(join(dir, "verify-"));
+      git(process.cwd(), ["clone", "--shared", "--no-checkout", "--", process.cwd(), checkout]);
+      git(checkout, ["checkout", "--detach", String(started.commit)]);
+    }
+    await checkCommit(dir, project, started, checkout ?? process.cwd());
+  } catch (error) {
+    appendEvents(dir, project, () => [
+      finishedEvent(started, { ok: false, exitCode: null, reason: errorMessage(error as Error) }),
+    ]);
+  } finally {
+    if (checkout) rmSync(checkout, { recursive: true, force: true });
+  }
+}
+
+async function checkCommit(dir: string, project: string, started: Event, cwd: string) {
   const verify = verifyConfig(readConfig(dir, project));
   if (
     verify === null ||
     started.commandKey !== JSON.stringify(verify.command) ||
-    headOf(process.cwd()) !== started.commit
+    headOf(cwd) !== started.commit
   ) {
     appendEvents(dir, project, () => [
       finishedEvent(started, {
@@ -241,7 +316,8 @@ export async function runVerify(dir: string, project: string, thread: string): P
       const child = spawn(verify.command[0]!, verify.command.slice(1), {
         shell: false,
         detached: true,
-        stdio: [devNull, "pipe", "pipe"],
+        cwd,
+      stdio: [devNull, "pipe", "pipe"],
         env: { ...process.env, CI: process.env.CI ?? "1" },
       });
       closeSync(devNull);
@@ -270,7 +346,7 @@ export async function runVerify(dir: string, project: string, thread: string): P
   );
   appendEvents(dir, project, () => [
     finishedEvent(started, {
-      ok: result.exitCode === 0 && headOf(process.cwd()) === started.commit,
+      ok: result.exitCode === 0 && headOf(cwd) === started.commit,
       exitCode: result.exitCode,
       reason: result.reason,
       tail: result.out.slice(-TAIL),

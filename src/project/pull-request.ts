@@ -46,7 +46,8 @@ export function mergePullRequest(
   submitted: boolean,
   progress: (stage: string, detail: Record<string, unknown>) => void,
   env: NodeJS.ProcessEnv,
-  beforeMerge?: () => boolean,
+  beforeMerge: () => boolean,
+  failedStage: "checks" | "review",
 ): boolean {
   const { branch, head } = plan;
   let number = previous;
@@ -103,7 +104,9 @@ export function mergePullRequest(
     );
     const outstanding = checks.filter((c) => c.bucket !== "pass" && c.bucket !== "skipping");
     if (outstanding.length) {
-      progress("checks", {
+      const failed = outstanding.some((c) => c.bucket === "fail" || c.bucket === "cancel");
+      progress(failed ? failedStage : "checks", {
+        ...(failed && failedStage === "review" ? { invalidated: true } : {}),
         pr: number,
         reason: outstanding
           .map((c) => c.name + " (" + c.bucket + ")")
@@ -113,7 +116,7 @@ export function mergePullRequest(
       return false;
     }
     if (!submitted) {
-      if (beforeMerge && !beforeMerge()) return false;
+      if (!beforeMerge()) return false;
       gh(plan, ["merge", String(number), "--merge", "--match-head-commit", head], env);
       progress("merging", { pr: number });
     }
