@@ -10,12 +10,25 @@ import {
   keyedLockHeld,
   privateRead,
 } from "../../state.ts";
-import { pending, prepareRestart, restart, restartStatus, systemStatus } from "../runtime.ts";
+import {
+  pending,
+  prepareRestart,
+  restart,
+  restartConfirmed,
+  restartStatus,
+  systemStatus,
+} from "../runtime.ts";
 import { buildUpgrade, repoRoot } from "../upgrade.ts";
 
 export type Plan = { from: string; to: string; web: string; hub: string | null };
 type Phase = "fetch" | "install" | "build" | "hub" | "web";
-type Job = { opId: string; to: string; phase: Phase; state: "pending" | "done" | "failed" };
+type Job = {
+  hubRestart?: string;
+  opId: string;
+  to: string;
+  phase: Phase;
+  state: "pending" | "done" | "failed";
+};
 const execute = promisify(execFile);
 const upstream = "refs/remotes/origin/main";
 
@@ -45,11 +58,17 @@ export function webUpgrade(
     if (job.phase === "web") {
       const op = restartStatus(dir, job.opId);
       if (op?.state === "pending") return job;
-      job.state = op?.state === "done" && served() === job.to ? "done" : "failed";
+      job.state =
+        restartConfirmed(dir, job.opId, "web", sourceRoot) &&
+        served() === job.to &&
+        (!job.hubRestart || restartConfirmed(dir, job.hubRestart, "hub", sourceRoot))
+          ? "done"
+          : "failed";
     } else {
       if (keyedLockHeld(dir, "upgrade")) return job;
       job.state = "failed";
     }
+    delete job.hubRestart;
     save(job);
     return job;
   }
@@ -140,14 +159,18 @@ export function webUpgrade(
         await git("merge", "--ff-only", plan.to);
         await buildUpgrade(cwd, env(), phase);
         if ((await git("rev-parse", "HEAD")) !== plan.to) throw failure(4, "HEAD changed");
-        const { hub } = systemStatus(dir, sourceRoot);
+        const { hub, web } = systemStatus(dir, sourceRoot);
+        if (web.generation !== plan.web) throw failure(4, "Web changed");
         if (hub.generation !== plan.hub) {
           phase("hub");
           throw failure(4, "Hub changed");
         }
         if (hub.updateAvailable) {
           phase("hub");
-          await restart(dir, "hub");
+          const op = await restart(dir, "hub", plan.hub);
+          job.hubRestart = op.opId;
+          if (!restartConfirmed(dir, op.opId, "hub", sourceRoot))
+            throw failure(4, "Hub の新しい版を確認できませんでした");
         }
         // The Web process cannot wait for its own replacement. Its successor confirms
         // the generation handoff and the revision actually served, even after a reload.
