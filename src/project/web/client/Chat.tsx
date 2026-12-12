@@ -10,7 +10,6 @@ import {
   FileText,
   FolderOpen,
   Loader2,
-  ShieldAlert,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -102,14 +101,14 @@ function OpenThread({ id }: { id: string }) {
   );
 }
 
-function ThreadLink({ id, label, compact }: { id: string; label: string; compact?: boolean }) {
+function ThreadLink({ id, label, className }: { id: string; label: string; className: string }) {
   const { openThread } = useWorkspace();
   return (
     <AsyncButton
       variant={null}
       size={null}
-      className={compact ? "thread-link thread-start-title" : "thread-link"}
-      title={compact ? label : "スレッドを開く"}
+      className={`thread-link ${className}`}
+      title={label}
       onClick={() => openThread(id)}
     >
       {label}
@@ -133,7 +132,7 @@ function ThreadCreated({
             <span className="max-[420px]:sr-only">スレッド</span>作成
             <span className="sr-only">　</span>
           </span>
-          <ThreadLink id={action.thread} label={action.label} compact />
+          <ThreadLink id={action.thread} label={action.label} className="thread-start-title" />
           <span className="thread-start-agent" title={action.thread}>
             {agent || action.thread}
           </span>
@@ -172,9 +171,9 @@ function DividerText({ text, action }: { text: string; action: DividerAction | n
   if (action?.kind !== "thread" || at < 0) return <span className="sys-text">{text}</span>;
   return (
     <span className="sys-text">
-      {text.slice(0, at)}
-      <ThreadLink id={action.thread} label={action.label} />
-      {text.slice(at + action.label.length)}
+      {at > 0 && <span>{text.slice(0, at)}</span>}
+      <ThreadLink id={action.thread} label={action.label} className="sys-thread-title" />
+      <span>{text.slice(at + action.label.length)}</span>
       <ThreadProcessingBadge id={action.thread} />
     </span>
   );
@@ -196,15 +195,6 @@ function MentionedThreads({ mentions }: { mentions: readonly ThreadMention[] }) 
       <span className="open-mention-label">{clip(m.title, 18)}</span>
     </AsyncButton>
   ));
-}
-
-function TaintedBadge() {
-  return (
-    <Badge tone="amber" className="badge-tainted">
-      <ShieldAlert className="size-3" aria-hidden="true" />
-      <span>外を読んだ</span>
-    </Badge>
-  );
 }
 
 function Question({
@@ -277,7 +267,6 @@ function Question({
               ))}
             <Badge tone="subtle">{card.card}</Badge>
             {main && <ThreadProcessingBadge id={owner.thread} />}
-            {card.tainted && <TaintedBadge />}
           </div>
           {main && !coordinator && <OpenThread id={owner.thread} />}
         </div>
@@ -344,7 +333,6 @@ function MessageBubble({
     who = "あなた",
     tone,
     at = null,
-    tainted,
     undelivered,
     mentions,
     attachments,
@@ -387,7 +375,6 @@ function MessageBubble({
       <div className="msg-meta">
         {mentions?.length ? <MentionedThreads mentions={mentions} /> : null}
         <span className="msg-who">{who}</span>
-        {tainted && <span className="badge badge-tainted">外を読んだ</span>}
       </div>
       <div className="msg-content">
         <div className="msg-body">
@@ -503,7 +490,7 @@ function Row({
         return <ThreadRequested action={item.action} at={item.at} />;
       return (
         <div role="separator" className={`sys-divider${item.tone ? " sys-" + item.tone : ""}`}>
-          <div className="sys-body">
+          <div className={item.action?.kind === "thread" ? "sys-body sys-thread-row" : "sys-body"}>
             <DividerText text={item.text} action={item.action} />
             <Time at={item.at} />
             {item.action?.kind === "file" && <OpenShelfFile path={item.action.path} />}

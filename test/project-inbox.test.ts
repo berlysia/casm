@@ -51,6 +51,20 @@ function seed(box: ReturnType<typeof projectBox>): void {
   ]);
 }
 
+test("text views omit provenance labels while the ledger retains the mark", (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  appendEvents(box.dir, "demo", () => [
+    created("t-0000000a", "調査"),
+    { kind: "post", origin: "agent", thread: "t-0000000a", text: "報告", tainted: true },
+  ]);
+  const views = allThreads(box.dir, "demo");
+  const events = readEvents(box.dir, "demo");
+  assert.equal(views.find((v) => v.thread === "t-0000000a")?.tainted, true);
+  for (const text of [inboxText("demo", views, events), threadListText(views), threadText(events)])
+    assert.doesNotMatch(text, /外を読んだ/);
+});
+
 test("inbox orders by state, numbers options from 1 and marks only the recommended one", () => {
   const box = projectBox();
   try {

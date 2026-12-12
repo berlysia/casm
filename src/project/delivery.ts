@@ -11,7 +11,14 @@ import { defaultBranch, git, isSshLocked, hasOrigin, latestBase, repoGit } from 
 import { append, appendEvents, autoAuthorized, readConfig, readEvents } from "./store.ts";
 import type { Event, NewEvent } from "./store.ts";
 import { recordLookup, threadView } from "./thread.ts";
-import { integrationVerify, verifiedFor, verifyConfig, verifyOf } from "./verify.ts";
+import {
+  approvedHeadVerify,
+  needsVerifyApproval,
+  integrationVerify,
+  verifiedFor,
+  verifyConfig,
+  verifyOf,
+} from "./verify.ts";
 import type { DeliveryPlan, ThreadView } from "./types.ts";
 import type { Proof } from "./human.ts";
 import { approvedDelivery, pendingApprovals, preparationWait } from "./delivery-state.ts";
@@ -103,7 +110,12 @@ export function deliveryPlan(
       ? String(intermediate.targetRef).slice("refs/heads/".length)
       : base;
   if (branch === base || branch === target) throw failure(2, "作業枝を納品先に指定できません");
+  const config = readConfig(dir, project);
+  const verify = verifyConfig(config);
   const plan = {
+    ...(tree &&
+      verify &&
+      needsVerifyApproval(view, config, events) && { hostVerify: verify.command }),
     repo,
     ...endpoint(repo, env),
     branch,
@@ -168,7 +180,7 @@ export function approveDelivery(
     if (plan.id !== (typeof signed === "string" ? signed : signed.id))
       throw failure(4, "納品案が変わりました。改めて確認してください");
     if (approvedDelivery(events, thread)) throw failure(4, "承認済みの納品が進行中です");
-    if (verifyConfig(readConfig(dir, project)) && plan.worktree) {
+    if (verifyConfig(readConfig(dir, project)) && plan.worktree && !plan.hostVerify) {
       const check = verifyOf(events, thread);
       if (check?.commit !== plan.head || check.state !== "passed")
         throw failure(4, "この head の verify 通過を待っています");
@@ -589,6 +601,17 @@ function advance(
         return;
       }
       append(dir, project, { kind: "delivery.rechecked", origin: "hub", thread, planId: plan.id });
+    }
+    if (!cleaning && plan.hostVerify) {
+      const result = approvedHeadVerify(dir, project, thread, approval, plan, env);
+      if (result === "running") {
+        progress("checks", { reason: "承認した作業枝をホストで検査中です" });
+        return;
+      }
+      if (result !== "passed") {
+        progress("review", { reason: result, invalidated: true });
+        return;
+      }
     }
     if (plan.intermediate) {
       if (!plan.localBranch) throw failure(4, "中間統合にはローカル枝が必要です");

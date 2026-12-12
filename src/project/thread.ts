@@ -20,7 +20,7 @@ import {
 } from "../state.ts";
 import type { Failure, SessionRecord } from "../state.ts";
 import type { WorkerMode } from "../worktree.ts";
-import { clip, quote, TAINT_HEADER } from "./body.ts";
+import { clip, quote } from "./body.ts";
 import { cardsOf, deriveAll, deriveThread } from "./derive.ts";
 import { filesOf } from "./files.ts";
 import type { RecordLookup, ThreadView } from "./derive.ts";
@@ -430,12 +430,7 @@ export async function startWaiting(
     const brief =
       view.after.length === 0
         ? String(input.brief)
-        : [
-            ...(tainted ? [TAINT_HEADER] : []),
-            ...parts,
-            "[casm hub] 依頼文",
-            String(input.brief),
-          ].join("\n\n");
+        : [...parts, "[casm hub] 依頼文", String(input.brief)].join("\n\n");
     let branch = created.defaultBranch;
     if (typeof branch !== "string" && (created.mode === "worktree" || created.mode === "cloud")) {
       const saved = events.find((e) => e.kind === "thread.base" && e.thread === view.thread);

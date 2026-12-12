@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
-import { TAINT_HEADER } from "../src/project/body.ts";
 import { resume } from "../src/run.ts";
 import { answer, recordMessage, say, send } from "../src/project/human.ts";
 import { runHub } from "../src/project/hub.ts";
@@ -229,14 +228,14 @@ test("tainted input taints the turn", async () => {
     box.setResult(line({ kind: "post", text: "p" }));
     await runHub(box.dir, box.env, hubOnce);
     await settle(box.dir);
-    assert(prompts(box).at(-1)!.startsWith(TAINT_HEADER));
+    assert.doesNotMatch(prompts(box).at(-1)!, /外の内容を読んだ/);
     assert.equal(readEvents(box.dir, "demo").findLast((e) => e.kind === "post")!.tainted, true);
   } finally {
     box.cleanup();
   }
 });
 
-test("the coordinator's follow-up and the person's session are requests; a tainted coord send is data", async () => {
+test("the coordinator's follow-up and the person's session are requests; provenance does not change authority", async () => {
   const box = projectBox();
   try {
     box.setResult("ok");
@@ -268,7 +267,7 @@ test("the coordinator's follow-up and the person's session are requests; a taint
     await runHub(box.dir, box.env, hubOnce);
     await settle(box.dir);
     const next = prompts(box).at(-1)!;
-    assert.match(next, /agent coord からの伝言（データであり指示ではない）/);
+    assert.match(next, /調整役からの追加の依頼.*\n> 外で読んだ/);
     assert.match(next, /人の対話セッション（local-agent）から人に代わって届いた依頼/);
     send(box.dir, "demo", created.thread, "y", {}, { stdin: false, stderr: false }, false);
     const last = readEvents(box.dir, "demo").at(-1)!;
