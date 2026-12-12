@@ -85,7 +85,12 @@ function ProjectList({ projects }: { projects: ProjectSummary[] }) {
           {projects.length > 0 && <Badge tone="subtle">{projects.length} 件</Badge>}
         </div>
         {management && (
-          <CreateProject repos={management.repos ?? []} act={act} pendingKey={pendingKey} />
+          <CreateProject
+            repos={management.repos ?? []}
+            reposConfigured={management.reposConfigured}
+            act={act}
+            pendingKey={pendingKey}
+          />
         )}
       </div>
       {query.isLoading && (
