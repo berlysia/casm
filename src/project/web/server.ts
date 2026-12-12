@@ -1,3 +1,4 @@
+import { webUpgrade } from "./upgrade.ts";
 import { changeMessage } from "../queue-control.ts";
 import { changedMessages, detailOnly, watchQueue } from "./queue.ts";
 // casm web: the person's window onto the projects on this machine, served on 127.0.0.1 behind
@@ -214,6 +215,12 @@ export async function createWebHandler(
   }
   let staticHash = webStaticHash(options.sourceRoot);
   let current = await loadAssets(ensureWebBuild);
+  const upgrades = webUpgrade(
+    dir,
+    () => /data-revision="([a-f0-9]{40,64})"/.exec(current.indexHtml.toString())?.[1] ?? null,
+    options.sourceRoot,
+    options.env,
+  );
   let rebuilding: Promise<void> | undefined;
   let previous: typeof current | undefined;
   const challenges = new Challenges(options.now);
@@ -407,6 +414,7 @@ export async function createWebHandler(
       run: async (_, { body }) => {
         const { challenge } = approve(body, "hub.start");
         consume(challenge);
+        if (keyedLockHeld(dir, "upgrade")) throw failure(4, "更新中です");
         await startHub(dir, options.env);
         return { ok: true };
       },
@@ -439,6 +447,46 @@ export async function createWebHandler(
           { ...proof, assurance: "passkey", by: login },
           bound.casmId,
         );
+      },
+    },
+    {
+      method: "GET",
+      pattern: /^\/api\/system\/upgrade$/,
+      run: () => ({ job: upgrades.status() }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/system\/upgrade-check$/,
+      run: (_, { body }) => {
+        if (Object.keys(body).length) throw failure(2, "Unexpected parameters");
+        return upgrades.check();
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/system\/upgrade-challenge$/,
+      run: async (_, { body }) => {
+        if (Object.keys(body).some((k) => k !== "to")) throw failure(2, "Unexpected parameters");
+        const { from, to, web, hub, reason, needed } = await upgrades.check();
+        if (!web || reason || !needed || body.to !== to)
+          throw failure(4, reason || "更新対象が変わりました。再確認してください");
+        const opId = randomUUID();
+        return { ...issue({ kind: "system.upgrade", plan: { from, to, web, hub }, opId }), opId };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/system\/upgrade$/,
+      run: (_, { body }) => {
+        if (Object.keys(body).some((k) => k !== "opId" && k !== "credential"))
+          throw failure(2, "Unexpected parameters");
+        const { bound, challenge } = approve(body, "system.upgrade", (candidate) => {
+          if (body.opId !== candidate.opId)
+            throw new WebAuthnError("challenge was issued for another upgrade");
+        });
+        consume(challenge);
+        upgrades.start(bound.plan, bound.opId);
+        return { opId: bound.opId };
       },
     },
     {
@@ -477,6 +525,7 @@ export async function createWebHandler(
         });
         consume(challenge);
         const { opId, target, generation } = bound;
+        if (keyedLockHeld(dir, "upgrade")) throw failure(4, "更新中です");
         const request = prepareRestart(dir, target, generation, opId);
         res.once("finish", () => request.dispatch());
         res.once("close", () => {
@@ -1046,7 +1095,7 @@ export async function createWebHandler(
     if (method === "GET" && !path.startsWith("/api/")) {
       if (path === "/" || path === "/enroll") {
         const hash = webStaticHash(options.sourceRoot);
-        if (hash !== staticHash) {
+        if (hash !== staticHash && !keyedLockHeld(dir, "upgrade")) {
           // A source deletion can change the hash without advancing the newest input mtime.
           rebuilding ??= loadAssets(buildWeb)
             .then((next) => {

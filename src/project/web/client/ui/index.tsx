@@ -273,11 +273,13 @@ export function Notice({
 }
 
 export function Popover({
+  onOpenChange,
   label,
   trigger,
   children,
 }: {
   label: string;
+  onOpenChange?: (open: boolean) => void;
   trigger: ReactNode;
   children: ReactNode;
 }) {
@@ -287,7 +289,14 @@ export function Popover({
       <button type="button" popoverTarget={id} className="system-trigger" aria-haspopup="dialog">
         {trigger}
       </button>
-      <div id={id} popover="auto" role="dialog" aria-label={label} className="system-actions">
+      <div
+        id={id}
+        onToggle={(event) => onOpenChange?.(event.newState === "open")}
+        popover="auto"
+        role="dialog"
+        aria-label={label}
+        className="system-actions"
+      >
         {children}
       </div>
     </div>

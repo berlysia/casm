@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -46,6 +47,11 @@ export type WebBuild = { dir: string; assets: Readonly<Record<string, string>> }
 export async function buildWeb({ outdir = defaultOutdir }: BuildOptions = {}): Promise<WebBuild> {
   outdir = resolve(outdir);
   const staticHash = webStaticHash();
+  const head = spawnSync("git", ["rev-parse", "--verify", "HEAD"], {
+    cwd: root,
+    encoding: "utf8",
+  }).stdout?.trim();
+  const revision = head && /^[0-9a-f]{40,64}$/.test(head) ? head : "";
   const [{ build }, { default: postcss }, { default: tailwindcss }] = await Promise.all([
     import("esbuild"),
     import("postcss"),
@@ -122,7 +128,7 @@ export async function buildWeb({ outdir = defaultOutdir }: BuildOptions = {}): P
     )
       throw new Error("Web index template is missing a build placeholder");
     const html = template
-      .replace(stamp, `data-static-hash="${staticHash}"`)
+      .replace(stamp, `data-static-hash="${staticHash}" data-revision="${revision}"`)
       .replace(scriptSrc, `src="${scriptPath}"`)
       .replace(styleHref, `href="${stylePath}"`)
       .replace(diffHref, `data-diff-css="${diffStylePath}"`);
