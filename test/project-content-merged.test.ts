@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { readRecord, saveRecord } from "../src/state.ts";
@@ -57,6 +64,25 @@ async function superseded(t: Parameters<typeof fixture>[0], variant = "") {
   git(w.other, "push", "origin", "trunk");
   return { ...w, record, shot, tip: git(w.other, "rev-parse", "HEAD") };
 }
+
+test("content cleanup without a remote work branch never pushes or opens a PR", async (t) => {
+  const w = await superseded(t);
+  const trace = join(w.root, "cleanup.trace");
+  w.run({ GIT_TRACE2_EVENT: trace });
+  assert.equal(w.view().state, "done");
+  assert.equal(w.events().at(-1)?.verdict, "adopted");
+  const commands = readFileSync(trace, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .filter((event) => event.event === "cmd_name")
+    .map((event) => event.name);
+  assert.ok(commands.includes("fetch"));
+  assert.ok(!commands.includes("push"));
+  assert.ok(!commands.includes("commit-tree"));
+  assert.equal(existsSync(join(w.bare, "calls")), false);
+  assert.equal(git(w.repo, "ls-remote", "origin", "refs/heads/trunk").split("\t")[0], w.tip);
+});
 
 test("a successor delivers the content, leaving only a proven shelf image", async (t) => {
   const w = await superseded(t);
