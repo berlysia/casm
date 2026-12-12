@@ -1,5 +1,6 @@
 import DOMPurify from "dompurify";
-import { Marked } from "marked";
+import { Marked, Renderer, type Tokens } from "marked";
+import { renderMermaid } from "./mermaid.ts";
 import cjk from "marked-cjk-friendly";
 import { lazy, useLayoutEffect, useRef } from "react";
 import { isMarkdownLinkAllowed } from "./model/text.ts";
@@ -10,8 +11,35 @@ const tags =
     " ",
   );
 
-function markdownFragment(value: string, openTopic?: (slug: string) => void) {
-  const fragment = DOMPurify.sanitize(marked.parse(value, { async: false }), {
+// Carry token identity through sanitization without trusting user HTML.
+class MarkdownRenderer extends Renderer {
+  sources = new Map<string, string>();
+  truncatedEnd = "";
+  override code(token: Tokens.Code) {
+    const html = super.code(token);
+    if (token.lang?.toLowerCase() !== "mermaid") return html;
+    const fence = /^ {0,3}(`{3,}|~{3,})/.exec(token.raw)?.[1];
+    if (
+      !fence ||
+      !new RegExp("\\n {0,3}" + fence[0] + "{" + fence.length + ",}[ \\t]*\\n?$").test(token.raw) ||
+      this.truncatedEnd.endsWith(token.raw)
+    )
+      return html;
+    const id = crypto.randomUUID();
+    this.sources.set(id, token.text);
+    return html.replace("<pre>", `<pre title="${id}">`);
+  }
+}
+
+function markdownFragment(
+  value: string,
+  signal: AbortSignal,
+  truncated: boolean,
+  openTopic?: (slug: string) => void,
+) {
+  const renderer = new MarkdownRenderer();
+  if (truncated && !value.endsWith("\n")) renderer.truncatedEnd = value;
+  const fragment = DOMPurify.sanitize(marked.parse(value, { async: false, renderer }), {
     ALLOWED_TAGS: tags,
     ALLOWED_ATTR: ["href", "title", "align", "start"],
     ALLOW_DATA_ATTR: false,
@@ -42,6 +70,12 @@ function markdownFragment(value: string, openTopic?: (slug: string) => void) {
     scroll.setAttribute("aria-label", "表の横スクロール領域");
     table.replaceWith(scroll);
     scroll.append(table);
+  }
+  for (const pre of fragment.querySelectorAll<HTMLPreElement>("pre[title]")) {
+    const source = renderer.sources.get(pre.title);
+    if (source === undefined) continue;
+    pre.removeAttribute("title");
+    renderMermaid(pre, source, signal);
   }
   return fragment;
 }
@@ -110,13 +144,17 @@ export function SanitizedContent({
       return;
     }
     const value = text.slice(0, limit);
+    const controller = new AbortController();
     try {
-      host.replaceChildren(markdownFragment(value, openTopic));
+      host.replaceChildren(
+        markdownFragment(value, controller.signal, value.length < text.length, openTopic),
+      );
       host.className = className + " md";
     } catch {
       host.textContent = value;
       host.className = className + " plain";
     }
+    return () => controller.abort();
   }, [text, renderDiff, className, limit, openTopic]);
   return <div ref={ref} className={className} />;
 }
