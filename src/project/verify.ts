@@ -103,31 +103,31 @@ function startVerify(
   verify: VerifyConfig,
   cwd: string,
   commit: string,
-  integration?: { approval: number; base: string },
+  integration?: { approval: number; base: string; tree: string },
 ) {
-    const child = spawn(process.execPath, [cliPath, "__verify", dir, project, thread], {
-      shell: false,
-      detached: true,
-      cwd,
-      env,
-      stdio: "ignore",
-    });
-    const pid = child.pid ?? null;
-    child.unref();
-    appendEvents(dir, project, () => [
-      {
-        kind: "verify.started",
-        origin: "hub",
-        thread: COORD,
-        about: thread,
-        commit,
-        command: verify.command.join(" "),
-        commandKey: JSON.stringify(verify.command),
-        ...integration,
-        pid,
-        pidStart: pid === null ? null : processStart(pid),
-      },
-    ]);
+  const child = spawn(process.execPath, [cliPath, "__verify", dir, project, thread], {
+    shell: false,
+    detached: true,
+    cwd,
+    env,
+    stdio: "ignore",
+  });
+  const pid = child.pid ?? null;
+  child.unref();
+  appendEvents(dir, project, () => [
+    {
+      kind: "verify.started",
+      origin: "hub",
+      thread: COORD,
+      about: thread,
+      commit,
+      command: verify.command.join(" "),
+      commandKey: JSON.stringify(verify.command),
+      ...integration,
+      pid,
+      pidStart: pid === null ? null : processStart(pid),
+    },
+  ]);
 }
 
 // Check the merge tree in an isolated checkout. The durable receipt binds the command
@@ -150,9 +150,14 @@ export function integrationVerify(
   const view = threadView(dir, project, thread);
   if (view.directTainted || (view.tainted && !autoAuthorized(config, events)))
     return "外の内容を読んだスレッドのため、統合結果をホストで検査できません";
-  const started = events.findLast((e) =>
-    e.kind === "verify.started" && e.about === thread && e.approval === approval.seq &&
-    e.base === base && e.commandKey === JSON.stringify(verify.command)
+  const started = events.findLast(
+    (e) =>
+      e.kind === "verify.started" &&
+      e.about === thread &&
+      e.approval === approval.seq &&
+      e.base === base &&
+      e.tree === tree &&
+      e.commandKey === JSON.stringify(verify.command),
   );
   if (started) {
     const finished = events.find((e) => e.kind === "verify.finished" && e.started === started.seq);
@@ -160,8 +165,16 @@ export function integrationVerify(
     return finished.ok ? "passed" : "納品先との統合結果が verify に失敗しました";
   }
   if (verifyOf(events, thread)?.state !== "running") {
-    const commit = git(plan.repo, ["commit-tree", tree, "-p", base, "-p", plan.head, "-m", "Verify delivery " + thread], env);
-    startVerify(dir, env, project, thread, verify, plan.repo, commit, { approval: approval.seq, base });
+    const commit = git(
+      plan.repo,
+      ["commit-tree", tree, "-p", base, "-p", plan.head, "-m", "Verify delivery " + thread],
+      env,
+    );
+    startVerify(dir, env, project, thread, verify, plan.repo, commit, {
+      approval: approval.seq,
+      base,
+      tree,
+    });
   }
   return "running";
 }
@@ -317,7 +330,7 @@ async function checkCommit(dir: string, project: string, started: Event, cwd: st
         shell: false,
         detached: true,
         cwd,
-      stdio: [devNull, "pipe", "pipe"],
+        stdio: [devNull, "pipe", "pipe"],
         env: { ...process.env, CI: process.env.CI ?? "1" },
       });
       closeSync(devNull);

@@ -14,7 +14,7 @@ import { recordLookup, threadView } from "./thread.ts";
 import { integrationVerify, verifiedFor, verifyConfig, verifyOf } from "./verify.ts";
 import type { DeliveryPlan, ThreadView } from "./types.ts";
 import type { Proof } from "./human.ts";
-import { approvedDelivery, preparationWait } from "./delivery-state.ts";
+import { approvedDelivery, pendingApprovals, preparationWait } from "./delivery-state.ts";
 import { deriveThread, isOpen } from "./derive.ts";
 import { inspectCandidate, integrate } from "./adopt.ts";
 
@@ -173,6 +173,16 @@ export function approveDelivery(
       if (check?.commit !== plan.head || check.state !== "passed")
         throw failure(4, "この head の verify 通過を待っています");
     }
+    // The tracking ref was fetched when the plan was prepared. An unlocked retry
+    // must still distinguish a fast-forward from a rewritten destination.
+    const base =
+      !plan.intermediate &&
+      plan.remote &&
+      repoGit(
+        plan.repo,
+        ["rev-parse", "--verify", "refs/remotes/origin/" + plan.target],
+        env,
+      ).stdout?.trim();
     return [
       {
         ...proof,
@@ -180,6 +190,7 @@ export function approveDelivery(
         origin: "human",
         thread,
         plan,
+        ...(base ? { base } : {}),
         ...(recheck ? { recheck } : {}),
         verdict: "adopted",
       },
@@ -476,6 +487,54 @@ function cleanDelivery(
     throw failure(4, "枝または worktree が残っています");
   progress("remoteRemoved", { ref, head, cloud: plan.cloudSource });
 }
+function manualMergeReady(
+  dir: string,
+  project: string,
+  thread: string,
+  approval: Event,
+  plan: DeliveryPlan,
+  base: string,
+  progress: Progress,
+  env: NodeJS.ProcessEnv,
+): boolean {
+  const review = (reason: string) => {
+    progress("review", { reason, invalidated: true });
+    return false;
+  };
+  const { repo, head } = plan;
+  if (typeof approval.base === "string" && !ancestor(repo, approval.base, base, env))
+    return review("承認時の納品先からの前進を確認できません");
+  if (ancestor(repo, base, head, env)) {
+    const config = readConfig(dir, project);
+    if (
+      plan.worktree &&
+      config.verify &&
+      !verifiedFor(readEvents(dir, project), thread, head, config)
+    )
+      return review("承認した作業枝の verify を再確認してください");
+    return true;
+  }
+  if (!approval.base) return review("承認時の納品先を確認できません");
+  const merge = repoGit(repo, ["merge-tree", "--write-tree", base, head], env);
+  if (merge.status === 1) return review("納品先との統合で衝突しました");
+  if (merge.status !== 0) throw failure(4, merge.stderr || "統合結果を確認できません");
+  const result = integrationVerify(
+    dir,
+    project,
+    thread,
+    approval,
+    plan,
+    base,
+    merge.stdout.trim(),
+    env,
+  );
+  if (result === "running") {
+    progress("checks", { reason: "納品先との統合結果を verify 中です" });
+    return false;
+  }
+  return result === "passed" || review(result);
+}
+
 // One sweep holds the worker's resume lock. Replay uses remote refs and the PR as receipts
 // for operations that completed immediately before a hub crash.
 function advance(
@@ -496,19 +555,17 @@ function advance(
   let mergeCommit = history.find((e) => e.stage === "merged")?.commit as string | undefined;
   let cleaning = !!mergeCommit;
   try {
-    if (approval.recheck && !history.some((e) => e.kind === "delivery.rechecked")) {
-      if (deliveryPlan(dir, project, thread, env).id !== plan.id)
-        throw failure(4, "納品案が署名後に変わりました");
-      append(dir, project, { kind: "delivery.rechecked", origin: "hub", thread, planId: plan.id });
-    }
     if (endpoint(repo, env).remoteId !== plan.remoteId)
       throw failure(4, "origin が承認後に変わりました");
     if (
       !cleaning &&
-      plan.cloudSource &&
-      remoteHead(repo, "refs/heads/" + plan.cloudSource.branch, env) !== plan.cloudSource.head
-    )
-      throw failure(4, "cloud 枝の head が承認後に変わりました");
+      ((plan.cloudSource &&
+        remoteHead(repo, "refs/heads/" + plan.cloudSource.branch, env) !== plan.cloudSource.head) ||
+        (!plan.localBranch && remoteHead(repo, ref, env) !== head))
+    ) {
+      progress("review", { reason: "cloud 枝の head が承認後に変わりました", invalidated: true });
+      return;
+    }
     if (!cleaning && plan.localBranch && git(repo, ["rev-parse", ref], env) !== head) {
       // Recover a host merge committed just before its result was recorded.
       const sync = history.findLast((e) => e.stage === "updating");
@@ -525,6 +582,13 @@ function advance(
       }
       progress("review", { reason: "作業枝の head が承認後に変わりました", invalidated: true });
       return;
+    }
+    if (approval.recheck && !history.some((e) => e.kind === "delivery.rechecked")) {
+      if (deliveryPlan(dir, project, thread, env).id !== plan.id) {
+        progress("review", { reason: "納品案が署名後に変わりました", invalidated: true });
+        return;
+      }
+      append(dir, project, { kind: "delivery.rechecked", origin: "hub", thread, planId: plan.id });
     }
     if (plan.intermediate) {
       if (!plan.localBranch) throw failure(4, "中間統合にはローカル枝が必要です");
@@ -544,7 +608,11 @@ function advance(
     }
     let reached = ancestor(repo, head, base, env);
     const canMerge = (currentBase: string) => {
-      if (!approval.auto) return true;
+      if (!approval.auto)
+        return (
+          currentBase === base &&
+          manualMergeReady(dir, project, thread, approval, plan, base, progress, env)
+        );
       const config = readConfig(dir, project);
       const current = readEvents(dir, project);
       if (!autoAuthorized(config, current)) throw failure(4, "自動取り込みの設定承認が必要です");
@@ -555,23 +623,15 @@ function advance(
       progress("review", { reason: "取り込み先が前進したため、案件を再検査します" });
       return false;
     };
-    if (!cleaning && !reached && !canMerge(base)) return;
-    if (!cleaning && !reached && !ancestor(repo, base, head, env)) {
-      if (approval.auto || history.some((e) => e.stage === "updating")) {
-        // Finish any worktree update already started by an older hub.
+    if (!cleaning && !reached) {
+      // Finish an update already started by an older hub before considering its approval.
+      if (history.some((e) => e.stage === "updating")) {
         updateWorktree(dir, thread, plan, record, env, base, history, progress);
         return;
       }
-      const merge = repoGit(repo, ["merge-tree", "--write-tree", base, head], env);
-      if (merge.status === 1) {
-        progress("review", { reason: "納品先との統合で衝突しました", invalidated: true });
-        return;
-      }
-      if (merge.status !== 0) throw failure(4, merge.stderr || "統合結果を確認できません");
-      const result = integrationVerify(dir, project, thread, approval, plan, base, merge.stdout.trim(), env);
-      if (result !== "passed") {
-        if (result === "running") progress("checks", { reason: "納品先との統合結果を verify 中です" });
-        else progress("review", { reason: result, invalidated: true });
+      if (!canMerge(base)) return;
+      if (approval.auto && !ancestor(repo, base, head, env)) {
+        updateWorktree(dir, thread, plan, record, env, base, history, progress);
         return;
       }
     }
@@ -592,8 +652,10 @@ function advance(
         progress("pushed");
       }
       if (!reached) {
-        if (remoteHead(repo, ref, env) !== head)
-          throw failure(4, "PR の作業枝が承認後に変わりました");
+        if (remoteHead(repo, ref, env) !== head) {
+          progress("review", { reason: "PR の作業枝が承認後に変わりました", invalidated: true });
+          return;
+        }
         const previous = history.findLast((e) => typeof e.pr === "number")?.pr as
           | number
           | undefined;
@@ -606,9 +668,16 @@ function advance(
             progress,
             env,
             () => {
+              if (plan.localBranch && git(repo, ["rev-parse", ref], env) !== head) {
+                progress("review", {
+                  reason: "作業枝の head が承認後に変わりました",
+                  invalidated: true,
+                });
+                return false;
+              }
               checkTree(plan, env);
               const currentBase = latestBase(repo, plan.target, env);
-              return approval.auto ? canMerge(currentBase) : currentBase === base;
+              return canMerge(currentBase);
             },
             approval.auto ? "checks" : "review",
           )
@@ -900,18 +969,21 @@ export function resumeDeliveries(
 ) {
   const events = readEvents(dir, project);
   const automatic = readConfig(dir, project).delivery?.mode === "auto";
-  const approvals = views
-    .map((v) => approvedDelivery(events, v.thread))
-    .filter((e) => e !== undefined)
-    .toSorted((a, b) => a.seq - b.seq);
-  const firstByTarget = new Map<string, Event>();
-  for (const approval of approvals) {
+  const approvals = pendingApprovals(events);
+  // A waiting head (including an SSH or worker lock) keeps its place across sweeps.
+  const active = new Set<Event>();
+  const destinations = new Set<string>();
+  for (const approval of approvals.values()) {
     const plan = approval.plan as DeliveryPlan;
-    const key = JSON.stringify([plan.intermediate ? plan.repo : (plan.remoteId ?? plan.repo), plan.target]);
-    if (!firstByTarget.has(key)) firstByTarget.set(key, approval);
+    const destination = JSON.stringify([
+      plan.intermediate ? plan.repo : (plan.remoteId ?? plan.repo),
+      plan.target,
+    ]);
+    if (!destinations.has(destination)) active.add(approval);
+    destinations.add(destination);
+    if (automatic) break;
   }
-  const active = new Set(automatic ? approvals.slice(0, 1) : firstByTarget.values());
-  let busy = approvals.length > 0;
+  let busy = approvals.size > 0;
   for (const view of views) {
     if (ssh?.blocked(view.thread)) continue;
     if (view.delivery?.stage === "legacy") {
@@ -924,25 +996,32 @@ export function resumeDeliveries(
       continue;
     }
     if (!view.casmId || !view.handle || view.state === "done") continue;
-    let approval = approvedDelivery(events, view.thread);
+    let approval = approvals.get(view.thread);
     if (approval && !active.has(approval)) continue;
     const last = events.findLast((e) => e.thread === view.thread && e.kind === "delivery.progress");
     const unfinishedUpdate = last?.stage === "updating" ? last : undefined;
     const evaluate =
       automatic && !busy && view.state === "review_ready" && view.delivery?.stage === "review";
     if (!approval && !unfinishedUpdate && !evaluate) {
-      if (automatic || last?.invalidated) continue;
+      if (automatic) continue;
+      // Leave a rejected snapshot clean until someone requests another preview or
+      // the worker returns a new turn. An explicit preview waiting for SSH may retry.
+      const waiting = preparationWait(events, view.thread);
       if (
-        (view.state === "review_ready" ||
-          (view.state === "idle" && preparationWait(events, view.thread))) &&
+        last?.invalidated &&
+        !waiting &&
+        !events.some(
+          (e) => e.thread === view.thread && e.kind === "turn.finished" && e.seq > last.seq,
+        )
+      )
+        continue;
+      if (
+        (view.state === "review_ready" || (view.state === "idle" && waiting)) &&
         view.delivery?.stage === "review" &&
         verifyOf(events, view.thread)?.state !== "running"
       ) {
         const key = dir + "/" + project + "/" + view.thread + "/prepare";
-        if (
-          preparationWait(events, view.thread) ||
-          (auditedAt.get(key) ?? 0) + 60_000 < Date.now()
-        ) {
+        if (waiting || (auditedAt.get(key) ?? 0) + 60_000 < Date.now()) {
           auditedAt.set(key, Date.now());
           try {
             prepareDelivery(dir, project, view.thread, env);
