@@ -388,6 +388,7 @@ test("management and system actions report progress on the submitted button", as
   responses["/api/system/restart-challenge"] = { ...options, opId: "op-1" };
   await page.route("**" + base + "/archive", async (route) => {
     await archiving.promise;
+    responses["/api/projects"] = [];
     responses["/api/projects/manage"] = {
       active: [],
       archived: [{ ...managed, revision: 4, archivedAt: "2026-12-08" }],
@@ -404,10 +405,15 @@ test("management and system actions report progress on the submitted button", as
 
   try {
     await page.goto(secure + "/#/");
-    await page.getByText("プロジェクト管理", { exact: true }).click();
+    const projectOptions = page.getByRole("button", { name: project + " のオプション" });
+    await projectOptions.click();
     await page.getByRole("button", { name: "アーカイブ", exact: true }).click();
+    await page.getByRole("button", { name: "アーカイブ（passkey）" }).click();
     await checkBusy(page.getByRole("button", { name: "アーカイブ中…" }));
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "プロジェクトをアーカイブ" })).toBeVisible();
     archiving.resolve();
+    await projectOptions.click();
     await expect(page.getByRole("button", { name: "復元", exact: true })).toBeEnabled();
 
     await page.getByRole("button", { name: "システム", exact: true }).click();

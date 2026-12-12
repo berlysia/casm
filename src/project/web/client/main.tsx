@@ -1,7 +1,6 @@
-import { ChevronRight, FolderGit2, HelpCircle } from "lucide-react";
-import { Badge, Notice } from "./ui/index.tsx";
+import { Notice } from "./ui/index.tsx";
 import { createRoot } from "react-dom/client";
-import { QueryClient, QueryClientProvider, useSuspenseQuery } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createHashHistory,
   createRootRoute,
@@ -15,9 +14,8 @@ import {
 import { errorText, inboxQuery, projectsQuery, threadQuery } from "./data.ts";
 import { validateLibrarySearch } from "./Library.tsx";
 import { SystemProvider } from "./System.tsx";
-import { ProjectManagement } from "./ProjectManagement.tsx";
+import { Projects } from "./Projects.tsx";
 import { Enroll } from "./Enroll.tsx";
-import { projectHash } from "./model/routes.ts";
 import { DecisionsScreen } from "./Decisions.tsx";
 import { Shell } from "./Shell.tsx";
 import { Workspace } from "./Workspace.tsx";
@@ -44,69 +42,6 @@ const cache = new QueryClient({
     },
   },
 });
-
-function Projects() {
-  const { data } = useSuspenseQuery(projectsQuery);
-  return (
-    <Shell
-      refresh={() =>
-        cache.invalidateQueries({ queryKey: projectsQuery.queryKey }, { throwOnError: true })
-      }
-    >
-      <div className="max-w-3xl mx-auto py-2 space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <h1 className="m-0">プロジェクト</h1>
-          {data.length > 0 && <Badge tone="subtle">{data.length} 件</Badge>}
-        </div>
-        <ProjectManagement />
-        {data.length ? (
-          <div className="project-list">
-            {data.map((p) => (
-              <a
-                key={p.name}
-                href={projectHash(p.name)}
-                className={p.cards > 0 ? "project-card has-cards" : "project-card"}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="inline-flex size-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--accent-fg)] shrink-0">
-                    <FolderGit2 className="size-4" aria-hidden="true" />
-                  </span>
-                  <span className="project-name truncate">{p.name}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="marks">
-                    {p.outstanding?.map((label) => (
-                      <Badge key={label} tone="amber">
-                        {label}
-                      </Badge>
-                    ))}
-                    {p.cards > 0 && (
-                      <Badge tone="amber" className="badge-alert">
-                        <HelpCircle className="size-3" aria-hidden="true" />
-                        <span>回答待ち {p.cards} 件</span>
-                      </Badge>
-                    )}
-                    <Badge tone="subtle">
-                      進行中 {p.open} / 全 {p.threads} スレッド
-                    </Badge>
-                  </span>
-                  <ChevronRight
-                    className="size-4 text-[var(--muted)] shrink-0"
-                    aria-hidden="true"
-                  />
-                </div>
-              </a>
-            ))}
-          </div>
-        ) : (
-          <p className="empty-state">
-            「プロジェクト管理」を開き、「新しいプロジェクト」から作成してください。
-          </p>
-        )}
-      </div>
-    </Shell>
-  );
-}
 
 const rootRoute = createRootRoute();
 const projectsRoute = createRoute({
