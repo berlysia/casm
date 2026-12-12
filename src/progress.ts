@@ -57,6 +57,7 @@ export const LIVENESS: Record<string, Liveness> = {
   "coordinator set": "instant", // the hub starts the new session at its next wake
   "memory read": "instant",
   "memory write": "instant",
+  "memory delete": "instant",
   "files list": "instant",
   "files add": "instant",
 };

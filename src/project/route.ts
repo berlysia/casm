@@ -1,7 +1,10 @@
 // casm project stage 2: choosing the agent for `auto` requests, and recording outcomes. Both are
-// outside commands named in project.json (casm does not depend on dotfiles' delegation); when the
+// external commands. A project router overrides the optional per-user router. When the
 // router is missing or fails, the project's default agent is used so a request still opens (K13).
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import type { ProjectConfig } from "./store.ts";
 
 export type Routed =
@@ -51,12 +54,19 @@ function run(
     return { ok: false, reason: `exit ${result.status}: ${(result.stderr ?? "").slice(-200)}` };
   return { ok: true, line: (result.stdout ?? "").split("\n")[0] ?? "" };
 }
+// Only look in the hub user's config directory, never in the project checkout.
+function userRouter(env: NodeJS.ProcessEnv): ProjectConfig["router"] {
+  const dir = env.XDG_CONFIG_HOME || join(env.HOME || homedir(), ".config");
+  const path = join(dir, "casm", "router");
+  return isAbsolute(path) && existsSync(path) ? { command: [path] } : undefined;
+}
+
 export function route(
   config: ProjectConfig,
   request: { kind: string; size: string; title: string },
   env: NodeJS.ProcessEnv,
 ): Routed {
-  const router = config.router;
+  const router = config.router ?? userRouter(env);
   const fallback = (reason: string): Routed => ({
     agent: defaultAgent(config),
     model: null,

@@ -121,7 +121,11 @@ casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_read
 - **プロジェクトの記憶**: `projects/<name>/memory/`（`MEMORY.md` と `topics/<slug>.md`、1 topic 4 KiB、64 件まで）。worker は `memory.propose` で提案し、外部由来の印がある提案は、提案者を問わず本人のカードで決まります。印がない提案は、調整役の提案ならそのまま、スレッドの提案なら調整役の `memory.accept` で入ります。起こすときの本文の頭と調整役の要約に索引が付きます。
 - **棚**: スレッドは `file.put {path, from}` で、自分のブランチにコミット済みのファイルだけを `projects/<name>/files/<thread>/` に置けます（8 MiB まで）。report と inbox に出て、依存先のスレッドの最初の本文にも載ります。opencode・agy の sandbox は、記憶と棚だけを読み取り専用で見せます。
 - **依存と伝言**: `--after`（調整役は `thread.new` の `after`）のスレッドは、相手がすべて review_ready か done になるまで worker を起動せず（`waiting`）、相手の最後の post・ブランチ・棚のファイルを本文の前に付けて始まります。相手が failed なら `dependency failed` で failed になります。依存でつながるスレッドどうしは `send {to, text}` で伝言でき、人の発言なしに `autonomy.coordinatorTurns` 回起こし合うと `thread.paused` で止まります。
-- **振り分けと記録**: 調整役の `thread.new` の agent が `auto` のとき（`work` と `size` が要る）、hub は `project.json` の `router.command`（shell なし、標準入力に 1 行の JSON、標準出力の最初の 1 行）で agent・model・effort を選び、`thread.routed` に残します。失敗や一覧の外なら `defaultAgent` を使い、`{"v":1,"wait":true}` なら依頼を断ります。`recorder.command` は verdict 付きで閉じたスレッドごとに 1 回呼ばれます。
+- **振り分けと記録**: 調整役が `thread.new` で `agent` に `auto` を指定すると、hub がルーターを呼びます。`work` と `size` も指定してください。担当を直接指定した場合はルーターを呼びません。
+  - hub は `project.json` の `router.command` を優先します。指定がなければ `$XDG_CONFIG_HOME/casm/router`（通常は `~/.config/casm/router`）を実行します。
+  - どちらもシェルを介さずに起動します。標準入力には `{"v":1,"kind":"impl","size":"S","title":"例","agents":["claude","codex"]}` のような JSON が 1 行届きます。
+  - 標準出力の先頭行に `{"v":1,"agent":"claude"}` のように候補から選んだ担当を返します。`model` と `effort` は省略できます。`{"v":1,"wait":true}` を返すと、hub は依頼を断ります。
+  - ルーターがない場合、実行に失敗した場合、候補にない担当が返った場合は `defaultAgent` を使います。未指定なら候補の先頭を使います。hub は選択を `thread.routed` に記録します。`recorder.command` は verdict 付きで閉じたスレッドごとに 1 回呼ばれます。
 - **ターン中の取り込み**: 行ごとの出力を持つ CLI（claude・codex・opencode・agy）の @casm 行は、ターンの途中で帳簿に入ります。終わりの本文と重なる行は 1 件にまとめ、20 行・256 KiB の上限は合わせて数えます。
 - **compact**: 調整役の最後のターンの文脈（claude の assistant 行の usage。codex の `input_tokens` はセッションの呼び出しの合計で文脈の大きさではないため、codex はターン数だけで測ります）が `compact.contextTokens`（既定 150000）を超えるか、ターン数が `compact.turns`（既定 60）に達すると、hub は 1 ターンで引き継ぎ（`handoff`）を頼み、要約と引き継ぎから新しいセッションを始めます。その間の発言は新しいセッションへ届きます。スレッドは自動で替えず、inbox に `長い` と出します。
 

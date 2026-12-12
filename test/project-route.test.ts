@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { read } from "../src/project/protocol.ts";
@@ -243,6 +243,56 @@ test("setCoordinator refuses an unknown agent, a malformed model and an unknown 
     setCoordinator(box.dir, "demo", { agent: "agy", model: "gemini-4-neon-medium" }, "human");
     setCoordinator(box.dir, "demo", { agent: "agy" }, "human");
     assert.equal(readConfig(box.dir, "demo").coordinatorModel, undefined);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("auto uses the user router for allowed agents only, with project overrides first", async () => {
+  const box = projectBox({}, { agents: ["claude", "codex"] });
+  try {
+    const dir = join(box.root, "config", "casm");
+    mkdirSync(dir, { recursive: true });
+    const env = { ...box.env, XDG_CONFIG_HOME: join(box.root, "config") };
+    const config = readConfig(box.dir, "demo");
+    const req = { kind: "impl", size: "S", title: "t" };
+    assert.deepEqual(route(config, req, env), {
+      by: "default",
+      agent: "claude",
+      model: null,
+      effort: null,
+      reason: "no router",
+    });
+    const log = join(box.root, "common.log");
+    writeFileSync(
+      join(dir, "router"),
+      `#!/bin/sh
+IFS= read -r input
+printf "%s" "$input" > "${log}"
+echo '{"v":1,"agent":"codex"}'
+`,
+      { mode: 0o700 },
+    );
+    box.setResult("ok");
+    requestAuto(box);
+    await runHub(box.dir, env, hubOnce);
+    await settle(box.dir);
+    assert.equal(kinds(box, "thread.routed")[0]?.agent, "codex");
+    assert.deepEqual(JSON.parse(readFileSync(log, "utf8")).agents, config.agents);
+    const router = { command: script(box, "local", '{"v":1,"agent":"claude"}') };
+    assert.deepEqual(route({ ...config, router }, req, env), {
+      by: "router",
+      agent: "claude",
+      model: null,
+      effort: null,
+    });
+    assert.deepEqual(route({ ...config, agents: ["claude"] }, req, env), {
+      by: "default",
+      agent: "claude",
+      model: null,
+      effort: null,
+      reason: "router chose an agent outside the project's list",
+    });
   } finally {
     box.cleanup();
   }
