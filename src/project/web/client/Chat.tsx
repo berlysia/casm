@@ -518,6 +518,7 @@ export function Chat({
   thread,
   main = false,
   writable = true,
+  scrollPosition,
   turn,
 }: {
   diagnostic: DeliveryDiagnostic;
@@ -526,6 +527,7 @@ export function Chat({
   thread?: string;
   main?: boolean;
   writable?: boolean;
+  scrollPosition?: ReturnType<typeof readingPosition>;
   turn: number;
 }) {
   const {
@@ -542,7 +544,7 @@ export function Chat({
   const cache = useQueryClient();
   const id = thread ?? "coord";
   const detail = main ? mainDetailShown : detailShown;
-  const position = readingPosition(positions, id);
+  const position = scrollPosition ?? readingPosition(positions, id);
   const recent = Math.max(data.olderBefore ?? 0, conversation.items.at(-historyPageSize)?.seq ?? 0);
   const [expanded, setFirst] = useState<number | undefined>(() =>
     position.current ? undefined : position.firstSeq,
