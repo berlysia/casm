@@ -338,10 +338,7 @@ export async function createWebHandler(
       }),
     };
   };
-  const system = () => ({
-    ...systemStatus(dir, options.sourceRoot),
-    upgrading: keyedLockHeld(dir, "upgrade"),
-  });
+  const system = () => systemStatus(dir, options.sourceRoot);
   const routes: Route[] = [
     {
       method: "GET",

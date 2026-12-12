@@ -172,7 +172,12 @@ export function systemStatus(dir: string, root = source) {
       managed: record?.managed ?? false,
     };
   };
-  return { staticHash: hashes.staticHash, web: status("web"), hub: status("hub") };
+  return {
+    staticHash: hashes.staticHash,
+    upgrading: keyedLockHeld(dir, "upgrade"),
+    web: status("web"),
+    hub: status("hub"),
+  };
 }
 
 type Operation = {
