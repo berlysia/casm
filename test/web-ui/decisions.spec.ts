@@ -298,10 +298,20 @@ test("hub delivery disables the decision button while the list still contains th
   setItems([delivery]);
   const inbox = responses[base + "/inbox"] as InboxResponse;
   const view = inbox.threads.find((entry) => entry.thread === worker)!;
+  view.delivery = {
+    stage: "review",
+    owner: "人",
+    label: "承認待ち",
+    next: "納品案を確認する",
+    reason: null,
+    automation: { state: "excluded", reason: delivery.reason },
+  };
   await page.route(`**${base}/threads/${worker}/close-challenge`, (route) =>
     route.fulfill({ json: { ...options, plan } }),
   );
   await page.goto(home + "/decisions");
+  await expect(page.getByText("自動統合は有効・この案件は対象外")).toBeVisible();
+  await expect(page.getByText(delivery.reason)).toBeVisible();
   const confirm = page.getByRole("button", { name: "納品案を確認" });
   await confirm.click();
   const approve = page.getByRole("button", { name: "main に納品して枝を消す" }).first();
@@ -314,7 +324,11 @@ test("hub delivery disables the decision button while the list still contains th
     next: "既定の枝への到達を確認する",
     reason: null,
   };
-  view.delivery = merging;
+  view.delivery.automation = { state: "waiting" };
+  await changed(page);
+  await expect(page.getByText("自動統合は有効・取り込み待ち")).toBeVisible();
+  await expect(page.getByRole("button", { name: "統合中…" })).toBeDisabled();
+  view.delivery = { ...merging, automation: { state: "running" } };
   await changed(page);
   const busy = page.getByRole("button", { name: "統合中…" });
   await expect(busy).toBeDisabled();
@@ -323,7 +337,7 @@ test("hub delivery disables the decision button while the list still contains th
   await expect(page.getByText(merging.label)).toBeVisible();
   await expect(approve).toHaveCount(0);
 
-  delete view.delivery;
+  view.delivery = { ...merging, stage: "review", owner: "人", automation: { state: "manual" } };
   await changed(page);
   await expect(confirm).toBeEnabled();
   await expect(approve).toHaveCount(0);

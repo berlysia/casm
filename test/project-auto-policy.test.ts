@@ -12,7 +12,7 @@ import {
   setPolicy,
 } from "../src/project/store.ts";
 import { fixture } from "./project-delivery-fixture.ts";
-import { decisionsOf } from "../src/project/derive.ts";
+import { decisionsOf, deliveryAutomation } from "../src/project/derive.ts";
 import { resumeDeliveries } from "../src/project/delivery.ts";
 import { startVerifies, verifyOf } from "../src/project/verify.ts";
 import { snapshot } from "../src/worktree.ts";
@@ -187,6 +187,9 @@ test("automatic delivery rechecks an integrated head and serializes approvals th
   assert.equal(approvals.length, 1);
   assert.equal(approvals[0]?.origin, "hub");
   assert.equal(w.view().delivery?.stage, "checks");
+  assert.deepEqual(deliveryAutomation(w.events(), w.view(), "auto", true, false), {
+    state: "running",
+  });
   run();
   assert.equal(w.view().state, "done");
   assert.equal(existsSync(w.tree.path), false);
@@ -239,7 +242,12 @@ for (const [gate, expected] of [
     w.run();
     w.run();
     assert.equal(w.events().filter((e) => e.kind === "delivery.gate").length, 1);
-    assert.match(decisionsOf(w.events(), [w.view()], policy).items[0]!.reason, expected);
+    const reason = decisionsOf(w.events(), [w.view()], policy).items[0]!.reason;
+    assert.match(reason, expected);
+    assert.deepEqual(deliveryAutomation(w.events(), w.view(), "auto", true, false), {
+      state: "excluded",
+      reason,
+    });
     assert.equal(w.remote(), "");
     assert.equal(git(w.tree.path, "ls-files", "-u"), "");
     assert.equal(existsSync(join(w.bare, "calls")), false);

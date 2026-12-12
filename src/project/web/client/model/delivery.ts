@@ -4,6 +4,7 @@ export type HubDelivery = DeliveryStatus & { pending?: string };
 
 export function canQueueAutomaticDelivery(view: ThreadView): boolean {
   return (
+    !view.delivery?.automation &&
     view.role === "thread" &&
     !!view.branch &&
     !!view.casmId &&
@@ -21,15 +22,20 @@ export function automaticDelivery(
   decisions: DecisionsResponse | undefined,
   verify: VerifyView["state"] | null | undefined,
 ): HubDelivery | undefined {
-  if (!canQueueAutomaticDelivery(view)) return;
+  const automation = view.delivery?.automation;
+  if (automation) {
+    if (automation.state !== "waiting") return;
+    checking = false;
+  } else if (!canQueueAutomaticDelivery(view)) return;
   // The inbox reports "review" before automatic approval as well as after a failed gate.
   // The decisions feed identifies threads the hub handed back to the person.
-  const verifying = !!decisions && verify === "running";
+  const verifying = (!!automation || !!decisions) && verify === "running";
   const needsHuman = decisions?.items.some(
     (item) => item.thread === view.thread && item.kind !== "ask",
   );
-  if (!checking && (!decisions || (needsHuman && !verifying))) return;
+  if (!automation && !checking && (!decisions || (needsHuman && !verifying))) return;
   return {
+    ...(automation && { automation }),
     stage: "auto",
     owner: "hub",
     pending: checking
