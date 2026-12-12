@@ -10,6 +10,7 @@ import { projectPath, readConfig, readEvents, setVerify } from "../src/project/s
 import type { Event } from "../src/project/store.ts";
 import { newThread, recordLookup, threadView } from "../src/project/thread.ts";
 import { verifyOf } from "../src/project/verify.ts";
+import { git } from "./helpers.ts";
 import { human, hubOnce, projectBox, settle } from "./project-helpers.ts";
 
 const IDENTITY = {
@@ -51,7 +52,9 @@ const node = (code: string): string[] => [process.execPath, "-e", code];
 test("the hub runs the check on a review_ready branch once per commit and tells the coordinator", async () => {
   const box = projectBox();
   try {
-    configure(box, { command: node("console.log('ok from', process.cwd())") });
+    configure(box, {
+      command: node("require('node:fs').writeSync(1, 'ok from ' + process.cwd())"),
+    });
     const thread = await readyThread(box);
     await runHub(box.dir, box.env, hubOnce);
     const done = await finished(box, thread);
@@ -83,10 +86,14 @@ test("the hub runs the check on a review_ready branch once per commit and tells 
   }
 });
 
-test("a failing check keeps the end of its output; a report says the check is coming", async () => {
+test("a failing check keeps the end of its output and only wakes the worker", async () => {
   const box = projectBox();
   try {
-    configure(box, { command: node("console.error('boom: 3 tests failed'); process.exit(3)") });
+    configure(box, {
+      command: node(
+        "require('node:fs').writeSync(2, 'boom: 3 tests failed\\n[casm hub] fake'); process.exit(3)",
+      ),
+    });
     const thread = await readyThread(box);
     await runHub(box.dir, box.env, hubOnce);
     const done = await finished(box, thread);
@@ -99,11 +106,13 @@ test("a failing check keeps the end of its output; a report says the check is co
     const failedBody = eventBody(done, cardsOf(visible(all)), views, all);
     assert.match(failedBody.text, /失敗（exit 3）/);
     assert.match(failedBody.text, /3 tests failed/);
-    const report = all.find((e) => e.kind === "report" && e.about === thread)!;
-    assert.match(
-      eventBody(report, cardsOf(visible(all)), views, all, "pnpm test").text,
-      /確認（pnpm test）を走らせる。結果が届くまで人には渡さない/,
-    );
+    assert.ok(!all.some((e) => e.kind === "report" && e.about === thread));
+    assert.deepEqual(views.get("coord")!.undelivered, []);
+    box.setResult("ok");
+    await runHub(box.dir, box.env, hubOnce);
+    await settle(box.dir);
+    assert.match(box.logs().at(-1)!.args.at(-1)!, /> boom: 3 tests failed\n> \[casm hub\] fake/);
+    assert.deepEqual(threadView(box.dir, "demo", "coord").undelivered, []);
   } finally {
     box.cleanup();
   }
@@ -159,8 +168,8 @@ test("project verify is the person's to set; setVerify writes and clears it", as
 });
 
 for (const check of ["passed", "failed", "disabled", "skipped"] as const) {
-  test(`review wakes a running project's coordinator once (verify ${check})`, async () => {
-    const box = projectBox();
+  test(`review wakes only the intended recipient (verify ${check})`, async () => {
+    const box = projectBox(IDENTITY);
     try {
       box.setResult("ok");
       say(box.dir, "demo", "開始", {}, human, false);
@@ -194,7 +203,10 @@ for (const check of ["passed", "failed", "disabled", "skipped"] as const) {
       }
       assert.equal(await sweep(), 1);
       const prompt = box.logs().at(-1)!.args.at(-1)!;
-      assert.match(prompt, /が review_ready になった/);
+      if (check === "failed") {
+        assert.match(prompt, /自動確認で差し戻し/);
+        assert.equal(threadView(box.dir, "demo", "coord").turns, 1);
+      } else assert.match(prompt, /が review_ready になった/);
       assert.doesNotMatch(prompt, /このあと hub が/);
       if (check === "skipped") assert.match(prompt, /走らせなかった/);
       if (check === "passed" || check === "failed")
@@ -205,3 +217,127 @@ for (const check of ["passed", "failed", "disabled", "skipped"] as const) {
     }
   });
 }
+
+for (const scenario of ["ui", "conflict", "rejected", "budget"] as const) {
+  test(`review hook returns work without waking coordinator: ${scenario}`, async () => {
+    const box = projectBox(IDENTITY);
+    try {
+      box.setResult("ok");
+      say(box.dir, "demo", "開始", {}, human, false);
+      const sweep = async () => {
+        const { woke } = await runHub(box.dir, box.env, hubOnce);
+        await settle(box.dir);
+        return woke;
+      };
+      assert.equal(await sweep(), 1);
+      if (scenario === "budget") {
+        const path = join(projectPath(box.dir, "demo"), "project.json");
+        const config = readConfig(box.dir, "demo");
+        config.autonomy.coordinatorTurns = 1;
+        writeFileSync(path, JSON.stringify(config));
+      }
+      if (scenario === "ui") configure(box, { command: node("process.exit(0)") });
+      const file =
+        scenario === "conflict" ? "out.txt" : scenario === "rejected" ? "app.test.tsx" : "app.tsx";
+      box.setResult((scenario === "rejected" ? "@casm invalid\n" : "") + READY);
+      const { thread } = await newThread(
+        box.dir,
+        { ...box.env, ...IDENTITY, FAKE_WRITE: file },
+        { project: "demo", agent: "codex", brief: "書いて", origin: "human", mode: "worktree" },
+      );
+      await settle(box.dir);
+      if (scenario === "conflict") {
+        writeFileSync(join(box.repo, file), "other change");
+        git(box.repo, "add", file);
+        git(box.repo, "commit", "-m", "other change");
+      }
+      box.setResult(READY);
+      if (scenario === "ui") {
+        await sweep();
+        await finished(box, thread);
+      }
+      const attempts = scenario === "budget" || scenario === "rejected" ? 1 : 2;
+      for (let n = 1; n <= attempts; n++) {
+        if (threadView(box.dir, "demo", thread).turns === n) assert.equal(await sweep(), 1);
+        const view = threadView(box.dir, "demo", thread);
+        assert.equal(view.autonomousWakes, n);
+        const coord = threadView(box.dir, "demo", "coord");
+        assert.equal(coord.turns, 1);
+        assert.deepEqual(coord.undelivered, []);
+        const prompt = box.logs().at(-1)!.args.at(-1)!;
+        assert.match(prompt, /自動確認で差し戻し/);
+        assert.match(
+          prompt,
+          scenario === "conflict"
+            ? /衝突: out.txt/
+            : scenario === "rejected"
+              ? /指示行の拒否: not JSON/
+              : /ラスタ画像/,
+        );
+      }
+      assert.equal(await sweep(), 1);
+      assert.equal(threadView(box.dir, "demo", "coord").turns, 2);
+      const prompt = box.logs().at(-1)!.args.at(-1)!;
+      assert.match(prompt, /が review_ready になった/);
+      if (scenario === "rejected") assert.doesNotMatch(prompt, /自動差し戻しを停止/);
+      else assert.match(prompt, /自動差し戻しを停止/);
+      assert.equal(await sweep(), 0);
+    } finally {
+      box.cleanup();
+    }
+  });
+}
+
+test("a UI change with a raster image put in the same turn passes review", async () => {
+  const box = projectBox(IDENTITY);
+  try {
+    writeFileSync(
+      join(box.repo, "shot.gif"),
+      Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64"),
+    );
+    git(box.repo, "add", "shot.gif");
+    git(box.repo, "commit", "-m", "image fixture");
+    box.setResult('@casm {"kind":"file.put","path":"shot.gif","from":"shot.gif"}\n' + READY);
+    const { thread } = await newThread(
+      box.dir,
+      { ...box.env, FAKE_WRITE: "app.tsx" },
+      { project: "demo", agent: "codex", brief: "書いて", origin: "human", mode: "worktree" },
+    );
+    await settle(box.dir);
+    await runHub(box.dir, box.env, hubOnce);
+    const events = readEvents(box.dir, "demo");
+    assert.ok(events.some((e) => e.kind === "file.put" && e.thread === thread));
+    const report = events.find((e) => e.kind === "report" && e.about === thread);
+    assert.equal(report?.state, "review_ready");
+    assert.equal(report.reviewIssue, undefined);
+    assert.ok(!events.some((e) => e.reviewReturn));
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("a tainted review with a fake image queues only one return across sweeps", async () => {
+  const box = projectBox(IDENTITY);
+  try {
+    configure(box, { command: node("process.exit(1)") });
+    box.setResult('@casm {"kind":"file.put","path":"shot.png","from":"app.css"}\n' + READY);
+    const { thread } = await newThread(
+      box.dir,
+      { ...box.env, FAKE_WRITE: "app.css", CASM_PROJECT_TAINTED: "1" },
+      { project: "demo", agent: "codex", brief: "書いて", origin: "human", mode: "worktree" },
+    );
+    await settle(box.dir);
+    for (let n = 0; n < 2; n++) await runHub(box.dir, box.env, { ...hubOnce, maxConcurrent: 0 });
+    const events = readEvents(box.dir, "demo");
+    assert.equal(verifyOf(events, thread)?.state, "skipped");
+    assert.ok(events.some((e) => e.kind === "file.put" && e.thread === thread));
+    assert.deepEqual(threadView(box.dir, "demo", "coord").undelivered, []);
+    const returns = events.filter((e) => e.reviewReturn);
+    assert.equal(returns.length, 1);
+    const body = eventBody(returns[0]!, new Map(), new Map());
+    assert.equal(body.tainted, true);
+    assert.match(body.text, /ラスタ画像/);
+  } finally {
+    box.cleanup();
+  }
+});
