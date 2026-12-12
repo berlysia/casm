@@ -1,0 +1,308 @@
+import { useQuery } from "@tanstack/react-query";
+import {
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  FileText,
+  FolderOpen,
+  Minus,
+  Plus,
+  X,
+} from "lucide-react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ThreadResponse } from "../types.ts";
+import { Chat } from "./Chat.tsx";
+import { ChatScroll, type ReadingPosition } from "./ChatScroll.tsx";
+import { IMAGE, libraryContent, shelfUrl } from "./Library.tsx";
+import { shelfQuery, threadQuery } from "./data.ts";
+import { diagnosticFor } from "./model/diagnostics.ts";
+import { threadTimeline } from "./model/timeline.ts";
+import { Button } from "./ui/index.tsx";
+import { useWorkspace } from "./workspace-context.ts";
+
+const nameOf = (path: string) => path.slice(path.indexOf("/") + 1);
+
+function Thumbnail({ path }: { path: string }) {
+  const { project } = useWorkspace();
+  return IMAGE.test(path) ? (
+    <img src={shelfUrl(project, path)} alt="" loading="lazy" />
+  ) : (
+    <FileText aria-hidden="true" />
+  );
+}
+
+export function Shots({ data }: { data: ThreadResponse }) {
+  const { project } = useWorkspace();
+  const shelf = useQuery(shelfQuery(project));
+  const [selected, select] = useState<string | null>(null);
+  const paths = [
+    ...new Set([
+      ...data.images,
+      ...(shelf.data?.files ?? [])
+        .filter((file) => file.thread === data.view.thread)
+        .map((file) => file.path),
+    ]),
+  ];
+  if (!paths.length) return null;
+  return (
+    <div className="panel shots">
+      <div className="flex items-center gap-1.5 muted small font-medium">
+        <FolderOpen className="size-3.5" aria-hidden="true" />
+        棚のファイル（{paths.length} 件）
+      </div>
+      <div className="shot-grid">
+        {paths.map((path) => (
+          <button
+            type="button"
+            className="shot"
+            key={path}
+            aria-haspopup="dialog"
+            onClick={() => select(path)}
+          >
+            <Thumbnail path={path} />
+            <span className="shot-name small">{nameOf(path)}</span>
+          </button>
+        ))}
+      </div>
+      {selected && paths.includes(selected) && (
+        <ShelfSlides
+          thread={data.view.thread}
+          paths={paths}
+          initialPath={selected}
+          onClose={() => select(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+function ThreadContext({ thread }: { thread: string }) {
+  const { project, detailShown } = useWorkspace();
+  const query = useQuery(threadQuery(project, thread, detailShown));
+  if (!query.data)
+    return (
+      <div className="p-4">{query.isError ? "会話を読み込めませんでした。" : "読み込み中…"}</div>
+    );
+  return <ConversationPane data={query.data} />;
+}
+
+function ConversationPane({ data }: { data: ThreadResponse }) {
+  const { project, inbox, diagnostics, detailShown } = useWorkspace();
+  const { view } = data;
+  const conversation = useMemo(() => threadTimeline(data, detailShown), [data, detailShown]);
+  const [position] = useState<ReadingPosition>({ current: true, top: 0, offset: 0 });
+  return (
+    <section className="slide-thread" aria-label="スレッド">
+      <h2 className="m-0 truncate font-semibold">{view.title || view.thread}</h2>
+      <ChatScroll position={position}>
+        <Chat
+          data={data}
+          thread={view.thread}
+          turn={view.turns}
+          writable={false}
+          scrollPosition={position}
+          conversation={conversation}
+          diagnostic={diagnosticFor(project, inbox, view, diagnostics, data)}
+        />
+      </ChatScroll>
+    </section>
+  );
+}
+
+function DocumentSlide({ path }: { path: string }) {
+  const { project } = useWorkspace();
+  const content = useQuery(libraryContent(project, "shelf", path));
+  return (
+    <div className="slide-stage p-4">
+      {content.isPending ? (
+        "読み込み中…"
+      ) : content.data?.text == null ? (
+        "プレビューできません。「別タブで開く」からダウンロードできます。"
+      ) : (
+        <pre className="whitespace-pre-wrap wrap-anywhere">
+          {content.data.text}
+          {content.data.truncated && "\n…（一部を表示）"}
+        </pre>
+      )}
+    </div>
+  );
+}
+
+function ImageSlide({ path }: { path: string }) {
+  const { project } = useWorkspace();
+  const stage = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<{ width: number; height: number }>();
+  const [failed, setFailed] = useState(false);
+  const [fit, setFit] = useState(1);
+  const [zoom, setZoom] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (!size) return;
+    const el = stage.current!;
+    const measure = () =>
+      setFit(Math.min(1, el.clientWidth / size.width, el.clientHeight / size.height));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [size]);
+  const scale = zoom ?? fit;
+  const minimum = Math.min(fit, 0.1);
+  if (failed)
+    return <div className="slide-stage p-4">画像を表示できません。別タブで開いてください。</div>;
+  return (
+    <>
+      <div className="slide-stage slide-image" ref={stage} tabIndex={0} aria-label="画像">
+        <img
+          src={shelfUrl(project, path)}
+          alt={nameOf(path)}
+          width={size ? Math.max(1, Math.floor(size.width * scale)) : undefined}
+          onLoad={({ currentTarget }) =>
+            setSize({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })
+          }
+          onError={() => setFailed(true)}
+        />
+      </div>
+      <div className="slide-zoom">
+        <Button
+          size="icon"
+          aria-label="縮小"
+          disabled={!size || scale <= minimum}
+          onClick={() => setZoom(Math.max(minimum, scale / 1.25))}
+        >
+          <Minus size={16} />
+        </Button>
+        <output>{Math.round(scale * 100)}%</output>
+        <Button
+          size="icon"
+          aria-label="拡大"
+          disabled={!size || scale >= 8}
+          onClick={() => setZoom(Math.min(8, scale * 1.25))}
+        >
+          <Plus size={16} />
+        </Button>
+        <Button size="sm" aria-pressed={zoom === null} onClick={() => setZoom(null)}>
+          フィット
+        </Button>
+        <Button size="sm" onClick={() => setZoom(1)}>
+          等倍
+        </Button>
+      </div>
+    </>
+  );
+}
+
+export type ShelfSlidesProps = {
+  thread: string;
+  /** Full shelf paths, including the owner directory, in display order. */
+  paths: readonly string[];
+  initialPath: string;
+  onClose: () => void;
+};
+
+export function ShelfSlides({ thread, paths, initialPath, onClose }: ShelfSlidesProps) {
+  const { project } = useWorkspace();
+  const [selected, select] = useState(initialPath);
+
+  const dialog = useRef<HTMLDialogElement>(null);
+  const current = useRef<HTMLButtonElement>(null);
+  const focusSlide = useRef(false);
+  const index = Math.max(0, paths.indexOf(selected));
+  const path = paths[index];
+  const move = (step: number) => select(paths[(index + step + paths.length) % paths.length]!);
+  useLayoutEffect(() => {
+    dialog.current?.showModal();
+  }, [!!path]);
+  useLayoutEffect(() => {
+    if (focusSlide.current) current.current?.focus({ preventScroll: true });
+    focusSlide.current = false;
+    current.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [path]);
+  if (!path) return null;
+  return (
+    <dialog
+      className="shelf-slides"
+      aria-label="棚のファイル"
+      ref={dialog}
+      onClose={onClose}
+      onKeyDown={(e) => {
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.defaultPrevented) return;
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        if (
+          e.target instanceof HTMLElement &&
+          e.target.closest("input, textarea, select, [contenteditable], dialog") !== e.currentTarget
+        )
+          return;
+        e.preventDefault();
+        // Zoom controls unmount on navigation. Keep subsequent arrow keys in this dialog.
+        focusSlide.current = paths.length > 1;
+        move(e.key === "ArrowLeft" ? -1 : 1);
+      }}
+    >
+      <header>
+        <span className="truncate flex-1 font-semibold" aria-live="polite" title={nameOf(path)}>
+          {nameOf(path)}
+        </span>
+        <a
+          href={shelfUrl(project, path)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 small"
+        >
+          別タブで開く <ExternalLink size={14} />
+        </a>
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label="閉じる"
+          onClick={() => dialog.current?.close()}
+        >
+          <X size={18} />
+        </Button>
+      </header>
+      <section className="slide-view" aria-label="スライドショー">
+        {IMAGE.test(path) ? (
+          <ImageSlide key={path} path={path} />
+        ) : (
+          <DocumentSlide key={path} path={path} />
+        )}
+        <div className="slide-nav">
+          <Button
+            size="icon"
+            aria-label="前へ"
+            disabled={paths.length === 1}
+            onClick={() => move(-1)}
+          >
+            <ChevronLeft size={18} />
+          </Button>
+          <span>
+            {index + 1} / {paths.length}
+          </span>
+          <Button
+            size="icon"
+            aria-label="次へ"
+            disabled={paths.length === 1}
+            onClick={() => move(1)}
+          >
+            <ChevronRight size={18} />
+          </Button>
+          <div className="slide-strip">
+            {paths.map((item) => (
+              <button
+                key={item}
+                type="button"
+                ref={item === path ? current : null}
+                aria-current={item === path}
+                title={nameOf(item)}
+                aria-label={nameOf(item)}
+                onClick={() => select(item)}
+              >
+                <Thumbnail path={item} />
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+      <ThreadContext key={thread} thread={thread} />
+    </dialog>
+  );
+}

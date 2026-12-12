@@ -1,15 +1,13 @@
 import { useState } from "react";
-import { diagnosticFor, needsAction, shortReason } from "./model/diagnostics.ts";
+import { needsAction, shortReason } from "./model/diagnostics.ts";
 import { BookOpen, FolderOpen, ListTree } from "lucide-react";
-import { AsyncButton, Badge } from "./ui/index.tsx";
-import { STATE_LABELS } from "../../thread-state.ts";
+import { AsyncButton, Badge, StateBadge } from "./ui/index.tsx";
 import type { ThreadView } from "../../types.ts";
-import { StateBadge } from "./Chat.tsx";
 import { AgentModel } from "./Models.tsx";
 import { useLibrary, useLibraryCounts } from "./Library.tsx";
 import { openCardsOf } from "./model/cards.ts";
 import { threadHash } from "./model/routes.ts";
-import { ATTENTION_STATES, stateLabel } from "./model/status.ts";
+import { awaitsPerson, displayLabel, DISPLAY_LABELS } from "./model/status.ts";
 import { clip } from "./model/text.ts";
 import { ThreadProcessingBadge } from "./ThreadOperation.tsx";
 import { isThreadFinishing, useThreadOperation, useWorkspace } from "./workspace-context.ts";
@@ -37,17 +35,23 @@ function LibraryEntry() {
 }
 
 function ThreadRow({ t }: { t: ThreadView }) {
-  const { project, inbox, diagnostics, requestedThread, openThread } = useWorkspace();
+  const { project, diagnostics, diagnosticByThread, requestedThread, openThread } = useWorkspace();
   const { label } = useThreadOperation(t.thread);
   const cards = openCardsOf(t).length;
-  const { block, verifyState, undelivered } = diagnosticFor(project, inbox, t, diagnostics);
+  const { block, display, verifyState, undelivered } = diagnosticByThread.get(t.thread)!;
   const hint =
     block?.kind === "waiting_after"
       ? "依存待ち　" +
-        block.dependencies.map((d) => `${d.title || d.thread}（${stateLabel(d.state)}）`).join("、")
-      : block
-        ? shortReason(block)
-        : "";
+        block.dependencies
+          .map((d) => {
+            const state = diagnosticByThread.get(d.thread)?.display.state ?? d.state;
+            return `${d.title || d.thread}（${displayLabel(state)}）`;
+          })
+          .join("、")
+      : [block && shortReason(block), display.state === "no_question" && display.summary]
+          .filter(Boolean)
+          .join(" · ");
+  const attention = awaitsPerson(display) || !!needsAction(block, diagnostics);
   const selected = requestedThread === t.thread;
   return (
     <li>
@@ -66,7 +70,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
           openThread(t.thread);
         }}
         aria-current={selected || undefined}
-        className={`thread-row${selected ? " is-selected" : ""}${!label && (ATTENTION_STATES.has(t.state) || needsAction(block, diagnostics)) ? " needs-you" : ""}`}
+        className={`thread-row${selected ? " is-selected" : ""}${!label && attention ? " needs-you" : ""}`}
       >
         <div className="thread-row-head">
           <span className="thread-row-title">{t.title || t.thread}</span>
@@ -89,7 +93,10 @@ function ThreadRow({ t }: { t: ThreadView }) {
           <div className="thread-row-reason">理由　{clip(t.reason, 90)}</div>
         )}
         {(hint || undelivered.total > 0 || verifyState === "running") && (
-          <div className="thread-row-hint" data-human={!!needsAction(block, diagnostics)}>
+          <div
+            className="thread-row-hint"
+            data-human={display.state === "no_question" || !!needsAction(block, diagnostics)}
+          >
             {[
               undelivered.total > 0 && `届け待ち ${undelivered.total} 件`,
               hint,
@@ -108,20 +115,23 @@ function ThreadRow({ t }: { t: ThreadView }) {
 }
 
 export function ThreadList({ threads }: { threads: ThreadView[] }) {
-  const { inFlightByThread, hubDeliveryByThread } = useWorkspace();
+  const { inFlightByThread, hubDeliveryByThread, diagnosticByThread } = useWorkspace();
   const [search, setSearch] = useState("");
   const query = search.trim().toLowerCase();
   const matches = threads.filter((t) =>
     [t.title, t.thread, t.branch].some((field) => field?.toLowerCase().includes(query)),
   );
   const groups = new Map<string, ThreadView[]>();
+  const needsYou = new Set<string>();
   for (const t of matches) {
+    const { display } = diagnosticByThread.get(t.thread)!;
     const key =
       hubDeliveryByThread.has(t.thread) || isThreadFinishing(inFlightByThread.get(t.thread))
         ? "processing"
-        : Object.hasOwn(STATE_LABELS, t.state)
-          ? t.state
+        : Object.hasOwn(DISPLAY_LABELS, display.state)
+          ? display.state
           : "other";
+    if (key !== "processing" && awaitsPerson(display)) needsYou.add(key);
     const group = groups.get(key);
     if (group) group.push(t);
     else groups.set(key, [t]);
@@ -173,10 +183,7 @@ export function ThreadList({ threads }: { threads: ThreadView[] }) {
                 {list}
               </details>
             ) : (
-              <div
-                key={state}
-                className={ATTENTION_STATES.has(state) ? "group group-attention" : "group"}
-              >
+              <div key={state} className={needsYou.has(state) ? "group group-attention" : "group"}>
                 {heading}
                 {list}
               </div>

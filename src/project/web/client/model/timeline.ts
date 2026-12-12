@@ -8,7 +8,7 @@ import type {
 } from "../../../types.ts";
 import type { InboxResponse, ThreadResponse } from "../../types.ts";
 import { awaitsDeliveryApproval, isCardAnswerable, isCardOpen } from "./cards.ts";
-import { stateLabel, verdictLabel } from "./status.ts";
+import { displayLabel, stateLabel, verdictLabel } from "./status.ts";
 import { clip } from "./text.ts";
 import { coordinatorLabel } from "./models.ts";
 
@@ -259,7 +259,8 @@ function coordinatorEvent(
       const name = owners.get(about)?.title || about || "スレッド";
       return divider(
         event,
-        `${name} が「${stateLabel(state)}」になりました`,
+        // Only a blocked report without a card reaches here.
+        `${name} が「${displayLabel(state === "blocked" ? "no_question" : state)}」になりました`,
         state,
         about ? { kind: "thread", thread: about, label: name } : null,
       );

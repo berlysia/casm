@@ -1,5 +1,6 @@
 import type { ThreadState, ThreadView } from "../../../types.ts";
 import { STATE_LABELS } from "../../../thread-state.ts";
+import type { ThreadDisplay } from "../../types.ts";
 
 const STATE_ORDER = Object.keys(STATE_LABELS);
 export const ATTENTION_STATES: ReadonlySet<string> = new Set([
@@ -13,6 +14,51 @@ export function stateLabel(state: string): string {
   return Object.hasOwn(STATE_LABELS, state) ? STATE_LABELS[state as ThreadState] : state;
 }
 
+export type DisplayState = ThreadDisplay["state"];
+
+// What lists, details and banners show. "blocked" stays the thread's own declaration: only an
+// open card turns it into a question the person can answer.
+export const DISPLAY_LABELS: Record<DisplayState, string> = {
+  awaiting_answer: "回答待ち",
+  no_question: "質問なし",
+  ...STATE_LABELS,
+  resume_pending: "再開待ち",
+  delivering: "納品中",
+};
+const DISPLAY_ORDER: readonly DisplayState[] = [
+  "awaiting_answer",
+  "no_question",
+  "blocked",
+  "review_ready",
+  "failed",
+  "paused",
+  "resume_pending",
+  "delivering",
+  "working",
+  "waiting",
+  "idle",
+  "done",
+];
+
+export function displayLabel(state: string): string {
+  return Object.hasOwn(DISPLAY_LABELS, state) ? DISPLAY_LABELS[state as DisplayState] : state;
+}
+
+export function displayRank(state: string): number {
+  const idx = DISPLAY_ORDER.indexOf(state as DisplayState);
+  return idx === -1 ? DISPLAY_ORDER.length : idx;
+}
+
+export function awaitsPerson(display: Pick<ThreadDisplay, "state" | "action">): boolean {
+  return (
+    display.state === "awaiting_answer" ||
+    display.state === "no_question" ||
+    ATTENTION_STATES.has(display.state) ||
+    // Input is queued, but the autonomy limit still needs a message from the person.
+    (display.state === "resume_pending" && display.action === "send_to_resume")
+  );
+}
+
 export function stateRank(state: string): number {
   const idx = STATE_ORDER.indexOf(state);
   return idx === -1 ? STATE_ORDER.length : idx;
@@ -20,13 +66,10 @@ export function stateRank(state: string): number {
 
 export function workerThreads<
   T extends Pick<ThreadView, "role" | "thread" | "state" | "createdSeq">,
->(threads: readonly T[]): T[] {
+>(threads: readonly T[], rank: (thread: T) => number = (t) => stateRank(t.state)): T[] {
   return threads
     .filter((t) => t.role === "thread" && t.thread !== "coord")
-    .toSorted(
-      (a, b) =>
-        stateRank(a.state) - stateRank(b.state) || (b.createdSeq ?? 0) - (a.createdSeq ?? 0),
-    );
+    .toSorted((a, b) => rank(a) - rank(b) || (b.createdSeq ?? 0) - (a.createdSeq ?? 0));
 }
 
 export const VERDICTS = [

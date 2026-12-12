@@ -17,7 +17,7 @@ import type { ThreadResponse } from "../types.ts";
 import { useOutgoingMessages, useQueueControl, useReply } from "./Composer.tsx";
 import { readingPosition, rememberRow } from "./ChatScroll.tsx";
 import { DeliveryApproval } from "./DeliveryApproval.tsx";
-import { SectionButton, ThreadProcessingBadge } from "./ThreadOperation.tsx";
+import { SectionButton, ThreadProcessingBadge, ThreadStateBadge } from "./ThreadOperation.tsx";
 import { LiveOutput } from "./LiveOutput.tsx";
 import { SanitizedContent } from "./SanitizedContent.tsx";
 import { useStatus } from "./Shell.tsx";
@@ -42,11 +42,9 @@ import {
   type DividerAction,
   type ThreadMention,
 } from "./model/timeline.ts";
-import { AsyncButton, Badge, Button, Card, Icon, PendingContent, StateBadge } from "./ui/index.tsx";
+import { AsyncButton, Badge, Button, Card, Icon, PendingContent } from "./ui/index.tsx";
 import { useLibrary } from "./Library.tsx";
 import { useThreadOperation, useWorkspace } from "./workspace-context.ts";
-
-export { StateBadge };
 
 export function DetailToggle({
   checked,
@@ -262,7 +260,7 @@ function Question({
                   {owner.title && owner.title !== owner.thread && (
                     <Badge tone="subtle">{owner.thread}</Badge>
                   )}
-                  <StateBadge state={owner.state} />
+                  <ThreadStateBadge thread={owner} />
                 </>
               ))}
             <Badge tone="subtle">{card.card}</Badge>
@@ -520,6 +518,7 @@ export function Chat({
   thread,
   main = false,
   writable = true,
+  scrollPosition,
   turn,
 }: {
   diagnostic: DeliveryDiagnostic;
@@ -528,6 +527,7 @@ export function Chat({
   thread?: string;
   main?: boolean;
   writable?: boolean;
+  scrollPosition?: ReturnType<typeof readingPosition>;
   turn: number;
 }) {
   const {
@@ -544,7 +544,7 @@ export function Chat({
   const cache = useQueryClient();
   const id = thread ?? "coord";
   const detail = main ? mainDetailShown : detailShown;
-  const position = readingPosition(positions, id);
+  const position = scrollPosition ?? readingPosition(positions, id);
   const recent = Math.max(data.olderBefore ?? 0, conversation.items.at(-historyPageSize)?.seq ?? 0);
   const [expanded, setFirst] = useState<number | undefined>(() =>
     position.current ? undefined : position.firstSeq,

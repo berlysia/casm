@@ -3,10 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   CheckCircle2,
-  ExternalLink,
   FileCode2,
   GitBranch,
-  Image as ImageIcon,
   Loader2,
   Trash2,
   XCircle,
@@ -18,7 +16,7 @@ import { SanitizedDiff } from "./SanitizedContent.tsx";
 import { useStatus } from "./Shell.tsx";
 import { actionError, api, projectKey, threadBase } from "./data.ts";
 import { diffCounts, diffFiles, patchFiles } from "./model/diff.ts";
-import { projectBase } from "./model/routes.ts";
+import { Shots } from "./ShelfSlides.tsx";
 import { VERDICTS } from "./model/status.ts";
 import { verifySummary } from "./model/verify.ts";
 import { SectionButton } from "./ThreadOperation.tsx";
@@ -193,34 +191,6 @@ function Patch({
 }
 
 const LONG_PATCH_LINES = 80;
-
-function Shots({ data }: { data: ThreadResponse }) {
-  const { project } = useWorkspace();
-  if (!data.images.length) return null;
-  return (
-    <div className="panel shots">
-      <div className="flex items-center gap-1.5 muted small font-medium">
-        <ImageIcon className="size-3.5" aria-hidden="true" />
-        <span>画面（{data.images.length} 枚）</span>
-      </div>
-      <div className="shot-grid">
-        {data.images.map((path) => {
-          const parts = path.split("/");
-          const src = `${projectBase(project)}/shelf/${parts.map(encodeURIComponent).join("/")}`;
-          return (
-            <a className="shot" key={path} href={src} target="_blank" rel="noopener noreferrer">
-              <img src={src} alt={parts.at(-1)} loading="lazy" />
-              <span className="shot-name small inline-flex items-center gap-1">
-                <span>{parts.slice(1).join("/")}</span>
-                <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
-              </span>
-            </a>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
 
 function TargetRef({ data, disabled }: { data: ThreadResponse; disabled: boolean }) {
   const { project, runThreadAction } = useWorkspace();

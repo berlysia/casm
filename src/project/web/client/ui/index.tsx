@@ -8,7 +8,7 @@ import {
   type ButtonHTMLAttributes,
   type HTMLAttributes,
 } from "react";
-import { stateLabel } from "../model/status.ts";
+import { displayLabel } from "../model/status.ts";
 
 export function cn(...inputs: ClassValue[]): string {
   return clsx(inputs);
@@ -152,6 +152,10 @@ export function Badge({ className, tone, ...props }: BadgeProps) {
 }
 
 const STATE_TONE: Record<string, NonNullable<BadgeProps["tone"]>> = {
+  awaiting_answer: "amber",
+  no_question: "amber",
+  resume_pending: "purple",
+  delivering: "teal",
   blocked: "amber",
   review_ready: "accent",
   failed: "red",
@@ -170,7 +174,7 @@ export function StateBadge({ state, className }: { state: string; className?: st
         aria-hidden="true"
         className={cn("size-1.5 rounded-full bg-current", state === "working" && "animate-pulse")}
       />
-      <span>{stateLabel(state)}</span>
+      <span>{displayLabel(state)}</span>
     </Badge>
   );
 }
