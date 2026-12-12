@@ -3,7 +3,7 @@ import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { TAINT_HEADER } from "../src/project/body.ts";
 import { resume } from "../src/run.ts";
-import { answer, recordMessage, send } from "../src/project/human.ts";
+import { answer, recordMessage, say, send } from "../src/project/human.ts";
 import { runHub } from "../src/project/hub.ts";
 import { append, readEvents } from "../src/project/store.ts";
 import { allThreads, newThread, threadView } from "../src/project/thread.ts";
@@ -166,7 +166,7 @@ test("created without a record fails only after the grace period", async () => {
   }
 });
 
-test("max-concurrent caps the wakes in one sweep", async () => {
+test("max-concurrent caps thread wakes while a later coordinator post is delivered", async () => {
   const box = projectBox();
   try {
     box.setResult("ok");
@@ -193,12 +193,21 @@ test("max-concurrent caps the wakes in one sweep", async () => {
       assert.deepEqual(await runHub(box.dir, { ...box.env, FAKE_HOLD_FILE: hold }, hubOnce), {
         woke: 3,
       });
+      const message = say(box.dir, "demo", "進捗は？", {}, human, false);
+      assert.deepEqual(await runHub(box.dir, box.env, hubOnce), { woke: 1 });
+      const delivered = readEvents(box.dir, "demo").findLast((e) => e.kind === "delivered");
+      assert.equal(delivered?.thread, "coord");
+      assert.deepEqual(delivered.seqs, [message.seq]);
     } finally {
       rmSync(hold);
     }
     await settle(box.dir);
-    assert.deepEqual(await runHub(box.dir, box.env, hubOnce), { woke: 2 });
+    await runHub(box.dir, box.env, hubOnce);
     await settle(box.dir);
+    const deliveredToThreads = readEvents(box.dir, "demo").filter(
+      (e) => e.kind === "delivered" && e.thread !== "coord",
+    );
+    assert.deepEqual(deliveredToThreads.map((e) => e.thread).toSorted(), ids.toSorted());
   } finally {
     box.cleanup();
   }

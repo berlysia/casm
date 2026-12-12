@@ -204,7 +204,13 @@ try {
   hub.maxConcurrent = hub.activeCount = 2;
   hub.activeWorkers = [
     { project, thread: design.thread, title: design.title, agent: "codex", casmId: "one" },
-    { project: "release-notes", thread: "coord", title: "調整役", agent: "claude", casmId: "two" },
+    {
+      project: "release-notes",
+      thread: "t-0000000d",
+      title: "変更履歴の更新",
+      agent: "claude",
+      casmId: "two",
+    },
   ];
   events.push(event(61, "thread.requested", { title: "モバイル表示の確認", agent: "codex" }));
   await changed();
