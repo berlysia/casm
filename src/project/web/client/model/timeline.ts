@@ -10,7 +10,7 @@ import type { InboxResponse, ThreadResponse } from "../../types.ts";
 import { awaitsDeliveryApproval, isCardAnswerable, isCardOpen } from "./cards.ts";
 import { stateLabel, verdictLabel } from "./status.ts";
 import { clip } from "./text.ts";
-import { modelLabel } from "./models.ts";
+import { coordinatorLabel } from "./models.ts";
 
 const INTERNAL_EVENTS = new Set([
   "delivered",
@@ -232,7 +232,7 @@ function stringOrNull(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 function settingOf(event: Event): string {
-  return modelLabel({
+  return coordinatorLabel({
     agent: stringOrNull(event.agent) ?? "",
     model: stringOrNull(event.model),
     effort: stringOrNull(event.effort),

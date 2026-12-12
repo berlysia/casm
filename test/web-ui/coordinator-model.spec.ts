@@ -11,6 +11,7 @@ test("the coordinator and threads show agent and model; the coordinator switches
   const main = page.getByRole("region", { name: "調整役との会話" });
   const current = main.locator(".coord-model > summary");
   await expect(current).toContainText("codex · 既定のモデル");
+  await expect(current).toContainText("effort 既定");
 
   await current.click();
   const form = main.locator(".coord-model-form");

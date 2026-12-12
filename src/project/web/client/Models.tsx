@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CoordinatorSetting, ModelsResponse } from "../types.ts";
 import { actionError, api, projectKey, sign } from "./data.ts";
-import { modelLabel, sameSetting } from "./model/models.ts";
+import { coordinatorLabel, modelLabel, modelParts, sameSetting } from "./model/models.ts";
 import { projectBase } from "./model/routes.ts";
 import { useStatus } from "./Shell.tsx";
 import { useWorkspace } from "./workspace-context.ts";
@@ -52,6 +52,7 @@ export function CoordinatorModel({
   const [effort, setEffort] = useState(configured.effort ?? "");
   const [saving, setSaving] = useState(false);
   const pending = running !== null && !sameSetting(running, configured);
+  const current = modelParts(running ?? configured, data);
   const dirty = !sameSetting({ agent, model: model || null, effort: effort || null }, configured);
   const options = data?.agents.find((a) => a.agent === agent);
   const fallback = options?.default.model;
@@ -73,8 +74,8 @@ export function CoordinatorModel({
       const next = await api<CoordinatorSetting>(`${base}/coordinator`, { credential });
       say(
         running === null
-          ? `調整役を ${modelLabel(next, data)} にしました`
-          : `調整役を ${modelLabel(next, data)} に切り替えます。次に調整役が動くときに引き継ぎます`,
+          ? `調整役を ${coordinatorLabel(next, data)} にしました`
+          : `調整役を ${coordinatorLabel(next, data)} に切り替えます。次に調整役が動くときに引き継ぎます`,
         "ok",
       );
       (event.target as HTMLFormElement).closest("details")?.removeAttribute("open");
@@ -89,11 +90,14 @@ export function CoordinatorModel({
   };
   return (
     <details className="coord-model">
-      <summary title="調整役のエージェントとモデルを切り替える">
-        <AgentModel {...(running ?? configured)} />
+      <summary title="調整役のエージェント・モデル・effort を切り替える">
+        <span className="badge min-h-8 flex-wrap bg-[var(--accent-bg)] text-[var(--accent-fg)]">
+          <span className="wrap-anywhere">{current.name}</span>
+          <span className="ml-1 border-l pl-2">effort {current.effort ?? "既定"}</span>
+        </span>
         {pending && (
-          <span className="badge badge-subtle coord-model-next">
-            次から {modelLabel(configured, data)}
+          <span className="badge badge-subtle coord-model-next wrap-anywhere">
+            次から {coordinatorLabel(configured, data)}
           </span>
         )}
       </summary>
@@ -142,7 +146,7 @@ export function CoordinatorModel({
         <p className="small muted">
           {running === null
             ? "調整役が最初に動くときから、このモデルを使います。"
-            : "今の調整役はターンを終えてから、次に動くときにこれまでの要約を新しいモデルへ渡して引き継ぎます。"}
+            : "次に調整役が動くときに、これまでの要約を引き継ぎます。変更は会話に記録されます。"}
         </p>
         <Button
           type="submit"
