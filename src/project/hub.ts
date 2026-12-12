@@ -391,7 +391,10 @@ async function wake(
       check?.command.join(" ") ?? null,
       interrupted,
     );
-    const workerEnv = body.tainted || view.tainted ? { ...env, CASM_PROJECT_TAINTED: "1" } : env;
+    const workerEnv =
+      body.tainted || (view.thread !== COORD && view.tainted)
+        ? { ...env, CASM_PROJECT_TAINTED: "1" }
+        : env;
     const fresh = recovering || renewing || switching || view.casmId === null;
     const casmId = fresh ? randomUUID() : view.casmId!;
     const prompt = renewing

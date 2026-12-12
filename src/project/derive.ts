@@ -307,6 +307,8 @@ export function deriveThread(
     state = declared === undefined ? "idle" : (declared.state as ThreadState);
     if (declared !== undefined) reason = (declared.reason as string) ?? null;
   }
+  // Coordinator provenance belongs to individual inputs and outputs, never to the session.
+  const provenance = thread === COORD ? [] : mine;
   const posts = mine.filter((e) => e.kind === "post");
   const progress = mine.findLast((e) => e.kind === "progress");
   const selection = mine.findLast(
@@ -339,18 +341,18 @@ export function deriveThread(
     cards: myCards,
     undelivered,
     rejected: mine.filter((e) => e.kind === "protocol.rejected").length,
-    inheritedTainted: mine.some(
+    inheritedTainted: provenance.some(
       (e) =>
         e.taintSource === "inherited" ||
         e.inherited === true ||
         (e.tainted === true && ["message", "thread.created", "thread.deferred"].includes(e.kind)),
     ),
-    directTainted: mine.some(
+    directTainted: provenance.some(
       (e) =>
         e.taintSource === "direct" ||
         (e.kind === "turn.finished" && e.tainted === true && e.taintSource !== "inherited"),
     ),
-    tainted: mine.some((e) => e.tainted === true),
+    tainted: provenance.some((e) => e.tainted === true),
     turns: turnsFinished.length,
     lastHumanSeq,
     autonomousWakes,
