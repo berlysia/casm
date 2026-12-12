@@ -42,7 +42,7 @@ export async function api<T>(path: string, body?: unknown, signal?: AbortSignal)
   return value;
 }
 
-type Project = {
+export type ProjectSummary = {
   outstanding?: string[];
   name: string;
   cards: number;
@@ -51,7 +51,7 @@ type Project = {
 };
 export const projectsQuery = queryOptions({
   queryKey: ["projects"],
-  queryFn: ({ signal }) => api<Project[]>("/api/projects", undefined, signal),
+  queryFn: ({ signal }) => api<ProjectSummary[]>("/api/projects", undefined, signal),
 });
 export const projectKey = (p: string) => ["p", p] as const;
 const hubPoll = { refetchInterval: 5000, refetchIntervalInBackground: true } as const;

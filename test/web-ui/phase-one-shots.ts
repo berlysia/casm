@@ -156,8 +156,7 @@ try {
   await page.locator(".pane-main .pane-title").click();
   await expect(dialog).toBeHidden();
   await page.goto(origin + "/#/");
-  await page.getByText("プロジェクト管理", { exact: true }).first().click();
-  await expect(page.getByText("新しいプロジェクト", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "新しいプロジェクト" })).toBeVisible();
   await expect(page.locator(".project-card").filter({ hasText: project })).toContainText("未納品");
   await shot("desktop-projects");
   await page.setViewportSize({ width: 390, height: 844 });

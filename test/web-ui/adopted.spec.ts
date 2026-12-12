@@ -40,7 +40,7 @@ test("one system stream spans routes and static updates wait for a safe reload",
   });
   await systemStream(page, true);
   await page.goto("/");
-  await page.locator(".project-card").first().click();
+  await page.getByRole("link", { name: "demo", exact: true }).click();
   const box = page.getByRole("textbox", { name: "調整役への発言" });
   await box.dispatchEvent("compositionstart");
   const update = page.getByRole("button", { name: "新しい画面を読み込む（静的更新）" });
@@ -199,23 +199,63 @@ test("project actions bind passkeys to the project version or proposal and archi
     why: "調査",
   });
   await page.goto("/");
-  await page.getByText("プロジェクト管理", { exact: true }).first().click();
   const check = page.waitForRequest("**/api/project-proposals/*/reject-challenge");
   await page.getByRole("button", { name: "却下（passkey）" }).click();
   expect((await check).url()).toContain(proposal.id);
   await expect(page.getByRole("button", { name: "却下（passkey）" })).toHaveCount(0);
-  const row = page
-    .locator(".panel")
-    .filter({ has: page.getByRole("link", { name: "sample", exact: true }) })
-    .last();
+  const options = page.getByRole("button", { name: "sample のオプション" });
+  const menu = page.getByRole("dialog", { name: "sample のオプション" });
   const version = readConfig(dir, "sample");
-  const archive = page.waitForRequest("**/sample/archive-challenge");
-  await row.getByRole("button", { name: "アーカイブ", exact: true }).click();
-  expect((await archive).postDataJSON()).toMatchObject({
+  const archive = async () => {
+    await options.click();
+    await menu.getByRole("button", { name: "アーカイブ", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "プロジェクトをアーカイブ" });
+    const [request] = await Promise.all([
+      page.waitForRequest("**/sample/archive-challenge"),
+      dialog.getByRole("button", { name: "アーカイブ（passkey）" }).click(),
+    ]);
+    await expect(
+      page.getByRole("region", { name: "アーカイブ済み" }).getByRole("link", { name: "sample" }),
+    ).toBeVisible();
+    return request.postDataJSON();
+  };
+  expect(await archive()).toMatchObject({
     projectId: version.projectId,
     revision: version.revision,
   });
-  await expect(row.getByRole("button", { name: "復元" })).toBeVisible();
+  const archived = readConfig(dir, "sample");
+  await options.click();
+  await menu.getByRole("button", { name: "復元", exact: true }).click();
+  const [restore] = await Promise.all([
+    page.waitForRequest("**/sample/unarchive-challenge"),
+    page.getByRole("button", { name: "復元（passkey）" }).click(),
+  ]);
+  expect(restore.postDataJSON()).toMatchObject({
+    projectId: archived.projectId,
+    revision: archived.revision,
+  });
+  await expect(page.getByRole("region", { name: "アーカイブ済み" })).toHaveCount(0);
+
+  await archive();
+  const toDelete = readConfig(dir, "sample");
+  await options.click();
+  await menu.getByRole("button", { name: "削除", exact: true }).click();
+  const name = page.getByRole("textbox", { name: "削除するプロジェクト名" });
+  const remove = page.getByRole("button", { name: "削除（passkey）" });
+  await name.fill("demo");
+  await expect(remove).toBeDisabled();
+  await name.fill("sample");
+  const [deleted] = await Promise.all([
+    page.waitForRequest("**/sample/delete-challenge"),
+    remove.click(),
+  ]);
+  expect(deleted.postDataJSON()).toMatchObject({
+    projectId: toDelete.projectId,
+    revision: toDelete.revision,
+    confirmName: "sample",
+  });
+  await expect(options).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "sample", exact: true })).toHaveCount(0);
   await page.goto(workspace);
   await expect(page.getByText("接続中", { exact: true })).toBeVisible();
   archiveProject(dir, "demo", { assurance: "tty" });

@@ -276,26 +276,45 @@ export function Popover({
   onOpenChange,
   label,
   trigger,
+  triggerLabel,
+  triggerClassName = "system-trigger",
+  className = "system-actions",
   children,
 }: {
   label: string;
   onOpenChange?: (open: boolean) => void;
   trigger: ReactNode;
+  triggerLabel?: string;
+  triggerClassName?: string;
+  className?: string;
   children: ReactNode;
 }) {
   const id = useId();
+  const [open, setOpen] = useState(false);
   return (
     <div className="system-menu">
-      <button type="button" popoverTarget={id} className="system-trigger" aria-haspopup="dialog">
+      <button
+        type="button"
+        popoverTarget={id}
+        className={triggerClassName}
+        aria-label={triggerLabel}
+        aria-haspopup="dialog"
+        aria-controls={id}
+        aria-expanded={open}
+      >
         {trigger}
       </button>
       <div
         id={id}
-        onToggle={(event) => onOpenChange?.(event.newState === "open")}
+        onToggle={(event) => {
+          const next = event.newState === "open";
+          setOpen(next);
+          onOpenChange?.(next);
+        }}
         popover="auto"
         role="dialog"
         aria-label={label}
-        className="system-actions"
+        className={className}
       >
         {children}
       </div>
