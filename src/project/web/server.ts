@@ -338,7 +338,10 @@ export async function createWebHandler(
       }),
     };
   };
-  const system = () => systemStatus(dir, options.sourceRoot);
+  const system = () => ({
+    ...systemStatus(dir, options.sourceRoot),
+    upgrading: keyedLockHeld(dir, "upgrade"),
+  });
   const routes: Route[] = [
     {
       method: "GET",
@@ -505,10 +508,11 @@ export async function createWebHandler(
       run: (_, { body }) => {
         const target = body.target;
         if (target !== "hub" && target !== "web") throw failure(2, "Expected hub or web");
+        if (keyedLockHeld(dir, "upgrade")) throw failure(4, "更新中です");
         const { generation } = system()[target];
         if (body.generation !== undefined && generation !== body.generation)
-          throw failure(4, "Runtime generation changed");
-        if (!generation) throw failure(4, target + " is stopped");
+          throw failure(4, "稼働状態が変わりました。再確認してください");
+        if (!generation) throw failure(4, "サービスは停止中です");
         const opId = randomUUID();
         return { ...issue({ kind: "system.restart", target, generation, opId }), opId };
       },

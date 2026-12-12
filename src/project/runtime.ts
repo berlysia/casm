@@ -163,6 +163,7 @@ export function systemStatus(dir: string, root = source) {
     const current = hashes[`${target}CodeHash`];
     return {
       running: record !== null,
+      restarting: !!pending(dir, target)?.requested,
       generation: record?.generation ?? null,
       bootCodeHash: record?.bootCodeHash ?? null,
       currentCodeHash: current,
@@ -180,14 +181,15 @@ type Operation = {
   state: "pending" | "done" | "failed";
   error?: string;
   generation: string;
+  successor?: string;
   deadline: number;
   requested: boolean;
 };
 const operationId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
-function operation(dir: string, opId: string) {
+function operation(dir: string, opId: string, checkDeadline = true) {
   if (!operationId.test(opId)) return null;
   const op = read<Operation>(dir, "op-" + opId);
-  if (op?.state === "pending" && Date.now() >= op.deadline)
+  if (checkDeadline && op?.state === "pending" && Date.now() >= op.deadline)
     return { ...op, state: "failed" as const, error: "Timed out waiting for the new generation" };
   return op;
 }
@@ -197,9 +199,21 @@ export function restartStatus(dir: string, id: string) {
   const { opId, target, state, error } = op;
   return { opId, target, state, ...(error ? { error } : {}) };
 }
-export function pending(dir: string, target: Target) {
+export function restartConfirmed(dir: string, id: string, target: Target, root = source) {
+  const op = operation(dir, id);
+  const service = systemStatus(dir, root)[target];
+  return (
+    op?.state === "done" &&
+    op.target === target &&
+    service.running &&
+    service.generation !== op.generation &&
+    service.generation === op.successor &&
+    !service.updateAvailable
+  );
+}
+export function pending(dir: string, target: Target, checkDeadline = true) {
   const id = read<string>(dir, "restart-" + target);
-  const op = id && operation(dir, id);
+  const op = id && operation(dir, id, checkDeadline);
   return op && op.state === "pending" ? op : null;
 }
 function locked<T>(dir: string, target: Target, fn: () => T): T {
@@ -246,7 +260,8 @@ export function registerRuntime(
     if (live(dir, target)) throw failure(4, target + " is already running");
     write(dir, target, record);
     const op = pending(dir, target);
-    if (op?.requested) write(dir, "op-" + op.opId, { ...op, state: "done" });
+    if (op?.requested)
+      write(dir, "op-" + op.opId, { ...op, state: "done", successor: record.generation });
   });
   // Called once listeners and service locks have been released. The replacement inherits
   // the service's environment, working directory and Node options, even for a Web-initiated restart.
@@ -257,7 +272,9 @@ export function registerRuntime(
     locked(dir, target, () => {
       if (read<Runtime>(dir, target)?.generation !== record.generation) return false;
       unlinkSync(pathFor(dir, target));
-      const op = pending(dir, target);
+      // A slow drain may outlast the caller's wait. The owner already received
+      // SIGTERM and must still hand off this exact request, even after timeout.
+      const op = pending(dir, target, false);
       if (!op?.requested || op.generation !== record.generation) return false;
       if (record.managed) return true;
       const fail = (error: Error) =>
@@ -311,8 +328,8 @@ export function prepareRestart(
   const record = locked(dir, target, () => {
     const current = live(dir, target);
     if (!current || current.generation !== generation)
-      throw failure(4, target + " generation changed or stopped");
-    if (pending(dir, target)) throw failure(4, target + " restart already pending");
+      throw failure(4, "再起動の対象が変わりました。状態を確認して再試行してください");
+    if (pending(dir, target)) throw failure(4, "すでに再起動中です");
     const op: Operation = {
       opId,
       target,
@@ -338,7 +355,7 @@ export function prepareRestart(
           current.pid !== record.pid ||
           current.processStart !== record.processStart
         )
-          throw new Error("Runtime generation changed");
+          throw new Error("再起動の対象が変わりました。状態を確認して再試行してください");
         write(dir, "op-" + opId, { ...op, requested: true });
         process.kill(current.pid, "SIGTERM");
       } catch (error) {
@@ -435,9 +452,13 @@ async function managerRestart(
   }
 }
 
-export async function restart(dir: string, target: Target) {
+export async function restart(
+  dir: string,
+  target: Target,
+  generation = live(dir, target)?.generation ?? null,
+) {
   const id = randomUUID();
-  prepareRestart(dir, target, live(dir, target)?.generation ?? null, id).dispatch();
+  prepareRestart(dir, target, generation, id).dispatch();
   for (;;) {
     const op = restartStatus(dir, id)!;
     if (op.state === "failed") throw failure(4, op.error!);
