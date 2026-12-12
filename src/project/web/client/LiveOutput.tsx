@@ -1,22 +1,28 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, Loader2, Terminal } from "lucide-react";
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import type { LiveSnapshot } from "../types.ts";
 import { SanitizedContent } from "./SanitizedContent.tsx";
 import { projectKey, threadBase } from "./data.ts";
 import { Badge } from "./ui/index.tsx";
 import { useWorkspace } from "./workspace-context.ts";
 
+export const LiveMessageTarget = createContext<HTMLDivElement | null>(null);
+
 export function LiveOutput({ thread }: { thread: string }) {
   const { project } = useWorkspace();
   const cache = useQueryClient();
+  const messageTarget = useContext(LiveMessageTarget);
   const [snapshot, setSnapshot] = useState<LiveSnapshot>();
   const [closed, setClosed] = useState(false);
   const [status, setStatus] = useState("");
   useEffect(() => {
     const stream = new EventSource(threadBase(project, thread) + "/live");
     stream.addEventListener("live", (event) => {
-      setSnapshot(JSON.parse(event.data));
+      const next: LiveSnapshot = JSON.parse(event.data);
+      // The thread query controls the handoff to recorded conversation rows.
+      if (next.running) setSnapshot(next);
       setStatus("");
     });
     stream.addEventListener("done", () => {
@@ -31,13 +37,15 @@ export function LiveOutput({ thread }: { thread: string }) {
     });
     return () => stream.close();
   }, [cache, project, thread]);
+  const message = snapshot?.text.trim() && (
+    <div className="live-progress msg msg-left" role="status">
+      <span className="live-progress-label">作業中の発言</span>
+      <SanitizedContent className="msg-bubble" text={snapshot.text} limit={Infinity} />
+    </div>
+  );
   return (
     <>
-      {snapshot?.text && (
-        <div className="live-progress">
-          <SanitizedContent className="msg-bubble mt-2" text={snapshot.text} limit={Infinity} />
-        </div>
-      )}
+      {messageTarget ? createPortal(message, messageTarget) : thread === "coord" && message}
       <details
         className="working-panel mt-2"
         data-streaming={!closed && (snapshot?.running ?? true)}
