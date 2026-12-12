@@ -1,4 +1,4 @@
-import { DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
+import { DeliveryNotice, DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
 import { ArrowUpRight } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 import { describePlan } from "../../types.ts";
@@ -34,7 +34,8 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
     rememberRow(scroll, position);
   }, [pending, plan, positions]);
   const verify = diagnostics?.threads[owner.thread]?.verifyState;
-  const reason = (delivery ?? owner.delivery)?.reason;
+  const automation = owner.delivery?.automation;
+  const reason = automation?.state === "excluded" ? null : (delivery ?? owner.delivery)?.reason;
   return (
     <div className="msg msg-left msg-card" data-card={`delivery:${owner.thread}`}>
       <Card className="card-delivery">
@@ -75,6 +76,7 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
             {reason && `（${reason}）`}
           </p>
         )}
+        <DeliveryNotice automation={automation} />
         <div className="option-list">
           <div className="option-item">
             <DeliveryPlanButton

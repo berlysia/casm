@@ -150,10 +150,29 @@ test("manual delivery is visible until the signed plan is accepted", async (t) =
     ),
   );
   const path = "/api/p/demo/decisions";
+  async function automation() {
+    const inbox = await webJson(server, "/api/p/demo/inbox");
+    return inbox.threads.find((v: { thread: string }) => v.thread === w.thread).delivery.automation;
+  }
+  assert.deepEqual(await automation(), { state: "manual" });
   const queue = await webJson(server, path);
   assert.equal(queue.counts.delivery, 1);
   assert.equal(queue.items[0].id, "delivery:" + w.thread);
+  const config = readConfig(w.dir, "demo");
+  setPolicy(
+    w.dir,
+    "demo",
+    { ...policyOf(config), delivery: { mode: "auto" } },
+    { assurance: "tty" },
+    { ...config, policyRevision: config.policyRevision ?? 0 },
+  );
+  assert.deepEqual(await automation(), { state: "waiting" });
+  const reason = "保護パスに変更があります";
+  append(w.dir, "demo", { kind: "delivery.gate", origin: "hub", thread: w.thread, reason });
+  assert.deepEqual(await automation(), { state: "excluded", reason });
+  assert.equal((await webJson(server, path)).items[0].reason, reason);
   const plan = w.plan();
   w.approve(plan.id);
+  assert.deepEqual(await automation(), { state: "approved" });
   assert.equal((await webJson(server, path)).counts.total, 0);
 });

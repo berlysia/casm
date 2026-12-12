@@ -1,6 +1,27 @@
 import { GitMerge } from "lucide-react";
-import type { DeliveryPlan } from "../../types.ts";
+import type { DeliveryAutomation, DeliveryPlan } from "../../types.ts";
 import { Button, cn, type ButtonProps } from "./ui/index.tsx";
+
+export function DeliveryNotice({ automation }: { automation: DeliveryAutomation | undefined }) {
+  if (!automation) return null;
+  const { state } = automation;
+  const [label, detail] = {
+    waiting: ["自動統合は有効・取り込み待ち", "検査を通過すると自動で統合されます。"],
+    running: ["自動統合中", "手動の承認は不要です。"],
+    approved: ["手動で承認済み", "納品を進めています。"],
+    excluded: ["自動統合は有効・この案件は対象外", "手動で統合するか判断してください。"],
+    manual: ["自動統合は無効", "統合するには手動で承認してください。"],
+  }[state];
+  return (
+    <span className="block text-sm [overflow-wrap:anywhere]" role="status">
+      <strong className={state === "excluded" ? "text-[var(--amber-fg)]" : "text-[var(--fg)]"}>
+        {label}
+      </strong>
+      {state === "excluded" && <span className="block">{automation.reason}</span>}
+      <span className="block text-[var(--fg-secondary)]">{detail}</span>
+    </span>
+  );
+}
 
 export function DeliveryPlanButton({
   plan,

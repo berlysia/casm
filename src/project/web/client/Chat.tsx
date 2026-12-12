@@ -370,19 +370,27 @@ function MessageBubble({
       className={`msg msg-${side}${tone ? " msg-" + tone : ""}${undelivered ? " is-undelivered" : ""}`}
     >
       <div className="msg-meta">
-        {onReply && (
-          <button type="button" className="reply-action" onClick={onReply}>
-            <CornerUpLeft className="size-3" aria-hidden="true" />
-            返信
-          </button>
-        )}
         {mentions?.length ? <MentionedThreads mentions={mentions} /> : null}
         <span className="msg-who">{who}</span>
-        <Time at={at} />
         {tainted && <span className="badge badge-tainted">外を読んだ</span>}
       </div>
-      {text && <SanitizedContent className="msg-bubble" text={text} />}
-      {!!attachments?.length && <MessageAttachments files={attachments} />}
+      <div className="msg-content">
+        <div className="msg-body">
+          {text && <SanitizedContent className="msg-bubble" text={text} />}
+          {!!attachments?.length && <MessageAttachments files={attachments} />}
+        </div>
+        {(at || onReply) && (
+          <div className="msg-meta msg-footer">
+            <Time at={at} />
+            {onReply && (
+              <button type="button" className="reply-action" onClick={onReply}>
+                <CornerUpLeft className="size-3" aria-hidden="true" />
+                返信
+              </button>
+            )}
+          </div>
+        )}
+      </div>
       {sending && (
         <div className="msg-flag msg-flag-sending" role="status">
           <Loader2 className="size-3 animate-spin" aria-hidden="true" /> 送信中

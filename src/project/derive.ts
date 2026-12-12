@@ -1,7 +1,7 @@
 // casm project: thread and card state, derived from the ledger and each thread's casm record.
 // Nothing here writes; the hub and the CLI act on what this returns.
 import { queueIndex } from "./queue-state.ts";
-import { deliveryState } from "./delivery-state.ts";
+import { approvedDelivery, deliveryState } from "./delivery-state.ts";
 import { createHash } from "node:crypto";
 import type { SessionRecord } from "../state.ts";
 import { COORD, LEDGER_VERSION } from "./store.ts";
@@ -10,6 +10,7 @@ import type {
   Card,
   Decision,
   DecisionsResponse,
+  DeliveryAutomation,
   Event,
   Option,
   ThreadState,
@@ -363,6 +364,56 @@ export function deriveAll(events: Event[], recordOf: RecordLookup): ThreadView[]
   return ids.map((thread) => deriveThread(events, thread, recordOf, cards));
 }
 
+function deliveryGate(events: Event[], thread: string) {
+  const last = events.findLast(
+    (e) =>
+      e.thread === thread &&
+      ["delivery.gate", "delivery.progress", "delivery.approved", "thread.closed"].includes(e.kind),
+  );
+  return last?.kind === "delivery.gate" ? last : undefined;
+}
+
+export function automaticBlock(view: ThreadView) {
+  if (view.cards.some(isOpen)) return "未回答のカードがあります";
+  if (view.undelivered.length) return "未配達の入力があります";
+  if (view.rejected) return "プロトコル拒否があります";
+  if (view.directTainted) return "スレッドが直接外部を参照しました";
+}
+
+function excluded(reason: string): DeliveryAutomation {
+  return { state: "excluded", reason };
+}
+
+// Policy alone cannot tell us who approved a delivery already in flight.
+export function deliveryAutomation(
+  events: Event[],
+  view: ThreadView,
+  mode: AutonomyPolicy["delivery"]["mode"],
+  authorized: boolean,
+  verifying: boolean,
+): DeliveryAutomation {
+  const { delivery, thread } = view;
+  if (delivery?.owner === "hub") {
+    const approval = approvedDelivery(events, thread);
+    if (approval) return { state: approval.auto ? "running" : "approved" };
+    // Updating the worktree can precede approval in either policy.
+    return { state: mode === "auto" ? "waiting" : "manual" };
+  }
+  if (mode === "manual") return { state: "manual" };
+  if (delivery?.reason) return excluded(delivery.reason);
+  if (delivery?.stage === "integrated") return excluded("中間統合後の納品には承認が必要です");
+  if (delivery?.stage !== "review") return excluded(delivery?.next ?? "作業が完了していません");
+  if (!view.casmId || !view.handle || !view.branch)
+    return excluded("作業セッションまたは作業枝を確認できません");
+  if (!authorized) return excluded("端末または passkey による自動取り込みの設定承認が必要です");
+  const block = automaticBlock(view);
+  if (block) return excluded(block);
+  if (view.state !== "review_ready") return excluded("スレッドがレビュー待ちの状態ではありません");
+  const gate = deliveryGate(events, thread);
+  if (gate && !verifying) return excluded(String(gate.reason));
+  return { state: "waiting" };
+}
+
 export function decisionsOf(
   events: Event[],
   views: ThreadView[],
@@ -377,13 +428,7 @@ export function decisionsOf(
       for (const card of open)
         items.push({ id: card.card, kind: "ask", thread, title, reason: card.question, card });
     if (ssh?.operations.includes(thread)) continue;
-    const gate = events.findLast(
-      (e) =>
-        e.thread === thread &&
-        ["delivery.gate", "delivery.progress", "delivery.approved", "thread.closed"].includes(
-          e.kind,
-        ),
-    );
+    const gate = deliveryGate(events, thread);
     if (
       delivery &&
       (["stopped", "cleanup", "legacy"].includes(delivery.stage) ||
@@ -404,13 +449,11 @@ export function decisionsOf(
       (["conflict", "integrated"].includes(delivery.stage) ||
         (delivery.stage === "review" &&
           view.state === "review_ready" &&
-          (policy.delivery.mode === "manual" || gate?.kind === "delivery.gate")))
+          (policy.delivery.mode === "manual" || gate)))
     ) {
       const reason =
         delivery.reason ??
-        (policy.delivery.mode === "auto" && gate?.kind === "delivery.gate"
-          ? String(gate.reason)
-          : delivery.next);
+        (policy.delivery.mode === "auto" && gate ? String(gate.reason) : delivery.next);
       items.push({
         kind: "delivery",
         id: "delivery:" + thread,
