@@ -3622,3 +3622,75 @@ button[aria-busy="true"]:disabled {
     padding-inline: 0.25rem;
   }
 }
+
+/* Mermaid diagrams in sanitized Markdown */
+.md .mermaid {
+  margin: 0.6rem 0;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.65rem;
+  color: var(--fg);
+  background: var(--bg-surface);
+}
+.mermaid > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  padding: 0.35rem;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
+}
+.md .mermaid button {
+  padding: 0.35rem 0.6rem;
+  color: var(--accent-fg);
+  font-size: 0.8rem;
+  border-radius: 0.4rem;
+  cursor: pointer;
+}
+.md .mermaid button:hover {
+  background: var(--accent-bg);
+}
+.mermaid button:last-child {
+  margin-left: auto;
+}
+.mermaid-scroll {
+  overflow: auto;
+  max-height: 70vh;
+  padding: 0.5rem;
+}
+.mermaid-scroll svg {
+  --_bg: var(--bg-surface);
+  --_fg: var(--fg);
+  --_m: var(--fg-secondary);
+  --_l: var(--muted);
+  --_s: var(--accent-bg);
+  --_a: var(--bg-subtle);
+  --_b: var(--accent);
+  --_c: var(--teal);
+  --_fm: monospace;
+  --_hw: bold;
+  --_tw: bold;
+  display: block;
+  margin: auto;
+  height: auto;
+  max-width: 100%;
+  font: 16px sans-serif;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-transform: none;
+  direction: ltr;
+  cursor: zoom-in;
+}
+.mermaid-scroll.expanded svg {
+  max-width: none;
+  width: max(150%, 36rem);
+  cursor: zoom-out;
+}
+.md .mermaid pre {
+  margin: 0;
+  padding: 0.75rem;
+  color: var(--fg);
+  background: var(--bg-surface);
+}

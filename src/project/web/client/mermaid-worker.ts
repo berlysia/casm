@@ -1,10 +1,7 @@
-// The dedicated worker is terminated on timeout, including synchronous layout.
-self.onmessage = async ({ data }: MessageEvent<string>) => {
-  try {
-    const { render } = await import("./vendor/pele.mjs");
-    const { svg, links } = render(data);
-    self.postMessage(!links.length && svg.length <= 512_000 ? svg : null);
-  } catch {
-    self.postMessage(null);
-  }
-};
+import { renderXml } from "./mermaid-render.ts";
+
+self.addEventListener("message", async ({ data }: MessageEvent<string>) => {
+  const svg = await renderXml(data);
+  // Dedicated workers have no targetOrigin argument.
+  self.postMessage(svg, {});
+});
