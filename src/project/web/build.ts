@@ -64,10 +64,11 @@ export async function buildWeb({ outdir = defaultOutdir }: BuildOptions = {}): P
   const output = join(staging, "site");
   try {
     const app = join(client, "main.tsx");
+    const worker = join(client, "mermaid-worker.ts");
     const diffStyle = fileURLToPath(import.meta.resolve("diff2html/bundles/css/diff2html.min.css"));
     const { metafile } = await build({
       absWorkingDir: root,
-      entryPoints: { app, "diff-style": diffStyle },
+      entryPoints: { app, "mermaid-worker": worker, "diff-style": diffStyle },
       tsconfig: join(client, "tsconfig.json"),
       format: "esm",
       bundle: true,
@@ -113,6 +114,8 @@ export async function buildWeb({ outdir = defaultOutdir }: BuildOptions = {}): P
       }
     }
     const scriptPath = entries.get(app);
+    const workerPath = entries.get(worker);
+    if (!workerPath) throw new Error("Missing Mermaid worker");
     const diffStylePath = entries.get(diffStyle);
     if (scriptPath === undefined || stylePath === undefined || diffStylePath === undefined)
       throw new Error("Web build did not emit its script and stylesheet");
@@ -129,7 +132,7 @@ export async function buildWeb({ outdir = defaultOutdir }: BuildOptions = {}): P
       throw new Error("Web index template is missing a build placeholder");
     const html = template
       .replace(stamp, `data-static-hash="${staticHash}" data-revision="${revision}"`)
-      .replace(scriptSrc, `src="${scriptPath}"`)
+      .replace(scriptSrc, `src="${scriptPath}" data-mermaid-worker="${workerPath}"`)
       .replace(styleHref, `href="${stylePath}"`)
       .replace(diffHref, `data-diff-css="${diffStylePath}"`);
     writeFileSync(join(output, "index.html"), html);
