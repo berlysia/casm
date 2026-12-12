@@ -197,7 +197,7 @@ export function restartStatus(dir: string, id: string) {
   const { opId, target, state, error } = op;
   return { opId, target, state, ...(error ? { error } : {}) };
 }
-function pending(dir: string, target: Target) {
+export function pending(dir: string, target: Target) {
   const id = read<string>(dir, "restart-" + target);
   const op = id && operation(dir, id);
   return op && op.state === "pending" ? op : null;

@@ -17,6 +17,7 @@ export type Bound =
     }
   | { kind: "hub.start" }
   | { kind: "coordinator.renew"; project: string; casmId: string }
+  | { kind: "system.upgrade"; plan: import("./upgrade.ts").Plan; opId: string }
   | { kind: "system.restart"; target: "web" | "hub"; generation: string | null; opId: string }
   | { kind: "card"; project: string; card: string; option: number; cardSha256: string }
   | { kind: "close"; project: string; thread: string; verdict: string | null; plan?: DeliveryPlan }

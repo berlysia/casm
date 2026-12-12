@@ -6,6 +6,7 @@ import type { Socket } from "node:net";
 import { join } from "node:path";
 import { Duplex } from "node:stream";
 import { test } from "node:test";
+import { webUpgrade } from "../src/project/web/upgrade.ts";
 import { registerRuntime } from "../src/project/runtime.ts";
 import { createEnrollToken } from "../src/project/web/credentials.ts";
 import { createWebHandler } from "../src/project/web/server.ts";
@@ -252,6 +253,84 @@ test("a person renews only the signed failed project session and the ledger keep
     assert.equal(event.assurance, "passkey");
     assert.equal(event.signature, credential.response.signature);
   } finally {
+    w.cleanup();
+  }
+});
+
+test("upgrade binds the fixed main revision, rejects replay and persists a failed build", async (t) => {
+  const w = await windowBox();
+  const managed = { INVOCATION_ID: "test", XPC_SERVICE_NAME: "test" };
+  let stop = registerRuntime(w.dir, "web", managed);
+  try {
+    const passkey = await enroll(w);
+    const path = "/api/system/upgrade";
+    const to = "b".repeat(40);
+    // Only this handler's child processes see the stand-ins. No network or service manager.
+    w.env.PATH = w.root + ":" + w.bin;
+    writeFileSync(
+      join(w.root, "git"),
+      `#!/bin/sh
+echo "$*" >> calls
+case "$*" in
+  "rev-parse HEAD") echo ${to} ;;
+  "rev-parse --verify HEAD") echo ${"a".repeat(40)} ;;
+  "rev-parse --verify refs/remotes/origin/main") echo ${to} ;;
+  "rev-parse --abbrev-ref HEAD") echo main ;;
+  "rev-list --count "*) echo 3 ;;
+  "rev-parse --show-prefix"|"fetch "*|"status --porcelain"|"merge-base "*|"merge --ff-only ${to}") ;;
+  *) exit 1 ;;
+esac
+`,
+      { mode: 0o700 },
+    );
+    writeFileSync(join(w.root, "pnpm"), '#!/bin/sh\necho "$*" >> calls\n[ "$1" = install ]\n', {
+      mode: 0o700,
+    });
+    const post = (body: unknown) => w.call(path, body).json();
+    const challenge = (body: unknown) => w.call(path + "-challenge", body).json();
+    const check = await w.call(path + "-check", {}).json();
+    assert.equal(check.value.behind, 3);
+    assert.equal((await challenge({ to, ref: "other" })).status, 400);
+    assert.equal((await challenge({ to: "other" })).status, 409);
+    const { value } = await challenge({ to });
+    const { opId } = value;
+    assert.equal((await post({ opId })).status, 400);
+    const credential = passkey.assert(value.challenge);
+    assert.equal((await post({ opId: "other", credential })).status, 400);
+    assert.equal((await post({ opId, credential, command: "other" })).status, 400);
+    assert.equal((await post({ opId, credential })).status, 200);
+    assert.equal((await post({ opId, credential })).status, 400);
+    const file = join(w.dir, "runtime", "upgrade.json");
+    await until(() => JSON.parse(readFileSync(file, "utf8")).state === "failed", 5000);
+    assert.deepEqual((await w.call(path).json()).value.job, {
+      opId,
+      to,
+      state: "failed",
+      phase: "build",
+    });
+    const calls = readFileSync(join(w.root, "calls"), "utf8");
+    assert.match(calls, /fetch .* origin refs\/heads\/main:refs\/remotes\/origin\/main/);
+    assert.ok(
+      calls.includes("merge --ff-only " + to + "\ninstall --frozen-lockfile\nrun build:web"),
+    );
+    // Retry with successful tools, and simulate the service manager's new generation.
+    writeFileSync(join(w.root, "pnpm"), "#!/bin/sh\nexit 0\n");
+    const signal = t.mock.method(process, "kill", () => true);
+    const next = (await challenge({ to })).value;
+    assert.equal(
+      (await post({ opId: next.opId, credential: passkey.assert(next.challenge) })).status,
+      200,
+    );
+    assert.equal((await challenge({ to })).status, 409);
+    await until(() => signal.mock.callCount() === 1, 5000);
+    assert.equal((await w.call(path).json()).value.job.state, "pending");
+    stop();
+    stop = registerRuntime(w.dir, "web", managed);
+    const replacement = webUpgrade(w.dir, () => to, w.sourceRoot, w.env);
+    assert.deepEqual(replacement.status(), { opId: next.opId, to, state: "done", phase: "web" });
+    assert.equal((await w.call(path).json()).value.job.state, "done");
+  } finally {
+    stop();
     w.cleanup();
   }
 });

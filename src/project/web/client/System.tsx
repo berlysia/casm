@@ -1,3 +1,4 @@
+import { useUpgrade } from "./useUpgrade.ts";
 import {
   ArrowDownToLine,
   ChevronDown,
@@ -101,7 +102,8 @@ export function SystemMenu() {
   const { state, changed, refresh } = useContext(System);
   const [theme, setTheme] = useTheme();
   const [restarting, setRestarting] = useState<"web" | "hub">();
-  const busy = restarting !== undefined;
+  const upgrade = useUpgrade();
+  const busy = restarting !== undefined || upgrade.busy;
   const [webRestarted, setWebRestarted] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const composing = useRef(false);
@@ -201,10 +203,11 @@ export function SystemMenu() {
       )}
       <Popover
         label="システムと表示設定"
+        onOpenChange={upgrade.setOpen}
         trigger={
           <>
             <Server className="size-3.5 text-[var(--muted)] shrink-0" aria-hidden="true" />
-            <span className="system-trigger-label">システム</span>
+            <span className="system-trigger-label">{upgrade.busy ? "更新中…" : "システム"}</span>
             {hasUpdate && (
               <>
                 <span className="system-dot" aria-hidden="true" />
@@ -223,6 +226,54 @@ export function SystemMenu() {
             {hasUpdate && <Badge tone="amber">新しいコードあり</Badge>}
           </div>
 
+          <section
+            className="space-y-1.5 rounded-lg border border-[var(--border)] p-2.5 text-xs"
+            aria-label="配信版の更新"
+          >
+            <div aria-live="polite" className="space-y-1">
+              {upgrade.message && (
+                <div className={upgrade.failed ? "text-[var(--red)]" : "font-semibold"}>
+                  {upgrade.message}
+                </div>
+              )}
+              {!upgrade.busy && (
+                <div className="flex items-center justify-between gap-2">
+                  <strong>{upgrade.summary}</strong>
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    disabled={busy || upgrade.checking}
+                    onClick={upgrade.refresh}
+                  >
+                    再確認
+                  </Button>
+                </div>
+              )}
+              {upgrade.error && (
+                <div className="break-words text-[var(--red)]">{upgrade.error}</div>
+              )}
+            </div>
+            {(upgrade.info?.needed || upgrade.signing) && (
+              <>
+                <p className="m-0 text-[var(--muted)]">
+                  パスキーで承認すると、ビルド後に Web を再起動します。Hub
+                  は変更があれば先に再起動します。実行中のスレッドは継続します。
+                </p>
+                <Button
+                  size="xs"
+                  variant="primary"
+                  className="mt-1.5 w-full"
+                  disabled={busy || !upgrade.canStart}
+                  pending={upgrade.signing ? "本人確認中…" : undefined}
+                  onClick={upgrade.start}
+                >
+                  <ArrowDownToLine className="size-3" aria-hidden="true" />
+                  main（{upgrade.info?.to.slice(0, 8)}）に更新
+                </Button>
+              </>
+            )}
+          </section>
+
           {state ? (
             <div className="space-y-2">
               {(["web", "hub"] as const).map((target) => {
@@ -233,8 +284,8 @@ export function SystemMenu() {
                     key={target}
                     className="rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] p-2.5 space-y-2"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 whitespace-nowrap">
                         <span
                           aria-hidden="true"
                           className={cn(
@@ -247,9 +298,9 @@ export function SystemMenu() {
                           {svc.running ? "稼働中" : "停止中"}
                         </Badge>
                         {svc.updateAvailable ? (
-                          <Badge tone="amber">更新あり</Badge>
+                          <Badge tone="amber">再起動待ち</Badge>
                         ) : (
-                          <Badge tone="subtle">更新なし</Badge>
+                          <Badge tone="subtle">変更なし</Badge>
                         )}
                       </div>
                       <Button
