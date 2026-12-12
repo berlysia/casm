@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { sweep } from "../src/project/hub.ts";
 import { close, recordTarget } from "../src/project/human.ts";
 import { setVerify, append } from "../src/project/store.ts";
-import { allThreads } from "../src/project/thread.ts";
+import { allThreads, newThread, threadView } from "../src/project/thread.ts";
 import { approvedDelivery } from "../src/project/delivery-state.ts";
 import { deliveryPlan, resumeDeliveries } from "../src/project/delivery.ts";
 import { digest } from "../src/project/coordinator.ts";
@@ -18,7 +18,7 @@ import { createServer } from "node:http";
 import { createWebHandler } from "../src/project/web/server.ts";
 import { createEnrollToken } from "../src/project/web/credentials.ts";
 import { SoftAuthenticator } from "./soft-authenticator.ts";
-import { human, webJson } from "./project-helpers.ts";
+import { human, settle, webJson } from "./project-helpers.ts";
 import { fixture } from "./project-delivery-fixture.ts";
 
 test("delivery starts at the fetched origin HEAD and one tty approval covers PR, merge and cleanup", async (t) => {
@@ -95,27 +95,6 @@ test("clean upstream advances get a new snapshot and verification before approva
   assert.equal(w.view().state, "done");
 });
 
-test("conflicts after signing expand in the worker and resolution requires a new plan", async (t) => {
-  const w = await fixture(t);
-  const p = w.plan();
-  w.approve(p.id);
-  w.advance("out.txt");
-  w.run();
-  assert.equal(w.view().delivery?.stage, "conflict");
-  assert.match(git(w.tree.path, "ls-files", "-u"), /out.txt/);
-  assert.ok(w.events().some((e) => e.kind === "message" && e.thread === w.thread));
-  assert.ok(w.events().some((e) => e.kind === "report" && e.about === w.thread));
-  assert.equal(w.remote(), "");
-  writeFileSync(join(w.tree.path, "out.txt"), "resolved\n");
-  const record = readRecord(w.dir, w.casmId);
-  snapshot(record, w.env);
-  saveRecord(w.dir, record);
-  assert.throws(() => w.approve(p.id), { exitCode: 4 });
-  w.approve(w.plan().id);
-  w.run();
-  assert.equal(w.view().state, "done");
-});
-
 test("a restarted hub reuses the PR and guards cleanup against replacement of either ref", async (t) => {
   const w = await fixture(t);
   const plan = w.plan();
@@ -182,7 +161,7 @@ test("an already created PR survives interruption before its ledger receipt", as
   w.approve(p.id);
   git(w.repo, "push", "origin", p.head + ":refs/heads/" + p.branch);
   writeFileSync(
-    join(w.bare, "pull.json"),
+    join(w.bare, "pull-7.json"),
     JSON.stringify({
       state: "OPEN",
       number: 7,
@@ -259,20 +238,172 @@ test("an externally completed delivery only auto closes after remote ancestry an
   assert.equal(w.events().findLast((e) => e.kind === "thread.closed")?.cleaned, true);
 });
 
-test("a clean advance after signing never publishes the replacement head without approval", async (t) => {
+for (const conflict of [false, true]) {
+  test("manual approvals are delivered in receipt order, conflict=" + conflict, async (t) => {
+    const w = await fixture(t);
+    w.setResult('@casm {"kind":"state","state":"review_ready","reason":"another worker"}');
+    const first = await newThread(
+      w.dir,
+      { ...w.env, FAKE_WRITE: conflict ? "out.txt" : "first.txt" },
+      {
+        project: "demo",
+        origin: "human",
+        agent: "codex",
+        brief: "first delivery",
+        mode: "worktree",
+      },
+    );
+    await settle(w.dir);
+    // Approve in the opposite order to creation and sweep both while the first awaits checks.
+    const plan = deliveryPlan(w.dir, "demo", first.thread, w.env);
+    close(w.dir, "demo", first.thread, "adopted", w.env, human, { planId: plan.id });
+    const second = w.plan();
+    w.approve(second.id);
+    const run = (over = {}) =>
+      resumeDeliveries(w.dir, "demo", allThreads(w.dir, "demo"), { ...w.env, ...over });
+    w.run(); // A sweep limited to the second worker must still see the earlier receipt.
+    assert.equal(w.remote(), "");
+    run({ WAIT_CHECKS: "1" });
+    run({ WAIT_CHECKS: "1" });
+    assert.equal(threadView(w.dir, "demo", first.thread).delivery?.stage, "checks");
+    assert.equal(w.remote(), "");
+    run();
+    assert.equal(threadView(w.dir, "demo", first.thread).state, "done");
+    run();
+    run();
+    assert.equal(w.events().filter((e) => e.kind === "delivery.approved").length, 2);
+    if (conflict) {
+      assert.equal(w.view().delivery?.stage, "review");
+      assert.match(w.view().delivery!.reason!, /衝突/);
+      assert.equal(approvedDelivery(w.events(), w.thread), undefined);
+      assert.equal(w.remote(), "");
+      assert.equal(git(w.tree.path, "rev-parse", "HEAD"), second.head);
+      assert.equal(git(w.tree.path, "status", "--porcelain"), "");
+      assert.equal(git(w.repo, "rev-parse", "origin/trunk^2"), plan.head);
+      assert.throws(() => w.plan(), /衝突解消中/);
+      assert.match(git(w.tree.path, "ls-files", "-u"), /out.txt/);
+      writeFileSync(join(w.tree.path, "out.txt"), "resolved\n");
+      const record = readRecord(w.dir, w.casmId);
+      snapshot(record, w.env);
+      saveRecord(w.dir, record);
+      assert.throws(() => w.approve(second.id), { exitCode: 4 });
+      w.approve(w.plan().id);
+      run();
+      assert.equal(w.view().state, "done");
+    } else {
+      assert.equal(w.view().state, "done");
+      assert.equal(git(w.repo, "rev-parse", "origin/trunk^2"), second.head);
+      assert.equal(git(w.repo, "rev-parse", "origin/trunk^1^2"), plan.head);
+      for (const [head, path] of [
+        [plan.head, "first.txt"],
+        [second.head, "out.txt"],
+      ] as const)
+        assert.equal(
+          git(w.repo, "show", "origin/trunk:" + path),
+          git(w.repo, "show", head + ":" + path),
+        );
+    }
+  });
+}
+
+test("a pending PR leaves other delivery targets free", async (t) => {
   const w = await fixture(t);
-  const old = w.plan();
-  w.approve(old.id);
-  w.advance("another");
+  const second = await newThread(
+    w.dir,
+    { ...w.env, FAKE_WRITE: "independent.txt" },
+    {
+      project: "demo",
+      origin: "human",
+      agent: "codex",
+      brief: "intermediate delivery",
+      mode: "worktree",
+    },
+  );
+  await settle(w.dir);
+  git(w.repo, "branch", "integration", w.initial);
+  recordTarget(w.dir, "demo", second.thread, "integration", { assurance: "tty" });
+  const plan = deliveryPlan(w.dir, "demo", second.thread, w.env);
+  w.approve(w.plan().id);
+  close(w.dir, "demo", second.thread, "adopted", w.env, human, { planId: plan.id });
+  resumeDeliveries(w.dir, "demo", allThreads(w.dir, "demo"), { ...w.env, WAIT_CHECKS: "1" });
+  assert.equal(w.view().delivery?.stage, "checks");
+  assert.equal(threadView(w.dir, "demo", second.thread).delivery?.stage, "integrated");
+  assert.equal(git(w.repo, "rev-parse", "integration^2"), plan.head);
+});
+
+test("a new work commit after approval requires a new approval", async (t) => {
+  const w = await fixture(t);
+  const original = w.plan();
+  w.approve(original.id);
+  writeFileSync(join(w.tree.path, "out.txt"), "subsequent work");
+  const record = readRecord(w.dir, w.casmId);
+  snapshot(record, w.env);
+  saveRecord(w.dir, record);
   w.run();
   assert.equal(w.view().delivery?.stage, "review");
+  assert.equal(approvedDelivery(w.events(), w.thread), undefined);
   assert.equal(w.remote(), "");
-  const next = w.plan();
-  assert.notEqual(next.id, old.id);
-  assert.throws(() => w.approve(old.id), { exitCode: 4 });
-  w.approve(next.id);
+  assert.equal(git(w.tree.path, "status", "--porcelain"), "");
+  assert.throws(() => w.approve(original.id), { exitCode: 4 });
+  w.approve(w.plan().id);
   w.run();
   assert.equal(w.view().state, "done");
+});
+
+for (const success of [true, false]) {
+  test(
+    "verify checks the signed work together with the new base, success=" + success,
+    async (t) => {
+      const w = await fixture(t);
+      const plan = w.plan();
+      const config = setVerify(w.dir, "demo", {
+        command: [
+          "node",
+          "-e",
+          "const fs = require('node:fs'); if (!fs.existsSync('out.txt')) process.exit(2); " +
+            "if (process.cwd() !== process.argv[1] && (!fs.existsSync('later') || process.argv[2] === 'false')) process.exit(1)",
+          w.tree.path,
+          String(success),
+        ],
+      });
+      startVerifies(w.dir, w.env, "demo", config, [w.view()]);
+      await until(() => verifyOf(w.events(), w.thread)?.state === "passed", 5000);
+      w.approve(plan.id);
+      w.advance("later");
+      w.run();
+      assert.equal(w.remote(), "");
+      assert.equal(git(w.tree.path, "rev-parse", "HEAD"), plan.head);
+      await until(
+        () => verifyOf(w.events(), w.thread)?.state === (success ? "passed" : "failed"),
+        5000,
+      );
+      const checked = verifyOf(w.events(), w.thread)!.commit!;
+      assert.equal(git(w.repo, "rev-parse", checked + "^2"), plan.head);
+      assert.equal(
+        git(w.repo, "rev-parse", checked + "^1"),
+        git(w.repo, "rev-parse", "origin/trunk"),
+      );
+      w.run();
+      if (success) assert.equal(w.view().state, "done");
+      else {
+        assert.equal(w.view().delivery?.stage, "review");
+        assert.equal(git(w.tree.path, "status", "--porcelain"), "");
+        assert.equal(w.remote(), "");
+      }
+      assert.equal(approvedDelivery(w.events(), w.thread), undefined);
+    },
+  );
+}
+
+test("a failed required PR check releases the manual approval", async (t) => {
+  const w = await fixture(t);
+  w.approve(w.plan().id);
+  w.run({ FAIL_CHECKS: "1" });
+  assert.equal(w.view().delivery?.stage, "review");
+  assert.match(w.view().delivery!.reason!, /build/);
+  assert.equal(approvedDelivery(w.events(), w.thread), undefined);
+  assert.equal(git(w.tree.path, "status", "--porcelain"), "");
+  assert.equal(git(w.repo, "rev-parse", "origin/trunk"), w.initial);
 });
 
 test("legacy adopted work is reconciled with origin and remaining refs", async (t) => {
