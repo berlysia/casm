@@ -56,11 +56,22 @@ for (const { target, kind, paneName, endpoint, recipient, shot, width } of [
       });
     }
     const humanText = "ライトとダークの両方で、見出しの色を確認してください。";
+    const postedAt = "2026-12-08T01:42:10Z";
+    const deliveredAt = "2026-12-08T01:42:50Z";
+    const delayedAt = "2026-12-08T01:41:00Z";
     const human = append(dir, project, {
       kind: "message",
       origin: "human",
       thread: target,
       text: humanText,
+      at: postedAt,
+    });
+    const delayed = append(dir, project, {
+      kind: "message",
+      origin: "human",
+      thread: target,
+      text: "比較用の画像もお願いします。",
+      at: delayedAt,
     });
     const proxyText = "手元から確認結果の共有をお願いしました。";
     const proxy = append(dir, project, {
@@ -88,8 +99,16 @@ for (const { target, kind, paneName, endpoint, recipient, shot, width } of [
       kind: "delivered",
       origin: "hub",
       thread: target,
-      seqs: [human.seq, proxy.seq, relay.seq],
+      seqs: [human.seq, delayed.seq, proxy.seq, relay.seq],
       turn: 1,
+      at: deliveredAt,
+    });
+    const pending = append(dir, project, {
+      kind: "message",
+      origin: "human",
+      thread: target,
+      text: "説明もお願いします。",
+      at: deliveredAt,
     });
     const sourceOpening = "ダーク表示の見出しを調整しました。";
     const sourceText = [
@@ -163,6 +182,25 @@ for (const { target, kind, paneName, endpoint, recipient, shot, width } of [
 
     const bubble = (item: { seq: number }) => row(item).locator(".msg-bubble");
     const footer = (item: { seq: number }) => row(item).locator(".msg-footer");
+    await expect(footer(human).locator("time")).toHaveCount(1);
+    await expect(footer(human).locator(".delivery-receipt time")).toHaveAttribute(
+      "datetime",
+      deliveredAt,
+    );
+    await expect(footer(delayed).locator("time")).toHaveCount(2);
+    await expect(footer(delayed).locator("time").first()).toHaveAttribute("datetime", delayedAt);
+    await expect(footer(delayed)).toContainText("· 配達済み");
+    await expect(footer(pending).getByRole("note")).toContainText("届け待ち");
+    for (const item of [human, delayed, pending]) {
+      expect(await footer(item).evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+      const boxes = await footer(item).locator(":scope > *").evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const { top, height } = node.getBoundingClientRect();
+          return top + height / 2;
+        }),
+      );
+      expect(Math.max(...boxes) - Math.min(...boxes)).toBeLessThan(1);
+    }
     const [bodyBox, footerBox, humanBody, humanFooter] = await Promise.all([
       bubble(source).boundingBox(),
       footer(source).boundingBox(),
@@ -182,11 +220,13 @@ for (const { target, kind, paneName, endpoint, recipient, shot, width } of [
     }
     const timeline = pane.locator(".chat-scroll");
     expect(await timeline.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     if (process.env.CASM_REPLY_PLACEMENT_SHOTS === "1" && target === worker) {
+      await row(human).evaluate((el) => el.scrollIntoView({ block: "start" }));
       await expect(bubble(human)).toBeInViewport({ ratio: 1 });
-      await expect(footer(source)).toBeInViewport({ ratio: 1 });
+      await expect(footer(pending)).toBeInViewport({ ratio: 1 });
       await page.screenshot({
-        path: new URL(`reply-placement-${width}.png`, shots).pathname,
+        path: new URL(`human-message-footer-${width}.png`, shots).pathname,
         animations: "disabled",
       });
     }
