@@ -365,6 +365,21 @@ function MessageBubble({
   recorded?: boolean;
   onReply?: (() => void) | undefined;
 }) {
+  const receiptAt =
+    !undelivered && deliveredAt && (!queue || queue.deliveryState === "delivered")
+      ? deliveredAt
+      : null;
+  const postedAt = receiptAt && chatTime(at) === chatTime(receiptAt) ? null : at;
+  const pendingLabel =
+    (undelivered || recorded) &&
+    `${queue?.interrupt ? "割り込みの届け待ち" : "届け待ち"}（${reason ?? "配達待ち"}）`;
+  const deliveryLabel =
+    queue?.deliveryState === "delivering"
+      ? "配達中"
+      : queue?.deliveryState === "redelivering"
+        ? "再配達中"
+        : null;
+  const hasStatus = sending || pendingLabel || deliveryLabel || receiptAt;
   return (
     <div
       className={`msg msg-${side}${tone ? " msg-" + tone : ""}${undelivered ? " is-undelivered" : ""}`}
@@ -379,9 +394,26 @@ function MessageBubble({
           {text && <SanitizedContent className="msg-bubble" text={text} />}
           {!!attachments?.length && <MessageAttachments files={attachments} />}
         </div>
-        {(at || onReply) && (
+        {(postedAt || hasStatus || onReply) && (
           <div className="msg-meta msg-footer">
-            <Time at={at} />
+            <Time at={postedAt} />
+            {postedAt && hasStatus && <span aria-hidden="true">·</span>}
+            {sending && (
+              <span className="msg-flag msg-flag-sending" role="status">
+                <Loader2 className="size-3 animate-spin" aria-hidden="true" /> 送信中
+              </span>
+            )}
+            {pendingLabel && (
+              <span className="msg-flag msg-flag-pending" role="note" title={pendingLabel}>
+                {pendingLabel}
+              </span>
+            )}
+            {deliveryLabel && <span className="delivery-receipt">{deliveryLabel}</span>}
+            {receiptAt && (
+              <span className="delivery-receipt">
+                <Check className="size-3" aria-hidden="true" /> 配達済み <Time at={receiptAt} />
+              </span>
+            )}
             {onReply && (
               <button type="button" className="reply-action" onClick={onReply}>
                 <CornerUpLeft className="size-3" aria-hidden="true" />
@@ -391,32 +423,7 @@ function MessageBubble({
           </div>
         )}
       </div>
-      {sending && (
-        <div className="msg-flag msg-flag-sending" role="status">
-          <Loader2 className="size-3 animate-spin" aria-hidden="true" /> 送信中
-        </div>
-      )}
-      {(undelivered || recorded) && (
-        <div className="msg-flag msg-flag-pending" role="note">
-          {queue?.interrupt ? "割り込みの届け待ち" : "届け待ち"}（{reason ?? "配達待ち"}）
-        </div>
-      )}
-      {queue?.deliveryState === "delivering" && <span className="delivery-receipt">配達中</span>}
-      {queue?.deliveryState === "redelivering" && (
-        <span className="delivery-receipt">再配達中</span>
-      )}
       {children}
-      {!undelivered && deliveredAt && (!queue || queue.deliveryState === "delivered") && (
-        <div className="delivery-receipt">
-          <Check className="size-3" aria-hidden="true" /> 配達済み{" "}
-          <time dateTime={deliveredAt} title={formatTime(deliveredAt)}>
-            {new Date(deliveredAt).toLocaleTimeString("ja-JP", {
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
-          </time>
-        </div>
-      )}
     </div>
   );
 }
