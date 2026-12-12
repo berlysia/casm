@@ -237,7 +237,7 @@ for (const [width, target] of [
 
     await form.getByRole("button", { name: "添付", exact: true }).click();
     await pick.getByRole("button", { name: "プロジェクトの棚から選ぶ" }).click();
-    await pick.getByRole("button", { name: new RegExp(shelfPath) }).click();
+    await pick.getByRole("button", { name: new RegExp(shelfPath.slice(6)) }).click();
     await expect(strip).toContainText("checklist.md");
     await expect(send).toBeEnabled();
     await pane.getByRole("button", { name: "編集欄に戻す" }).click();

@@ -403,12 +403,17 @@ for (const [width, height] of [
     const library = page.getByRole("dialog", { name: "記憶と棚" });
     for (const name of ["記憶", "棚"]) {
       await list.getByRole("button", { name: new RegExp(name) }).click();
+      const group = library.locator(".library-group-head");
+      if (name === "棚") await group.click();
       const item = library.locator(".library-item");
       await expect(item).toBeVisible();
       await fits(page, name + "の一覧");
       await item.click();
-      await expect(library.locator(".library-reader-body")).toContainText(path);
+      const slides = page.getByRole("dialog", { name: "棚のファイル" });
+      const body = name === "棚" ? slides : library.locator(".library-reader-body");
+      await expect(body).toContainText(path);
       await fits(page, name + "の本文");
+      if (name === "棚") await slides.getByRole("button", { name: "閉じる" }).click();
       await library.getByRole("button", { name: "閉じる" }).click();
     }
     await list.getByRole("link", { name: /長い題のスレッド/ }).click();
