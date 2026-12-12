@@ -380,7 +380,7 @@ function MessageBubble({
           {!!attachments?.length && <MessageAttachments files={attachments} />}
         </div>
         {(at || onReply) && (
-          <div className="msg-footer">
+          <div className="msg-meta msg-footer">
             <Time at={at} />
             {onReply && (
               <button type="button" className="reply-action" onClick={onReply}>

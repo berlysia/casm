@@ -1829,16 +1829,10 @@
   }
 
   .msg-footer {
-    display: flex;
-    align-items: center;
     justify-content: flex-end;
-    flex-wrap: wrap;
     align-self: flex-end;
-    gap: 0.35rem;
     max-width: 100%;
     margin: 0.22rem 0.2rem 0;
-    font-size: 0.74rem;
-    color: var(--muted);
   }
 
   @container (min-width: 400px) {

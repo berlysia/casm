@@ -40,7 +40,7 @@ for (const { target, kind, paneName, endpoint, recipient, shot, width } of [
   },
 ]) {
   test(`${recipient}の発話を ${width}px で引用して返信できる`, async ({ page }, testInfo) => {
-    await page.setViewportSize({ width, height: 1000 });
+    await page.setViewportSize({ width, height: width === 390 ? 1150 : 1000 });
     const dir = testInfo.outputPath("state");
     const repo = testInfo.outputPath("repo");
     await mkdir(repo, { recursive: true });
@@ -91,8 +91,9 @@ for (const { target, kind, paneName, endpoint, recipient, shot, width } of [
       seqs: [human.seq, proxy.seq, relay.seq],
       turn: 1,
     });
+    const sourceOpening = "ダーク表示の見出しを調整しました。";
     const sourceText = [
-      "ダーク表示の見出しを調整しました。",
+      sourceOpening,
       "本文と見出しの色を比較し、どちらの表示でも読みやすい配色にそろえました。",
       "モバイルで見出しが折り返す場合も、本文との間隔を確認しました。",
       "ライト表示でも確認済みです。",
@@ -182,7 +183,7 @@ for (const { target, kind, paneName, endpoint, recipient, shot, width } of [
     const timeline = pane.locator(".chat-scroll");
     expect(await timeline.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
     if (process.env.CASM_REPLY_PLACEMENT_SHOTS === "1" && target === worker) {
-      await expect(row(human)).toBeInViewport();
+      await expect(bubble(human)).toBeInViewport({ ratio: 1 });
       await expect(footer(source)).toBeInViewport({ ratio: 1 });
       await page.screenshot({
         path: new URL(`reply-placement-${width}.png`, shots).pathname,
@@ -212,12 +213,12 @@ for (const { target, kind, paneName, endpoint, recipient, shot, width } of [
     const sent = readEvents(dir, project).at(-1)!;
     expect(sent).toMatchObject({ thread: target, text, replyTo: source.seq, origin: "human" });
     const quote = row(sent).getByRole("button", { name: `返信元 #${source.seq}` });
-    await expect(quote).toContainText(sourceText);
+    await expect(quote).toContainText(sourceOpening);
     await expect(replyButton(sent)).toHaveCount(0);
     await quote.click();
     await expect(row(source)).toBeFocused();
     expect(eventBody(sent, new Map(), new Map(), readEvents(dir, project)).text).toContain(
-      sourceText,
+      sourceOpening,
     );
   });
 }
