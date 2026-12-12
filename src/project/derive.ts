@@ -395,19 +395,20 @@ export function deliveryAutomation(
   const { delivery, thread } = view;
   if (delivery?.owner === "hub") {
     const approval = approvedDelivery(events, thread);
-    const automatic = approval ? approval.auto : mode === "auto";
-    return { state: automatic ? "running" : "approved" };
+    if (approval) return { state: approval.auto ? "running" : "approved" };
+    // Updating the worktree can precede approval in either policy.
+    return { state: mode === "auto" ? "waiting" : "manual" };
   }
   if (mode === "manual") return { state: "manual" };
   if (delivery?.reason) return excluded(delivery.reason);
   if (delivery?.stage === "integrated") return excluded("中間統合後の納品には承認が必要です");
-  if (delivery?.stage !== "review" || view.state !== "review_ready")
-    return excluded(delivery?.next ?? "レビュー待ちの状態ではありません");
+  if (delivery?.stage !== "review") return excluded(delivery?.next ?? "作業が完了していません");
   if (!view.casmId || !view.handle || !view.branch)
     return excluded("作業セッションまたは作業枝を確認できません");
   if (!authorized) return excluded("端末または passkey による自動取り込みの設定承認が必要です");
   const block = automaticBlock(view);
   if (block) return excluded(block);
+  if (view.state !== "review_ready") return excluded("スレッドがレビュー待ちの状態ではありません");
   const gate = deliveryGate(events, thread);
   if (gate && !verifying) return excluded(String(gate.reason));
   return { state: "waiting" };

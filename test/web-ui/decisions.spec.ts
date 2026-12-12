@@ -327,7 +327,7 @@ test("hub delivery disables the decision button while the list still contains th
   view.delivery.automation = { state: "waiting" };
   await changed(page);
   await expect(page.getByText("自動統合は有効・取り込み待ち")).toBeVisible();
-  await expect(page.getByRole("button", { name: "統合中…" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "自動取り込み待ち…" })).toBeDisabled();
   view.delivery = { ...merging, automation: { state: "running" } };
   await changed(page);
   const busy = page.getByRole("button", { name: "統合中…" });
@@ -335,11 +335,13 @@ test("hub delivery disables the decision button while the list still contains th
   await expect(busy).toHaveAttribute("aria-busy", "true");
   await expect(busy.locator(".pending-spinner")).toBeVisible();
   await expect(page.getByText(merging.label)).toBeVisible();
+  await expect(page.getByText("自動統合中")).toBeVisible();
   await expect(approve).toHaveCount(0);
 
   view.delivery = { ...merging, stage: "review", owner: "人", automation: { state: "manual" } };
   await changed(page);
   await expect(confirm).toBeEnabled();
+  await expect(page.getByText("自動統合は無効")).toBeVisible();
   await expect(approve).toHaveCount(0);
 });
 

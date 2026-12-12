@@ -274,7 +274,7 @@ function DecisionDetail({
           disabled={disabled || !!hubDelivery}
           pending={pending}
           run={run}
-          delivering={!!hubDelivery}
+          delivering={hubDelivery}
         />
       )}
       {item.kind !== "ask" && (
@@ -296,7 +296,7 @@ function DecisionDelivery({
   project: string;
   thread: string;
   disabled: boolean;
-  delivering: boolean;
+  delivering: DeliveryStatus | undefined;
 }) {
   const [plan, setPlan] = useState<DeliveryPlan>();
   const base = threadBase(project, thread);
@@ -329,7 +329,9 @@ function DecisionDelivery({
       disabled={disabled}
       pending={
         delivering
-          ? "統合中…"
+          ? delivering.automation?.state === "waiting"
+            ? "自動取り込み待ち…"
+            : "統合中…"
           : pending === "approve"
             ? "承認中…"
             : pending === "preview"

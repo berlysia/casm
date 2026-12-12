@@ -138,6 +138,11 @@ async function fixture(page: Page, hubRunning = true) {
     );
     diagnostics.threads[id]!.verifyState = verify ?? null;
     responses[base + "/diagnostics"] = diagnostics;
+    const count = delivery.automation?.state === "waiting" || delivery.owner === "hub" ? 0 : 1;
+    responses[base + "/decisions/summary"] = {
+      counts: { total: count, ask: 0, stop: 0, delivery: count },
+      cursor: 1,
+    };
     responses[base + "/inbox"] = {
       hub,
       threads,
@@ -226,8 +231,13 @@ test("inbox automation controls the card and thread even before policy and decis
       if (state === "excluded") await expect(area).toContainText(reason);
       else await expect(area).not.toContainText(reason);
     }
-    if (process.env.CASM_CAPTURE_INTEGRATION)
-      await page.screenshot({ path: new URL(`integration-${state}.png`, shots).pathname });
+    if (process.env.CASM_CAPTURE_INTEGRATION) {
+      await expect(page.getByText(/fixture does not define/)).toHaveCount(0);
+      await page.screenshot({
+        path: new URL(`integration-${state}.png`, shots).pathname,
+        animations: "disabled",
+      });
+    }
   }
 });
 
