@@ -236,7 +236,6 @@ function DecisionDetail({
     <div className="decision-detail">
       {item.kind === "ask" && (
         <>
-          {item.card.tainted && <Badge tone="amber">外部参照あり</Badge>}
           {cardOptions(item.card).map((option) => (
             <div className="decision-option" key={option.number}>
               <Button

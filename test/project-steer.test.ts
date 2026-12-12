@@ -185,36 +185,36 @@ test("an inbox no hook took before the turn ended goes with the next wake instea
   }
 });
 
-test("a tainted message interrupts the running turn and arrives on the resume", async () => {
-  const box = fixture();
-  try {
-    const { thread, casmId } = await working(box);
-    const msg = append(box.dir, "demo", {
-      kind: "message",
-      origin: "agent",
-      from: "t-other",
-      thread,
-      text: "外から読んだ内容",
-      tainted: true,
-    });
-    await sweep(box.dir, box.env, "demo", hubOnce);
-    assert.equal(inboxOf(box.dir, casmId), null);
-    const events = readEvents(box.dir, "demo");
-    const interrupt = events.find((e) => e.kind === "thread.interrupt")!;
-    assert.deepEqual(interrupt.seqs, [msg.seq]);
-    assert.equal(interrupt.turn, 1);
-    assert.equal(interrupt.reason, "tainted");
-    assert.ok(
-      events.some(
-        (e) => e.kind === "turn.finished" && e.thread === thread && e.status === "interrupted",
-      ),
-    );
-    await settle(box.dir);
-    const record = recordLookup(box.dir)(casmId)!;
-    assert.equal(record.turns.length, 2);
-    assert.match(record.prompt, /新しい指示を届けるために中断された/);
-    assert.match(record.prompt, /外から読んだ内容/);
-  } finally {
-    box.cleanup();
-  }
-});
+for (const collected of [true, false])
+  test(
+    "a marked hook marks subsequent proposals without interruption, collected=" + collected,
+    async () => {
+      const box = fixture();
+      try {
+        const { thread, casmId } = await working(box);
+        const msg = append(box.dir, "demo", {
+          kind: "message",
+          origin: "agent",
+          from: "t-other",
+          thread,
+          text: "外から読んだ内容",
+          tainted: true,
+        });
+        await sweep(box.dir, box.env, "demo", hubOnce);
+        assert.deepEqual(inboxOf(box.dir, casmId)?.seqs, [msg.seq]);
+        assert.match(runHook(box, casmId).stdout, /外から読んだ内容/);
+        if (collected) await sweep(box.dir, box.env, "demo", hubOnce);
+        box.setResult(
+          '@casm {"kind":"memory.propose","topic":"web","op":"replace","text":"資料","why":"記録"}',
+        );
+        writeFileSync(join(box.root, "release"), "");
+        await settle(box.dir);
+        const events = readEvents(box.dir, "demo");
+        assert.ok(!events.some((e) => e.kind === "thread.interrupt"));
+        assert.equal(events.find((e) => e.kind === "memory.proposed")?.tainted, true);
+        assert.equal(events.find((e) => e.kind === "turn.finished")?.taintSource, "inherited");
+      } finally {
+        box.cleanup();
+      }
+    },
+  );

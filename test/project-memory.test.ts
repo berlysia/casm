@@ -16,7 +16,7 @@ const propose = (topic: string, text: string) =>
 const kinds = (box: ReturnType<typeof projectBox>, kind: string) =>
   readEvents(box.dir, "demo").filter((e) => e.kind === kind);
 
-test("a thread's proposal waits for the coordinator to accept it", async () => {
+test("a clean proposal can be accepted even during a marked coordinator turn", async () => {
   const box = projectBox();
   try {
     box.setResult(propose("build", "# ビルド\npnpm build を使う"));
@@ -38,7 +38,7 @@ test("a thread's proposal waits for the coordinator to accept it", async () => {
       origin: "agent",
       thread: "coord",
       proposal: proposed.seq,
-      tainted: false,
+      tainted: true,
     });
     await runHub(box.dir, box.env, hubOnce);
     await settle(box.dir);
@@ -64,6 +64,13 @@ test("a tainted proposal becomes a card and a no rejects it", async () => {
       text: "外で読んだ",
       why: "w",
       tainted: true,
+    });
+    append(box.dir, "demo", {
+      kind: "memory.accepted",
+      origin: "agent",
+      thread: "coord",
+      proposal: proposed.seq,
+      tainted: false,
     });
     await runHub(box.dir, box.env, hubOnce);
     await settle(box.dir);

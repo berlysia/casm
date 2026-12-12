@@ -10,7 +10,6 @@ import {
   FileText,
   FolderOpen,
   Loader2,
-  ShieldAlert,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -198,15 +197,6 @@ function MentionedThreads({ mentions }: { mentions: readonly ThreadMention[] }) 
   ));
 }
 
-function TaintedBadge() {
-  return (
-    <Badge tone="amber" className="badge-tainted">
-      <ShieldAlert className="size-3" aria-hidden="true" />
-      <span>外を読んだ</span>
-    </Badge>
-  );
-}
-
 function Question({
   item: { card, owner },
   main,
@@ -277,7 +267,6 @@ function Question({
               ))}
             <Badge tone="subtle">{card.card}</Badge>
             {main && <ThreadProcessingBadge id={owner.thread} />}
-            {card.tainted && <TaintedBadge />}
           </div>
           {main && !coordinator && <OpenThread id={owner.thread} />}
         </div>
@@ -344,7 +333,6 @@ function MessageBubble({
     who = "あなた",
     tone,
     at = null,
-    tainted,
     undelivered,
     mentions,
     attachments,
@@ -372,7 +360,6 @@ function MessageBubble({
       <div className="msg-meta">
         {mentions?.length ? <MentionedThreads mentions={mentions} /> : null}
         <span className="msg-who">{who}</span>
-        {tainted && <span className="badge badge-tainted">外を読んだ</span>}
       </div>
       <div className="msg-content">
         <div className="msg-body">
