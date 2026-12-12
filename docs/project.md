@@ -157,10 +157,12 @@ casm project instructions demo                                                  
 1. 状態のディレクトリ（`$XDG_STATE_HOME/casm/`、未設定なら `~/.local/state/casm/`）に `web.json` を 0600 で置きます。
 
    ```json
-   { "owner": "you@example.com", "host": "machine.tailnet.ts.net", "httpsPort": 8444, "port": 7417 }
+   { "owner": "you@example.com", "host": "machine.tailnet.ts.net", "httpsPort": 8444, "port": 7417, "repoRoots": ["~/workspace"] }
    ```
 
    `owner` は Tailscale のログイン名、`host` はこのマシンの ts.net 名（`tailscale status --json` の `Self.DNSName` から末尾の `.` を除いたもの）です。`httpsPort` は Tailscale Serve で空いている HTTPS のポートにします（既定 443）。
+
+   Web からプロジェクトを作る場合は、`repoRoots` に Git リポジトリの親ディレクトリを指定します。例では `~/workspace` の直下だけが候補です。個別に許可する場合は `"repos": ["~/workspace/my-app"]` を使います。どちらも `~` は casm web を起動するユーザーのホームです。シンボリックリンクや casm の状態ディレクトリと重なるリポジトリは選べません。設定を変更したら `casm web` を再起動してください。
 
 2. `casm web` を起動し、表示どおり `tailscale serve --bg --https=<httpsPort> http://127.0.0.1:<port>` で公開します。Funnel（インターネット公開）には使いません。macOS の Tailscale アプリで `tailscale` コマンドが無ければ、`/Applications/Tailscale.app/Contents/MacOS/Tailscale` を同じ引数で使います。
 3. 端末で `casm web enroll` を打ち、表示された URL（10 分・1 回限り）を passkey を持たせる端末で開いて登録します。端末ごとに繰り返します。
