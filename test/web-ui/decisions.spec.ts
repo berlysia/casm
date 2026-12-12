@@ -226,7 +226,7 @@ for (const width of [360, 390]) {
     );
     await expect(page.getByRole("button", { name: "納品案を確認" })).toHaveCount(0);
     await page.getByRole("link", { name: "自律ポリシー" }).click();
-    await expect(page.getByRole("combobox")).toHaveValue("gate-tainted");
+    await expect(page.getByRole("combobox", { name: "起票時の承認" })).toHaveValue("gate-tainted");
     await expect(page.getByRole("spinbutton")).toHaveValue("8");
     for (const control of await page.locator("form input, form select").all())
       expect(
@@ -355,7 +355,7 @@ test("policy changes are bound to a passkey challenge and failure keeps the save
   const next: AutonomyPolicy = {
     spawnPolicy: "auto",
     autonomousSpawnLimit: 6,
-    delivery: { mode: "auto" },
+    delivery: { mode: "auto", route: "direct" },
   };
   const challenges: AutonomyPolicy[] = [];
   await page.route("**" + base + "/policy-challenge", async (route) => {
@@ -380,7 +380,12 @@ test("policy changes are bound to a passkey challenge and failure keeps the save
   await page.goto(home + "/decisions/policy");
   const save = page.getByRole("button", { name: "passkey で変更を保存" });
   await expect(save).toBeDisabled();
-  await page.getByRole("combobox").selectOption("auto");
+  const route = page.getByRole("combobox", { name: "納品経路" });
+  await expect(route).toHaveValue("pr");
+  await route.selectOption("direct");
+  await expect(save).toBeEnabled();
+  await expect(page.getByText(/verify が未設定/)).toBeVisible();
+  await page.getByRole("combobox", { name: "起票時の承認" }).selectOption("auto");
   await page.getByRole("spinbutton").fill("6");
   await page.getByRole("checkbox").check();
   await save.click();
@@ -400,18 +405,25 @@ test("policy changes are bound to a passkey challenge and failure keeps the save
   await expect.poll(() => writes).toBe(2);
   await page.reload();
   await expect(page.getByRole("checkbox")).toBeChecked();
-  await expect(page.getByRole("combobox")).toHaveValue("auto");
-  await page.getByRole("combobox").selectOption("manual");
+  await expect(page.getByRole("combobox", { name: "起票時の承認" })).toHaveValue("auto");
+  await expect(route).toHaveValue("direct");
+  if (process.env.CASM_CAPTURE_ROUTE_SHOTS)
+    await page
+      .locator(".policy-form")
+      .screenshot({ path: new URL("delivery-policy-direct.png", shots).pathname });
+  await route.selectOption("pr");
+  await expect(page.getByText(/verify が未設定/)).toHaveCount(0);
+  await page.getByRole("combobox", { name: "起票時の承認" }).selectOption("manual");
   await page.getByRole("checkbox").uncheck();
   await save.click();
   await expect.poll(() => writes).toBe(3);
   await page.reload();
   await expect(page.getByRole("checkbox")).not.toBeChecked();
-  await expect(page.getByRole("combobox")).toHaveValue("manual");
+  await expect(page.getByRole("combobox", { name: "起票時の承認" })).toHaveValue("manual");
   expect(challenges).toEqual([
     next,
     next,
-    { ...next, spawnPolicy: "manual", delivery: { mode: "manual" } },
+    { ...next, spawnPolicy: "manual", delivery: { mode: "manual", route: "pr" } },
   ]);
 });
 

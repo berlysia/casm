@@ -64,7 +64,7 @@ test("decision rows, summary, signed policy scope and replay", async (t) => {
   assert.equal((await webJson(server, base + "decisions")).counts.total, 0);
 
   const initial = await webJson(server, base + "policy");
-  const policy = { ...initial, delivery: { mode: "auto" } };
+  const policy = { ...initial, delivery: { mode: "auto", route: "direct" } };
   await assert.rejects(webJson(server, base + "policy", policy), /passkey/);
   await assert.rejects(
     webJson(server, base + "policy-challenge", { ...policy, autonomousSpawnLimit: 0 }),
@@ -77,7 +77,11 @@ test("decision rows, summary, signed policy scope and replay", async (t) => {
   await webJson(server, "/api/enroll", { token, credential: auth.register(enrollment.challenge) });
   const stale = await webJson(server, base + "policy-challenge", initial);
   const { challenge } = await webJson(server, base + "policy-challenge", policy);
-  const body = { credential: auth.assert(challenge), spawnPolicy: "manual" };
+  const body = {
+    credential: auth.assert(challenge),
+    spawnPolicy: "manual",
+    delivery: { mode: "manual", route: "pr" },
+  };
   await assert.rejects(webJson(server, "/api/p/another/policy", body), /another project/);
   assert.deepEqual(await webJson(server, base + "policy", body), policy);
   await assert.rejects(webJson(server, base + "policy", body), /not live/);
