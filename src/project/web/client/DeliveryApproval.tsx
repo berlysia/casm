@@ -6,8 +6,8 @@ import { readingPosition, rememberRow } from "./ChatScroll.tsx";
 import type { DeliveryOwner } from "./model/timeline.ts";
 import { VERDICTS } from "./model/status.ts";
 import { useDeliveryPlan, useThreadClose } from "./thread-actions.ts";
-import { ThreadProcessingBadge } from "./ThreadOperation.tsx";
-import { AsyncButton, Badge, Button, Card, StateBadge } from "./ui/index.tsx";
+import { ThreadProcessingBadge, ThreadStateBadge } from "./ThreadOperation.tsx";
+import { AsyncButton, Badge, Button, Card } from "./ui/index.tsx";
 import { useWorkspace } from "./workspace-context.ts";
 
 const VERIFY_LABELS: Record<string, string> = {
@@ -49,7 +49,7 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
               <ThreadProcessingBadge id={owner.thread} />
             ) : (
               <>
-                <StateBadge state={owner.state} />
+                <ThreadStateBadge thread={owner} />
                 <Badge tone="amber">納品の承認</Badge>
               </>
             )}

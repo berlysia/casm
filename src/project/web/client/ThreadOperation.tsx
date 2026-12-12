@@ -1,5 +1,7 @@
 import { useId } from "react";
-import { Badge, Button, PendingContent, type ButtonProps } from "./ui/index.tsx";
+import type { ThreadView } from "../../types.ts";
+import type { ThreadDisplay } from "../types.ts";
+import { Badge, Button, PendingContent, StateBadge, type ButtonProps } from "./ui/index.tsx";
 import { useThreadOperation, useWorkspace, type Section } from "./workspace-context.ts";
 
 export function ThreadProcessingBadge({ id }: { id: string }) {
@@ -9,6 +11,18 @@ export function ThreadProcessingBadge({ id }: { id: string }) {
       <PendingContent>{label}</PendingContent>
     </Badge>
   ) : null;
+}
+
+export function ThreadStateBadge({
+  thread,
+  display,
+}: {
+  thread: Pick<ThreadView, "thread" | "state">;
+  display?: ThreadDisplay;
+}) {
+  const { diagnosticByThread } = useWorkspace();
+  const shown = display ?? diagnosticByThread.get(thread.thread)?.display;
+  return <StateBadge state={shown?.state ?? thread.state} />;
 }
 
 export function SectionButton({ section, ...props }: ButtonProps & { section: Section }) {
