@@ -190,9 +190,7 @@ export function processProposals(dir: string, project: string): void {
               : "reject";
     } else if (proposal.thread === COORD) decision = "apply";
     else
-      decision = events.some(
-        (e) => e.kind === "memory.accepted" && e.proposal === proposal.seq && e.tainted !== true,
-      )
+      decision = events.some((e) => e.kind === "memory.accepted" && e.proposal === proposal.seq)
         ? "apply"
         : "wait";
     if (decision === "wait") continue;
@@ -217,7 +215,7 @@ export function processProposals(dir: string, project: string): void {
           thread: COORD,
           about: proposal.seq,
           question: clip(
-            `外の内容を読んだ ${proposal.thread!} が記憶「${change.topic}」への${change.op === "append" ? "追記" : "置き換え"}を提案した。入れますか（理由: ${String(proposal.why)}）`,
+            `外部由来の内容を含む可能性があります。${proposal.thread!} が記憶「${change.topic}」への${change.op === "append" ? "追記" : "置き換え"}を提案した。入れますか（理由: ${String(proposal.why)}）`,
             300,
           ),
           options: [

@@ -86,7 +86,7 @@ export function digest(
     const branch = view.branch === null ? null : quote(`作業ブランチ: ${view.branch}`);
     const revision = merged ?? branch;
     return [
-      `- ${view.thread} ${view.agent} ${view.state}${view.tainted ? " 外を読んだ" : ""}`,
+      `- ${view.thread} ${view.agent} ${view.state}`,
       quote(`題: ${view.title}`),
       ...(revision === null ? [] : [revision]),
       ...(view.lastPost === null ? [] : [quote(`最後の post: ${clip(view.lastPost, 300)}`)]),
@@ -188,9 +188,7 @@ export async function renewCoordinator(
         casmId,
         project: { name: project, thread: COORD, role: "coordinator" },
       },
-      readEvents(dir, project).some((e) => e.tainted === true)
-        ? { ...env, CASM_PROJECT_TAINTED: "1" }
-        : env,
+      env,
       dir,
     );
   } catch (error) {
@@ -338,10 +336,11 @@ export async function processRequests(
         ? "起票方針が手動です"
         : launches >= policy.autonomousSpawnLimit
           ? "連続自律起票の上限に達しました"
-          : agent === "claude-cloud" && request.tainted === true
+          : agent === "claude-cloud" &&
+              (request.tainted === true || request.externalContext === true)
             ? "外部を参照した依頼を cloud に送信します"
             : policy.spawnPolicy === "gate-tainted" && request.tainted === true
-              ? "調整役が外の内容（Web など）を読んだ依頼です"
+              ? "外部の資料を含む依頼です"
               : null;
     const card = [...cards.values()].find((c) => c.about === request.seq && c.origin === "hub");
     if (reason || card) {

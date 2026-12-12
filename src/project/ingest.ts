@@ -2,6 +2,8 @@
 // while the turn runs (stage 2) and again from the final result; a line already taken live is
 // skipped at the end. The final read happens before the record is saved as finished, so the
 // ledger never lags a finished turn even without a hub.
+import { join } from "node:path";
+import { CLAIMED, names, readJson, steerDir, type Inbox } from "./steer-inbox.ts";
 import { errorMessage } from "../state.ts";
 import type { SessionRecord } from "../state.ts";
 import { failedTurnProblem, recordLookup } from "./thread.ts";
@@ -83,6 +85,13 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
       return {
         kind: "thread.requested",
         ...common,
+        // Reports inform this turn but are not themselves part of a new brief.
+        // Keep this context for the cloud gate, including automatic routing.
+        ...(context.taintSource === "inherited" && {
+          externalContext: true,
+          tainted: false,
+          taintSource: null,
+        }),
         thread: COORD,
         agent,
         title: fields.title,
@@ -110,8 +119,8 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         thread: fields.thread as string,
         text: fields.text,
         from: COORD,
-        taintSource: context.tainted ? "inherited" : null,
-        tainted: context.tainted,
+        taintSource: context.taintSource === "direct" ? "inherited" : null,
+        tainted: context.taintSource === "direct",
       };
     }
     case "send": {
@@ -158,11 +167,40 @@ function stale(events: Event[], record: SessionRecord): boolean {
   const session = currentSession(events, record.project!.thread);
   return session === null || session.casmId !== record.casmId;
 }
+// Under the ledger lock, a hook that handed off its text is either still claimed
+// on disk or already recorded as delivered. An untouched inbox does not count.
+function inheritHook(context: Context, events: Event[]) {
+  if (context.tainted || context.record.project!.role === "coordinator") return;
+  const {
+    dir,
+    record: { casmId },
+    turn,
+  } = context;
+  if (
+    events.some(
+      (e) =>
+        e.kind === "delivered" &&
+        e.steered &&
+        e.casmId === casmId &&
+        e.turn === turn &&
+        e.tainted === true,
+    ) ||
+    names(dir).some((name) => {
+      if (CLAIMED.exec(name)?.groups?.casmId !== casmId) return false;
+      const inbox = readJson<Inbox>(join(steerDir(dir), name));
+      return inbox?.turn === turn && inbox.tainted;
+    })
+  ) {
+    context.tainted = true;
+    context.taintSource = "inherited";
+  }
+}
 function eventsFor(context: Context, events: Event[], parsed: ReturnType<typeof read>): NewEvent[] {
   if (stale(events, context.record))
     return parsed.seen.map((line) =>
       rejection(context, "stale session", Buffer.byteLength(line, "utf8")),
     );
+  inheritHook(context, events);
   const out: NewEvent[] = [];
   for (const proto of parsed.events) {
     let event = toEvent(proto, context, events);
@@ -174,6 +212,8 @@ function eventsFor(context: Context, events: Event[], parsed: ReturnType<typeof 
           proto.files,
           "shelf",
         );
+        event.tainted = true;
+        event.taintSource = "inherited";
       } catch (error) {
         event = errorMessage(error as Error);
       }
@@ -279,7 +319,7 @@ export function ingestTurn(
           status,
           ...(reason === null ? {} : { reason: reason.slice(0, 500) }),
           ...(options.usage ? { usage: options.usage } : {}),
-          tainted,
+          tainted: context.tainted,
           taintSource: context.taintSource,
           ...(options.inherited && { inherited: true }),
         },

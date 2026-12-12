@@ -84,7 +84,6 @@ function ThreadRow({ t }: { t: ThreadView }) {
               </Badge>
             )
           )}
-          {t.tainted && <span className="badge badge-tainted">外を読んだ</span>}
         </div>
         {(t.state === "failed" || t.state === "paused") && t.reason && (
           <div className="thread-row-reason">理由　{clip(t.reason, 90)}</div>

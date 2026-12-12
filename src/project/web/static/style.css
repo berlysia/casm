@@ -630,12 +630,6 @@
     white-space: nowrap;
   }
 
-  .badge-tainted {
-    border-color: var(--amber-border);
-    background-color: var(--amber-bg);
-    color: var(--amber-fg);
-  }
-
   .badge-alert {
     border-color: var(--amber-border);
     background-color: var(--amber-bg);

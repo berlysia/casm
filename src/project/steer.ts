@@ -8,8 +8,7 @@ export { steerDir, steerInbox, type Inbox } from "./steer-inbox.ts";
 // the text to the model as additional context. The hub records the claimed seqs as delivered.
 // A turn that ends before any hook claims the inbox gets the messages on its next wake, as before.
 // agy and OpenCode have no such hook: the hub interrupts their turn, and the next wake resumes it
-// with the messages. A tainted message is never injected; it interrupts instead, so the resumed
-// turn runs with the taint floor.
+// with the messages. Claimed hooks carry provenance into subsequent worker output.
 import { spawnSync } from "node:child_process";
 import {
   accessSync,
@@ -137,6 +136,7 @@ export function collectClaims(dir: string, project: string): number {
               casmId: inbox.casmId,
               turn: inbox.turn,
               steered: true,
+              ...(inbox.tainted && { tainted: true, taintSource: "inherited" }),
               ...(inbox.claim !== undefined && { claim: inbox.claim }),
             },
           ],
@@ -226,7 +226,7 @@ export async function steerRunning(
     const parts = pending.map((event) => eventBody(event, cards, byThread, all, null));
     const tainted = parts.some((part) => part.tainted);
     const seqs = pending.map((event) => event.seq);
-    if (mode === "hook" && !tainted) {
+    if (mode === "hook") {
       const path = steerInbox(dir, view.casmId);
       const current = readJson<Inbox>(path);
       if (current !== null) continue;
@@ -244,6 +244,7 @@ export async function steerRunning(
         casmId: view.casmId,
         turn,
         seqs,
+        tainted,
         text: [
           `[casm hub] 作業中のこのターンへ届いた新しい指示（${pending.length} 件）。今の作業より優先して読み、方針を合わせること。`,
           ...parts.map((part) => part.text),
@@ -258,9 +259,7 @@ export async function steerRunning(
       }
       continue;
     }
-    if (
-      reserveInterrupt(dir, project, view, turn, { seqs, reason: tainted ? "tainted" : "no hook" })
-    )
+    if (reserveInterrupt(dir, project, view, turn, { seqs, reason: "no hook" }))
       await cancel(view.handle, env, dir, { interrupted: true, turn });
   }
 }
