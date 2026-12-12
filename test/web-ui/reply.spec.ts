@@ -10,7 +10,7 @@ import { base, project, serveWorkspace, shots, staticHash, workspace } from "./s
 const worker = "t-0000000a";
 const system = { running: true, generation: "A", gitHead: null, updateAvailable: false };
 
-for (const { target, kind, paneName, endpoint, recipient, shot } of [
+for (const { target, kind, paneName, endpoint, recipient, shot, width } of [
   {
     target: "coord",
     kind: "reply",
@@ -18,6 +18,7 @@ for (const { target, kind, paneName, endpoint, recipient, shot } of [
     endpoint: `${base}/say`,
     recipient: "調整役",
     shot: "reply-coordinator.png",
+    width: 1440,
   },
   {
     target: worker,
@@ -26,9 +27,20 @@ for (const { target, kind, paneName, endpoint, recipient, shot } of [
     endpoint: `${base}/threads/${worker}/send`,
     recipient: "スレッド",
     shot: "reply-thread.png",
+    width: 1440,
+  },
+  {
+    target: worker,
+    kind: "post",
+    paneName: "スレッドの会話",
+    endpoint: `${base}/threads/${worker}/send`,
+    recipient: "スレッド",
+    shot: null,
+    width: 390,
   },
 ]) {
-  test(`${recipient}の発話を引用して返信できる`, async ({ page }, testInfo) => {
+  test(`${recipient}の発話を ${width}px で引用して返信できる`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: width === 390 ? 1150 : 1000 });
     const dir = testInfo.outputPath("state");
     const repo = testInfo.outputPath("repo");
     await mkdir(repo, { recursive: true });
@@ -79,7 +91,13 @@ for (const { target, kind, paneName, endpoint, recipient, shot } of [
       seqs: [human.seq, proxy.seq, relay.seq],
       turn: 1,
     });
-    const sourceText = "ダーク表示の見出しを調整しました。ライト表示でも確認済みです。";
+    const sourceOpening = "ダーク表示の見出しを調整しました。";
+    const sourceText = [
+      sourceOpening,
+      "本文と見出しの色を比較し、どちらの表示でも読みやすい配色にそろえました。",
+      "モバイルで見出しが折り返す場合も、本文との間隔を確認しました。",
+      "ライト表示でも確認済みです。",
+    ].join("\n\n");
     const source = append(dir, project, {
       kind,
       origin: "agent",
@@ -143,7 +161,38 @@ for (const { target, kind, paneName, endpoint, recipient, shot } of [
     ).toHaveCount(0);
     await pane.getByRole("checkbox", { name: "詳細ログを表示" }).uncheck();
 
-    await replyButton(source).click();
+    const bubble = (item: { seq: number }) => row(item).locator(".msg-bubble");
+    const footer = (item: { seq: number }) => row(item).locator(".msg-footer");
+    const [bodyBox, footerBox, humanBody, humanFooter] = await Promise.all([
+      bubble(source).boundingBox(),
+      footer(source).boundingBox(),
+      bubble(human).boundingBox(),
+      footer(human).boundingBox(),
+    ]);
+    expect(humanFooter!.y).toBeGreaterThanOrEqual(humanBody!.y + humanBody!.height);
+    await expect(footer(source).locator("time")).toBeVisible();
+    await expect(footer(source).getByRole("button", { name: "返信", exact: true })).toBeVisible();
+    if (width === 390) {
+      expect(footerBox!.y).toBeGreaterThanOrEqual(bodyBox!.y + bodyBox!.height);
+    } else {
+      expect(footerBox!.x).toBeGreaterThanOrEqual(bodyBox!.x + bodyBox!.width);
+      expect(
+        Math.abs(footerBox!.y + footerBox!.height - (bodyBox!.y + bodyBox!.height)),
+      ).toBeLessThan(1);
+    }
+    const timeline = pane.locator(".chat-scroll");
+    expect(await timeline.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    if (process.env.CASM_REPLY_PLACEMENT_SHOTS === "1" && target === worker) {
+      await expect(bubble(human)).toBeInViewport({ ratio: 1 });
+      await expect(footer(source)).toBeInViewport({ ratio: 1 });
+      await page.screenshot({
+        path: new URL(`reply-placement-${width}.png`, shots).pathname,
+        animations: "disabled",
+      });
+    }
+
+    await replyButton(source).focus();
+    await page.keyboard.press("Enter");
     const preview = pane.locator(".reply-preview");
     await expect(preview).toContainText(`返信元 #${source.seq}`);
     await expect(preview).toContainText(sourceText);
@@ -151,7 +200,7 @@ for (const { target, kind, paneName, endpoint, recipient, shot } of [
     await expect(box).toBeFocused();
     const text = "確認ありがとうございます。この配色で進めてください。";
     await box.fill(text);
-    if (process.env.CASM_REPLY_SHOTS === "1") {
+    if (shot && process.env.CASM_REPLY_SHOTS === "1") {
       await page.setViewportSize({ width: 1440, height: 1080 });
       await expect(row(human)).toBeInViewport({ ratio: 0.9 });
       await page.screenshot({ path: new URL(shot, shots).pathname, animations: "disabled" });
@@ -164,12 +213,12 @@ for (const { target, kind, paneName, endpoint, recipient, shot } of [
     const sent = readEvents(dir, project).at(-1)!;
     expect(sent).toMatchObject({ thread: target, text, replyTo: source.seq, origin: "human" });
     const quote = row(sent).getByRole("button", { name: `返信元 #${source.seq}` });
-    await expect(quote).toContainText(sourceText);
+    await expect(quote).toContainText(sourceOpening);
     await expect(replyButton(sent)).toHaveCount(0);
     await quote.click();
     await expect(row(source)).toBeFocused();
     expect(eventBody(sent, new Map(), new Map(), readEvents(dir, project)).text).toContain(
-      sourceText,
+      sourceOpening,
     );
   });
 }
