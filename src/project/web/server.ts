@@ -637,7 +637,7 @@ export async function createWebHandler(
     {
       method: "GET",
       pattern: /^\/api\/p\/([^/]+)\/threads\/([^/]+)$/,
-      run: ([name, thread], { query }): ThreadResponse => {
+      run: async ([name, thread], { query }): Promise<ThreadResponse> => {
         const p = project(name!);
         checkThread(thread!);
         const all = readEvents(dir, p);
@@ -654,7 +654,7 @@ export async function createWebHandler(
                   "",
               ),
             }),
-          diff: threadDiff(dir, view),
+          diff: await threadDiff(dir, view),
           // The hub's check of the branch, and the pictures the thread put on the shelf.
           verify: verifyOf(all, thread!),
           verifyCommand: verifyConfig(readConfig(dir, p))?.command.join(" ") ?? null,

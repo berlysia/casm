@@ -12,6 +12,7 @@ import type {
 export type ThreadDiff = {
   branch: string;
   files: string;
+  uncommitted?: number | undefined;
   patch: string;
   truncated: boolean;
 } | null;
