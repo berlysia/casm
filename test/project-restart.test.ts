@@ -8,6 +8,7 @@ import {
   existsSync,
   openSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -17,6 +18,7 @@ import { test } from "node:test";
 import { refreshRecord } from "../src/run.ts";
 import { cliPath } from "../src/proc.ts";
 import { runHub } from "../src/project/hub.ts";
+import { say } from "../src/project/human.ts";
 import {
   prepareRestart,
   RELAUNCH_EXIT,
@@ -30,7 +32,7 @@ import { append, initProject, readEvents } from "../src/project/store.ts";
 import { newThread } from "../src/project/thread.ts";
 import { findRecord, listRecords, processMatches, readRecord } from "../src/state.ts";
 import { until } from "./helpers.ts";
-import { hubOnce, projectBox, settle } from "./project-helpers.ts";
+import { human, hubOnce, projectBox, settle } from "./project-helpers.ts";
 
 test("hashes track static, web-only and shared worker sources independently", () => {
   const b = projectBox();
@@ -136,8 +138,8 @@ function requested(dir: string, title: string) {
   });
 }
 
-test("one global slot covers dependency release, request creation and wakes across projects", async () => {
-  const b = projectBox({ FAKE_DELAY_MS: "500" });
+test("one global thread slot limits dependency releases and requests while the coordinator starts and resumes", async () => {
+  const b = projectBox();
   try {
     b.setResult("ok");
     const dep = "t-00000001";
@@ -163,34 +165,54 @@ test("one global slot covers dependency release, request creation and wakes acro
       );
     requested(b.dir, "request1");
     requested(b.dir, "request2");
-    append(b.dir, "demo", { kind: "message", origin: "human", thread: "coord", text: "wake" });
+    const first = say(b.dir, "demo", "wake", {}, human, false);
     initProject(b.dir, { name: "other", repo: b.repo });
-    await newThread(b.dir, b.env, {
-      project: "other",
-      agent: "codex",
-      mode: "read-only",
-      origin: "human",
-      brief: "occupy",
-    });
-    const sweep = () => runHub(b.dir, b.env, { ...hubOnce, maxConcurrent: 1 });
-    await sweep();
-    assert.equal(listRecords(b.dir).length, 1);
+    const otherHold = join(b.root, "hold-other");
+    writeFileSync(otherHold, "");
+    const other = await newThread(
+      b.dir,
+      { ...b.env, FAKE_HOLD_FILE: otherHold },
+      {
+        project: "other",
+        agent: "codex",
+        mode: "read-only",
+        origin: "human",
+        brief: "occupy",
+      },
+    );
+    const hold = join(b.root, "hold-demo");
+    const sweep = () =>
+      runHub(b.dir, { ...b.env, FAKE_HOLD_FILE: hold }, { ...hubOnce, maxConcurrent: 1 });
     const fromRequests = () =>
       readEvents(b.dir, "demo").filter(
         (e) => e.kind === "thread.created" && e.requestSeq !== undefined,
       );
-    const delivered = () => readEvents(b.dir, "demo").filter((e) => e.kind === "delivered");
+    const delivered = () =>
+      readEvents(b.dir, "demo").filter((e) => e.kind === "delivered" && e.thread === "coord");
+    writeFileSync(hold, "");
+    await sweep();
+    const initialTurn = delivered().at(-1)!;
+    assert.equal(initialTurn.turn, 1);
+    assert.ok(Array.isArray(initialTurn.seqs) && initialTurn.seqs.includes(first.seq));
+    assert.equal(listRecords(b.dir).length, 2);
+    assert.equal(fromRequests().length, 0);
+    rmSync(otherHold);
+    await until(() => readRecord(b.dir, other.casmId).status === "done", 5000);
     for (let i = 0; i < 4; i++) {
-      await settle(b.dir);
+      writeFileSync(hold, "");
+      const followup = i === 1 ? say(b.dir, "demo", "again", {}, human, false) : null;
       await sweep();
       assert.equal(waiters.filter((w) => findRecord(b.dir, w.handle)).length, Math.min(2, i + 1));
       assert.equal(fromRequests().length, Math.max(0, i - 1));
-      assert.equal(delivered().length, 0);
+      if (followup) {
+        const resumed = delivered().at(-1)!;
+        assert.equal(resumed.casmId, initialTurn.casmId);
+        assert.equal(resumed.turn, 2);
+        assert.ok(Array.isArray(resumed.seqs) && resumed.seqs.includes(followup.seq));
+      }
+      rmSync(hold);
+      await settle(b.dir);
     }
-    await settle(b.dir);
-    await sweep();
-    assert.equal(delivered().length, 1);
-    assert.equal(delivered()[0]!.thread, "coord");
   } finally {
     b.cleanup();
   }

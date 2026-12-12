@@ -31,7 +31,7 @@ type Hub = DiagnosticsResponse["hub"];
 export function activeWorkerSlots(dir: string) {
   return listRecords(dir).flatMap((record) => {
     if (
-      !record.project ||
+      record.project?.role !== "thread" ||
       record.status !== "running" ||
       !processMatches(record.pid, record.processStart)
     )
@@ -400,7 +400,8 @@ function blockFor(
       resolution: "調整役に依頼を送ってください。",
     };
   if (
-    (wake === "ready" || wake === "waiting" || (coord && requests.length > 0)) &&
+    !coord &&
+    (wake === "ready" || wake === "waiting") &&
     slotsFull(hub.activeCount, hub.maxConcurrent)
   )
     return {
@@ -427,13 +428,13 @@ function blockFor(
       summary: "スレッドの変更を検証中です",
       resolution: "検証結果が届くまでお待ちください。",
     };
-  if (coord && requests.length)
+  if (coord && wake !== "ready" && requests.length)
     return {
       kind: "pending_request",
       needsHuman: false,
       action: "wait",
       summary: "未処理の起票依頼があります",
-      resolution: "次の巡回で Hub が依頼を処理します。",
+      resolution: "起動条件がそろうと Hub が起票依頼を処理します。",
     };
   if (coord && wake === "ready" && view.state === "failed")
     return {
@@ -526,9 +527,7 @@ export function projectDiagnostics(dir: string, project: string): DiagnosticsRes
         ),
       );
     }
-    const title =
-      titles.get(worker.project)?.get(worker.thread) ??
-      (worker.thread === COORD ? "調整役" : worker.thread);
+    const title = titles.get(worker.project)?.get(worker.thread) ?? worker.thread;
     return { ...worker, title };
   });
   return diagnoseProject(
