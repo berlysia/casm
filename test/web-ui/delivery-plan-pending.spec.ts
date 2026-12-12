@@ -138,6 +138,11 @@ async function fixture(page: Page, hubRunning = true) {
     );
     diagnostics.threads[id]!.verifyState = verify ?? null;
     responses[base + "/diagnostics"] = diagnostics;
+    const count = delivery.automation?.state === "waiting" || delivery.owner === "hub" ? 0 : 1;
+    responses[base + "/decisions/summary"] = {
+      counts: { total: count, ask: 0, stop: 0, delivery: count },
+      cursor: 1,
+    };
     responses[base + "/inbox"] = {
       hub,
       threads,
@@ -195,6 +200,46 @@ async function capture(page: Page, state: "idle" | "busy") {
     await page.screenshot({ path: new URL(`delivery-plan-${state}.png`, shots).pathname });
   }
 }
+
+test("inbox automation controls the card and thread even before policy and decisions refresh", async ({
+  page,
+}) => {
+  const { pane, card, closeTab, setState } = await fixture(page);
+  setState({ ...review, automation: { state: "waiting" } });
+  await page.goto(workspace);
+  await closeTab.click();
+  for (const area of [card, pane]) {
+    await expect(area).toContainText("自動統合は有効・取り込み待ち");
+    await expectBusy(button(area, "自動取り込み待ち…"));
+  }
+  const reason = "保護パスに変更があります";
+  for (const [state, label] of [
+    ["running", "自動統合中"],
+    ["excluded", "自動統合は有効・この案件は対象外"],
+    ["manual", "自動統合は無効"],
+  ] as const) {
+    setState(
+      state === "running"
+        ? { ...updating, stage: "merging", label: "未納品（マージ待ち）", automation: { state } }
+        : { ...review, automation: state === "excluded" ? { state, reason } : { state } },
+    );
+    await changed(page);
+    for (const area of [card, pane]) {
+      await expect(area).toContainText(label);
+      if (state === "running") await expectBusy(button(area, "統合中…"));
+      else await expect(button(area, confirm)).toBeEnabled();
+      if (state === "excluded") await expect(area).toContainText(reason);
+      else await expect(area).not.toContainText(reason);
+    }
+    if (process.env.CASM_CAPTURE_INTEGRATION) {
+      await expect(page.getByText(/fixture does not define/)).toHaveCount(0);
+      await page.screenshot({
+        path: new URL(`integration-${state}.png`, shots).pathname,
+        animations: "disabled",
+      });
+    }
+  }
+});
 
 test("automatic delivery locks approval until the hub hands the work back", async ({ page }) => {
   const { pane, card, diffTab, closeTab, setState, setAutomatic } = await fixture(page);

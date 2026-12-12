@@ -20,7 +20,7 @@ import {
   useProjectEvents,
 } from "./data.ts";
 import { decisionHash, decisionQuery, useDecisionAction } from "./decision-data.ts";
-import { DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
+import { DeliveryNotice, DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
 import { DecisionPolicy } from "./DecisionPolicy.tsx";
 import { cardOptions } from "./model/cards.ts";
 import { projectBase, projectHash, threadHash } from "./model/routes.ts";
@@ -102,11 +102,11 @@ function DecisionList({
   const present = items.findIndex((item) => item.id === selection.id);
   const index = present >= 0 ? present : Math.min(selection.index, items.length - 1);
   const current = items[index];
+  const deliveries = new Map(threads?.map((view) => [view.thread, view.delivery]));
   const delivery =
-    current?.kind === "delivery"
-      ? threads?.find(({ thread }) => thread === current.thread)?.delivery
-      : undefined;
-  const hubDelivery = delivery?.owner === "hub" ? delivery : undefined;
+    current?.kind === "delivery" && current.thread ? deliveries.get(current.thread) : undefined;
+  const hubDelivery =
+    delivery?.owner === "hub" || delivery?.automation?.state === "waiting" ? delivery : undefined;
   const version =
     current?.kind === "ask" ? current.card.cardSha256 : [current?.stage, current?.reason];
   const action = useDecisionAction(
@@ -142,6 +142,10 @@ function DecisionList({
       <ul className="decision-sheet decision-list">
         {items.map((item, i) => {
           const expanded = item.id === current?.id;
+          const status =
+            item.kind === "delivery" && item.thread ? deliveries.get(item.thread) : undefined;
+          const automation = status?.automation;
+          const busy = status?.owner === "hub" || automation?.state === "waiting";
           return (
             <li key={item.id} className={expanded ? "is-current" : undefined}>
               <h2>
@@ -168,8 +172,10 @@ function DecisionList({
                     <span>{item.title}</span>
                   </span>
                   <span className="decision-question">
-                    {expanded && hubDelivery
-                      ? hubDelivery.label
+                    {busy
+                      ? automation?.state === "waiting"
+                        ? "自動取り込み待ち"
+                        : status?.label
                       : item.kind === "delivery"
                         ? item.stage === "conflict"
                           ? "取り込み時の衝突を確認"
@@ -178,9 +184,13 @@ function DecisionList({
                   </span>
                   {item.kind === "delivery" && (
                     <span className="decision-reason">
-                      {expanded && hubDelivery
-                        ? (hubDelivery.reason ?? hubDelivery.next)
-                        : item.reason}
+                      {automation && item.stage !== "conflict" ? (
+                        <DeliveryNotice automation={automation} />
+                      ) : busy ? (
+                        (status?.reason ?? status?.next)
+                      ) : (
+                        item.reason
+                      )}
                     </span>
                   )}
                   <ChevronDown size={16} aria-hidden="true" />
@@ -264,7 +274,7 @@ function DecisionDetail({
           disabled={disabled || !!hubDelivery}
           pending={pending}
           run={run}
-          delivering={!!hubDelivery}
+          delivering={hubDelivery}
         />
       )}
       {item.kind !== "ask" && (
@@ -286,7 +296,7 @@ function DecisionDelivery({
   project: string;
   thread: string;
   disabled: boolean;
-  delivering: boolean;
+  delivering: DeliveryStatus | undefined;
 }) {
   const [plan, setPlan] = useState<DeliveryPlan>();
   const base = threadBase(project, thread);
@@ -319,7 +329,9 @@ function DecisionDelivery({
       disabled={disabled}
       pending={
         delivering
-          ? "統合中…"
+          ? delivering.automation?.state === "waiting"
+            ? "自動取り込み待ち…"
+            : "統合中…"
           : pending === "approve"
             ? "承認中…"
             : pending === "preview"

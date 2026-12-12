@@ -45,13 +45,14 @@ import { topicBody, topicEntries } from "../memory.ts";
 import { verifyConfig, verifyOf } from "../verify.ts";
 import { projectDiagnostics } from "../diagnostics.ts";
 import { recordRenew } from "../coordinator.ts";
-import { decisionsOf, isOpen } from "../derive.ts";
+import { decisionsOf, deliveryAutomation, isOpen } from "../derive.ts";
 import { inboxJson, threadEvents, threadListJson } from "../render.ts";
 import { cliDefault, listModels } from "../../models.ts";
 import { getAdapter } from "../../adapters/index.ts";
 import type { CliDefault, ModelChoice } from "../../models.ts";
 import {
   archiveProject,
+  autoAuthorized,
   unarchiveProject,
   deleteProject,
   initProject,
@@ -596,11 +597,24 @@ export async function createWebHandler(
         const p = project(name!);
         const metadata = readConfig(dir, p);
         const all = readEvents(dir, p);
+        const threads = allThreads(dir, p, all);
+        const mode = policyOf(metadata).delivery.mode;
+        const authorized = autoAuthorized(metadata, all);
+        for (const view of threads) {
+          if (!view.delivery || metadata.archivedAt) continue;
+          view.delivery.automation = deliveryAutomation(
+            all,
+            view,
+            mode,
+            authorized,
+            mode === "auto" && verifyOf(all, view.thread)?.state === "running",
+          );
+        }
         return {
           ...(metadata.archivedAt && {
             archived: { projectId: metadata.projectId, revision: metadata.revision },
           }),
-          ...inboxJson(allThreads(dir, p, all), all),
+          ...inboxJson(threads, all),
           hub: { running: keyedLockHeld(dir, "casm-hub") },
           coordinator: {
             agent: metadata.coordinator,

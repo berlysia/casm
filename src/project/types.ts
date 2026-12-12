@@ -49,7 +49,12 @@ export type Card = {
   withdrawn: number | null;
 };
 
+export type DeliveryAutomation =
+  | { state: "waiting" | "running" | "manual" | "approved" }
+  | { state: "excluded"; reason: string };
+
 export type DeliveryStatus = {
+  automation?: DeliveryAutomation;
   stage: string;
   label: string;
   next: string;

@@ -15,7 +15,7 @@ import { integrationVerify, verifiedFor, verifyConfig, verifyOf } from "./verify
 import type { DeliveryPlan, ThreadView } from "./types.ts";
 import type { Proof } from "./human.ts";
 import { approvedDelivery, pendingApprovals, preparationWait } from "./delivery-state.ts";
-import { deriveThread, isOpen } from "./derive.ts";
+import { automaticBlock, deriveThread } from "./derive.ts";
 import { inspectCandidate, integrate } from "./adopt.ts";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -865,10 +865,8 @@ function auditAdoption(
 }
 
 function autoReady(view: ThreadView, record: SessionRecord) {
-  if (view.cards.some(isOpen)) throw failure(4, "未回答のカードがあります");
-  if (view.undelivered.length) throw failure(4, "未配達の入力があります");
-  if (view.rejected) throw failure(4, "プロトコル拒否があります");
-  if (view.directTainted) throw failure(4, "スレッドが直接外部を参照しました");
+  const block = automaticBlock(view);
+  if (block) throw failure(4, block);
   if (
     view.state !== "review_ready" ||
     record.status !== "done" ||

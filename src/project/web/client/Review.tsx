@@ -1,4 +1,4 @@
-import { DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
+import { DeliveryNotice, DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -280,7 +280,8 @@ function MergeBox({
   onPreview?: () => void;
   onlyWithPlan?: boolean;
 }) {
-  const { threadSwitching } = useWorkspace();
+  const { threadSwitching, inbox } = useWorkspace();
+  const automation = inbox.threads.find((v) => v.thread === data.view.thread)?.delivery?.automation;
   const { disabled, close, checkingPlan, delivery, action } = useThreadClose(
     data.view.thread,
     threadSwitching,
@@ -300,6 +301,7 @@ function MergeBox({
     <div className="merge-box">
       <Verify data={data} />
       <TargetRef data={data} disabled={disabled} />
+      <DeliveryNotice automation={automation} />
       <DeliveryPlanButton
         plan={plan}
         size="md"
