@@ -636,6 +636,8 @@
     color: var(--amber-fg);
   }
 
+  .state-awaiting_answer,
+  .state-no_question,
   .state-blocked {
     border-color: var(--amber-border);
     background-color: var(--amber-bg);
@@ -660,12 +662,14 @@
     color: var(--purple-fg);
   }
 
+  .state-delivering,
   .state-working {
     border-color: var(--teal-border);
     background-color: var(--teal-bg);
     color: var(--teal-fg);
   }
 
+  .state-resume_pending,
   .state-waiting {
     border-color: var(--purple-border);
     background-color: var(--purple-bg);
@@ -982,7 +986,6 @@
     background-color: var(--bg-subtle);
   }
 
-  .guide-blocked,
   .notice-warn {
     border-color: var(--amber-border);
     border-left-color: var(--amber);
@@ -3459,6 +3462,16 @@ button[aria-busy="true"]:disabled {
   .delivery-group {
     padding-top: 0.3rem;
     border-top: 1px solid var(--status-line);
+  }
+  .delivery-group .delivery-slots {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    padding: 0;
+    list-style: none;
+  }
+  .delivery-group .delivery-slots > li {
+    margin: 0;
   }
   .delivery-group ul {
     padding: 0 0 0 1.05rem;

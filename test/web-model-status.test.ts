@@ -2,13 +2,23 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Card, ThreadView } from "../src/project/derive.ts";
 import type { VerifyView } from "../src/project/verify.ts";
+import type {
+  DiagnosticsResponse,
+  InboxResponse,
+  ThreadDisplay,
+} from "../src/project/web/types.ts";
 import {
   cardOptions,
   isCardAnswerable,
   openCardsOf,
 } from "../src/project/web/client/model/cards.ts";
+import { canQueueAutomaticDelivery } from "../src/project/web/client/model/delivery.ts";
+import { diagnosticFor } from "../src/project/web/client/model/diagnostics.ts";
 import {
   ATTENTION_STATES,
+  awaitsPerson,
+  displayLabel,
+  displayRank,
   stateLabel,
   stateRank,
   VERDICTS,
@@ -151,4 +161,79 @@ test("the verification line uses the current result, short commit and optional o
       tail: "failure output",
     },
   );
+});
+
+const blocked = {
+  thread: "worker",
+  role: "thread",
+  state: "blocked",
+  casmId: "worker",
+  reason: null,
+  after: [],
+  cards: [],
+  undelivered: [],
+} as unknown as ThreadView;
+const queued = { seq: 9, at: answer.at, kind: "card.answered", origin: "human", v: 1 } as const;
+const inbox = { hub: { running: true }, threads: [] } as unknown as InboxResponse;
+
+function shown(view: Partial<ThreadView>, display?: Partial<ThreadDisplay>) {
+  const known = display && {
+    threads: { worker: { block: null, display, undelivered: { total: 0 }, deliveredAt: {} } },
+  };
+  const owner = { ...blocked, ...view } as ThreadView;
+  return diagnosticFor("demo", inbox, owner, known as unknown as DiagnosticsResponse).display;
+}
+
+test("only an open card reads as a question, with or without the server's display state", () => {
+  const cases: [Partial<ThreadView>, string, string, boolean][] = [
+    [{ cards: [question] }, "awaiting_answer", "回答待ち", true],
+    [
+      { cards: [{ ...question, answered: answer }], undelivered: [queued] },
+      "resume_pending",
+      "再開待ち",
+      false,
+    ],
+    [{ state: "review_ready", undelivered: [queued] }, "resume_pending", "再開待ち", false],
+    [{}, "no_question", "質問なし", true],
+    [{ state: "review_ready" }, "review_ready", "確認待ち", true],
+    [{ state: "failed", cards: [question] }, "failed", "失敗", true],
+    [{ state: "working", undelivered: [queued] }, "working", "作業中", false],
+  ];
+  for (const [view, state, label, attention] of cases) {
+    const display = shown(view);
+    assert.equal(display.state, state);
+    assert.equal(display.label, label);
+    assert.equal(displayLabel(state), label);
+    assert.equal(awaitsPerson(display), attention);
+    assert.equal(display.action === "answer_card", state === "awaiting_answer");
+  }
+  assert.ok(displayRank("awaiting_answer") < displayRank("no_question"));
+  assert.ok(displayRank("no_question") < displayRank("resume_pending"));
+  assert.equal(displayRank("future"), 12);
+  // Reaching the autonomy limit leaves input queued until the person writes.
+  assert.equal(awaitsPerson({ state: "resume_pending", action: "send_to_resume" }), true);
+});
+
+test("the server's display state wins unless the view contradicts its card", () => {
+  const rejected = { state: "no_question", rejection: "options が必要です" } as const;
+  assert.equal(shown({}, rejected).rejection, rejected.rejection);
+  const stale = { state: "awaiting_answer", action: "answer_card", cardId: "c-4" } as const;
+  assert.equal(shown({ cards: [question] }, stale).cardId, "c-4");
+  const answered = [{ ...question, answered: answer }];
+  assert.equal(shown({ cards: answered, undelivered: [queued] }, stale).state, "resume_pending");
+  assert.equal(shown({ state: "failed", cards: [question] }, stale).state, "failed");
+  assert.equal(shown({ cards: [question] }, rejected).state, "awaiting_answer");
+});
+
+test("automatic delivery is never announced while input or a question is outstanding", () => {
+  const ready = {
+    ...blocked,
+    state: "review_ready",
+    branch: "casm/worker",
+    handle: "worker",
+    delivery: { stage: "review", label: "", next: "", owner: "人", reason: null },
+  } as ThreadView;
+  assert.equal(canQueueAutomaticDelivery(ready), true);
+  assert.equal(canQueueAutomaticDelivery({ ...ready, undelivered: [queued] }), false);
+  assert.equal(canQueueAutomaticDelivery({ ...ready, cards: [question] }), false);
 });

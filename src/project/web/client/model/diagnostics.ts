@@ -4,15 +4,17 @@ import type {
   DiagnosticsResponse,
   InboxResponse,
   ThreadDiagnostic,
+  ThreadDisplay,
   ThreadResponse,
   UndeliveredCounts,
 } from "../../types.ts";
 import { openCardsOf } from "./cards.ts";
+import { displayLabel } from "./status.ts";
 
 export type DeliveryDiagnostic = Pick<
   ThreadDiagnostic,
   "block" | "undelivered" | "verifyState" | "deliveredAt"
->;
+> & { display: ThreadDisplay };
 
 export const queueLabels = {
   human: "あなたの発言",
@@ -174,6 +176,40 @@ function fallbackBlock(
   return null;
 }
 
+// Mirrors the server's display rules for servers that do not send one, or sent a stale one.
+function fallbackDisplay(view: ThreadView, block: DiagnosticBlock | null): ThreadDisplay {
+  const show = (
+    state: ThreadDisplay["state"],
+    detail: Partial<ThreadDisplay> = {},
+  ): ThreadDisplay => ({
+    state,
+    label: displayLabel(state),
+    reason: block?.kind ?? null,
+    summary: block?.summary ?? view.reason,
+    action: block?.action ?? null,
+    cardId: null,
+    rejection: null,
+    ...detail,
+  });
+  const card = openCardsOf(view)[0];
+  if (card)
+    return show("awaiting_answer", {
+      reason: "blocked_card",
+      summary: "カードの回答を待っています",
+      action: "answer_card",
+      cardId: card.card,
+    });
+  if (view.undelivered.length && !["working", "waiting", "failed", "done"].includes(view.state))
+    return show(view.delivery?.owner === "hub" ? "delivering" : "resume_pending");
+  if (view.state === "blocked")
+    return show("no_question", {
+      reason: "no_card",
+      summary: "未回答のカードがありません。メッセージを送ると再開します。",
+      action: "send_to_resume",
+    });
+  return show(view.state);
+}
+
 export function diagnosticFor(
   project: string,
   inbox: InboxResponse,
@@ -183,7 +219,16 @@ export function diagnosticFor(
 ): DeliveryDiagnostic {
   const known =
     view.thread === "coord" ? diagnostics?.coordinator : diagnostics?.threads[view.thread];
-  if (known) return known;
+  // Diagnostics and views refresh separately. Never offer an answer the view cannot take:
+  // the card may be answered already, or its thread may have failed.
+  const stale =
+    !!known?.display &&
+    (known.display.state === "awaiting_answer") !== openCardsOf(view).length > 0;
+  if (known && (!stale || view.state === "failed"))
+    return {
+      ...known,
+      display: (!stale && known.display) || fallbackDisplay(view, known.block),
+    };
   const undelivered: UndeliveredCounts = {
     total: view.undelivered.length,
     human: 0,
@@ -204,12 +249,14 @@ export function diagnosticFor(
     else if (event.kind === "thread.refused") undelivered.refused++;
     else undelivered.other++;
   }
-  const verifyState = data?.verify?.state ?? null;
+  const verifyState = known?.verifyState ?? data?.verify?.state ?? null;
+  const block = fallbackBlock(project, inbox, view, verifyState === "running");
   return {
-    block: fallbackBlock(project, inbox, view, verifyState === "running"),
+    block,
+    display: fallbackDisplay(view, block),
     undelivered,
     verifyState,
-    deliveredAt: {},
+    deliveredAt: known?.deliveredAt ?? {},
   };
 }
 

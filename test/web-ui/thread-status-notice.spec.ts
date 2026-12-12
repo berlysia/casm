@@ -25,7 +25,8 @@ const at = "2026-12-08T03:00:00+09:00";
 const title =
   "WebUI: 調整役モデル・effort表示と切替UIの配置ビジュアル案作成・実装とモバイル端末での動作確認・スクリーンショットの撮影";
 const states = [
-  ["blocked", "回答待ち"],
+  // A blocked report without a card has no question to answer.
+  ["blocked", "質問なし"],
   ["review_ready", "確認待ち"],
   ["done", "完了"],
 ] as const;

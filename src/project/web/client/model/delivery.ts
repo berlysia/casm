@@ -1,3 +1,4 @@
+import { openCardsOf } from "./cards.ts";
 import type { DecisionsResponse, DeliveryStatus, ThreadView, VerifyView } from "../../../types.ts";
 
 export type HubDelivery = DeliveryStatus & { pending?: string };
@@ -10,6 +11,9 @@ export function canQueueAutomaticDelivery(view: ThreadView): boolean {
     !!view.casmId &&
     !!view.handle &&
     view.state === "review_ready" &&
+    // The hub never delivers on its own past an open question or input it has yet to hand over.
+    !view.undelivered.length &&
+    !openCardsOf(view).length &&
     view.delivery?.stage === "review" &&
     view.delivery.owner === "人" &&
     !view.delivery.reason
