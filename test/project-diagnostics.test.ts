@@ -259,7 +259,11 @@ test("requests stay pending through approval until created or refused", (t) => {
   ] as const)
     assert.deepEqual(diagnose(state).coordinator.pendingRequests, [{ ...item, reason }]);
   block(diagnose().coordinator, "pending_request", "wait", false);
-  block(diagnose({ activeCount: 1 }).coordinator, "concurrency_full", "wait", false);
+  block(diagnose({ activeCount: 1 }).coordinator, "pending_request", "wait", false);
+  add("message", { origin: "human", text: "進捗は？" });
+  const full = diagnose({ activeCount: 1 }).coordinator;
+  block(full, "ready_soon", "wait", false);
+  assert.deepEqual(full.pendingRequests, [{ ...item, reason: "concurrency_full" }]);
   const ask = add("ask", { about: request.seq, question: "起票しますか", options });
   const cardId = `c-${ask.seq}`;
   assert.deepEqual(diagnose().coordinator.pendingRequests, [
@@ -342,6 +346,14 @@ test("HTTP diagnostics count live workers across projects and preserve the inbox
     project: { name: "other", thread: T, role: "thread" },
   });
   saveRecord(box.dir, worker);
+  const coord = findRecord(box.dir, parentRecord(box.dir, null))!;
+  saveRecord(box.dir, {
+    ...coord,
+    status: "running",
+    pid: process.pid,
+    processStart: processStart(process.pid),
+    project: { name: "other", thread: "coord", role: "coordinator" },
+  });
   append(box.dir, "other", {
     kind: "thread.created",
     origin: "human",
@@ -383,7 +395,7 @@ test("HTTP diagnostics count live workers across projects and preserve the inbox
       { project: "other", thread: T, casmId: worker.casmId, agent: "codex", title: "別の作業" },
     ],
   });
-  block(response.coordinator, "concurrency_full", "wait", false);
+  block(response.coordinator, "ready_soon", "wait", false);
   assert.deepEqual(await webJson(server, "/api/p/demo/inbox"), {
     ...JSON.parse(
       JSON.stringify(inboxJson(allThreads(box.dir, "demo"), readEvents(box.dir, "demo"))),

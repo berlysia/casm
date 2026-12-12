@@ -306,7 +306,7 @@ async function wake(
   env: NodeJS.ProcessEnv,
   project: string,
   config: ProjectConfig,
-  canStart: () => boolean,
+  canStart: (thread: string) => boolean,
 ): Promise<number> {
   const { events, list } = views(dir, project);
   const cards = cardsOf(visible(events));
@@ -321,12 +321,14 @@ async function wake(
     .filter(({ decision }) => decision === "ready" || decision === "pause")
     .toSorted(
       ({ view: a }, { view: b }) =>
+        // Visit the coordinator before a full thread pool can end the sweep.
+        Number(b.thread === COORD) - Number(a.thread === COORD) ||
         interruptPriority(b) - interruptPriority(a) ||
         a.undelivered[0]!.seq - b.undelivered[0]!.seq,
     );
   const head = memoryHead(dir, project);
   for (const { view, decision } of candidates) {
-    if (!canStart()) break;
+    if (!canStart(view.thread)) break;
     const pending = deliveryBatch(view.undelivered);
     if (decision === "pause") {
       const coord = view.thread === COORD;
@@ -563,8 +565,9 @@ export async function sweep(
     const graceMs = milliseconds(env, "CASM_HUB_GRACE_MS", 60_000);
     failOrphans(dir, project, views(dir, project).list, graceMs);
     processProposals(dir, project);
-    const canStart = () =>
-      !stopping() && !slotsFull(activeWorkerSlots(dir).length, options.maxConcurrent);
+    const canStart = (thread?: string) =>
+      !stopping() &&
+      (thread === COORD || !slotsFull(activeWorkerSlots(dir).length, options.maxConcurrent));
     const snapshot = views(dir, project);
     const byThread = new Map(snapshot.list.map((v) => [v.thread, v]));
     const startable = snapshot.list.some((view) => {
@@ -610,7 +613,9 @@ export async function sweep(
       latest.events.findLast((e) => e.kind === "turn.finished" && e.thread === COORD)?.status ===
       "interrupted";
     const compacted =
-      !interrupted && canStart() && (await compactStep(dir, env, project, config, latest.list));
+      !interrupted &&
+      canStart(COORD) &&
+      (await compactStep(dir, env, project, config, latest.list));
     return (compacted ? 1 : 0) + (await wake(dir, env, project, config, canStart));
   } finally {
     release();
@@ -700,7 +705,7 @@ export async function runHub(
     report(
       options.once
         ? `一巡する（対象: ${scope}）`
-        : `動き始めた（対象: ${scope}、${pollMs / 1000} 秒ごとに巡回、同時に動かすエージェントは ${options.maxConcurrent} まで）。状態が変わるたびにここへ書く。Ctrl-C で止まる`,
+        : `動き始めた（対象: ${scope}、${pollMs / 1000} 秒ごとに巡回、同時に動かすスレッドは ${options.maxConcurrent} まで）。状態が変わるたびにここへ書く。Ctrl-C で止まる`,
     );
     if (first.length === 0)
       report(
