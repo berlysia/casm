@@ -1,6 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { AutonomyPolicy } from "../../src/project/store.ts";
-import type { Card, Decision, DecisionsResponse, DeliveryPlan } from "../../src/project/types.ts";
+import type {
+  Card,
+  Decision,
+  DecisionsResponse,
+  DeliveryPlan,
+  DeliveryStatus,
+} from "../../src/project/types.ts";
+import type { InboxResponse } from "../../src/project/web/types.ts";
 import {
   at,
   base,
@@ -282,6 +289,44 @@ test("signed answers and deliveries advance focus, locks clear only after a proj
   await changed(page);
   await expect(page.getByRole("heading", { name: "すべて判断済み" })).toBeFocused();
   await expect(page.getByRole("link", { name: "判断集中ビュー（未判断 0 件）" })).toBeVisible();
+});
+
+test("hub delivery disables the decision button while the list still contains the approval", async ({
+  page,
+}) => {
+  const { responses, setItems } = await fixture(page);
+  setItems([delivery]);
+  const inbox = responses[base + "/inbox"] as InboxResponse;
+  const view = inbox.threads.find((entry) => entry.thread === worker)!;
+  await page.route(`**${base}/threads/${worker}/close-challenge`, (route) =>
+    route.fulfill({ json: { ...options, plan } }),
+  );
+  await page.goto(home + "/decisions");
+  const confirm = page.getByRole("button", { name: "納品案を確認" });
+  await confirm.click();
+  const approve = page.getByRole("button", { name: "main に納品して枝を消す" }).first();
+  await expect(approve).toBeEnabled();
+
+  const merging: DeliveryStatus = {
+    stage: "merging",
+    owner: "hub",
+    label: "未納品（マージ待ち）",
+    next: "既定の枝への到達を確認する",
+    reason: null,
+  };
+  view.delivery = merging;
+  await changed(page);
+  const busy = page.getByRole("button", { name: "統合中…" });
+  await expect(busy).toBeDisabled();
+  await expect(busy).toHaveAttribute("aria-busy", "true");
+  await expect(busy.locator(".pending-spinner")).toBeVisible();
+  await expect(page.getByText(merging.label)).toBeVisible();
+  await expect(approve).toHaveCount(0);
+
+  delete view.delivery;
+  await changed(page);
+  await expect(confirm).toBeEnabled();
+  await expect(approve).toHaveCount(0);
 });
 
 test("policy changes are bound to a passkey challenge and failure keeps the saved policy", async ({

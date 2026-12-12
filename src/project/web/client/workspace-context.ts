@@ -2,7 +2,7 @@ import { createContext, useContext, type RefObject } from "react";
 
 import type { DiagnosticsResponse, InboxResponse } from "../types.ts";
 import type { ReadingPosition } from "./ChatScroll.tsx";
-import type { DeliveryStatus } from "../../types.ts";
+import type { HubDelivery } from "./model/delivery.ts";
 
 export type Section = "chat" | "diff" | "close";
 export type Pane = "coord" | "list" | "thread";
@@ -36,7 +36,7 @@ export type WorkspaceState = {
   changeSection: (section: Section, source: string) => void;
   pendingSectionSource: string | undefined;
   inFlightByThread: ReadonlyMap<string, ThreadAction>;
-  hubDeliveryByThread: ReadonlyMap<string, DeliveryStatus>;
+  hubDeliveryByThread: ReadonlyMap<string, HubDelivery>;
   runThreadAction: (id: string, action: ThreadAction, run: () => Promise<void>) => Promise<void>;
   passkey: RefObject<AbortController | null>;
   signing: boolean;
@@ -55,7 +55,7 @@ export function useThreadOperation(id: string) {
   const delivery = hubDeliveryByThread.get(id);
   const checkingPlan = action === "preview" || action === "refresh-plan";
   const label = delivery
-    ? "統合処理中…（納品中）"
+    ? (delivery.pending ?? "統合処理中…（納品中）")
     : action === "delivery"
       ? "統合処理中…"
       : action?.startsWith("close:")

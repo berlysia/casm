@@ -3,16 +3,12 @@ import { useRef } from "react";
 // Keep the flexible thread column usable even after the window shrinks.
 export function PaneDivider({ side }: { side: "list" | "main" }) {
   const origin = useRef(0);
-  const variable = side === "list" ? "listWidth" : "mainWidth";
+  const variable = side === "list" ? "--list-width" : "--main-width";
   const label = side === "list" ? "スレッド一覧" : "調整役";
   const min = side === "list" ? 210 : 300;
-  const max = side === "list" ? 330 : 540;
   function resize(handle: HTMLDivElement, width: number) {
-    const grid = handle.parentElement!;
-    const other = grid.querySelector(side === "list" ? ".pane-main" : ".pane-list")!;
-    const available = grid.clientWidth - other.clientWidth - 26 - 380;
-    const target = Math.max(min, Math.min(width, max, available));
-    grid.dataset[variable] = String(Math.round(target / 30) * 30);
+    const target = Math.max(min, Math.round(width));
+    handle.parentElement!.style.setProperty(variable, target + "px");
   }
   return (
     <div
@@ -33,12 +29,12 @@ export function PaneDivider({ side }: { side: "list" | "main" }) {
           resize(e.currentTarget, origin.current + e.clientX);
       }}
       onDoubleClick={(e) => {
-        delete e.currentTarget.parentElement!.dataset[variable];
+        e.currentTarget.parentElement!.style.removeProperty(variable);
       }}
       onKeyDown={(e) => {
         const node = e.currentTarget;
         if (e.key === "Enter") {
-          delete node.parentElement!.dataset[variable];
+          node.parentElement!.style.removeProperty(variable);
           return;
         }
         if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
