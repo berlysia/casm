@@ -53,7 +53,10 @@ export type DeliveryAutomation =
   | { state: "waiting" | "running" | "manual" | "approved" }
   | { state: "excluded"; reason: string };
 
+export type CoordinatorReview = { head: string; at: string; checks: string };
 export type DeliveryStatus = {
+  head?: string;
+  review?: CoordinatorReview;
   automation?: DeliveryAutomation;
   stage: string;
   label: string;
@@ -111,6 +114,7 @@ export type InboxJson = {
 };
 
 export type DeliveryPlan = {
+  hostVerify?: string[];
   id: string;
   repo: string;
   remote: string | null;
@@ -150,6 +154,13 @@ export function planGroups(plan: DeliveryPlan): PlanGroup[] {
     { label: "origin", value: plan.remote ?? "未設定", kind: "text" },
     { label: "採用する head", value: plan.branch, kind: "ref", hash: plan.head },
   ];
+  if (plan.hostVerify)
+    subject.push({
+      label: "ホスト検査",
+      value: JSON.stringify(plan.hostVerify),
+      kind: "text",
+      note: "外部資料を参照したため、承認後に作業枝と必要な統合結果をホストで検査します。失敗時は納品しません",
+    });
   const delivery: PlanRow[] = [
     { label: "納品先", value: plan.defaultBranch, kind: "ref" },
     ...(plan.intermediate
@@ -232,7 +243,7 @@ export type SshState = {
 type DecisionBase = { id: string; thread: string | null; title: string; reason: string };
 export type Decision =
   | (DecisionBase & { kind: "ask"; card: Card })
-  | (DecisionBase & { kind: "delivery"; stage: string })
+  | (DecisionBase & { kind: "delivery"; stage: string; review?: CoordinatorReview })
   | (DecisionBase & { kind: "stop"; stage: string });
 export type DecisionsResponse = {
   items: Decision[];

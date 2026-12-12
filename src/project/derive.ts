@@ -30,6 +30,7 @@ export const KNOWN = new Set([
   "delivery.gate",
   "project.archived",
   "project.unarchived",
+  "thread.reviewed",
   "thread.created",
   "thread.deferred",
   "thread.started",
@@ -307,6 +308,8 @@ export function deriveThread(
     state = declared === undefined ? "idle" : (declared.state as ThreadState);
     if (declared !== undefined) reason = (declared.reason as string) ?? null;
   }
+  // Coordinator provenance belongs to individual inputs and outputs, never to the session.
+  const provenance = thread === COORD ? [] : mine;
   const posts = mine.filter((e) => e.kind === "post");
   const progress = mine.findLast((e) => e.kind === "progress");
   const selection = mine.findLast(
@@ -339,18 +342,18 @@ export function deriveThread(
     cards: myCards,
     undelivered,
     rejected: mine.filter((e) => e.kind === "protocol.rejected").length,
-    inheritedTainted: mine.some(
+    inheritedTainted: provenance.some(
       (e) =>
         e.taintSource === "inherited" ||
         e.inherited === true ||
         (e.tainted === true && ["message", "thread.created", "thread.deferred"].includes(e.kind)),
     ),
-    directTainted: mine.some(
+    directTainted: provenance.some(
       (e) =>
         e.taintSource === "direct" ||
         (e.kind === "turn.finished" && e.tainted === true && e.taintSource !== "inherited"),
     ),
-    tainted: mine.some((e) => e.tainted === true),
+    tainted: provenance.some((e) => e.tainted === true),
     turns: turnsFinished.length,
     lastHumanSeq,
     autonomousWakes,
@@ -364,7 +367,7 @@ export function deriveAll(events: Event[], recordOf: RecordLookup): ThreadView[]
   return ids.map((thread) => deriveThread(events, thread, recordOf, cards));
 }
 
-function deliveryGate(events: Event[], thread: string) {
+export function deliveryGate(events: Event[], thread: string) {
   const last = events.findLast(
     (e) =>
       e.thread === thread &&
@@ -446,16 +449,19 @@ export function decisionsOf(
       });
     } else if (
       delivery &&
-      (["conflict", "integrated"].includes(delivery.stage) ||
-        (delivery.stage === "review" &&
-          view.state === "review_ready" &&
-          (policy.delivery.mode === "manual" || gate)))
+      (delivery.stage === "conflict" ||
+        (delivery.review &&
+          (delivery.stage === "integrated" ||
+            (delivery.stage === "review" &&
+              view.state === "review_ready" &&
+              (policy.delivery.mode === "manual" || gate)))))
     ) {
       const reason =
         delivery.reason ??
         (policy.delivery.mode === "auto" && gate ? String(gate.reason) : delivery.next);
       items.push({
         kind: "delivery",
+        ...(delivery.review && { review: delivery.review }),
         id: "delivery:" + thread,
         thread,
         title,

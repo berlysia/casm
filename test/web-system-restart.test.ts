@@ -261,6 +261,7 @@ test("upgrade binds the fixed main revision, rejects replay and persists a faile
   const w = await windowBox();
   const managed = { INVOCATION_ID: "test", XPC_SERVICE_NAME: "test" };
   let stop = registerRuntime(w.dir, "web", managed);
+  let stopHub = registerRuntime(w.dir, "hub", managed);
   try {
     const passkey = await enroll(w);
     const path = "/api/system/upgrade";
@@ -316,6 +317,9 @@ esac
     // Retry with successful tools, and simulate the service manager's new generation.
     writeFileSync(join(w.root, "pnpm"), "#!/bin/sh\nexit 0\n");
     const signal = t.mock.method(process, "kill", () => true);
+    const hubFile = join(w.dir, "runtime", "hub.json");
+    const original = JSON.parse(readFileSync(hubFile, "utf8"));
+    writeFileSync(hubFile, JSON.stringify({ ...original, bootCodeHash: "old" }));
     const next = (await challenge({ to })).value;
     assert.equal(
       (await post({ opId: next.opId, credential: passkey.assert(next.challenge) })).status,
@@ -324,12 +328,28 @@ esac
     assert.equal((await challenge({ to })).status, 409);
     await until(() => signal.mock.callCount() === 1, 5000);
     assert.equal((await w.call(path).json()).value.job.state, "pending");
+    assert.equal((await w.call(path).json()).value.job.phase, "hub");
+    assert.equal(stopHub(), true);
+    const gap = (await w.call("/api/system").json()).value;
+    assert.equal(gap.hub.running, false);
+    assert.equal(gap.hub.restarting, true);
+    assert.equal(gap.upgrading, true);
+    assert.equal(signal.mock.callCount(), 1);
+    stopHub = registerRuntime(w.dir, "hub", managed);
+    await until(() => signal.mock.callCount() === 2, 5000);
+    const recovered = (await w.call("/api/system").json()).value;
+    assert.notEqual(recovered.hub.generation, original.generation);
+    assert.equal(recovered.hub.restarting, false);
+    assert.equal(recovered.hub.updateAvailable, false);
+    assert.equal(recovered.web.restarting, true);
+    assert.equal((await w.call(path).json()).value.job.phase, "web");
     stop();
     stop = registerRuntime(w.dir, "web", managed);
     const replacement = webUpgrade(w.dir, () => to, w.sourceRoot, w.env);
     assert.deepEqual(replacement.status(), { opId: next.opId, to, state: "done", phase: "web" });
     assert.equal((await w.call(path).json()).value.job.state, "done");
   } finally {
+    stopHub();
     stop();
     w.cleanup();
   }

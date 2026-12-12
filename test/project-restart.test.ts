@@ -435,3 +435,19 @@ test("a service-managed hub asked to restart exits so its manager starts it agai
     b.cleanup();
   }
 });
+
+test("a slow managed shutdown still requests relaunch after the observation deadline", (t) => {
+  const b = projectBox();
+  try {
+    const stop = registerRuntime(b.dir, "hub", { INVOCATION_ID: "test", XPC_SERVICE_NAME: "test" });
+    const generation = systemStatus(b.dir).hub.generation;
+    t.mock.method(process, "kill", () => true);
+    prepareRestart(b.dir, "hub", generation, randomUUID()).dispatch();
+    const later = Date.now() + 60_000;
+    t.mock.method(Date, "now", () => later);
+    assert.equal(systemStatus(b.dir).hub.restarting, false);
+    assert.equal(stop(), true);
+  } finally {
+    b.cleanup();
+  }
+});

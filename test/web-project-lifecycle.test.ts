@@ -322,3 +322,71 @@ for (const action of ["deleted", "archived"] as const) {
     assert.match(await finished, new RegExp("event: " + action));
   });
 }
+
+test("creation validates and binds coordinator overrides before saving", async (t) => {
+  const w = await fixture(t);
+  await w.enroll();
+  const path = "/api/projects/create";
+  const fields = {
+    name: "my-app",
+    repo: w.repo,
+    coordinator: "codex",
+    coordinatorModel: "gpt-5",
+    coordinatorEffort: "high",
+  };
+  for (const patch of [
+    { coordinatorEffort: "wrong" },
+    { coordinatorEffort: ["high"] },
+    { coordinatorModel: "--flag" },
+    { coordinatorModel: 123 },
+    { name: "help" },
+    { name: "demo" },
+    { name: "BAD" },
+    { agents: [] },
+    { coordinator: "bad" },
+  ]) {
+    const res = await w.call(path + "-challenge", { ...fields, ...patch });
+    assert.equal(res.status, 400);
+    assert.match(res.json.error, /[ぁ-ん]/);
+    assert.doesNotMatch(res.json.error, /--/);
+  }
+  const signed = await w.sign(path, fields);
+  for (const patch of [{ coordinatorModel: "other" }, { coordinatorEffort: "low" }]) {
+    assert.equal((await w.call(path, { ...signed, ...patch })).status, 400);
+  }
+  await w.ok(path, signed);
+  assert.equal(readConfig(w.dir, fields.name).coordinatorModel, fields.coordinatorModel);
+  assert.equal(readConfig(w.dir, fields.name).coordinatorEffort, fields.coordinatorEffort);
+  assert.match((await w.call(path, signed)).json.error, /パスキー/);
+  assert.match((await w.call(path, {})).json.error, /パスキー/);
+  const defaults = await w.sign(path, { name: "defaults", repo: w.repo });
+  assert.equal((await w.call(path, { ...defaults, coordinatorModel: "other" })).status, 400);
+  await w.ok(path, defaults);
+  assert.equal(readConfig(w.dir, "defaults").coordinatorModel, undefined);
+  assert.equal(readConfig(w.dir, "defaults").coordinatorEffort, undefined);
+});
+
+test("management distinguishes unconfigured and excluded paths and expands only configured home paths", async (t) => {
+  const w = await fixture(t);
+  const path = "/api/projects/manage";
+  w.config.repos = [];
+  assert.equal((await w.ok(path)).reposConfigured, false);
+  const home = process.env.HOME;
+  process.env.HOME = w.root;
+  t.after(() => {
+    if (home === undefined) delete process.env.HOME;
+    else process.env.HOME = home;
+  });
+  symlinkSync(w.repo, join(w.root, "alias"));
+  w.config.repos = ["~/alias", "~/missing"];
+  const excluded = await w.ok(path);
+  assert.equal(excluded.reposConfigured, true);
+  assert.deepEqual(excluded.repos, []);
+  w.config.repos.push("~/repo");
+  assert.deepEqual((await w.ok(path)).repos, [w.repo]);
+  assert.deepEqual(allowedRepos(w.dir, { ...web, repoRoots: ["~"] }), [w.repo]);
+  assert.equal(
+    (await w.call("/api/projects/create-challenge", { name: "next", repo: "~/repo" })).status,
+    400,
+  );
+});

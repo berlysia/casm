@@ -9,7 +9,7 @@ import { errorMessage, failure } from "../state.ts";
 import type { SessionRecord } from "../state.ts";
 import { clip, mergedLine, quote } from "./body.ts";
 import {
-  decisionsOf,
+  deliveryGate,
   cardsOf,
   isPersonMessage,
   deriveAll,
@@ -40,11 +40,13 @@ export function deliverySummary(dir: string, project: string): string {
   const views = allThreads(dir, project, events);
   const policy = policyOf(readConfig(dir, project));
   const automatic = policy.delivery.mode === "auto";
-  const decisions = automatic ? decisionsOf(events, views, policy).items : [];
   const outstanding = views.map((view) => {
     if (!automatic || view.delivery?.stage !== "review" || view.state !== "review_ready")
       return view;
-    const decision = decisions.find((item) => item.thread === view.thread && item.kind !== "ask");
+    const decision = deliveryGate(events, view.thread);
+    if (view.delivery.reason) return view;
+    if (decision && !view.delivery.review)
+      return { ...view, delivery: { ...view.delivery, reason: String(decision.reason) } };
     return {
       ...view,
       delivery: {
@@ -52,7 +54,7 @@ export function deliverySummary(dir: string, project: string): string {
         label: decision ? "未納品（判断待ち）" : "未納品（自動取り込み待ち）",
         owner: decision ? "人" : "hub",
         next: decision ? "判断集中キューの理由を確認する" : "自動取り込み条件を検査する",
-        reason: decision?.reason ?? null,
+        reason: decision ? String(decision.reason) : null,
       },
     };
   });
@@ -63,6 +65,28 @@ export function deliverySummary(dir: string, project: string): string {
           "このプロジェクトでは条件を満たした納品を hub が進める。人の判断が必要な案件は判断集中キューに載る。",
         ]
       : []),
+    ...(views.some(
+      ({ delivery }) =>
+        delivery?.head &&
+        !delivery.review &&
+        ["review", "integrated", "stopped"].includes(delivery.stage),
+    )
+      ? [
+          '[casm hub] 報告・検査結果・必要な棚画像・並行作業との衝突を確認し、人に渡せる最新 head だけを @casm {"kind":"thread.reviewed","thread":"対象スレッド","head":"完全なハッシュ","checks":"確認観点と結果"} で記録する。',
+        ]
+      : []),
+    ...views.flatMap(({ thread, delivery }) =>
+      delivery?.head && ["review", "integrated", "stopped"].includes(delivery.stage)
+        ? [
+            quote(
+              thread +
+                " head " +
+                delivery.head +
+                (delivery.review ? " 調整役確認済み" : " 調整役未確認"),
+            ),
+          ]
+        : [],
+    ),
     ...outstandingLines(outstanding).map((line) => quote(clip(line, 700))),
   ].join("\n");
 }
@@ -86,7 +110,7 @@ export function digest(
     const branch = view.branch === null ? null : quote(`作業ブランチ: ${view.branch}`);
     const revision = merged ?? branch;
     return [
-      `- ${view.thread} ${view.agent} ${view.state}${view.tainted ? " 外を読んだ" : ""}`,
+      `- ${view.thread} ${view.agent} ${view.state}`,
       quote(`題: ${view.title}`),
       ...(revision === null ? [] : [revision]),
       ...(view.lastPost === null ? [] : [quote(`最後の post: ${clip(view.lastPost, 300)}`)]),
@@ -188,9 +212,7 @@ export async function renewCoordinator(
         casmId,
         project: { name: project, thread: COORD, role: "coordinator" },
       },
-      readEvents(dir, project).some((e) => e.tainted === true)
-        ? { ...env, CASM_PROJECT_TAINTED: "1" }
-        : env,
+      env,
       dir,
     );
   } catch (error) {
@@ -338,10 +360,11 @@ export async function processRequests(
         ? "起票方針が手動です"
         : launches >= policy.autonomousSpawnLimit
           ? "連続自律起票の上限に達しました"
-          : agent === "claude-cloud" && request.tainted === true
+          : agent === "claude-cloud" &&
+              (request.tainted === true || request.externalContext === true)
             ? "外部を参照した依頼を cloud に送信します"
             : policy.spawnPolicy === "gate-tainted" && request.tainted === true
-              ? "調整役が外の内容（Web など）を読んだ依頼です"
+              ? "外部の資料を含む依頼です"
               : null;
     const card = [...cards.values()].find((c) => c.about === request.seq && c.origin === "hub");
     if (reason || card) {

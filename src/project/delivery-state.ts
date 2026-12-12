@@ -45,6 +45,22 @@ export function deliveryState(
   record: SessionRecord | null,
   state: ThreadState,
 ): DeliveryStatus | undefined {
+  const delivery = stageOf(mine, record, state);
+  if (!delivery) return;
+  const head = record?.worktree?.head ?? record?.cloud?.head;
+  if (head) delivery.head = head;
+  const last = mine.findLast((e) => e.kind === "thread.reviewed" && e.from === "coord");
+  if (head && last?.head === head && typeof last.checks === "string") {
+    delivery.review = { head, at: last.at, checks: last.checks };
+  } else if (delivery.stage === "review" && !delivery.reason) {
+    delivery.owner = "調整役";
+    delivery.label = last ? "未納品（再確認待ち）" : "未納品（調整役の確認待ち）";
+    delivery.next = "最新の作業結果を確認する";
+  }
+  return delivery;
+}
+
+function stageOf(mine: Event[], record: SessionRecord | null, state: ThreadState) {
   const waiting = preparationWait(mine);
   if (waiting) return status("review", waiting.reason);
   const last = mine.findLast((e) =>

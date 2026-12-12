@@ -1,4 +1,4 @@
-import { DeliveryNotice, DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
+import { ReviewNotice, DeliveryNotice, DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
 import { ArrowUpRight } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 import { describePlan } from "../../types.ts";
@@ -76,6 +76,7 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
             {reason && `（${reason}）`}
           </p>
         )}
+        <ReviewNotice review={owner.delivery?.review} />
         <DeliveryNotice automation={automation} />
         <div className="option-list">
           <div className="option-item">

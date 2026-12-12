@@ -12,6 +12,7 @@ for (const [width, height] of [
   [390, 844],
   [375, 667],
   [1366, 850],
+  [1440, 900],
 ] as const) {
   test(`working thread keeps the conversation visible at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height });
@@ -45,7 +46,7 @@ for (const [width, height] of [
           origin: "human",
           text: "配信版の遅れを表示して、WebUI から更新できるようにしたい。",
         }),
-        event(2, "reply", { text: "Codex に実装と画面の確認を依頼しました。" }),
+        event(2, "reply", { tainted: true, text: "Codex に実装と画面の確認を依頼しました。" }),
       ]),
       [base + "/threads/" + worker.thread]: {
         ...response(worker, [
@@ -73,6 +74,7 @@ for (const [width, height] of [
     await page.goto(workspace + "/t/" + worker.thread);
     const pane = page.locator(".pane-sub");
     await expect(pane.locator(".live-progress")).toContainText("操作テスト");
+    await expect(page.getByText(/外を読んだ|外部参照あり/)).toHaveCount(0);
     const scroll = pane.locator(".chat-scroll");
     await page.screenshot({ path: info.outputPath("thread.png") });
     expect((await scroll.boundingBox())!.height).toBeGreaterThan(height - 370);

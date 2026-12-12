@@ -2,7 +2,7 @@ import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { refreshRecord } from "../../run.ts";
 import { isMissing, readRecord } from "../../state.ts";
-import { PREFIX, sanitize, splitLines } from "../protocol.ts";
+import { sanitize, splitLines } from "../protocol.ts";
 import { threadView } from "../thread.ts";
 
 import type { LiveStep, LiveOutput, LiveSnapshot } from "./types.ts";
@@ -63,17 +63,8 @@ function visibleText(raw: string): string {
   const visible: string[] = [];
   for (const [index, line] of lines.entries()) {
     const trimmed = line.trimStart();
-    if (trimmed.startsWith(PREFIX)) {
-      const event = json(trimmed.slice(PREFIX.length));
-      if ((event?.kind === "reply" || event?.kind === "post") && typeof event.text === "string") {
-        // An extracted payload can itself quote protocol lines.
-        for (const part of splitLines(event.text)) {
-          const clean = sanitize(part, true);
-          if (!clean.trimStart().startsWith("@casm")) visible.push(clean);
-        }
-      }
-    } else if (
-      trimmed.startsWith("@casm") ||
+    if (
+      /^@casm(?:\s|$)/.test(trimmed) ||
       (index === lines.length - 1 && trimmed.startsWith("@") && "@casm".startsWith(trimmed))
     ) {
       continue;
@@ -115,9 +106,10 @@ export function parseLiveOutput(agent: string, raw: string): LiveOutput {
   function agy(event: Json, key: string): void {
     if (event.event === "result") {
       const response = string(object(event.result)?.response);
-      if (response !== undefined) {
-        texts.clear();
-        textPart(key, response);
+      if (response !== undefined && visibleText(response).trim()) {
+        const last = Array.from(texts).at(-1);
+        if (last && response.startsWith(last[1].value)) textPart(last[0], response);
+        else textPart(key, response);
       }
       return;
     }
@@ -258,6 +250,8 @@ export function parseLiveOutput(agent: string, raw: string): LiveOutput {
     const part = object(event.part);
     if (event.type === "text" && typeof part?.text === "string")
       textPart(id(part.id, key), part.text);
+    if (event.type === "reasoning" && typeof part?.text === "string")
+      step(id(part.id, key), "thinking", "Thinking", summarize(part.text), "done");
     if (event.type === "tool_use" && typeof part?.tool === "string") {
       const state = object(part.state);
       const active = state?.status === "pending" || state?.status === "running";
@@ -295,7 +289,9 @@ export function parseLiveOutput(agent: string, raw: string): LiveOutput {
   const groups = new Map<string, string>();
   for (const { group, value } of texts.values())
     groups.set(group, (groups.get(group) ?? "") + value);
-  const text = Array.from(groups.values(), visibleText).filter(Boolean).join("\n\n");
+  const text = Array.from(groups.values(), visibleText)
+    .filter((value) => value.trim())
+    .join("\n\n");
   const bytes = Buffer.from(text);
   let start = Math.max(0, bytes.length - TEXT_LIMIT);
   while (start < bytes.length && (bytes[start]! & 0xc0) === 0x80) start += 1;

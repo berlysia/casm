@@ -72,7 +72,7 @@ function PolicyForm({
             onChange={(event) => setSpawn(event.target.value as PolicySettings["spawnPolicy"])}
           >
             <option value="auto">承認なしで起票</option>
-            <option value="gate-tainted">外部を参照した依頼だけ承認</option>
+            <option value="gate-tainted">外部資料を含む依頼だけ承認</option>
             <option value="manual">毎回承認</option>
           </select>
         </label>

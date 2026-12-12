@@ -11,6 +11,7 @@ import {
   lstatSync,
   readdirSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { ensurePrivateSubdir, ensureState, failure } from "../../state.ts";
 import { overlapsState } from "../store.ts";
@@ -29,7 +30,7 @@ export type WebConfig = {
   notify: { ntfy: string | null };
 };
 
-const EXAMPLE = `{"owner": "you@example.com", "host": "machine.tailnet.ts.net", "httpsPort": 443, "port": 7417}`;
+const EXAMPLE = `{"owner": "you@example.com", "host": "machine.tailnet.ts.net", "httpsPort": 443, "port": 7417, "repoRoots": ["~/workspace"]}`;
 // Where to look up the values and how to make the file private, shown with the errors.
 const LOOKUP =
   "host は tailscale status --json の Self.DNSName（末尾の . を除く）、owner は同じ出力の User にある自分の LoginName";
@@ -99,7 +100,7 @@ export function loadWebConfig(dir: string): WebConfig {
     const paths = value[key];
     if (paths === undefined) continue;
     if (!Array.isArray(paths) || !paths.every((p) => typeof p === "string" && p.length > 0))
-      throw failure(3, `web.json: ${key} must be an array of paths`);
+      throw failure(3, `web.json の ${key} にはパスの配列を指定してください`);
     config[key] = paths;
   }
   return config;
@@ -119,6 +120,9 @@ export function publicOrigin(config: WebConfig): string {
   return `https://${publicHost(config)}`;
 }
 
+const expand = (path: string) =>
+  path === "~" || path.startsWith("~/") ? join(homedir(), path.slice(1)) : path;
+
 // Resolve only administrator-configured paths. Request-supplied paths are opaque strings.
 export function allowedRepos(dir: string, config: WebConfig): string[] {
   const found = new Set<string>();
@@ -137,8 +141,9 @@ export function allowedRepos(dir: string, config: WebConfig): string[] {
       // Configured repositories may have moved or become unreadable.
     }
   };
-  for (const path of config.repos ?? []) inspect(path);
-  for (const root of config.repoRoots ?? []) {
+  for (const path of config.repos ?? []) inspect(expand(path));
+  for (const path of config.repoRoots ?? []) {
+    const root = expand(path);
     try {
       const parent = realpathSync(root);
       const state = realpathSync(dir);

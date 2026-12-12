@@ -65,6 +65,14 @@ export function seed(dir: string, repo: string) {
   const reviewTurn = { thread: review, casmId: palette.casmId, turn: 2 };
   append(dir, "demo", { ...reviewTurn, kind: "state", origin: "agent", state: "review_ready" });
   append(dir, "demo", { ...reviewTurn, kind: "turn.finished", origin: "hub", status: "done" });
+  append(dir, "demo", {
+    kind: "thread.reviewed",
+    thread: review,
+    origin: "agent",
+    from: "coord",
+    head: palette.head,
+    checks: "報告・テストを確認",
+  });
   ask(questions, proposal.casmId, "見出しの色は？");
 
   const coord = { thread: "coord", origin: "agent" } as const;

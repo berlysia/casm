@@ -44,7 +44,7 @@ const card: Card = {
   cardSha256: "fixture",
   origin: "agent",
   about: null,
-  tainted: false,
+  tainted: true,
   answered: null,
   withdrawn: null,
 };
@@ -74,6 +74,7 @@ const stop: Decision = {
 };
 const plan: DeliveryPlan = {
   id: "plan-demo",
+  hostVerify: ["pnpm", "test"],
   repo: "/work/demo",
   remote: "origin",
   remoteId: "team/demo",
@@ -208,6 +209,7 @@ for (const width of [360, 390]) {
     await changed(page);
     await page.getByRole("link", { name: "判断集中ビュー（未判断 2 件）" }).click();
     await expect(page).toHaveURL(home + "/decisions");
+    await expect(page.getByText(/外を読んだ|外部参照あり/)).toHaveCount(0);
     await expect(page.getByRole("button", { name: /質問.*公開前/ })).toHaveAttribute(
       "aria-expanded",
       "true",
@@ -278,6 +280,7 @@ test("signed answers and deliveries advance focus, locks clear only after a proj
   await expect(page.getByText(delivery.reason)).toBeVisible();
   await page.getByRole("button", { name: "納品案を確認" }).click();
   await expect(page.locator("pre")).toContainText(plan.head);
+  await expect(page.locator("pre")).toContainText('ホスト検査  ["pnpm","test"]');
   await page.getByRole("button", { name: "main に納品して枝を消す" }).last().click();
   await expect(page.getByRole("button", { name: /要確認の停止/ })).toBeFocused();
   expect(plans).toEqual([

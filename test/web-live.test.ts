@@ -64,11 +64,13 @@ test("agy joins deltas, merges steps and withholds an unfinished protocol line",
     { id: "2", kind: "thinking", label: "Thinking", detail: "先に確認する", state: "done" },
   ]);
   const completed = prefix + jsonl(agy("agent_response", 3, { text: '事"}' }));
-  assert.equal(parseLiveOutput("agy", completed).text, "確認中\n返事");
+  assert.equal(parseLiveOutput("agy", completed).text, "確認中");
   const result =
     completed +
     jsonl({ event: "result", result: { response: '@casm {"kind":"reply","text":"最終回答"}' } });
-  assert.equal(parseLiveOutput("agy", result).text, "最終回答");
+  assert.equal(parseLiveOutput("agy", result).text, "確認中");
+  const plainResult = prefix + jsonl({ event: "result", result: { response: "結果" } });
+  assert.equal(parseLiveOutput("agy", plainResult).text, "確認中\n\n結果");
 });
 
 test("Claude joins assistant blocks and resolves tool results by ID or the latest running tool", () => {
@@ -97,7 +99,7 @@ test("Claude joins assistant blocks and resolves tool results by ID or the lates
       claudeText('@casm {"kind":"post","text":"Found it"}'),
     );
   const parsed = parseLiveOutput("claude", completed);
-  assert.equal(parsed.text, "Source checked\n\nFound it");
+  assert.equal(parsed.text, "Source checked");
   assert.deepEqual(
     parsed.steps.map(({ kind, detail, state }) => [kind, detail, state]),
     [
@@ -170,11 +172,19 @@ test("OpenCode reads text and uses the tool call ID to merge its state", () => {
   const started = jsonl(opencodeTool("running", { command: "ls" }));
   assert.equal(parseLiveOutput("opencode", started).steps[0]?.state, "running");
   const done =
-    started + jsonl(opencodeTool("completed"), { type: "text", part: { text: "Listed" } });
+    started +
+    jsonl(
+      opencodeTool("completed"),
+      { type: "reasoning", part: { id: "thought", text: "Check the output" } },
+      { type: "text", part: { text: "Listed" } },
+    );
   assert.deepEqual(parseLiveOutput("opencode", done), {
     text: "Listed",
     truncated: false,
-    steps: [{ id: "call", kind: "tool", label: "bash", detail: "ls", state: "done" }],
+    steps: [
+      { id: "call", kind: "tool", label: "bash", detail: "ls", state: "done" },
+      { id: "thought", kind: "thinking", label: "Thinking", detail: "Check the output", state: "done" },
+    ],
   });
 });
 
@@ -188,7 +198,8 @@ test("live text omits protocol internals, malformed JSONL and control characters
       ),
     ) +
     '{"type":"assistant"';
-  assert.equal(parseLiveOutput("claude", raw).text, "hello\nsafe text");
+  assert.equal(parseLiveOutput("claude", raw).text, "hello");
+  assert.equal(parseLiveOutput("claude", jsonl(claudeText("   \n@casm"))).text, "");
 });
 
 test("the parser keeps the latest 200 steps, 120-character tool summaries and a UTF-8 text tail", () => {

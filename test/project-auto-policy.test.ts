@@ -242,6 +242,15 @@ for (const [gate, expected] of [
     w.run();
     w.run();
     assert.equal(w.events().filter((e) => e.kind === "delivery.gate").length, 1);
+    assert.equal(decisionsOf(w.events(), [w.view()], policy).counts.delivery, 0);
+    append(w.dir, "demo", {
+      kind: "thread.reviewed",
+      origin: "agent",
+      from: "coord",
+      thread: w.thread,
+      head: w.view().delivery!.head,
+      checks: "対象外の理由を確認",
+    });
     const reason = decisionsOf(w.events(), [w.view()], policy).items[0]!.reason;
     assert.match(reason, expected);
     assert.deepEqual(deliveryAutomation(w.events(), w.view(), "auto", true, false), {
@@ -337,10 +346,7 @@ test("an unsigned config edit cannot authorize a delivery", async (t) => {
   );
   w.run();
   assert.equal(w.remote(), "");
-  assert.match(
-    decisionsOf(w.events(), [w.view()], policyOf(readConfig(w.dir, "demo"))).items[0]!.reason,
-    /設定承認/,
-  );
+  assert.match(String(w.events().findLast((e) => e.kind === "delivery.gate")?.reason), /設定承認/);
 });
 
 test("the policy CLI requires the person's terminal to change settings", async (t) => {
@@ -360,3 +366,50 @@ test("the policy CLI requires the person's terminal to change settings", async (
     else process.env.XDG_STATE_HOME = saved;
   }
 });
+
+for (const outcome of ["pass", "fail", "changed"]) {
+  test("direct external reads require approval for the exact host check: " + outcome, async (t) => {
+    const w = await fixture(t);
+    enableAuto(w);
+    append(w.dir, "demo", {
+      kind: "post",
+      thread: w.thread,
+      origin: "agent",
+      tainted: true,
+      taintSource: "direct",
+    });
+    const command = ["node", "-e", outcome === "fail" ? "process.exit(1)" : "process.exit(0)"];
+    const config = setVerify(w.dir, "demo", { command });
+    startVerifies(w.dir, w.env, "demo", config, [w.view()]);
+    assert.equal(verifyOf(w.events(), w.thread)?.state, "skipped");
+    w.run();
+    assert.equal(
+      w.events().some((e) => e.kind === "delivery.approved" || e.kind === "verify.started"),
+      false,
+    );
+    const plan = w.plan();
+    assert.deepEqual(plan.hostVerify, command);
+    w.approve(plan.id);
+    if (outcome === "changed") setVerify(w.dir, "demo", { command: ["node", "--version"] });
+    w.run();
+    assert.equal(w.remote(), "");
+    if (outcome === "changed") {
+      assert.equal(
+        w.events().some((e) => e.kind === "verify.started"),
+        false,
+      );
+      assert.equal(w.view().delivery?.stage, "review");
+      return;
+    }
+    await until(
+      () => verifyOf(w.events(), w.thread)?.state === (outcome === "pass" ? "passed" : "failed"),
+      10000,
+    );
+    w.run();
+    if (outcome === "pass") assert.equal(w.view().state, "done");
+    else {
+      assert.equal(w.view().delivery?.stage, "review");
+      assert.equal(w.remote(), "");
+    }
+  });
+}

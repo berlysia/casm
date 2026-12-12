@@ -1,6 +1,19 @@
+import type { CoordinatorReview } from "../../types.ts";
+import { formatTime } from "./model/text.ts";
 import { GitMerge } from "lucide-react";
 import type { DeliveryAutomation, DeliveryPlan } from "../../types.ts";
 import { Button, cn, type ButtonProps } from "./ui/index.tsx";
+
+export function ReviewNotice({ review }: { review: CoordinatorReview | undefined }) {
+  if (!review) return null;
+  return (
+    <span className="block text-sm [overflow-wrap:anywhere]">
+      <strong>調整役確認済み</strong>　<time dateTime={review.at}>{formatTime(review.at)}</time>　
+      <code title={review.head}>{review.head.slice(0, 8)}</code>
+      <span className="block text-[var(--fg-secondary)]">{review.checks}</span>
+    </span>
+  );
+}
 
 export function DeliveryNotice({ automation }: { automation: DeliveryAutomation | undefined }) {
   if (!automation) return null;
