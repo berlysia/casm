@@ -45,6 +45,7 @@ const plan: DeliveryPlan = {
 async function fixture(page: Page, diffKind: "long" | "short" | "none") {
   const delivery: DeliveryStatus = {
     stage: "review",
+    review: { head: "a".repeat(40), at: "2026-12-08T10:42:00+09:00", checks: "報告とテストを確認" },
     owner: "人",
     label: "未納品（承認待ち）",
     next: "納品案を確認する",

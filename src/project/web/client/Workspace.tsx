@@ -171,7 +171,12 @@ export function Workspace({
   const threads = useMemo(() => workerThreads(inbox.threads), [inbox]);
   const isFinishing = (id: string) =>
     hubDeliveryByThread.has(id) || isThreadFinishing(inFlightByThread.get(id));
-  const attention = threads.filter((t) => ATTENTION_STATES.has(t.state) && !isFinishing(t.thread));
+  const attention = threads.filter(
+    (t) =>
+      ATTENTION_STATES.has(t.state) &&
+      !isFinishing(t.thread) &&
+      !(t.state === "review_ready" && t.branch && !t.delivery?.review),
+  );
   const deliveryApprovals = conversation.waitingDeliveries.filter((id) => !isFinishing(id));
   const waiting = [
     ...conversation.waitingCards.map((c) => c.card),

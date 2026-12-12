@@ -86,6 +86,14 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       effort: { type: "enum", values: ["low", "medium", "high", "xhigh", "max"], optional: true },
     },
   },
+  "thread.reviewed": {
+    roles: ["coordinator"],
+    fields: {
+      thread: { type: "thread" },
+      head: { type: "text", min: 40, max: 64 },
+      checks: { type: "text", min: 1, max: 300 },
+    },
+  },
   "thread.send": {
     roles: ["coordinator"],
     fields: {
@@ -120,6 +128,10 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
   },
 };
 const extras: Record<string, (value: Record<string, unknown>) => string | null> = {
+  "thread.reviewed": ({ head, checks }) => {
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(head))) return "bad head";
+    return String(checks).trim() ? null : "bad checks";
+  },
   progress: (value) => {
     const items = value.items;
     if (!Array.isArray(items) || items.length < 1 || items.length > 30) return "bad items";

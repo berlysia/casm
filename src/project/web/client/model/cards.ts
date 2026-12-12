@@ -38,6 +38,8 @@ export function awaitsDeliveryApproval(
     owner.thread !== "coord" &&
     !!owner.branch &&
     owner.delivery?.owner === "人" &&
+    !!owner.delivery.review &&
+    owner.delivery.automation?.state !== "waiting" &&
     APPROVAL_STAGES.has(owner.delivery.stage) &&
     !["working", "waiting", "done"].includes(owner.state)
   );

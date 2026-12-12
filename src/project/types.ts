@@ -53,7 +53,10 @@ export type DeliveryAutomation =
   | { state: "waiting" | "running" | "manual" | "approved" }
   | { state: "excluded"; reason: string };
 
+export type CoordinatorReview = { head: string; at: string; checks: string };
 export type DeliveryStatus = {
+  head?: string;
+  review?: CoordinatorReview;
   automation?: DeliveryAutomation;
   stage: string;
   label: string;
@@ -232,7 +235,7 @@ export type SshState = {
 type DecisionBase = { id: string; thread: string | null; title: string; reason: string };
 export type Decision =
   | (DecisionBase & { kind: "ask"; card: Card })
-  | (DecisionBase & { kind: "delivery"; stage: string })
+  | (DecisionBase & { kind: "delivery"; stage: string; review?: CoordinatorReview })
   | (DecisionBase & { kind: "stop"; stage: string });
 export type DecisionsResponse = {
   items: Decision[];

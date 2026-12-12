@@ -36,6 +36,11 @@ const refresh = "納品案を更新";
 const merge = "main に納品して枝を消す";
 const review: DeliveryStatus = {
   stage: "review",
+  review: {
+    head: "44beff84884717fdd7536863b78d69960e90cc071",
+    at: "2026-12-08T10:42:00+09:00",
+    checks: "報告とテストを確認",
+  },
   owner: "人",
   label: "未納品（承認待ち）",
   next: "納品案を確認する",

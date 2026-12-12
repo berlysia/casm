@@ -369,7 +369,10 @@ export function coordinatorTimeline(
   // A delivery waiting for approval follows the report that the thread became ready, the way a
   // thread's card follows its ask; without such a report it sits at the end.
   const deliveries = inbox.threads.filter(
-    (owner) => awaitsDeliveryApproval(owner) || owner.delivery?.owner === "hub",
+    (owner) =>
+      awaitsDeliveryApproval(owner) ||
+      owner.delivery?.owner === "hub" ||
+      (owner.delivery?.automation?.state === "waiting" && !!owner.delivery.review),
   );
   deliveries.forEach((owner, index) => {
     const report = list.findLast((e) => e.kind === "report" && e.about === owner.thread);
@@ -440,6 +443,14 @@ function threadEvent(
         ),
       ];
     }
+    case "thread.reviewed":
+      return [
+        divider(
+          event,
+          "調整役確認済み　" + String(event.head).slice(0, 8) + "　" + String(event.checks),
+          "ok",
+        ),
+      ];
     case "thread.closed":
       return [
         divider(

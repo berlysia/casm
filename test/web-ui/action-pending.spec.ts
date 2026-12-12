@@ -21,6 +21,11 @@ const integrating = "統合処理中…";
 const delivering = "統合処理中…（納品中）";
 const review = {
   stage: "review",
+  review: {
+    head: "44beff84884717fdd7536863b78d69960e90cc071",
+    at: "2026-12-08T10:42:00+09:00",
+    checks: "報告とテストを確認",
+  },
   owner: "人",
   label: "未納品（承認待ち）",
   next: "納品案を確認する",
@@ -35,6 +40,7 @@ const updating = {
 };
 const integrated = {
   stage: "integrated",
+  review: review.review,
   owner: "人",
   label: "未納品（中間統合済み）",
   next: "既定の枝への納品案を確認する",

@@ -13,6 +13,10 @@ import {
 } from "../src/project/store.ts";
 import { createEnrollToken } from "../src/project/web/credentials.ts";
 import { createWebHandler } from "../src/project/web/server.ts";
+import { ingestLive } from "../src/project/ingest.ts";
+import { deliverySummary } from "../src/project/coordinator.ts";
+import { readRecord, saveRecord, findRecord } from "../src/state.ts";
+import { parentRecord } from "./helpers.ts";
 import { fixture } from "./project-delivery-fixture.ts";
 import { projectBox, webJson } from "./project-helpers.ts";
 import { SoftAuthenticator } from "./soft-authenticator.ts";
@@ -134,7 +138,7 @@ test("project SSE invalidates the decision and policy reads", async (t) => {
   }
 });
 
-test("manual delivery is visible until the signed plan is accepted", async (t) => {
+test("manual delivery is visible from coordinator review until the signed plan is accepted", async (t) => {
   const w = await fixture(t);
   const server = createServer(
     await createWebHandler(
@@ -155,7 +159,46 @@ test("manual delivery is visible until the signed plan is accepted", async (t) =
     return inbox.threads.find((v: { thread: string }) => v.thread === w.thread).delivery.automation;
   }
   assert.deepEqual(await automation(), { state: "manual" });
+  const coord = findRecord(w.dir, parentRecord(w.dir, null))!;
+  coord.project = { name: "demo", role: "coordinator", thread: "coord" };
+  append(w.dir, "demo", {
+    kind: "thread.created",
+    thread: "coord",
+    origin: "hub",
+    casmId: coord.casmId,
+  });
+  const checks = "報告・テスト通過・棚の画面を確認。衝突なし";
+  const review = (head: string) =>
+    ingestLive(
+      w.dir,
+      coord,
+      "@casm " + JSON.stringify({ kind: "thread.reviewed", thread: w.thread, head, checks }),
+      false,
+      { bytes: 0, lines: 0 },
+      new Map(),
+    );
+  const head = w.tree.head;
+  assert.ok(deliverySummary(w.dir, "demo").includes(head));
+  assert.equal(review("0".repeat(40)), true);
+  assert.equal(w.events().at(-1)?.reason, "stale review head");
+  assert.equal((await webJson(server, path)).counts.delivery, 0);
+  assert.equal((await webJson(server, path + "/summary")).counts.delivery, 0);
+  assert.equal(review(head), true);
+  const recorded = w.events().at(-1)!;
+  assert.equal(recorded.kind, "thread.reviewed");
+  const detail = await webJson(server, "/api/p/demo/threads/" + w.thread);
+  assert.equal(detail.events.at(-1).kind, "thread.reviewed");
+  assert.deepEqual(detail.view.delivery.review, { at: recorded.at, head, checks });
   const queue = await webJson(server, path);
+  assert.deepEqual(queue.items[0].review, detail.view.delivery.review);
+  const changed = readRecord(w.dir, w.casmId);
+  changed.worktree!.head = "b".repeat(40);
+  saveRecord(w.dir, changed);
+  assert.equal((await webJson(server, path)).counts.delivery, 0);
+  assert.match(w.view().delivery!.label, /再確認待ち/);
+  assert.equal(w.view().delivery!.review, undefined);
+  changed.worktree!.head = head;
+  saveRecord(w.dir, changed);
   assert.equal(queue.counts.delivery, 1);
   assert.equal(queue.items[0].id, "delivery:" + w.thread);
   const config = readConfig(w.dir, "demo");

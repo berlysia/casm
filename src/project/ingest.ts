@@ -95,6 +95,28 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         ...(fields.effort === undefined ? {} : { effort: fields.effort }),
       };
     }
+    case "thread.reviewed": {
+      const thread = String(fields.thread);
+      const problem = threadProblem(events, thread);
+      if (problem) return problem;
+      const view = deriveThread(events, thread, recordLookup(context.dir));
+      if (!view.delivery?.head || fields.head !== view.delivery.head) return "stale review head";
+      if (
+        !["review", "integrated", "stopped"].includes(view.delivery.stage) ||
+        ["working", "waiting", "failed", "blocked"].includes(view.state)
+      )
+        return "thread not ready";
+      return {
+        kind,
+        origin: "agent",
+        thread,
+        from: COORD,
+        casmId: context.record.casmId,
+        turn: context.turn,
+        head: fields.head,
+        checks: fields.checks,
+      };
+    }
     case "thread.send": {
       const problem = threadProblem(events, fields.thread as string);
       if (problem !== null) return problem;
