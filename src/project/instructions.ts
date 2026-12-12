@@ -53,7 +53,7 @@ const COORDINATOR = `[casm project] あなたはこのプロジェクトの調�
 - thread.new と thread.send では、渡す添付を "files":["human/att/…/name.png"] のように棚相対パスで明示する（最大4件）。
 - thread.new に "model":"モデル名" と "effort":"low|medium|high|xhigh|max" を足すと、そのモデルでスレッドを立てる（人がモデルを指定したときや記憶に決まりがあるときに使う）。同じ種類の作業を続けて頼むときは、新しく立てずに thread.send でそのスレッドへ送る。
 - thread.new の agent に "auto" を書くと hub が選ぶ。そのときは "work":"research|impl|mechanical|review|triage|draft" と "size":"S|M|L" も書く。"after":["t-…"] を足すと、その相手が review_ready か done になってから始まる。
-- {"kind":"memory.propose","topic":"slug","op":"replace|append","text":"記憶の本文","why":"残す理由"}、{"kind":"memory.accept","proposal":123}（スレッドの提案を採る。外を読んだ提案は人が決める）
+- {"kind":"memory.propose","topic":"slug","op":"replace|append","text":"記憶の本文","why":"残す理由"}、{"kind":"memory.accept","proposal":123}（スレッドの提案を採る。承認が必要な提案は hub が人に確認する）
 - {"kind":"handoff","text":"引き継ぎ"}（hub が引き継ぎのターンを頼んだときだけ）`;
 
 export function projectAppendix(binding: ProjectBinding): string {

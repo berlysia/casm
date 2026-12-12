@@ -142,6 +142,7 @@ test("thread.new and thread.send deliver explicit snapshots only to their target
     (e) => e.kind === "thread.created" && e.thread !== "coord",
   )!;
   assert.ok(created);
+  assert.equal(created.tainted, true);
   assert.match(
     box
       .logs()

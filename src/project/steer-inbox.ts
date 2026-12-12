@@ -17,6 +17,7 @@ export type Inbox = {
   casmId: string;
   turn: number;
   seqs: number[];
+  tainted?: boolean;
   text: string;
 };
 

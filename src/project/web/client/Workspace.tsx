@@ -326,7 +326,6 @@ export function Workspace({
                         }
                         configured={inbox.coordinator}
                       />
-                      {view.tainted && <span className="badge badge-tainted">外を読んだ</span>}
                     </div>
                   </div>
                   <DetailToggle checked={mainDetail} change={setMainDetail} />

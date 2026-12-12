@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { TAINT_HEADER } from "../src/project/body.ts";
 import { renew } from "../src/project/coordinator.ts";
 import { answer, say, vouchedBySession } from "../src/project/human.ts";
 import { runHub } from "../src/project/hub.ts";
@@ -275,7 +274,7 @@ test("pending mail renews a failed coordinator, and a failed first replacement w
     const delivery = kinds(box, "delivered").at(-1)!;
     assert.equal(delivery.casmId, replacement.casmId);
     assert.deepEqual(delivery.seqs, [pending.seq, note.seq]);
-    assert.ok(prompts(box).at(-1)!.startsWith(TAINT_HEADER));
+    assert.match(prompts(box).at(-1)!, /> outside/);
     assert.equal(delivery.turn, 1);
     assert.match(prompts(box).at(-1)!, /理由: failed/);
     assert.match(prompts(box).at(-1)!, /発言\nplease continue/);
@@ -393,7 +392,7 @@ test("gate-tainted policy sends a tainted request to a human card", async () => 
     // The hub does not judge what it gates: no recommendation, and the brief is on the card.
     assert.equal(card.recommended, null);
     assert.match(card.question, /依頼文: /);
-    assert.match(card.question, /外の内容（Web など）を読んだ/);
+    assert.match(card.question, /外部の資料を含む依頼/);
     assert.doesNotMatch(
       inboxText("demo", allThreads(box.dir, "demo"), readEvents(box.dir, "demo")),
       /（推奨）/,
@@ -469,4 +468,66 @@ test("a vouched say starts the coordinator and arrives as a request", async () =
   } finally {
     box.cleanup();
   }
+});
+
+test("an outside report stays local across dispatch, follow-ups and coordinator renewal", async (t) => {
+  const box = projectBox({}, { agents: ["claude", "codex", "claude-cloud"] });
+  t.after(box.cleanup);
+  setConfig(box, (config) => {
+    config.spawnPolicy = "gate-tainted";
+  });
+  box.setResult("ok");
+  say(box.dir, "demo", "始めて", {}, human, false);
+  await cycle(box);
+  const target = await newThread(box.dir, box.env, {
+    project: "demo",
+    agent: "claude",
+    brief: "local",
+    origin: "human",
+    mode: "worktree",
+  });
+  await settle(box.dir);
+  box.setResult(line({ kind: "state", state: "review_ready", reason: "資料を確認" }));
+  const source = await newThread(
+    box.dir,
+    { ...box.env, FAKE_EVENTS: JSON.stringify([webFetch]) },
+    {
+      project: "demo",
+      agent: "claude",
+      brief: "outside",
+      origin: "human",
+      mode: "read-only",
+    },
+  );
+  await settle(box.dir);
+  box.setResult(
+    [
+      newLine("クラウド", "claude-cloud"),
+      newLine("別件"),
+      line({ kind: "thread.send", thread: target.thread, text: "続けて" }),
+    ].join("\n"),
+  );
+  await cycle(box);
+  assert.ok(kinds(box, "report").some((e) => e.about === source.thread));
+  assert.equal(kinds(box, "thread.requested").at(-1)?.tainted, false);
+  assert.equal(kinds(box, "thread.requested").at(-1)?.externalContext, true);
+  assert.equal(kinds(box, "message").find((e) => e.thread === target.thread)?.tainted, false);
+  box.setResult("ok");
+  await cycle(box);
+  const views = allThreads(box.dir, "demo");
+  assert.ok(kinds(box, "ask").some((e) => String(e.question).includes("cloud")));
+  assert.equal(views.find((v) => v.thread === source.thread)?.directTainted, true);
+  for (const view of [
+    views.find((v) => v.thread === "coord"),
+    views.find((v) => v.thread === target.thread),
+    views.find((v) => v.title === "別件"),
+  ])
+    assert.equal(view?.tainted, false);
+  box.setResult(line({ kind: "reply", text: "了解" }));
+  say(box.dir, "demo", "次へ", {}, human, false);
+  await cycle(box);
+  assert.equal(kinds(box, "reply").at(-1)?.tainted, false);
+  await renew(box.dir, box.env, "demo", human);
+  await settle(box.dir);
+  assert.equal(kinds(box, "turn.finished").at(-1)?.tainted, false);
 });

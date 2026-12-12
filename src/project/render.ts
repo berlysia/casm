@@ -90,7 +90,6 @@ export function inboxText(
         view.delivery
           ? line(view.delivery.label + (view.delivery.reason ? " " + view.delivery.reason : ""))
           : null,
-        view.tainted ? "外を読んだ" : null,
         view.rejected > 0 ? `拒否 ${view.rejected}` : null,
         overThreshold(events, view, config) ? "長い" : null,
         view.after.length > 0 && state === "waiting"
@@ -135,7 +134,6 @@ export function threadListText(list: ThreadView[], project = "<プロジェク�
         view.delivery
           ? line(view.delivery.label + (view.delivery.reason ? " " + view.delivery.reason : ""))
           : null,
-        view.tainted ? "外を読んだ" : null,
         view.branch ? `ブランチ: ${line(view.branch)}` : null,
         openCards.length > 0
           ? `未回答カード: ${openCards.map((card) => card.card).join(", ")}`
@@ -233,7 +231,7 @@ function eventSummary(event: Event): string {
 export function threadText(events: Event[]): string {
   return `${events
     .flatMap((event) => {
-      const header = `[seq ${event.seq}] ${line(event.at)} ${line(event.kind)} ${line(event.origin)}${event.tainted === true ? " 外を読んだ" : ""}`;
+      const header = `[seq ${event.seq}] ${line(event.at)} ${line(event.kind)} ${line(event.origin)}`;
       if (event.kind === "ask" && Array.isArray(event.options)) {
         return [
           header,

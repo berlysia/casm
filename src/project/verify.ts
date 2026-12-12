@@ -1,7 +1,7 @@
 // casm project: the project's check command, run by the hub on a thread's branch once the thread
 // says review_ready, so the coordinator hands the person work that has already been checked.
 // The command comes from project.json (the person's file); it runs in the thread's worktree on
-// the host, outside the worker sandbox, so a thread that read outside content is not run.
+// the host, outside the worker sandbox, so direct external reads require approval.
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -103,7 +103,7 @@ function startVerify(
   verify: VerifyConfig,
   cwd: string,
   commit: string,
-  integration?: { approval: number; base: string; tree: string },
+  integration?: { approval: number; base?: string; tree?: string },
 ) {
   const child = spawn(process.execPath, [cliPath, "__verify", dir, project, thread], {
     shell: false,
@@ -130,6 +130,50 @@ function startVerify(
   ]);
 }
 
+export function needsVerifyApproval(view: ThreadView, config: ProjectConfig, events: Event[]) {
+  return view.directTainted || (view.tainted && !autoAuthorized(config, events));
+}
+
+// A person's delivery approval covers only the displayed command and snapshot.
+// Use the same isolated checkout as integration verification, before any publication.
+export function approvedHeadVerify(
+  dir: string,
+  project: string,
+  thread: string,
+  approval: Event,
+  plan: DeliveryPlan,
+  env: NodeJS.ProcessEnv,
+): string {
+  const verify = verifyConfig(readConfig(dir, project));
+  const key = JSON.stringify(plan.hostVerify);
+  if (
+    !verify ||
+    approval.origin !== "human" ||
+    approval.auto ||
+    key !== JSON.stringify(verify.command)
+  )
+    return "ホスト検査の設定が変わりました。納品案を再確認してください";
+  const events = readEvents(dir, project);
+  const started = events.findLast(
+    (e) =>
+      e.kind === "verify.started" &&
+      e.about === thread &&
+      e.approval === approval.seq &&
+      e.commit === plan.head &&
+      e.commandKey === key,
+  );
+  if (started) {
+    const finished = events.find((e) => e.kind === "verify.finished" && e.started === started.seq);
+    if (!finished) return "running";
+    return finished.ok ? "passed" : "承認した作業枝のホスト検査に失敗しました";
+  }
+  if (verifyOf(events, thread)?.state !== "running")
+    startVerify(dir, env, project, thread, verify, plan.repo, plan.head, {
+      approval: approval.seq,
+    });
+  return "running";
+}
+
 // Check the merge tree in an isolated checkout. The durable receipt binds the command
 // and both parents so later sweeps can reuse the result while waiting for GitHub.
 export function integrationVerify(
@@ -148,7 +192,12 @@ export function integrationVerify(
   if (!verify) return "verify の設定を確認できません";
   const events = readEvents(dir, project);
   const view = threadView(dir, project, thread);
-  if (view.directTainted || (view.tainted && !autoAuthorized(config, events)))
+  if (
+    needsVerifyApproval(view, config, events) &&
+    (approval.origin !== "human" ||
+      approval.auto ||
+      JSON.stringify(plan.hostVerify) !== JSON.stringify(verify.command))
+  )
     return "外の内容を読んだスレッドのため、統合結果をホストで検査できません";
   const started = events.findLast(
     (e) =>
@@ -228,7 +277,7 @@ export function startVerifies(
     const approval = approvedDelivery(latest, view.thread);
     if (approval && latest.some((e) => e.kind === "verify.started" && e.approval === approval.seq))
       continue;
-    const outside = view.directTainted || (view.tainted && !autoAuthorized(config, latest));
+    const outside = needsVerifyApproval(view, config, latest);
     const last = latest.findLast(
       (e) =>
         (e.kind === "verify.started" || e.kind === "verify.skipped") && e.about === view.thread,
@@ -251,7 +300,7 @@ export function startVerifies(
           commit,
           command,
           commandKey,
-          reason: "外の内容を読んだスレッドのため、ホストでは実行しない",
+          reason: "外部資料を参照したため、納品案の承認後にホストで検査します",
         },
       ]);
       continue;

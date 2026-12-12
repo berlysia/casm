@@ -288,7 +288,6 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
         </div>
         <div className="thread-meta">
           {label ? <ThreadProcessingBadge id={id} /> : <StateBadge state={view.state} />}
-          {view.tainted && <span className="badge badge-tainted">外を読んだ</span>}
           <details key={id}>
             <summary>詳細</summary>
             <div className="marks">
