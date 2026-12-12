@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import type { DeliveryPlan, DeliveryStatus } from "../../src/project/types.ts";
+import { describePlan, type DeliveryPlan, type DeliveryStatus } from "../../src/project/types.ts";
 import {
   base,
   event,
@@ -75,6 +75,7 @@ async function fixture(page: Page, diffKind: "long" | "short" | "none") {
     replies: [],
     coordinator: { agent: "codex", model: null, effort: null },
   };
+  const summary = { counts: { total: 1, ask: 0, stop: 0, delivery: 1 }, cursor: 1 };
   await serveWorkspace(
     page,
     {
@@ -83,6 +84,20 @@ async function fixture(page: Page, diffKind: "long" | "short" | "none") {
       "/api/models": { agents: [] },
       [base + "/diagnostics"]: null,
       [base + "/inbox"]: inbox,
+      [base + "/decisions"]: {
+        items: [
+          {
+            id: "delivery:" + id,
+            kind: "delivery",
+            thread: id,
+            title: worker.title,
+            stage: "review",
+            reason: delivery.label,
+          },
+        ],
+        ...summary,
+      },
+      [base + "/decisions/summary"]: summary,
       [base + "/files"]: { files: [] },
       [base + "/memory"]: { topics: [] },
       [base + "/threads/coord"]: response(coord, events),
@@ -100,40 +115,88 @@ function rect(control: Locator) {
   });
 }
 
-async function capture(page: Page, state: string) {
+async function expectPageFits(page: Page) {
+  const overflow = await page.evaluate(() => {
+    const root = document.documentElement;
+    return Math.max(root.scrollWidth, document.body.scrollWidth) - root.clientWidth;
+  });
+  expect(overflow).toBe(0);
+}
+
+async function capture(page: Page, entry: string, state: string) {
   await page.screenshot({
     animations: "disabled",
-    path: new URL(`delivery-slot-${state}-390.png`, shots).pathname,
+    fullPage: entry === "decisions" && state === "ready",
+    path: new URL(
+      `${entry === "decisions" ? "decision-delivery" : "delivery-slot"}-${state}-390.png`,
+      shots,
+    ).pathname,
   });
 }
 
 for (const width of [360, 390, 1440]) {
-  for (const entry of ["card", "close", "short diff", "long diff top", "long diff bottom"]) {
+  for (const entry of [
+    "card",
+    "banner",
+    "decisions",
+    "close",
+    "short diff",
+    "long diff top",
+    "long diff bottom",
+  ]) {
     test(`${entry} keeps the delivery button in place at ${width}px`, async ({ page }) => {
-      await page.setViewportSize({ width, height: width > 390 ? 900 : 844 });
+      // At the shorter heights the expanded decision makes the document scrollable.
+      const height = entry === "decisions" && width !== 390 ? 540 : width > 390 ? 900 : 844;
+      await page.setViewportSize({ width, height });
       const inbox = await fixture(page, entry.startsWith("long") ? "long" : "short");
       const workspace = `${secure}/#/p/${project}`;
-      await page.goto(entry === "card" ? workspace : workspace + "/t/" + id);
+      const viaWorkspace = ["card", "banner", "decisions"].includes(entry);
+      await page.goto(viaWorkspace ? workspace : workspace + "/t/" + id);
+      if (entry === "banner") {
+        const banner = page.locator(".coordinator-status");
+        await banner.locator("summary").click();
+        await banner.getByRole("button", { name: "配色の変更" }).click();
+      }
+      if (entry === "decisions") {
+        await page.getByRole("link", { name: /判断集中ビュー/ }).click();
+      }
       const pane = page.getByRole("region", {
         name: entry === "card" ? "調整役との会話" : "スレッドの会話",
       });
-      if (entry !== "card") {
-        await pane.getByRole("tab", { name: entry === "close" ? /^閉じる$/ : /^差分/ }).click();
+      if (entry === "banner") {
+        await pane.getByRole("button", { name: "スレッドを閉じる", exact: true }).click();
+      } else if (entry !== "card" && entry !== "decisions") {
+        await pane
+          .getByRole("tab", {
+            name: entry === "close" ? /^閉じる$/ : /^差分/,
+          })
+          .click();
       }
       const area =
         entry === "card"
           ? pane.locator(`[data-card="delivery:${id}"]`)
-          : pane.locator(".merge-box").nth(entry === "long diff bottom" ? 1 : 0);
+          : entry === "decisions"
+            ? page.locator(".decision-detail")
+            : pane.locator(".merge-box").nth(entry === "long diff bottom" ? 1 : 0);
       const button = area.getByRole("button", { name: confirm, exact: true });
+      const details = area.locator(".plan, .delivery-plan, .decision-plan");
+      if (entry === "card" && width <= 390)
+        await expect(pane.locator(".coordinator-status")).toHaveCSS("height", "42px");
       await button.scrollIntoViewIfNeeded();
       await expect(button).toBeInViewport();
+      await expect(details).toHaveCount(0);
+      await expectPageFits(page);
       const before = await rect(button);
       const screenshot =
-        entry === "close" && width === 390 && process.env.CASM_CAPTURE_DELIVERY_SLOT_SHOTS;
-      if (screenshot) await capture(page, "idle");
+        (entry === "decisions" || entry === "close") &&
+        width === 390 &&
+        process.env.CASM_CAPTURE_DELIVERY_SLOT_SHOTS;
+      if (screenshot) await capture(page, entry, "idle");
 
       const target =
-        entry === "long diff bottom" ? "release/" + "mobile-review-".repeat(8) : "main";
+        entry === "long diff bottom" || (entry === "decisions" && width === 360)
+          ? "release/" + "mobile-review-".repeat(8)
+          : "main";
       const approvalLabel = target + " に納品して枝を消す";
       const challenge = Promise.withResolvers<void>();
       const refreshed = Promise.withResolvers<void>();
@@ -204,15 +267,19 @@ for (const width of [360, 390, 1440]) {
         await expect(busy).toHaveAttribute("aria-busy", "true");
         await expect(busy.locator(".pending-spinner svg")).toBeVisible();
         expect(await rect(busy)).toEqual(before);
+        await expectPageFits(page);
+        await expect(details).toHaveCount(0);
         await busy.evaluate((el) => (el as HTMLButtonElement).click());
-        if (screenshot) await capture(page, "busy");
+        if (screenshot) await capture(page, entry, "busy");
         const refetch = page.waitForRequest("**" + base + "/inbox");
         challenge.resolve();
         await refetch;
         await expect(busy).toBeDisabled();
         await expect(area.getByRole("button", { name: approvalLabel, exact: true })).toHaveCount(0);
+        await expect(details).toHaveCount(0);
         refreshed.resolve();
-        const ready = area.getByRole("button", { name: approvalLabel, exact: true });
+        const approvals = area.getByRole("button", { name: approvalLabel, exact: true });
+        const ready = approvals.first();
         await expect(ready).toBeEnabled();
         await expect.poll(() => observation.evaluate((result) => result.finished())).toBe(true);
         // Include ResizeObserver and the chat's follow-the-latest scroll adjustment.
@@ -223,14 +290,50 @@ for (const width of [360, 390, 1440]) {
             ),
         );
         expect(await rect(ready)).toEqual(before);
+        await expect(details).toBeVisible();
+        const fullText = area.locator("pre.delivery-plan, pre.decision-plan, .plan-raw pre");
+        expect(await fullText.textContent()).toBe(
+          describePlan({ ...plan, target, defaultBranch: target }),
+        );
+        const detailRect = await rect(details);
+        expect(detailRect.y).toBeGreaterThanOrEqual(before.y + before.height);
+        await expect(approvals).toHaveCount(entry === "decisions" ? 2 : 1);
         await ready.click({ trial: true });
-        await expect(area.locator(entry === "card" ? ".delivery-plan" : ".plan")).toBeVisible();
         expect(await observation.evaluate((result) => result.failures)).toEqual([]);
         expect(requests).toBe(1);
-        expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(
-          0,
-        );
-        if (screenshot) await capture(page, "ready");
+        await expectPageFits(page);
+        if (screenshot) await capture(page, entry, "ready");
+        if (entry === "decisions") {
+          const bottom = approvals.last();
+          expect((await rect(bottom)).y).toBeGreaterThanOrEqual(detailRect.y + detailRect.height);
+          const signing = Promise.withResolvers<void>();
+          let signatures = 0;
+          await page.route("**" + path + "/close-challenge", async (route) => {
+            signatures++;
+            expect(route.request().postDataJSON()).toEqual({
+              verdict: "adopted",
+              merge: true,
+              planId: plan.id,
+            });
+            await signing.promise;
+            await route.fulfill({ status: 409, json: { error: "納品案を再確認してください" } });
+          });
+          try {
+            await (width === 360 ? bottom : ready).click();
+            const approving = area.getByRole("button", { name: "承認中…" });
+            await expect(approving).toHaveCount(2);
+            for (const control of await approving.all()) {
+              await expect(control).toBeDisabled();
+              await expect(control).toHaveAttribute("aria-busy", "true");
+              await expect(control.locator(".pending-spinner svg")).toBeVisible();
+              await control.evaluate((el) => (el as HTMLButtonElement).click());
+            }
+          } finally {
+            signing.resolve();
+          }
+          await expect(button).toBeEnabled();
+          expect(signatures).toBe(1);
+        }
         console.log({ entry, viewport: width, ...before });
       } finally {
         challenge.resolve();
