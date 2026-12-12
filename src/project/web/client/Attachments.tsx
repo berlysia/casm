@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Camera, Download, File, Files, FolderOpen, Loader2, Plus, X } from "lucide-react";
 import { MAX_ATTACHMENTS, type Attachment } from "../../types.ts";
 import { api, errorText, shelfQuery } from "./data.ts";
+import { groupShelf, shelfName } from "./model/shelf.ts";
 import { projectBase } from "./model/routes.ts";
 import { Button } from "./ui/index.tsx";
 import { useWorkspace } from "./workspace-context.ts";
@@ -201,7 +202,7 @@ export function AttachmentPicker({
   disabled: boolean;
   add: (sources: AttachmentSource[]) => void;
 }) {
-  const { project } = useWorkspace();
+  const { project, inbox } = useWorkspace();
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
@@ -270,20 +271,32 @@ export function AttachmentPicker({
             ) : shelf.data.files.length === 0 ? (
               <p>棚にファイルはありません。</p>
             ) : (
-              shelf.data.files.map((f) => (
-                <Button
-                  key={f.path}
-                  variant="secondary"
-                  disabled={disabled}
-                  onClick={() => {
-                    dialog.current?.close();
-                    add([f]);
-                  }}
-                >
-                  <File size={18} />
-                  <span>{f.path}</span>
-                  <small>{size(f.bytes)}</small>
-                </Button>
+              groupShelf(
+                shelf.data.files,
+                new Map(inbox.threads.map((t) => [t.thread, t.title] as const)),
+              ).map((group) => (
+                <details key={group.id} open={group.id === "common"}>
+                  <summary>
+                    {group.title} <small>{group.files.length} 件</small>
+                  </summary>
+                  <div className="attachment-options">
+                    {group.files.map((f) => (
+                      <Button
+                        key={f.path}
+                        variant="secondary"
+                        disabled={disabled}
+                        onClick={() => {
+                          dialog.current?.close();
+                          add([f]);
+                        }}
+                      >
+                        <File size={18} />
+                        <span>{shelfName(f.path)}</span>
+                        <small>{size(f.bytes)}</small>
+                      </Button>
+                    ))}
+                  </div>
+                </details>
               ))
             )}
           </div>

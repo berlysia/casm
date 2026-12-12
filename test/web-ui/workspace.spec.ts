@@ -196,23 +196,23 @@ test("Markdown keeps safe links and text, and the diff shows the verified change
   // The diff tab has one way to finish: the merge box, not the chat tab's guide as well.
   await expect(pane.getByRole("button", { name: "変更差分を見る" })).toHaveCount(0);
   await expect(pane.getByRole("button", { name: "納品案を確認" })).toHaveCount(1);
-  const shot = pane.getByRole("img", { name: "palette.png" });
+  const shot = pane.getByRole("button", { name: "shots/palette.png" }).locator("img");
   await shot.scrollIntoViewIfNeeded();
   await expect(shot).toBeVisible();
   await expect
     .poll(() => shot.evaluate((img) => (img as HTMLImageElement).naturalWidth))
     .toBeGreaterThan(0);
-  // The shelf line in the thread's timeline opens the file in the drawer.
+  // The shelf line in the thread's timeline opens the thread's shelf at that file.
   await pane.getByRole("tab", { name: /^会話/ }).click();
   await pane
     .locator(".sys-divider")
     .filter({ hasText: "shots/palette.png" })
     .getByRole("button", { name: "開く" })
     .click();
-  const drawer = page.getByRole("dialog", { name: "記憶と棚" });
-  await expect(drawer.getByRole("img", { name: "shots/palette.png" })).toBeVisible();
+  const slides = page.getByRole("dialog", { name: "棚のファイル" });
+  await expect(slides.getByRole("img", { name: "shots/palette.png" })).toBeVisible();
   for (const path of ["notes.txt", "shots/palette.png"]) {
-    await expect(drawer.locator(".library-list").getByText(path, { exact: true })).toBeVisible();
+    await expect(slides.getByRole("button", { name: path, exact: true })).toBeVisible();
   }
 });
 
