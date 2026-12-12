@@ -1,5 +1,5 @@
 import { MessagesSquare, ListTree, MessageSquare } from "lucide-react";
-import { AsyncButton, Icon } from "./ui/index.tsx";
+import { AsyncButton, Button, Icon } from "./ui/index.tsx";
 import { diagnosticFor } from "./model/diagnostics.ts";
 import { Composer, DraftProvider } from "./Composer.tsx";
 import { flushSync } from "react-dom";
@@ -65,9 +65,11 @@ export function Workspace({
   const diagnostic = diagnosticFor(project, inbox, coord.view, diagnostics, coord);
   const { connection, refreshError } = useProjectEvents(project, !!inbox.archived);
   const [expanded, setExpanded] = useState(false);
+  const [threadCollapsed, setThreadCollapsed] = useState(false);
   const [tab, selectTab] = useState<Pane>(thread ? "thread" : "coord");
   function setTab(next: Pane) {
-    if (next !== "thread") setExpanded(false);
+    if (next === "thread") setThreadCollapsed(false);
+    else setExpanded(false);
     selectTab(next);
   }
   const [section, setSection] = useState<Section>("chat");
@@ -291,7 +293,11 @@ export function Workspace({
                 </button>
               ))}
             </nav>
-            <div className="ws-grid" data-selected={!!thread} data-expanded={!!thread && expanded}>
+            <div
+              className="ws-grid"
+              data-expanded={!!thread && expanded}
+              data-thread-collapsed={threadCollapsed}
+            >
               <ThreadList threads={threads} />
               <PaneDivider side="list" />
               <section
@@ -324,6 +330,18 @@ export function Workspace({
                     </div>
                   </div>
                   <DetailToggle checked={mainDetail} change={setMainDetail} />
+                  <Button
+                    size="sm"
+                    className="toggle-thread-pane"
+                    aria-controls="workspace-thread-pane"
+                    aria-expanded={!threadCollapsed}
+                    onClick={() => {
+                      if (threadCollapsed) setTab("thread");
+                      else setThreadCollapsed(true);
+                    }}
+                  >
+                    {threadCollapsed ? "スレッドを開く" : "スレッドを折りたたむ"}
+                  </Button>
                 </div>
                 <Composer view={view} diagnostic={diagnostic} follow={follow}>
                   <div className="attention-banner" hidden={!waiting.length}>
@@ -354,6 +372,7 @@ export function Workspace({
               </section>
               <PaneDivider side="main" />
               <section
+                id="workspace-thread-pane"
                 className={threadPending ? "pane pane-sub is-pending" : "pane pane-sub"}
                 aria-label="スレッドの会話"
                 aria-busy={threadPending || undefined}

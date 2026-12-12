@@ -2912,7 +2912,7 @@ button[aria-busy="true"]:disabled {
   }
 
   .ws-grid {
-    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(300px, 1.1fr) minmax(300px, 1fr);
     height: calc(var(--pane-height) - 2.9rem);
     padding-bottom: 0.6rem;
   }
@@ -3428,63 +3428,42 @@ button[aria-busy="true"]:disabled {
   z-index: 1;
 }
 
-/* The thread gets the remaining width. Keep both side panes usable on small desktops. */
 .pane-divider,
 .expand-thread,
-.back-label {
+.back-label,
+.toggle-thread-pane {
   display: none;
+}
+@media (min-width: 760px) {
+  .ws-grid[data-thread-collapsed="true"] > .pane-sub {
+    display: none;
+  }
+}
+@media (min-width: 760px) and (max-width: 1099px) {
+  .workspace.tab-thread .toggle-thread-pane,
+  .ws-grid[data-thread-collapsed="true"] .toggle-thread-pane {
+    display: inline-flex;
+  }
+  .workspace.tab-thread .ws-grid[data-thread-collapsed="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 @media (min-width: 1100px) {
   .ws-grid {
     gap: 0;
-    --list: clamp(210px, var(--list-width, 18vw), min(340px, 27%));
-    --main: clamp(300px, var(--main-width, 27.5vw), min(540px, 100% - var(--list) - 404px));
-    grid-template-columns: var(--list) 12px var(--main) 12px minmax(0, 1fr);
+    --list: clamp(210px, var(--list-width, 18vw), min(330px, 27%));
+    --thread-min: 380px;
+    --main: clamp(300px, var(--main-width, 40vw), 100% - var(--list) - 24px - var(--thread-min));
+    grid-template-columns: var(--list) 12px var(--main) 12px minmax(var(--thread-min), 1fr);
   }
-  .ws-grid[data-selected="false"] {
-    --main-width: 40vw;
+  .ws-grid[data-thread-collapsed="true"] {
+    grid-template-columns: var(--list) 12px minmax(300px, 1fr);
   }
-  .ws-grid[data-list-width="210"] {
-    --list-width: 210px;
+  .ws-grid[data-thread-collapsed="true"] > .pane-main + .pane-divider {
+    display: none;
   }
-  .ws-grid[data-list-width="240"] {
-    --list-width: 240px;
-  }
-  .ws-grid[data-list-width="270"] {
-    --list-width: 270px;
-  }
-  .ws-grid[data-list-width="300"] {
-    --list-width: 300px;
-  }
-  .ws-grid[data-list-width="330"] {
-    --list-width: 330px;
-  }
-  .ws-grid[data-main-width="300"] {
-    --main-width: 300px;
-  }
-  .ws-grid[data-main-width="330"] {
-    --main-width: 330px;
-  }
-  .ws-grid[data-main-width="360"] {
-    --main-width: 360px;
-  }
-  .ws-grid[data-main-width="390"] {
-    --main-width: 390px;
-  }
-  .ws-grid[data-main-width="420"] {
-    --main-width: 420px;
-  }
-  .ws-grid[data-main-width="450"] {
-    --main-width: 450px;
-  }
-  .ws-grid[data-main-width="480"] {
-    --main-width: 480px;
-  }
-  .ws-grid[data-main-width="510"] {
-    --main-width: 510px;
-  }
-  .ws-grid[data-main-width="540"] {
-    --main-width: 540px;
+  .toggle-thread-pane {
+    display: inline-flex;
   }
   .pane-divider {
     display: grid;
