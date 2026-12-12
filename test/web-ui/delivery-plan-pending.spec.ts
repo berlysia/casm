@@ -1,6 +1,11 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { diagnoseProject } from "../../src/project/diagnostics.ts";
-import type { DeliveryPlan, DeliveryStatus, VerifyView } from "../../src/project/types.ts";
+import type {
+  DecisionsResponse,
+  DeliveryPlan,
+  DeliveryStatus,
+  VerifyView,
+} from "../../src/project/types.ts";
 import {
   at,
   base,
@@ -79,6 +84,7 @@ async function fixture(page: Page, hubRunning = true) {
   const subject = {
     ...thread(id, "配色の変更", "review_ready"),
     branch: plan.branch,
+    handle: "codex:palette",
     targetRef: "refs/heads/main",
   };
   const other = thread(otherId, "別のスレッド", "idle");
@@ -93,6 +99,26 @@ async function fixture(page: Page, hubRunning = true) {
     [base + "/threads/coord"]: response(coord, []),
     [base + "/threads/" + otherId]: response(other, []),
   };
+  function setAutomatic(mode: "auto" | "manual", gate?: string) {
+    responses[base + "/policy"] = { delivery: { mode } };
+    const items: DecisionsResponse["items"] = gate
+      ? [
+          {
+            kind: "delivery",
+            id: "delivery:" + id,
+            thread: id,
+            title: subject.title,
+            stage: "review",
+            reason: gate,
+          },
+        ]
+      : [];
+    responses[base + "/decisions"] = {
+      items,
+      counts: { delivery: items.length, ask: 0, stop: 0, total: items.length },
+      cursor: 1,
+    } satisfies DecisionsResponse;
+  }
   function setState(delivery: DeliveryStatus, verify?: VerifyView["state"], showDiff = true) {
     const view = { ...subject, delivery };
     const threads = [coord, view, other];
@@ -121,6 +147,7 @@ async function fixture(page: Page, hubRunning = true) {
     responses[threadPath] = { ...response(view, []), diff: showDiff ? diff : null };
   }
   setState(review);
+  setAutomatic("manual");
   await page.addInitScript((path) => {
     class FixtureEventSource extends EventSource {
       constructor(url: string | URL, options?: EventSourceInit) {
@@ -139,7 +166,7 @@ async function fixture(page: Page, hubRunning = true) {
   const card = page.locator(`[data-card="delivery:${id}"]`);
   const diffTab = pane.getByRole("tab", { name: /^差分/ });
   const closeTab = pane.getByRole("tab", { name: "採否・終了", exact: true });
-  return { pane, card, diffTab, closeTab, setState };
+  return { pane, card, diffTab, closeTab, setState, setAutomatic };
 }
 
 function button(area: Page | Locator, name: string) {
@@ -168,6 +195,78 @@ async function capture(page: Page, state: "idle" | "busy") {
     await page.screenshot({ path: new URL(`delivery-plan-${state}.png`, shots).pathname });
   }
 }
+
+test("automatic delivery locks approval until the hub hands the work back", async ({ page }) => {
+  const { pane, card, diffTab, closeTab, setState, setAutomatic } = await fixture(page);
+  const waiting = "自動取り込み待ち…";
+  const checkingAuto = "自動取り込みの検査中…";
+  const discard = "破棄（discarded）";
+  let requests = 0;
+  await page.route(endpoint, async (route) => {
+    requests++;
+    await route.fulfill({ json: challenge });
+  });
+  await page.goto(workspace);
+  await closeTab.click();
+  await expect(button(card, confirm)).toBeEnabled();
+  await expect(button(pane, confirm)).toBeEnabled();
+  if (process.env.CASM_CAPTURE_AUTO_DELIVERY_SHOTS)
+    await page.screenshot({ path: new URL("auto-delivery-manual-approval.png", shots).pathname });
+  await button(card, confirm).click();
+  await expect(button(pane, merge)).toBeEnabled();
+
+  setAutomatic("auto");
+  await changed(page);
+  await expectBusy(button(card, waiting));
+  await expectBusy(button(pane, waiting));
+  await expect(button(pane, discard)).toBeDisabled();
+  await expect(button(pane, refresh)).toHaveCount(0);
+  await button(pane, waiting).click({ force: true });
+  expect(requests).toBe(1);
+  if (process.env.CASM_CAPTURE_AUTO_DELIVERY_SHOTS)
+    await page.screenshot({ path: new URL("auto-delivery-waiting.png", shots).pathname });
+
+  setState(review, "running");
+  await changed(page);
+  await diffTab.click();
+  await expectBusy(button(pane, checkingAuto), 2);
+  await expectBusy(button(card, checkingAuto));
+
+  await page.getByRole("link", { name: /別のスレッド/ }).click();
+  await expect(pane.getByRole("heading", { name: "別のスレッド" })).toBeVisible();
+  await expectBusy(button(card, checkingAuto));
+  await button(card, "スレッドを開く").click();
+  await closeTab.click();
+  await expectBusy(button(pane, checkingAuto));
+
+  for (const [stage, label] of [
+    ["checks", "チェック待ち"],
+    ["merging", "マージ待ち"],
+  ] as const) {
+    setState({ stage, owner: "hub", label: `未納品（${label}）`, next: label, reason: null });
+    await changed(page);
+    await expectBusy(button(pane, "統合中…"));
+    await expect(pane.locator(".sub-guide")).toContainText(`未納品（${label}）`);
+  }
+  await page.reload();
+  await closeTab.click();
+  await expectBusy(button(pane, "統合中…"));
+
+  setAutomatic("auto", "最新コミットの verify が通過していません");
+  setState(review, "failed");
+  await changed(page);
+  await expect(button(pane, confirm)).toBeEnabled();
+  await expect(button(card, confirm)).toBeEnabled();
+  await expect(button(pane, discard)).toBeEnabled();
+  await expect(button(pane, merge)).toHaveCount(0);
+
+  setAutomatic("auto");
+  setState({ ...review, stage: "stopped", reason: "衝突を確認して納品案を見直してください" });
+  await changed(page);
+  await expect(pane.locator(".thread-processing")).toHaveCount(0);
+  await expect(card).toContainText("衝突を確認して納品案を見直してください");
+  await expect(button(pane, confirm)).toBeEnabled();
+});
 
 test("one preview stays pending across the card, both diff buttons, and tab changes", async ({
   page,
