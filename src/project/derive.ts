@@ -380,6 +380,10 @@ export function automaticBlock(view: ThreadView) {
   if (view.directTainted) return "スレッドが直接外部を参照しました";
 }
 
+function excluded(reason: string): DeliveryAutomation {
+  return { state: "excluded", reason };
+}
+
 // Policy alone cannot tell us who approved a delivery already in flight.
 export function deliveryAutomation(
   events: Event[],
@@ -395,7 +399,6 @@ export function deliveryAutomation(
     return { state: automatic ? "running" : "approved" };
   }
   if (mode === "manual") return { state: "manual" };
-  const excluded = (reason: string): DeliveryAutomation => ({ state: "excluded", reason });
   if (delivery?.reason) return excluded(delivery.reason);
   if (delivery?.stage === "integrated") return excluded("中間統合後の納品には承認が必要です");
   if (delivery?.stage !== "review" || view.state !== "review_ready")
