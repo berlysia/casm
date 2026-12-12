@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { say } from "../src/project/human.ts";
 import { eventBody } from "../src/project/body.ts";
 import { cardsOf, deriveAll, visible } from "../src/project/derive.ts";
 import { runHub } from "../src/project/hub.ts";
@@ -9,7 +10,7 @@ import { projectPath, readConfig, readEvents, setVerify } from "../src/project/s
 import type { Event } from "../src/project/store.ts";
 import { newThread, recordLookup, threadView } from "../src/project/thread.ts";
 import { verifyOf } from "../src/project/verify.ts";
-import { hubOnce, projectBox, settle } from "./project-helpers.ts";
+import { human, hubOnce, projectBox, settle } from "./project-helpers.ts";
 
 const IDENTITY = {
   GIT_AUTHOR_NAME: "t",
@@ -156,3 +157,51 @@ test("project verify is the person's to set; setVerify writes and clears it", as
     box.cleanup();
   }
 });
+
+for (const check of ["passed", "failed", "disabled", "skipped"] as const) {
+  test(`review wakes a running project's coordinator once (verify ${check})`, async () => {
+    const box = projectBox();
+    try {
+      box.setResult("ok");
+      say(box.dir, "demo", "開始", {}, human, false);
+      await runHub(box.dir, box.env, hubOnce);
+      await settle(box.dir);
+      const gate = join(box.root, "release");
+      if (check !== "disabled")
+        configure(box, {
+          command: node(`setInterval(() => {
+            if (require("node:fs").existsSync(${JSON.stringify(gate)}))
+              process.exit(${check === "passed" ? 0 : 1});
+          }, 20)`),
+          timeoutSec: 10,
+        });
+      const thread = await readyThread(
+        box,
+        check === "skipped" ? { CASM_PROJECT_TAINTED: "1" } : {},
+      );
+      box.setResult("ok");
+      const sweep = async () => {
+        const { woke } = await runHub(box.dir, box.env, hubOnce);
+        await settle(box.dir);
+        return woke;
+      };
+      if (check === "passed" || check === "failed") {
+        assert.equal(await sweep(), 0);
+        assert.equal(verifyOf(readEvents(box.dir, "demo"), thread)?.state, "running");
+        assert.equal(await sweep(), 0);
+        writeFileSync(gate, "");
+        assert.equal((await finished(box, thread)).ok, check === "passed");
+      }
+      assert.equal(await sweep(), 1);
+      const prompt = box.logs().at(-1)!.args.at(-1)!;
+      assert.match(prompt, /が review_ready になった/);
+      assert.doesNotMatch(prompt, /このあと hub が/);
+      if (check === "skipped") assert.match(prompt, /走らせなかった/);
+      if (check === "passed" || check === "failed")
+        assert.match(prompt, check === "passed" ? /通過/ : /失敗（exit 1/);
+      assert.equal(await sweep(), 0);
+    } finally {
+      box.cleanup();
+    }
+  });
+}

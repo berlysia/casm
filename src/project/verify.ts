@@ -238,8 +238,6 @@ export function startVerifies(
   list: ThreadView[],
 ): void {
   const verify = verifyConfig(config);
-  if (verify === null) return;
-  const command = verify.command.join(" ");
   const events = readEvents(dir, project);
   // A run whose child died without finishing (hub host restarted) is closed as interrupted.
   for (const started of events.filter((e) => e.kind === "verify.started")) {
@@ -252,6 +250,9 @@ export function startVerifies(
         : [finishedEvent(started, { ok: false, exitCode: null, reason: "interrupted" })],
     );
   }
+  // Release reports waiting on a dead child even if checks were disabled meanwhile.
+  if (verify === null) return;
+  const command = verify.command.join(" ");
   for (const view of list) {
     if (
       view.thread === COORD ||

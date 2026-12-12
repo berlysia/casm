@@ -254,6 +254,16 @@ export function deriveThread(
         (thread === COORD || e.thread === thread) &&
         e.seq > lastHumanSeq,
     ) ?? null;
+  // Branch checks start before wake scheduling. Hold only the matching report
+  // until the result can travel with it, including across hub restarts.
+  const checking = new Map<number, unknown>();
+  if (thread === COORD)
+    for (const event of events) {
+      if (event.kind === "verify.started" && event.approval === undefined)
+        checking.set(event.seq, event.about);
+      if (event.kind === "verify.finished") checking.delete(event.started as number);
+    }
+  const awaitingCheck = new Set(checking.values());
   const undelivered = closed
     ? []
     : events
@@ -261,6 +271,7 @@ export function deriveThread(
           (e) =>
             deliverable(e, thread, cards) &&
             !delivered.has(e.seq) &&
+            !(e.kind === "report" && e.state === "review_ready" && awaitingCheck.has(e.about)) &&
             !(e.kind === "message" && refused.has(e.seq)),
         )
         .map((e) => (queue.promoted.has(e.seq) ? { ...e, interrupt: true } : e));

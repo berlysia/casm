@@ -63,7 +63,7 @@ casm coordinator set demo --agent agy --model gemini-4-neon-medium   # 調整役
 ```
 
 - **帳簿**: `$XDG_STATE_HOME/casm/projects/<name>/events.jsonl`（0600、追記のみ）が真実の元です。1 行 1 JSON `{v: 1, seq, at, kind, origin, thread?, ...}` で、読み手は未知の kind と新しい `v` の行を読み飛ばします。追記はプロジェクトの鍵つきロックの下で行い、書きかけの最終行は無視して次の追記で切り詰めます。
-- **@casm 行**: worker は発言に、行頭から `@casm {json}` を 1 行で書きます。スレッドは `post`・`progress`・`ask`（カード）・`state`（`review_ready`|`blocked`|`failed`。`done` は宣言できません）、調整役は `reply`・`thread.new`・`thread.send` を使えます。worker の監督（casm の `_worker`）が、ターンの終わりにレコードを終了状態にする前に読み、帳簿に書きます。hub が動いていなくても取り込まれ、行は結果の本文から除かれます。形違い・制御文字・双方向文字・幅の無い文字・hub の印（`（推奨）`・`（閉じた）`）を含む label・1 ターン 20 行か 256 KiB を超えた分は、理由と大きさだけを `protocol.rejected` に残します。
+- **@casm 行**: worker は発言に、行頭から `@casm {json}` を 1 行で書きます。スレッドは `post`・`progress`・`file.put`（worktree のみ）・`ask`（カード）・`state`（`review_ready`|`blocked`|`failed`。`done` は宣言できません）、調整役は `reply`・`thread.new`・`thread.send` を使えます。worker の監督（casm の `_worker`）が、出力中とターン終了時に読み、レコードを終了状態にする前に帳簿に書きます。hub が動いていなくても取り込まれ、行は結果の本文から除かれます。形違い・制御文字・双方向文字・幅の無い文字・hub の印（`（推奨）`・`（閉じた）`）を含む label・1 ターン 20 行か 256 KiB を超えた分は、理由と大きさだけを `protocol.rejected` に残します。
 - **状態**: スレッドの状態（working・idle・blocked・review_ready・paused・failed・done）は帳簿と casm レコードから導きます。保存はしません。
 - **hub**: 決定的なループで、判断はしません。調整役の依頼（`thread.requested`）からスレッドを立て、スレッドが blocked・review_ready・failed になったらターンごとに 1 回 `report` を調整役に足し、届けていない出来事のあるスレッドを `resume` で 1 ターン起こします。本文は `[seq N]` で区切り、agent が書いた文字列は全行の頭に `> ` を付けて載せます。届け方は少なくとも 1 回です。
 - **作業中のスレッドへの指示**: ターンの実行中に届いた発言とカードの答えは、ターンの終わりを待たずに届けます（`src/project/steer.ts`。利用者の判断。2026-12-08）。Claude と Codex は、casm が渡す PostToolUse hook がツール実行のたびに受け箱（`<state>/steer/<casmId>.json`）を見て、あれば名前を替えて取り、追加の文脈として渡します。hub は取られた分を `delivered`（`steered: true`）として帳簿に書きます。ツールを呼ばずにターンが終わったときは、hub が受け箱を引き取り、次の起こしで届けます。Codex は `--dangerously-bypass-hook-trust` が要るので、`codex exec resume --help` にこのオプションがある版だけで hook を付けます（結果はバイナリごとに覚え、`CASM_CODEX_STEER=on|off` で上書き）。agy と OpenCode には差し込み口が無いので、hub がターンを中断し（`thread.interrupt`）、次の起こしで「新しい指示を届けるために中断された」と添えて届けます。外部由来の伝言も hook で届けます。受け取った後の出力に由来を記録します。調整役への割り込みは従来どおり `say --interrupt` です。
@@ -119,14 +119,14 @@ casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_read
 ```
 
 - **プロジェクトの記憶**: `projects/<name>/memory/`（`MEMORY.md` と `topics/<slug>.md`、1 topic 4 KiB、64 件まで）。worker は `memory.propose` で提案し、外部由来の印がある提案は、提案者を問わず本人のカードで決まります。印がない提案は、調整役の提案ならそのまま、スレッドの提案なら調整役の `memory.accept` で入ります。起こすときの本文の頭と調整役の要約に索引が付きます。
-- **棚**: スレッドは `file.put {path, from}` で、自分のブランチにコミット済みのファイルだけを `projects/<name>/files/<thread>/` に置けます（8 MiB まで）。report と inbox に出て、依存先のスレッドの最初の本文にも載ります。opencode・agy の sandbox は、記憶と棚だけを読み取り専用で見せます。
+- **棚**: worktree のスレッドは、ファイルを作成・更新したターンに `@casm {"kind":"file.put","path":"screen.png","from":"shots/screen.png"}` と書けます。casm がターン終了時に作業枝を自動記録した後、リポジトリ直下からの相対パス `from` で指定した通常ファイル（8 MiB まで）を作業枝から読み、`projects/<name>/files/<thread>/<path>` に置きます。作業枝にないファイルやシンボリックリンクは拒否します。report と inbox に出て、依存先のスレッドの最初の本文にも載ります。opencode・agy の sandbox は、記憶と棚だけを読み取り専用で見せます。
 - **依存と伝言**: `--after`（調整役は `thread.new` の `after`）のスレッドは、相手がすべて review_ready か done になるまで worker を起動せず（`waiting`）、相手の最後の post・ブランチ・棚のファイルを本文の前に付けて始まります。相手が failed なら `dependency failed` で failed になります。依存でつながるスレッドどうしは `send {to, text}` で伝言でき、人の発言なしに `autonomy.coordinatorTurns` 回起こし合うと `thread.paused` で止まります。
 - **振り分けと記録**: 調整役が `thread.new` で `agent` に `auto` を指定すると、hub がルーターを呼びます。`work` と `size` も指定してください。担当を直接指定した場合はルーターを呼びません。
   - hub は `project.json` の `router.command` を優先します。指定がなければ `$XDG_CONFIG_HOME/casm/router`（通常は `~/.config/casm/router`）を実行します。
   - どちらもシェルを介さずに起動します。標準入力には `{"v":1,"kind":"impl","size":"S","title":"例","agents":["claude","codex"]}` のような JSON が 1 行届きます。
   - 標準出力の先頭行に `{"v":1,"agent":"claude"}` のように候補から選んだ担当を返します。`model` と `effort` は省略できます。`{"v":1,"wait":true}` を返すと、hub は依頼を断ります。
   - ルーターがない場合、実行に失敗した場合、候補にない担当が返った場合は `defaultAgent` を使います。未指定なら候補の先頭を使います。hub は選択を `thread.routed` に記録します。`recorder.command` は verdict 付きで閉じたスレッドごとに 1 回呼ばれます。
-- **ターン中の取り込み**: 行ごとの出力を持つ CLI（claude・codex・opencode・agy）の @casm 行は、ターンの途中で帳簿に入ります。終わりの本文と重なる行は 1 件にまとめ、20 行・256 KiB の上限は合わせて数えます。
+- **ターン中の取り込み**: 行ごとの出力を持つ CLI（claude・codex・opencode・agy）の @casm 行は、ターンの途中で帳簿に入ります。`file.put` は自動記録まで保留するので、途中で出した行を最後に書き直す必要はありません。終わりの本文と重なる行は 1 件にまとめ、20 行・256 KiB の上限は合わせて数えます。
 - **compact**: 調整役の最後のターンの文脈（claude の assistant 行の usage。codex の `input_tokens` はセッションの呼び出しの合計で文脈の大きさではないため、codex はターン数だけで測ります）が `compact.contextTokens`（既定 150000）を超えるか、ターン数が `compact.turns`（既定 60）に達すると、hub は 1 ターンで引き継ぎ（`handoff`）を頼み、要約と引き継ぎから新しいセッションを始めます。その間の発言は新しいセッションへ届きます。スレッドは自動で替えず、inbox に `長い` と出します。
 
 ## 確かめてから渡す（verify）
