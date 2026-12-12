@@ -13,6 +13,8 @@ import {
   projectKey,
   shelfQuery,
 } from "./data.ts";
+import type { MemoryTopic } from "../types.ts";
+import { MemoryManager } from "./MemoryManager.tsx";
 import { projectBase } from "./model/routes.ts";
 import { SanitizedContent } from "./SanitizedContent.tsx";
 import { AsyncButton, Button } from "./ui/index.tsx";
@@ -69,13 +71,14 @@ function libraryContent(project: string, kind: LibraryKind, item: string) {
   return queryOptions({
     queryKey: [...projectKey(project), kind === "memory" ? "memory" : "files", item],
     queryFn: ({ signal }) =>
-      api<{
-        body?: string;
-        text?: string | null;
-        bytes?: number;
-        truncated?: boolean;
-        binary?: boolean;
-      }>(contentUrl(project, kind, item), undefined, signal),
+      api<
+        Partial<MemoryTopic> & {
+          text?: string | null;
+          bytes?: number;
+          truncated?: boolean;
+          binary?: boolean;
+        }
+      >(contentUrl(project, kind, item), undefined, signal),
   });
 }
 
@@ -137,11 +140,12 @@ function Reader({ kind, item, back }: { kind: LibraryKind; item: string; back: (
         ) : !content.data ? (
           loading(content.error)
         ) : kind === "memory" ? (
-          <SanitizedContent
-            className="library-markdown"
-            text={content.data.body ?? ""}
+          <MemoryManager
+            key={content.data.version}
+            topic={item}
+            data={content.data}
             openTopic={(slug) => open("memory", slug)}
-            limit={Infinity}
+            close={() => open(undefined)}
           />
         ) : content.data.binary ? (
           <p className="muted small m-0">
@@ -265,7 +269,9 @@ export function Library() {
                         >
                           <span className="library-item-name">{t.topic}</span>
                           {t.description && t.description !== t.topic && (
-                            <span className="library-item-desc">{t.description}</span>
+                            <span className="library-item-desc memory-description">
+                              {t.description}
+                            </span>
                           )}
                           {t.at && <span className="library-item-meta">{when(t.at)} 更新</span>}
                         </AsyncButton>

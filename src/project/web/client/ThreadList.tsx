@@ -23,7 +23,7 @@ function LibraryEntry() {
       <div className="library-entry">
         <AsyncButton variant="secondary" size="sm" onClick={() => open("memory")}>
           <BookOpen className="size-3.5" aria-hidden="true" />
-          <span>記憶</span>
+          <span>記憶管理</span>
           {memory.data && <span className="muted">{memory.data.topics.length}</span>}
         </AsyncButton>
         <AsyncButton variant="secondary" size="sm" onClick={() => open("shelf")}>

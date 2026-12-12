@@ -70,7 +70,11 @@ test("the memory topic endpoint returns the body without the source header", asy
   const topics = join(memoryDir(dir, "demo"), "topics");
   symlinkSync(join(topics, "routing.md"), join(topics, "linked.md"));
 
-  assert.deepEqual(await get("memory/routing"), { status: 200, json: { topic: "routing", body } });
+  const result = await get("memory/routing");
+  assert.equal(result.status, 200);
+  const { version, ...detail } = result.json as { version: string };
+  assert.match(version, /^[a-f0-9]{64}$/);
+  assert.deepEqual(detail, { topic: "routing", body, proposals: [], cards: [] });
   assert.equal((await get("memory/missing")).status, 404);
   for (const slug of ["../etc", "..%2fetc", "%2e%2e/etc", "%2e%2e", "Bad_Slug", "linked"]) {
     assert.equal((await get(`memory/${slug}`)).status, 400, slug);
