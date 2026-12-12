@@ -1,6 +1,7 @@
 import { queryOptions, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { DecisionsResponse } from "../../types.ts";
+import { flushSync } from "react-dom";
 import { actionError, api, projectKey } from "./data.ts";
 import { projectBase, projectHash } from "./model/routes.ts";
 
@@ -39,8 +40,10 @@ export function useDecisionAction(project: string, scope: string) {
     if (active.current) return;
     const controller = new AbortController();
     active.current = controller;
-    setPending(label);
-    setError("");
+    flushSync(() => {
+      setPending(label);
+      setError("");
+    });
     try {
       await action(controller.signal);
     } catch (cause) {

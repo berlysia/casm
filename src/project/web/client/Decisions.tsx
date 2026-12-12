@@ -18,6 +18,7 @@ import {
   useProjectEvents,
 } from "./data.ts";
 import { decisionHash, decisionQuery, useDecisionAction } from "./decision-data.ts";
+import { DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
 import { DecisionPolicy } from "./DecisionPolicy.tsx";
 import { cardOptions } from "./model/cards.ts";
 import { projectBase, projectHash, threadHash } from "./model/routes.ts";
@@ -187,7 +188,6 @@ function DecisionDetail({
   action: ReturnType<typeof useDecisionAction>;
   readOnly: boolean;
 }) {
-  const [plan, setPlan] = useState<DeliveryPlan>();
   const thread = item.thread;
   const disabled = readOnly || !!pending;
   const href = thread && thread !== "coord" ? threadHash(project, thread) : projectHash(project);
@@ -226,58 +226,76 @@ function DecisionDetail({
         </>
       )}
       {item.kind === "delivery" && thread && item.stage !== "conflict" && (
-        <>
-          {plan && <pre className="decision-plan">{describePlan(plan)}</pre>}
-          <Button
-            variant="merge"
-            disabled={disabled}
-            pending={
-              pending === "approve"
-                ? "承認中…"
-                : pending === "preview"
-                  ? "納品案を確認中…"
-                  : undefined
-            }
-            onClick={() =>
-              run(plan ? "approve" : "preview", async (signal) => {
-                const base = threadBase(project, thread);
-                const body = { verdict: "adopted", merge: true };
-                if (!plan) {
-                  const result = await api<ChallengeResponse>(
-                    base + "/close-challenge",
-                    body,
-                    signal,
-                  );
-                  if (!result.plan) throw new Error("納品案を取得できません");
-                  setPlan(result.plan);
-                  return;
-                }
-                try {
-                  const credential = await sign(
-                    base + "/close-challenge",
-                    { ...body, planId: plan.id },
-                    signal,
-                  );
-                  signal.throwIfAborted();
-                  await api(base + "/close", { credential });
-                } finally {
-                  setPlan(undefined);
-                }
-              })
-            }
-          >
-            {plan
-              ? plan.intermediate
-                ? plan.target + " に中間統合する"
-                : plan.defaultBranch + " に納品して枝を消す"
-              : "納品案を確認"}
-          </Button>
-        </>
+        <DecisionDelivery
+          project={project}
+          thread={thread}
+          disabled={disabled}
+          pending={pending}
+          run={run}
+        />
       )}
       {item.kind !== "ask" && (
         <a href={href}>{thread && thread !== "coord" ? "スレッドを開く" : "調整役を開く"}</a>
       )}
       {error && <p role="alert">{error}</p>}
     </div>
+  );
+}
+
+function DecisionDelivery({
+  project,
+  thread,
+  disabled,
+  pending,
+  run,
+}: Pick<ReturnType<typeof useDecisionAction>, "pending" | "run"> & {
+  project: string;
+  thread: string;
+  disabled: boolean;
+}) {
+  const [plan, setPlan] = useState<DeliveryPlan>();
+  const base = threadBase(project, thread);
+  const body = { verdict: "adopted", merge: true };
+  async function onClick() {
+    if (!plan) {
+      await run("preview", async (signal) => {
+        const result = await api<ChallengeResponse>(base + "/close-challenge", body, signal);
+        if (!result.plan) throw new Error("納品案を取得できません");
+        setPlan(result.plan);
+      });
+      return;
+    }
+    await run("approve", async (signal) => {
+      const credential = await sign(
+        base + "/close-challenge",
+        { ...body, planId: plan.id },
+        signal,
+      );
+      signal.throwIfAborted();
+      await api(base + "/close", { credential });
+    });
+    setPlan(undefined);
+  }
+  const button = (
+    <DeliveryPlanButton
+      plan={plan}
+      className="w-full"
+      disabled={disabled}
+      pending={
+        pending === "approve" ? "承認中…" : pending === "preview" ? "納品案を確認中…" : undefined
+      }
+      onClick={onClick}
+    />
+  );
+  return (
+    <>
+      {button}
+      {plan && pending !== "preview" && (
+        <>
+          <pre className="decision-plan">{describePlan(plan)}</pre>
+          {button}
+        </>
+      )}
+    </>
   );
 }

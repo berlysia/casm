@@ -22,6 +22,10 @@
   background: var(--accent-bg);
   font-variant-numeric: tabular-nums;
 }
+/* Keep the action column in place when opening a plan adds a vertical scrollbar. */
+html:has(.decision-list) {
+  scrollbar-gutter: stable;
+}
 .decision-page {
   max-width: 42rem;
   margin: 1.25rem auto;

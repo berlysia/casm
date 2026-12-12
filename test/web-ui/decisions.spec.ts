@@ -271,7 +271,7 @@ test("signed answers and deliveries advance focus, locks clear only after a proj
   await expect(page.getByText(delivery.reason)).toBeVisible();
   await page.getByRole("button", { name: "納品案を確認" }).click();
   await expect(page.locator("pre")).toContainText(plan.head);
-  await page.getByRole("button", { name: "main に納品して枝を消す" }).click();
+  await page.getByRole("button", { name: "main に納品して枝を消す" }).last().click();
   await expect(page.getByRole("button", { name: /要確認の停止/ })).toBeFocused();
   expect(plans).toEqual([
     { verdict: "adopted", merge: true },

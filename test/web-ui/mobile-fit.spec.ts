@@ -181,6 +181,10 @@ async function fixture(page: Page) {
       coordinator: { agent: "codex", model: null, effort: null },
     },
     [base + "/diagnostics"]: diagnostics,
+    [base + "/decisions/summary"]: {
+      counts: { total: 2, ask: 1, delivery: 0, stop: 1 },
+      cursor: 5,
+    },
     [base + "/memory"]: { topics: [{ topic, description: url, at }] },
     [base + "/memory/" + topic]: { body: coordEvents.at(-1)!.text },
     [base + "/files"]: { files: [{ path: file, thread: workerId, bytes: 1024, at }] },
