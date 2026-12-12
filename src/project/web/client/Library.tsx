@@ -54,18 +54,18 @@ export function useLibrary() {
   return { kind: search.library, item: search.item, open };
 }
 
-const IMAGE = /\.(png|jpe?g|webp|gif)$/i;
+export const IMAGE = /\.(png|jpe?g|webp|gif)$/i;
 const loading = (error: unknown) => (
   <p className="muted small">{error ? "読めなかった　" + errorText(error) : "読み込み中…"}</p>
 );
-const shelfUrl = (project: string, path: string) =>
+export const shelfUrl = (project: string, path: string) =>
   `${projectBase(project)}/shelf/${path.split("/").map(encodeURIComponent).join("/")}`;
 const contentUrl = (project: string, kind: LibraryKind, item: string) =>
   kind === "memory"
     ? `${projectBase(project)}/memory/${encodeURIComponent(item)}`
     : `${projectBase(project)}/files/${item.split("/").map(encodeURIComponent).join("/")}`;
 
-function libraryContent(project: string, kind: LibraryKind, item: string) {
+export function libraryContent(project: string, kind: LibraryKind, item: string) {
   return queryOptions({
     queryKey: [...projectKey(project), kind === "memory" ? "memory" : "files", item],
     queryFn: ({ signal }) =>
