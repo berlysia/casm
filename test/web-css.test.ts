@@ -40,7 +40,7 @@ function clientClasses(source: string) {
   // Scan the current class-writing idioms: JSX attributes, DOM assignments and classList.
   // JSX expressions may contain ternaries, literal helper arguments, and templates.
   const assignments =
-    /\bclassName\s*=\s*("[^"]*"|'[^']*'|\{(?:`[^`]*`|"[^"]*"|'[^']*'|[^}`"'])*\})/g;
+    /\b(?:className|triggerClassName)\s*[:=]\s*("[^"]*"|'[^']*'|\{(?:`[^`]*`|"[^"]*"|'[^']*'|[^}`"'])*\})/g;
   const domWrites = /\.className\s*=\s*([^;\n]+)|\.classList\.(?:add|toggle|replace)\(([^)\n]*)\)/g;
   const names = new Set<string>();
   const prefixes = new Set<string>();
@@ -50,9 +50,11 @@ function clientClasses(source: string) {
   ];
   for (const expression of expressions) {
     if (!expression) continue;
-    const fragments = /(["'])([\w\s-]*)\1(\s*\+)?|[`}]([\w\s-]*)(\$\{|`)/g;
+    const fragments = /(["'])([\w\s[\]:-]*)\1(\s*\+)?|[`}]([\w\s-]*)(\$\{|`)/g;
     for (const [, , literal, plus, template, next] of expression.matchAll(fragments)) {
-      for (const name of (literal ?? template ?? "").match(/[\w-]+/g) ?? []) names.add(name);
+      for (const name of (literal ?? template ?? "").split(/\s+/)) {
+        if (/^[\w-]+$/.test(name)) names.add(name);
+      }
       // Dynamic class families in this client end their literal prefix with a hyphen.
       if (plus || next === "${") {
         const prefix = /[\w-]+-$/.exec(literal ?? template ?? "")?.[0];
@@ -62,6 +64,13 @@ function clientClasses(source: string) {
   }
   return { names, prefixes: [...prefixes] };
 }
+
+test("class props and defaults retain plain names next to arbitrary utilities", () => {
+  const { names } = clientClasses(`<span className="title [overflow-wrap:anywhere]" />
+    buttonVariants({ className: "options" })
+    function Menu({ triggerClassName = "trigger" }) {}`);
+  assert.deepEqual(names, new Set(["title", "options", "trigger"]));
+});
 
 test("each stylesheet class has a client source or generated markup", () => {
   const web = new URL("../src/project/web/", import.meta.url);
