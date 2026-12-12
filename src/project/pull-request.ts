@@ -41,7 +41,7 @@ function gh(plan: DeliveryPlan, args: string[], env: NodeJS.ProcessEnv): string 
 
 export function mergePullRequest(
   plan: DeliveryPlan,
-  thread: string,
+  message: { subject: string; body: string; description: string },
   previous: number | undefined,
   submitted: boolean,
   progress: (stage: string, detail: Record<string, unknown>) => void,
@@ -71,9 +71,9 @@ export function mergePullRequest(
           "--base",
           plan.target,
           "--title",
-          "Deliver " + thread,
+          message.subject,
           "--body",
-          "casm plan " + plan.id,
+          message.description,
         ],
         env,
       );
@@ -117,7 +117,21 @@ export function mergePullRequest(
     }
     if (!submitted) {
       if (!beforeMerge()) return false;
-      gh(plan, ["merge", String(number), "--merge", "--match-head-commit", head], env);
+      gh(
+        plan,
+        [
+          "merge",
+          String(number),
+          "--merge",
+          "--match-head-commit",
+          head,
+          "--subject",
+          message.subject,
+          "--body",
+          message.body,
+        ],
+        env,
+      );
       progress("merging", { pr: number });
     }
   } else if (pr.state !== "MERGED") throw failure(4, "PR が未マージのまま閉じられました");

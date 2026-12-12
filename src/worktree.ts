@@ -1,6 +1,7 @@
 // Writing workers get a git worktree and branch of their own, so parallel workers and the caller
 // never write the same files. The worker cannot commit (the worktree's git metadata lives in the
 // caller's .git, outside the worker sandbox), so the supervisor snapshots each turn as a commit.
+import { changeMessage } from "./project/change-message.ts";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -87,9 +88,14 @@ export function snapshot(record: SessionRecord, env: NodeJS.ProcessEnv): void {
   const diff = git(tree.path, ["diff", "--cached", "--quiet"], env);
   if (diff.status === 0 && !merging) return;
   if (diff.status !== 1 && diff.status !== 0) return fail("git diff", diff);
-  const turn = record.turns.length;
-  const handle =
-    record.nativeId === null ? record.aliases[0]! : `${record.agent}:${record.nativeId}`;
+  const turn = record.turns.length + 1;
+  const paths = git(tree.path, ["diff", "--cached", "--name-only", "-z"], env);
+  const message = changeMessage(
+    record.project?.title,
+    paths.stdout.split("\0"),
+    record.project?.thread ?? tree.branch,
+    turn,
+  );
   const commit = git(
     tree.path,
     [
@@ -99,7 +105,9 @@ export function snapshot(record: SessionRecord, env: NodeJS.ProcessEnv): void {
       "--quiet",
       "--no-verify",
       "-m",
-      `casm: ${handle} turn ${turn}`,
+      message.subject,
+      "-m",
+      message.body,
     ],
     env,
   );

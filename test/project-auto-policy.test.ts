@@ -360,6 +360,7 @@ test("the policy CLI requires the person's terminal to change settings", async (
   try {
     assert.equal(await main(["project", "policy", "demo"]), 0);
     assert.equal(await main(["project", "policy", "demo", "--delivery", "auto"]), 13);
+    assert.equal(await main(["project", "policy", "demo", "--route", "direct"]), 13);
     assert.equal(readEvents(box.dir, "demo").length, 0);
   } finally {
     if (saved === undefined) delete process.env.XDG_STATE_HOME;

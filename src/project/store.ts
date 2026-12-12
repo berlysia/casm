@@ -296,7 +296,7 @@ export function setCoordinator(
 export type AutonomyPolicy = {
   spawnPolicy: "auto" | "gate-tainted" | "manual";
   autonomousSpawnLimit: number;
-  delivery: { mode: "auto" | "manual" };
+  delivery: { mode: "auto" | "manual"; route?: "pr" | "direct" };
 };
 const DEFAULT_POLICY: AutonomyPolicy = {
   spawnPolicy: "auto",
@@ -315,10 +315,13 @@ export function checkPolicy(input: unknown): AutonomyPolicy {
     throw failure(2, "autonomousSpawnLimit は 1 以上の整数です");
   if (p.delivery?.mode !== "auto" && p.delivery?.mode !== "manual")
     throw failure(2, "delivery.mode は auto または manual です");
+  const route = p.delivery.route;
+  if (route !== undefined && route !== "pr" && route !== "direct")
+    throw failure(2, "delivery.route は pr または direct です");
   return {
     spawnPolicy: p.spawnPolicy,
     autonomousSpawnLimit: p.autonomousSpawnLimit!,
-    delivery: { mode: p.delivery.mode },
+    delivery: { mode: p.delivery.mode, ...(route && { route }) },
   };
 }
 
@@ -333,7 +336,8 @@ export function autoAuthorized(config: ProjectConfig, events: Event[]): boolean 
     approval?.origin === "human" &&
     ["tty", "passkey"].includes(String(approval.assurance)) &&
     approval.policyRevision === config.policyRevision &&
-    (approval.policy as AutonomyPolicy)?.delivery?.mode === "auto"
+    (approval.policy as AutonomyPolicy)?.delivery?.mode === "auto" &&
+    ((approval.policy as AutonomyPolicy).delivery.route ?? "pr") === (config.delivery.route ?? "pr")
   );
 }
 
@@ -357,6 +361,9 @@ export function setPolicy(
     )
       throw failure(4, "設定が変わりました。再取得してください");
     const root = projectPath(dir, name);
+    // Older clients only edit automation. Preserve the separately selected delivery route.
+    if (!policy.delivery.route && config.delivery?.route)
+      policy.delivery.route = config.delivery.route;
     const policyRevision = expected.policyRevision + 1;
     const next = { ...config, ...policy, policyRevision };
     appendLocked(
