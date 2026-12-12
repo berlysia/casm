@@ -93,7 +93,7 @@ export function useDeliveryPlan(
     action === "preview" || (action === "refresh-plan" && !plan)
       ? "納品案を確認中…"
       : delivery || action === "delivery"
-        ? "統合中…"
+        ? (delivery?.pending ?? "統合中…")
         : verifying
           ? "検査中…"
           : undefined;

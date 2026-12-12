@@ -1,0 +1,48 @@
+import type { DecisionsResponse, DeliveryStatus, ThreadView, VerifyView } from "../../../types.ts";
+
+export type HubDelivery = DeliveryStatus & { pending?: string };
+
+export function canQueueAutomaticDelivery(view: ThreadView): boolean {
+  return (
+    view.role === "thread" &&
+    !!view.branch &&
+    !!view.casmId &&
+    !!view.handle &&
+    view.state === "review_ready" &&
+    view.delivery?.stage === "review" &&
+    view.delivery.owner === "人" &&
+    !view.delivery.reason
+  );
+}
+
+export function automaticDelivery(
+  view: ThreadView,
+  checking: boolean,
+  decisions: DecisionsResponse | undefined,
+  verify: VerifyView["state"] | null | undefined,
+): HubDelivery | undefined {
+  if (!canQueueAutomaticDelivery(view)) return;
+  // The inbox reports "review" before automatic approval as well as after a failed gate.
+  // The decisions feed identifies threads the hub handed back to the person.
+  const verifying = !!decisions && verify === "running";
+  const needsHuman = decisions?.items.some(
+    (item) => item.thread === view.thread && item.kind !== "ask",
+  );
+  if (!checking && (!decisions || (needsHuman && !verifying))) return;
+  return {
+    stage: "auto",
+    owner: "hub",
+    pending: checking
+      ? "納品の状態を確認中…"
+      : verifying
+        ? "自動取り込みの検査中…"
+        : "自動取り込み待ち…",
+    label: checking
+      ? "納品を進める担当を確認しています"
+      : verifying
+        ? "Hub が自動取り込みに向けて検査しています"
+        : "Hub が自動取り込みを開始するまでお待ちください",
+    next: "自動取り込みを進める",
+    reason: null,
+  };
+}

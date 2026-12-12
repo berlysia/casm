@@ -16,6 +16,12 @@ import {
   useProjectEvents,
 } from "./data.ts";
 import { ChatScroll, readingPosition, type ReadingPosition } from "./ChatScroll.tsx";
+import { decisionQuery, type PolicySettings } from "./decision-data.ts";
+import {
+  automaticDelivery,
+  canQueueAutomaticDelivery,
+  type HubDelivery,
+} from "./model/delivery.ts";
 import { ATTENTION_STATES, workerThreads } from "./model/status.ts";
 import { clip } from "./model/text.ts";
 import { coordinatorTimeline } from "./model/timeline.ts";
@@ -24,7 +30,7 @@ import { Shell } from "./Shell.tsx";
 import { Library } from "./Library.tsx";
 import { PaneDivider } from "./PaneDivider.tsx";
 import { ThreadList } from "./ThreadList.tsx";
-import type { DeliveryStatus } from "../../types.ts";
+import type { DecisionsResponse } from "../../types.ts";
 import {
   WorkspaceContext,
   isThreadFinishing,
@@ -83,15 +89,40 @@ export function Workspace({
     enabled: false,
     select: (data) => data.view,
   });
+  const hasDeliveryCandidate = !inbox.archived && inbox.threads.some(canQueueAutomaticDelivery);
+  const policy = useQuery({
+    ...decisionQuery<PolicySettings>(project, "policy"),
+    enabled: hasDeliveryCandidate,
+  });
+  const auto = policy.data?.delivery?.mode === "auto";
+  const decisions = useQuery({
+    ...decisionQuery<DecisionsResponse>(project, "decisions"),
+    enabled: hasDeliveryCandidate && auto,
+  });
+  const checkingDelivery =
+    hasDeliveryCandidate && (policy.isPending || (auto && decisions.isPending));
   const hubDeliveryByThread = useMemo(() => {
-    const active = new Map<string, DeliveryStatus>();
+    const active = new Map<string, HubDelivery>();
     for (const view of inbox.threads) {
-      if (view.delivery?.owner === "hub") active.set(view.thread, view.delivery);
+      const delivery =
+        view.delivery?.owner === "hub"
+          ? view.delivery
+          : automaticDelivery(
+              view,
+              checkingDelivery,
+              auto && !inbox.archived ? decisions.data : undefined,
+              diagnostics?.threads[view.thread]?.verifyState,
+            );
+      if (delivery) active.set(view.thread, delivery);
     }
-    if (selectedView?.delivery?.owner === "hub")
+    // The inbox covers every thread and continues to refresh when a pane is closed.
+    if (
+      selectedView?.delivery?.owner === "hub" &&
+      !inbox.threads.some((v) => v.thread === selectedView.thread)
+    )
       active.set(selectedView.thread, selectedView.delivery);
     return active;
-  }, [inbox.threads, selectedView]);
+  }, [auto, checkingDelivery, decisions.data, diagnostics, inbox, selectedView]);
   async function runThreadAction(id: string, action: ThreadAction, run: () => Promise<void>) {
     if (inbox.archived || hubDeliveryByThread.has(id) || activeActions.current.has(id)) return;
     activeActions.current.set(id, action);

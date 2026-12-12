@@ -124,14 +124,28 @@ export function outstandingLines(views: ThreadView[]): string[] {
   });
 }
 
+function releasesApproval(e: Event): boolean {
+  return (
+    e.kind === "thread.closed" ||
+    (e.kind === "delivery.progress" &&
+      ["conflict", "review", "integrated", "stopped"].includes(String(e.stage)))
+  );
+}
+
 export function approvedDelivery(events: Event[], thread: string): Event | undefined {
   const last = events.findLast(
-    (e) =>
-      e.thread === thread &&
-      (e.kind === "delivery.approved" ||
-        e.kind === "thread.closed" ||
-        (e.kind === "delivery.progress" &&
-          ["conflict", "review", "integrated", "stopped"].includes(String(e.stage)))),
+    (e) => e.thread === thread && (e.kind === "delivery.approved" || releasesApproval(e)),
   );
   return last?.kind === "delivery.approved" ? last : undefined;
+}
+
+// Insertion order is receipt order, including after a request expires and is signed again.
+export function pendingApprovals(events: Event[]): Map<string, Event> {
+  const pending = new Map<string, Event>();
+  for (const event of events) {
+    if (!event.thread) continue;
+    if (event.kind === "delivery.approved") pending.set(event.thread, event);
+    else if (releasesApproval(event)) pending.delete(event.thread);
+  }
+  return pending;
 }
