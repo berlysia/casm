@@ -462,11 +462,12 @@ export function appendEvents(
   dir: string,
   name: string,
   build: (events: Event[]) => NewEvent[],
+  commit?: () => void,
 ): Event[] {
   const release = acquireKeyedLock(dir, `project:${checkName(name)}`);
   try {
     requireActiveProject(dir, name);
-    return appendLocked(projectPath(dir, name), build);
+    return appendLocked(projectPath(dir, name), build, commit);
   } finally {
     release();
   }

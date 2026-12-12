@@ -1739,6 +1739,42 @@
     }
   }
 
+  /* 記憶管理 */
+  .memory-description,
+  .memory-management {
+    overflow-wrap: anywhere;
+    max-width: 100%;
+  }
+
+  .memory-management {
+    display: grid;
+    gap: 0.65rem;
+    margin-bottom: 1rem;
+    padding-bottom: 0.85rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .memory-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .memory-confirm {
+    display: grid;
+    gap: 0.65rem;
+    padding: 0.85rem;
+    border-radius: 0.6rem;
+    background: var(--red-bg);
+    border: 1px solid var(--red-border);
+  }
+
+  .memory-confirm strong,
+  .memory-confirm [role="alert"] {
+    color: var(--red-fg);
+  }
+
   /* ============================================================
      Conversation timeline, refined reply chip & delivery marks
      ============================================================ */

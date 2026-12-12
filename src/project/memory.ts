@@ -3,12 +3,20 @@
 // whether that turn read outside content (K12): memory reaches every later turn, so an injected
 // line would persist, and the person's card is the only way for a tainted proposal.
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  unlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 import { atomicWrite, failure, isMissing, rethrow } from "../state.ts";
 import { clip, quote } from "./body.ts";
 import { cardsOf, visible } from "./derive.ts";
-import { appendEvents, COORD, projectPath, readEvents } from "./store.ts";
+import { appendEvents, COORD, projectPath, readConfig, readEvents } from "./store.ts";
 import type { Event, NewEvent } from "./store.ts";
 
 export const TOPIC_BYTES = 4096;
@@ -37,7 +45,7 @@ function topicsDir(dir: string, project: string): string {
 function readOptional(path: string): string | null {
   try {
     const stat = lstatSync(path);
-    if (stat.isSymbolicLink()) throw failure(3, `Unsafe memory file: ${path}`);
+    if (!stat.isFile()) throw failure(3, `Unsafe memory file: ${path}`);
     return readFileSync(path, "utf8");
   } catch (error) {
     if (isMissing(error as NodeJS.ErrnoException)) return null;
@@ -244,4 +252,96 @@ export function pendingProposals(events: Event[], thread: string): Event[] {
   return events.filter(
     (e) => e.kind === "memory.proposed" && e.thread === thread && !resolved(events, e.seq),
   );
+}
+
+// Bind a confirmation to this project, this topic generation and the proposals it would close.
+export function topicSnapshot(dir: string, project: string, topic: string, events: Event[]) {
+  if (!SLUG.test(topic)) throw failure(2, `Invalid topic: ${topic}`);
+  const root = memoryDir(dir, project);
+  for (const path of [root, join(root, "topics")]) {
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat) return null;
+    if (!stat.isDirectory()) throw failure(3, `Unsafe directory: ${path}`);
+  }
+  const body = topicBody(dir, project, topic);
+  if (body === null) return null;
+  const { projectId, revision } = readConfig(dir, project);
+  const pending = new Set<number>();
+  let generation = 0;
+  for (const e of events) {
+    if (e.topic === topic) {
+      if (e.kind === "memory.applied" || e.kind === "memory.deleted") generation = e.seq;
+      if (e.kind === "memory.proposed") pending.add(e.seq);
+    }
+    if (e.kind === "memory.rejected") pending.delete(e.about as number);
+    if (e.kind === "memory.applied") pending.delete(e.proposal as number);
+  }
+  const proposals = [...pending];
+  const version = createHash("sha256")
+    .update(JSON.stringify([projectId, revision, topic, generation, body, proposals]))
+    .digest("hex");
+  const cards = [...cardsOf(events).values()]
+    .filter(
+      (c) =>
+        c.origin === "hub" &&
+        c.about !== null &&
+        pending.has(c.about) &&
+        !c.answered &&
+        !c.withdrawn,
+    )
+    .map((c) => c.card);
+  return { topic, body, version, proposals, cards };
+}
+
+type DeleteProof = { assurance: "tty" } | { assurance: "passkey"; by: string; version: string };
+
+export function deleteTopic(
+  dir: string,
+  project: string,
+  topic: string,
+  proof: DeleteProof,
+): Event {
+  let commit: () => void;
+  const written = appendEvents(
+    dir,
+    project,
+    (events) => {
+      const root = memoryDir(dir, project);
+      const snapshot = topicSnapshot(dir, project, topic, events);
+      if (!snapshot) throw failure(2, `No topic: ${topic}`);
+      if (proof.assurance === "passkey" && proof.version !== snapshot.version)
+        throw failure(2, "記憶が更新されました。内容を確認し直してください。");
+      const path = join(root, "MEMORY.md");
+      const previous = indexText(dir, project);
+      const remaining = topicEntries(dir, project, events).filter((entry) => entry.topic !== topic);
+      const next =
+        [
+          "# プロジェクトの記憶",
+          ...remaining.map((entry) => indexLine(entry.topic, entry.description ?? entry.topic)),
+        ].join("\n") + "\n";
+      // appendLocked rolls back the audit batch if committing the files fails.
+      commit = () => {
+        atomicWrite(path, next);
+        try {
+          unlinkSync(join(root, "topics", `${topic}.md`));
+        } catch (error) {
+          if (previous === null) unlinkSync(path);
+          else atomicWrite(path, previous);
+          throw error;
+        }
+      };
+      return [
+        ...snapshot.proposals.map((about) => ({
+          kind: "memory.rejected",
+          origin: "hub" as const,
+          topic,
+          about,
+          reason: "topic deleted",
+        })),
+        { ...proof, kind: "memory.deleted", origin: "human", topic, version: snapshot.version },
+      ];
+    },
+    () => commit(),
+  );
+  return written.at(-1)!;
 }

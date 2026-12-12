@@ -41,7 +41,7 @@ import {
   recordMessage,
   recordTarget,
 } from "../human.ts";
-import { topicBody, topicEntries } from "../memory.ts";
+import { deleteTopic, topicSnapshot, topicEntries } from "../memory.ts";
 import { verifyConfig, verifyOf } from "../verify.ts";
 import { projectDiagnostics } from "../diagnostics.ts";
 import { recordRenew } from "../coordinator.ts";
@@ -758,9 +758,45 @@ export async function createWebHandler(
       run: ([name, slug]) => {
         const p = project(decode(name!));
         const topic = decode(slug!);
-        const body = topicBody(dir, p, topic);
-        if (body === null) throw new NotFound(topic);
-        return { topic, body };
+        const snapshot = topicSnapshot(dir, p, topic, readEvents(dir, p));
+        if (!snapshot) throw new NotFound(topic);
+        return snapshot;
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/memory\/([^/]+)\/delete-challenge$/,
+      run: ([name, slug], { body }) => {
+        const p = project(name!);
+        requireActiveProject(dir, p);
+        const snapshot = topicSnapshot(dir, p, slug!, readEvents(dir, p));
+        if (!snapshot) throw new NotFound(slug!);
+        if (body.version !== snapshot.version)
+          throw failure(2, "記憶が更新されました。内容を確認し直してください。");
+        return issue({
+          kind: "memory.delete",
+          project: p,
+          topic: slug!,
+          version: snapshot.version,
+        });
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/memory\/([^/]+)\/delete$/,
+      run: ([name, slug], { body, login }) => {
+        const { bound, challenge, proof } = approve(body, "memory.delete", (candidate) => {
+          if (candidate.project !== name || candidate.topic !== slug)
+            throw new WebAuthnError("challenge was issued for another topic");
+        });
+        consume(challenge);
+        deleteTopic(dir, bound.project, bound.topic, {
+          ...proof,
+          assurance: "passkey",
+          by: login,
+          version: bound.version,
+        });
+        return { topic: bound.topic };
       },
     },
     {
@@ -1168,7 +1204,9 @@ export async function createWebHandler(
     // URL parsing collapses dot segments and treats backslashes as separators.
     const contentPath =
       method === "GET" && /^\/api\/p\/[^/]+\/(?:memory|files|shelf)\//.test(rawPath);
-    const path = contentPath ? rawPath : new URL(target, "http://casm.invalid").pathname;
+    const memoryPost = method === "POST" && /^\/api\/p\/[^/]+\/memory\//.test(rawPath);
+    const path =
+      contentPath || memoryPost ? rawPath : new URL(target, "http://casm.invalid").pathname;
     if (method === "GET" && path === "/api/events") return streamSystem(res);
     if (target.startsWith("/assets/") && target.split("?", 1)[0] !== path) throw new NotFound(path);
     if (method === "GET" && !path.startsWith("/api/")) {

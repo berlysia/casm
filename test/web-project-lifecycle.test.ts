@@ -6,6 +6,7 @@ import { Socket } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { writeByPerson, topicBody } from "../src/project/memory.ts";
 import { atomicWrite } from "../src/state.ts";
 import {
   append,
@@ -389,4 +390,43 @@ test("management distinguishes unconfigured and excluded paths and expands only 
     (await w.call("/api/projects/create-challenge", { name: "next", repo: "~/repo" })).status,
     400,
   );
+});
+
+test("memory deletion requires owner and a fresh passkey bound to the topic and version", async (t) => {
+  const w = await fixture(t);
+  await w.enroll();
+  const write = (text: string) =>
+    writeByPerson(w.dir, "demo", { topic: "rules", op: "replace", text });
+  write("before");
+  const detail = "/api/p/demo/memory/rules";
+  const path = detail + "/delete";
+  const challenge = path + "-challenge";
+  const { version } = await w.ok(detail);
+  assert.equal((await w.call(challenge, { version }, "other@example.com")).status, 403);
+  assert.equal((await w.call(path, {})).status, 400);
+  assert.equal((await w.call(challenge, {})).status, 400);
+  assert.equal((await w.call(challenge.replace("rules", "..%2Fbad"), { version })).status, 400);
+  assert.equal((await w.call(challenge.replace("rules", "missing"), { version })).status, 404);
+  const stale = await w.sign(path, { version });
+  write("after");
+  assert.equal((await w.call(path, stale)).status, 400);
+  assert.equal((await w.call(challenge, { version })).status, 400);
+  assert.equal(topicBody(w.dir, "demo", "rules"), "after\n");
+  const signed = await w.sign(path, await w.ok(detail));
+  assert.equal((await w.call(path.replace("rules", "other"), signed)).status, 400);
+  assert.equal((await w.call(path, signed, "other@example.com")).status, 403);
+  await w.ok(path, signed);
+  assert.equal((await w.call(path, signed)).status, 400);
+  assert.equal((await w.call(detail)).status, 404);
+  assert.deepEqual(await w.ok("/api/p/demo/memory"), { topics: [] });
+  const audit = readEvents(w.dir, "demo").at(-1)!;
+  assert.equal(audit.kind, "memory.deleted");
+  assert.equal(audit.assurance, "passkey");
+  assert.equal(audit.by, web.owner);
+  write("again");
+  const pending = await w.sign(path, await w.ok(detail));
+  archiveProject(w.dir, "demo", tty);
+  assert.equal((await w.call(path, pending)).status, 400);
+  assert.equal((await w.call(challenge, { version })).status, 400);
+  assert.equal(topicBody(w.dir, "demo", "rules"), "again\n");
 });

@@ -42,7 +42,7 @@ import {
   threadText,
 } from "./render.ts";
 import { putByPerson, listShelf } from "./files.ts";
-import { indexText, topicBody, writeByPerson } from "./memory.ts";
+import { deleteTopic, indexText, topicBody, writeByPerson } from "./memory.ts";
 import {
   appendEvents,
   archiveProject,
@@ -173,6 +173,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   coordinator renew <project>   (person only)
   coordinator set <project> --agent claude|codex|agy [--model <m>] [--effort <e>]   (person only)
   memory read <project> [<topic>]
+  memory delete <project> <topic> --yes   (person only)
   memory write <project> <topic> [--append] [--description <d>] -- <text|->   (person only)
   files list <project>
   files add <project> <name> <source-file>   (person only)`;
@@ -233,7 +234,7 @@ ${START}
   casm hub run [--project <p>]       調整役とスレッドを動かす常駐プロセス
   casm coordinator renew <project>   調整役のセッションを新しくする（本人のみ）
   casm coordinator set <project> --agent <a> [--model <m>] [--effort <e>]   調整役のエージェント・モデルを替える（本人のみ）
-  casm memory read|write ...         プロジェクトの記憶
+  casm memory read|write|delete ...         プロジェクトの記憶
   casm files list|add ...            プロジェクトの棚（共有ファイル）
   casm web ...                       Tailscale 越しの Web の窓（passkey で本人確認）
   casm upgrade                       casm を更新し、web と hub を新しいコードで再起動する（本人のみ）
@@ -407,8 +408,10 @@ ${START}
 
 使い方:
   casm memory read <project> [<topic>]
+  casm memory delete <project> <topic> --yes   （本人のみ）
   casm memory write <project> <topic> [--append] [--description <d>] -- <text|->   （本人のみ）
 
+  delete は本文を削除し、同じトピックの未反映の提案を却下する。
   topic を省くと目次を表示する。write は既定で置き換え、--append で追記する。
 
 例:
@@ -1084,6 +1087,14 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);
       return 0;
     }
+    if (sub === "delete") {
+      const parsed = parse(rest, [], ["--yes"]);
+      const [project, topic] = positionals(parsed, 2, "casm memory delete <project> <topic> --yes");
+      if (!parsed.flags.has("--yes")) throw failure(2, "記憶の削除には --yes が必要です");
+      requireHuman(process.env, tty(), "memory delete");
+      json(deleteTopic(dir, project!, topic!, { assurance: "tty" }));
+      return 0;
+    }
     if (sub === "write") {
       const parsed = parse(
         rest,
@@ -1111,7 +1122,10 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       );
       return 0;
     }
-    throw failure(2, `usage: casm memory read|write <project> ... (unknown subcommand: ${sub})`);
+    throw failure(
+      2,
+      `usage: casm memory read|write|delete <project> ... (unknown subcommand: ${sub})`,
+    );
   },
   files: async (args) => {
     if (wantsHelp(args)) return help("files");

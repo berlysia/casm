@@ -240,18 +240,26 @@ test("CLI filters, human confirmation, read-only archive and agent proposals", (
     }
   };
   // Give just this child the TTY flags checked by requireHuman.
-  const terminal = (...args: string[]) =>
+  const asPerson = (...args: string[]) =>
     execFileSync(
       process.execPath,
       [
         "--import",
         "data:text/javascript,process.stdin.isTTY=true%3Bprocess.stderr.isTTY=true",
         cliPath,
-        "project",
         ...args,
       ],
       { env, stdio: "ignore" },
     );
+  const terminal = (...args: string[]) => asPerson("project", ...args);
+  writeByPerson(dir, "demo", { topic: "remove", text: "temporary", op: "replace" });
+  const deletion = ["memory", "delete", "demo", "remove"];
+  assert.match(run("memory", "--help").text, /casm memory delete <project> <topic> --yes/);
+  assert.equal(run(...deletion).code, 2);
+  assert.equal(run(...deletion, "--yes").code, 13);
+  asPerson(...deletion, "--yes");
+  assert.equal(run("memory", "read", "demo", "remove").code, 3);
+  assert.equal(readEvents(dir, "demo").at(-1)?.assurance, "tty");
   assert.equal(run("project", "init", "bypass", "--cwd", repo).code, 13);
   assert.equal(run("project", "archive", "demo").code, 13);
   assert.equal(run("project", "delete", "demo").code, 2);

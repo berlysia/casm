@@ -9,6 +9,14 @@ import type {
 } from "../types.ts";
 
 // JSON data exchanged by the server and browser.
+export type MemoryTopic = {
+  topic: string;
+  body: string;
+  version: string;
+  proposals: number[];
+  cards: string[];
+};
+
 export type ThreadDiff = {
   branch: string;
   files: string;

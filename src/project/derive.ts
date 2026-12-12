@@ -79,6 +79,7 @@ export const KNOWN = new Set([
   "memory.proposed",
   "memory.accepted",
   "memory.applied",
+  "memory.deleted",
   "memory.rejected",
   "file.put",
   "handoff",
@@ -125,6 +126,10 @@ export function cardsOf(events: Event[]): Map<string, Card> {
         casmId: event.casmId,
         turn: typeof event.turn === "number" ? event.turn : Number.POSITIVE_INFINITY,
       });
+    } else if (event.kind === "memory.rejected" && event.reason === "topic deleted") {
+      for (const card of cards.values())
+        if (card.origin === "hub" && card.about === event.about && isOpen(card))
+          card.withdrawn = event.seq;
     } else if (event.kind === "card.answered") {
       const card = cards.get(event.card as string);
       if (card !== undefined && card.answered === null)

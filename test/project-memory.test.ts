@@ -1,12 +1,20 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, symlinkSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { putByPerson } from "../src/project/files.ts";
 import { answer } from "../src/project/human.ts";
 import { runHub } from "../src/project/hub.ts";
-import { indexText, memoryDir, topicBody, writeByPerson } from "../src/project/memory.ts";
-import { append, projectReadable, readEvents } from "../src/project/store.ts";
+import { cardsOf } from "../src/project/derive.ts";
+import {
+  deleteTopic,
+  processProposals,
+  indexText,
+  memoryDir,
+  topicBody,
+  writeByPerson,
+} from "../src/project/memory.ts";
+import { append, archiveProject, projectReadable, readEvents } from "../src/project/store.ts";
 import { allThreads, newThread } from "../src/project/thread.ts";
 import { human, hubOnce, projectBox, settle } from "./project-helpers.ts";
 
@@ -149,4 +157,80 @@ test("opencode and agy workers see only the memory and shelf of their project", 
   } finally {
     box.cleanup();
   }
+});
+
+test("deleting a topic rebuilds the index, retires pending proposals and withdraws their cards", (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const { dir } = box;
+  const proof = { assurance: "tty" } as const;
+  for (const topic of ["rules", "rules-more"])
+    writeByPerson(dir, "demo", {
+      topic,
+      op: "replace",
+      text: "# " + topic,
+      description: "保存する説明",
+    });
+  for (const topic of ["../rules", "Bad", "missing"])
+    assert.throws(() => deleteTopic(dir, "demo", topic, proof), { exitCode: 2 });
+  const addProposal = (topic: string, tainted: boolean) =>
+    append(dir, "demo", {
+      kind: "memory.proposed",
+      origin: "agent",
+      thread: "t-00000001",
+      topic,
+      op: "append",
+      text: "proposal",
+      tainted,
+      why: "test",
+    });
+  const first = addProposal("rules", true);
+  const second = addProposal("rules", false);
+  const other = addProposal("rules-more", true);
+  processProposals(dir, "demo");
+  append(dir, "demo", {
+    kind: "memory.accepted",
+    origin: "agent",
+    thread: "coord",
+    proposal: second.seq,
+  });
+  const deleted = deleteTopic(dir, "demo", "rules", proof);
+  assert.equal(deleted.kind, "memory.deleted");
+  assert.equal(deleted.origin, "human");
+  assert.equal(deleted.topic, "rules");
+  processProposals(dir, "demo");
+  assert.equal(topicBody(dir, "demo", "rules"), null);
+  assert.equal(
+    indexText(dir, "demo"),
+    "# プロジェクトの記憶\n- [rules-more](topics/rules-more.md) — 保存する説明\n",
+  );
+  assert.deepEqual(
+    kinds(box, "memory.rejected").map((e) => e.about),
+    [first.seq, second.seq],
+  );
+  const cards = [...cardsOf(readEvents(dir, "demo")).values()];
+  assert.ok(cards.find((c) => c.about === first.seq)?.withdrawn);
+  assert.equal(cards.find((c) => c.about === other.seq)?.withdrawn, null);
+  archiveProject(dir, "demo", proof);
+  assert.throws(() => deleteTopic(dir, "demo", "rules-more", proof), /archived/);
+  assert.equal(topicBody(dir, "demo", "rules-more"), "# rules-more\n");
+  assert.equal(kinds(box, "memory.deleted").length, 1);
+});
+
+test("memory deletion refuses symlinked topics and parent directories", (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const { dir } = box;
+  writeByPerson(dir, "demo", { topic: "safe", op: "replace", text: "keep" });
+  const root = join(memoryDir(dir, "demo"), "topics");
+  symlinkSync(join(root, "safe.md"), join(root, "alias.md"));
+  assert.throws(
+    () => deleteTopic(dir, "demo", "alias", { assurance: "tty" }),
+    /Unsafe memory file/,
+  );
+  renameSync(root, root + "-original");
+  symlinkSync(root + "-original", root);
+  assert.throws(() => deleteTopic(dir, "demo", "safe", { assurance: "tty" }), /Unsafe directory/);
+  assert.match(readFileSync(join(root + "-original", "safe.md"), "utf8"), /keep/);
+  assert.equal(kinds(box, "memory.deleted").length, 0);
 });
