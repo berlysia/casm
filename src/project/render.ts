@@ -202,6 +202,8 @@ function eventSummary(event: Event): string {
       return [field("title"), field("agent"), field("mode")].filter(Boolean).join("  ");
     case "card.answered":
       return `${field("card")} ${field("option")}（${field("label")}）`;
+    case "thread.reviewed":
+      return ["調整役確認済み", field("head"), field("checks")].join("  ");
     case "thread.closed":
       return field("verdict");
     case "state": {

@@ -113,3 +113,21 @@ test("coordinator kinds only from the coordinator", () => {
     0,
   );
 });
+
+test("review requires a coordinator, a full head and nonempty checks", () => {
+  const review = {
+    kind: "thread.reviewed",
+    thread: "t-abcdef12",
+    head: "a".repeat(40),
+    checks: "報告・検査・画面・衝突を確認",
+  };
+  assert.deepEqual(read(line(review), "coordinator").events, [review]);
+  assert.equal(read(line(review), "thread").events.length, 0);
+  for (const bad of [
+    { head: "a".repeat(8) },
+    { head: "x".repeat(40) },
+    { checks: " " },
+    { at: "fake" },
+  ])
+    assert.equal(read(line({ ...review, ...bad }), "coordinator").rejected.length, 1);
+});

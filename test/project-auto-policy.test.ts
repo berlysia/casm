@@ -242,6 +242,15 @@ for (const [gate, expected] of [
     w.run();
     w.run();
     assert.equal(w.events().filter((e) => e.kind === "delivery.gate").length, 1);
+    assert.equal(decisionsOf(w.events(), [w.view()], policy).counts.delivery, 0);
+    append(w.dir, "demo", {
+      kind: "thread.reviewed",
+      origin: "agent",
+      from: "coord",
+      thread: w.thread,
+      head: w.view().delivery!.head,
+      checks: "対象外の理由を確認",
+    });
     const reason = decisionsOf(w.events(), [w.view()], policy).items[0]!.reason;
     assert.match(reason, expected);
     assert.deepEqual(deliveryAutomation(w.events(), w.view(), "auto", true, false), {
@@ -337,10 +346,7 @@ test("an unsigned config edit cannot authorize a delivery", async (t) => {
   );
   w.run();
   assert.equal(w.remote(), "");
-  assert.match(
-    decisionsOf(w.events(), [w.view()], policyOf(readConfig(w.dir, "demo"))).items[0]!.reason,
-    /設定承認/,
-  );
+  assert.match(String(w.events().findLast((e) => e.kind === "delivery.gate")?.reason), /設定承認/);
 });
 
 test("the policy CLI requires the person's terminal to change settings", async (t) => {

@@ -1,4 +1,4 @@
-import { DeliveryNotice, DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
+import { ReviewNotice, DeliveryNotice, DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -301,6 +301,15 @@ function MergeBox({
     <div className="merge-box">
       <Verify data={data} />
       <TargetRef data={data} disabled={disabled} />
+      {data.view.delivery?.review ? (
+        <ReviewNotice review={data.view.delivery.review} />
+      ) : (
+        !delivery && (
+          <p className="small">
+            調整役による最新コミットの確認記録はありません。先に進める場合は、差分と検査結果を確認してください。
+          </p>
+        )
+      )}
       <DeliveryNotice automation={automation} />
       <DeliveryPlanButton
         plan={plan}

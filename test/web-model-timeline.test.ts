@@ -392,6 +392,7 @@ test("the detail log summarizes delivery, reports and progress; unknown events r
 test("a thread waiting for delivery approval shows in the coordinator pane after its report", () => {
   const review = {
     stage: "review",
+    review: { head: "a".repeat(40), at: "2026-12-08T10:42:00+09:00", checks: "報告とテストを確認" },
     label: "未納品（承認待ち）",
     next: "納品案を確認する",
     owner: "人",

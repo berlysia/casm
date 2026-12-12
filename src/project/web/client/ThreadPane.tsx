@@ -127,6 +127,12 @@ function Guide({ data }: { data: ThreadResponse }) {
       break;
     case "review_ready":
       title = "変更差分を確かめて閉じる";
+      if (view.branch && !view.delivery?.review) {
+        title = "調整役の確認待ち";
+        body =
+          view.delivery?.reason ??
+          "最新コミットは未確認です。手動で進める場合は「採否・終了」から納品案を確認できます。";
+      }
       actions = (
         <>
           {data.diff && guideButton("diff", "変更差分を見る", true)}

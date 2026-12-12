@@ -20,7 +20,7 @@ import {
   useProjectEvents,
 } from "./data.ts";
 import { decisionHash, decisionQuery, useDecisionAction } from "./decision-data.ts";
-import { DeliveryNotice, DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
+import { ReviewNotice, DeliveryNotice, DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
 import { DecisionPolicy } from "./DecisionPolicy.tsx";
 import { cardOptions } from "./model/cards.ts";
 import { projectBase, projectHash, threadHash } from "./model/routes.ts";
@@ -184,6 +184,7 @@ function DecisionList({
                   </span>
                   {item.kind === "delivery" && (
                     <span className="decision-reason">
+                      <ReviewNotice review={item.review} />
                       {automation && item.stage !== "conflict" ? (
                         <DeliveryNotice automation={automation} />
                       ) : busy ? (
@@ -199,7 +200,12 @@ function DecisionList({
               {expanded && (
                 <DecisionDetail
                   key={
-                    item.kind === "ask" ? item.card.cardSha256 : item.id + item.stage + item.reason
+                    item.kind === "ask"
+                      ? item.card.cardSha256
+                      : item.id +
+                        item.stage +
+                        item.reason +
+                        (item.kind === "delivery" ? item.review?.head : "")
                   }
                   project={project}
                   item={item}
@@ -273,6 +279,7 @@ function DecisionDetail({
           disabled={disabled || !!hubDelivery}
           pending={pending}
           run={run}
+          reviewedHead={item.review?.head}
           delivering={hubDelivery}
         />
       )}
@@ -290,11 +297,13 @@ function DecisionDelivery({
   disabled,
   pending,
   run,
+  reviewedHead,
   delivering,
 }: Pick<ReturnType<typeof useDecisionAction>, "pending" | "run"> & {
   project: string;
   thread: string;
   disabled: boolean;
+  reviewedHead: string | undefined;
   delivering: DeliveryStatus | undefined;
 }) {
   const [plan, setPlan] = useState<DeliveryPlan>();
@@ -306,6 +315,8 @@ function DecisionDelivery({
       await run("preview", async (signal) => {
         const result = await api<ChallengeResponse>(base + "/close-challenge", body, signal);
         if (!result.plan) throw new Error("納品案を取得できません");
+        if (reviewedHead && reviewedHead !== result.plan.head)
+          throw new Error("作業枝が更新されました。調整役の再確認を待っています。");
         setPlan(result.plan);
       });
       return;

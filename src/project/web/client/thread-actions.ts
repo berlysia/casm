@@ -61,7 +61,7 @@ export function useThreadClose(id: string, switching = false, name?: string) {
 type PreviewedPlan = { plan: DeliveryPlan; targetRef: ThreadView["targetRef"] };
 
 export function useDeliveryPlan(
-  view: Pick<ThreadView, "thread" | "branch" | "targetRef">,
+  view: Pick<ThreadView, "thread" | "branch" | "targetRef" | "delivery">,
   detailVerifyState?: VerifyView["state"],
 ) {
   const { project, diagnostics, runThreadAction } = useWorkspace();
@@ -76,6 +76,7 @@ export function useDeliveryPlan(
     !!previewed &&
     (previewed.targetRef !== targetRef ||
       previewed.plan.branch !== branch ||
+      (!!view.delivery?.head && view.delivery.head !== previewed.plan.head) ||
       (!!delivery && !checkingPlan));
   useEffect(() => {
     if (obsolete) {

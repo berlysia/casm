@@ -30,6 +30,7 @@ export const KNOWN = new Set([
   "delivery.gate",
   "project.archived",
   "project.unarchived",
+  "thread.reviewed",
   "thread.created",
   "thread.deferred",
   "thread.started",
@@ -366,7 +367,7 @@ export function deriveAll(events: Event[], recordOf: RecordLookup): ThreadView[]
   return ids.map((thread) => deriveThread(events, thread, recordOf, cards));
 }
 
-function deliveryGate(events: Event[], thread: string) {
+export function deliveryGate(events: Event[], thread: string) {
   const last = events.findLast(
     (e) =>
       e.thread === thread &&
@@ -448,16 +449,19 @@ export function decisionsOf(
       });
     } else if (
       delivery &&
-      (["conflict", "integrated"].includes(delivery.stage) ||
-        (delivery.stage === "review" &&
-          view.state === "review_ready" &&
-          (policy.delivery.mode === "manual" || gate)))
+      (delivery.stage === "conflict" ||
+        (delivery.review &&
+          (delivery.stage === "integrated" ||
+            (delivery.stage === "review" &&
+              view.state === "review_ready" &&
+              (policy.delivery.mode === "manual" || gate)))))
     ) {
       const reason =
         delivery.reason ??
         (policy.delivery.mode === "auto" && gate ? String(gate.reason) : delivery.next);
       items.push({
         kind: "delivery",
+        ...(delivery.review && { review: delivery.review }),
         id: "delivery:" + thread,
         thread,
         title,
