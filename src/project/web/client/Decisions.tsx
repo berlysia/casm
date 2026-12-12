@@ -6,6 +6,8 @@ import {
   type Decision,
   type DecisionsResponse,
   type DeliveryPlan,
+  type DeliveryStatus,
+  type ThreadView,
 } from "../../types.ts";
 import type { ChallengeResponse } from "../types.ts";
 import {
@@ -62,37 +64,55 @@ export function DecisionsScreen({
         {settings ? (
           <DecisionPolicy project={project} readOnly={readOnly} />
         ) : (
-          <Queue project={project} readOnly={readOnly} />
+          <Queue project={project} readOnly={readOnly} threads={inbox.data?.threads} />
         )}
       </div>
     </Shell>
   );
 }
 
-function Queue({ project, readOnly }: { project: string; readOnly: boolean }) {
+function Queue({
+  project,
+  readOnly,
+  threads,
+}: {
+  project: string;
+  readOnly: boolean;
+  threads: ThreadView[] | undefined;
+}) {
   const query = useQuery(decisionQuery<DecisionsResponse>(project, "decisions"));
   if (query.isError)
     return <p role="alert">判断一覧を取得できませんでした　{errorText(query.error)}</p>;
   if (!query.data) return <p role="status">判断一覧を読み込み中…</p>;
-  return <DecisionList project={project} readOnly={readOnly} data={query.data} />;
+  return <DecisionList project={project} readOnly={readOnly} data={query.data} threads={threads} />;
 }
 
 function DecisionList({
   project,
   readOnly,
+  threads,
   data: { items, counts },
 }: {
   project: string;
   readOnly: boolean;
+  threads: ThreadView[] | undefined;
   data: DecisionsResponse;
 }) {
   const [selection, setSelection] = useState({ id: items[0]?.id, index: 0 });
   const present = items.findIndex((item) => item.id === selection.id);
   const index = present >= 0 ? present : Math.min(selection.index, items.length - 1);
   const current = items[index];
+  const delivery =
+    current?.kind === "delivery"
+      ? threads?.find(({ thread }) => thread === current.thread)?.delivery
+      : undefined;
+  const hubDelivery = delivery?.owner === "hub" ? delivery : undefined;
   const version =
     current?.kind === "ask" ? current.card.cardSha256 : [current?.stage, current?.reason];
-  const action = useDecisionAction(project, JSON.stringify([current?.id, version, readOnly]));
+  const action = useDecisionAction(
+    project,
+    JSON.stringify([current?.id, version, readOnly, !!hubDelivery]),
+  );
   const focus = useRef<HTMLButtonElement>(null);
   const empty = useRef<HTMLHeadingElement>(null);
   const previous = useRef(current?.id);
@@ -148,25 +168,34 @@ function DecisionList({
                     <span>{item.title}</span>
                   </span>
                   <span className="decision-question">
-                    {item.kind === "delivery"
-                      ? item.stage === "conflict"
-                        ? "取り込み時の衝突を確認"
-                        : "この作業を取り込みますか？"
-                      : item.reason}
+                    {expanded && hubDelivery
+                      ? hubDelivery.label
+                      : item.kind === "delivery"
+                        ? item.stage === "conflict"
+                          ? "取り込み時の衝突を確認"
+                          : "この作業を取り込みますか？"
+                        : item.reason}
                   </span>
                   {item.kind === "delivery" && (
-                    <span className="decision-reason">{item.reason}</span>
+                    <span className="decision-reason">
+                      {expanded && hubDelivery
+                        ? (hubDelivery.reason ?? hubDelivery.next)
+                        : item.reason}
+                    </span>
                   )}
                   <ChevronDown size={16} aria-hidden="true" />
                 </button>
               </h2>
               {expanded && (
                 <DecisionDetail
-                  key={item.kind === "ask" ? item.card.cardSha256 : item.stage + item.reason}
+                  key={
+                    item.kind === "ask" ? item.card.cardSha256 : item.id + item.stage + item.reason
+                  }
                   project={project}
                   item={item}
                   action={action}
                   readOnly={readOnly}
+                  hubDelivery={hubDelivery}
                 />
               )}
             </li>
@@ -182,11 +211,13 @@ function DecisionDetail({
   item,
   action: { run, pending, error },
   readOnly,
+  hubDelivery,
 }: {
   project: string;
   item: Decision;
   action: ReturnType<typeof useDecisionAction>;
   readOnly: boolean;
+  hubDelivery: DeliveryStatus | undefined;
 }) {
   const thread = item.thread;
   const disabled = readOnly || !!pending;
@@ -227,11 +258,13 @@ function DecisionDetail({
       )}
       {item.kind === "delivery" && thread && item.stage !== "conflict" && (
         <DecisionDelivery
+          key={hubDelivery ? "hub" : thread}
           project={project}
           thread={thread}
-          disabled={disabled}
+          disabled={disabled || !!hubDelivery}
           pending={pending}
           run={run}
+          delivering={!!hubDelivery}
         />
       )}
       {item.kind !== "ask" && (
@@ -248,15 +281,18 @@ function DecisionDelivery({
   disabled,
   pending,
   run,
+  delivering,
 }: Pick<ReturnType<typeof useDecisionAction>, "pending" | "run"> & {
   project: string;
   thread: string;
   disabled: boolean;
+  delivering: boolean;
 }) {
   const [plan, setPlan] = useState<DeliveryPlan>();
   const base = threadBase(project, thread);
   const body = { verdict: "adopted", merge: true };
   async function onClick() {
+    if (disabled) return;
     if (!plan) {
       await run("preview", async (signal) => {
         const result = await api<ChallengeResponse>(base + "/close-challenge", body, signal);
@@ -282,7 +318,13 @@ function DecisionDelivery({
       className="w-full"
       disabled={disabled}
       pending={
-        pending === "approve" ? "承認中…" : pending === "preview" ? "納品案を確認中…" : undefined
+        delivering
+          ? "統合中…"
+          : pending === "approve"
+            ? "承認中…"
+            : pending === "preview"
+              ? "納品案を確認中…"
+              : undefined
       }
       onClick={onClick}
     />
