@@ -3,9 +3,9 @@ import { AlertCircle, ArrowUpRight, ChevronDown, Clock3, Inbox, Layers, Zap } fr
 import { flushSync } from "react-dom";
 import { useState } from "react";
 import type { ThreadView } from "../../types.ts";
-import type { DiagnosticBlock } from "../types.ts";
+import type { DiagnosticBlock, DiagnosticsResponse } from "../types.ts";
 import { RestoreProject } from "./ProjectManagement.tsx";
-import { SectionButton, ThreadProcessingBadge } from "./ThreadOperation.tsx";
+import { SectionButton, ThreadProcessingBadge, ThreadStateBadge } from "./ThreadOperation.tsx";
 import { useStatus } from "./Shell.tsx";
 import { actionError, api, inboxQuery, projectKey, sign } from "./data.ts";
 import {
@@ -16,7 +16,7 @@ import {
 } from "./model/diagnostics.ts";
 import { projectBase } from "./model/routes.ts";
 import { workerThreads } from "./model/status.ts";
-import { AsyncButton, Badge, Button, CopyCommandButton, Icon, StateBadge } from "./ui/index.tsx";
+import { AsyncButton, Badge, Button, CopyCommandButton, Icon } from "./ui/index.tsx";
 import { useThreadOperation, useWorkspace } from "./workspace-context.ts";
 
 function Recover({
@@ -78,6 +78,14 @@ type Controls = {
   send: (text: string, interrupt?: boolean) => void;
 };
 
+function AnswerButton({ onClick }: { onClick: () => void }) {
+  return (
+    <Button size="xs" onClick={onClick}>
+      質問に回答する <Icon glyph={ArrowUpRight} />
+    </Button>
+  );
+}
+
 function BlockActions({
   block,
   view,
@@ -104,11 +112,7 @@ function BlockActions({
         </Button>
       );
     case "answer_card":
-      return (
-        <Button size="xs" onClick={() => jumpCard(block.cardId, view.thread !== "coord")}>
-          質問に回答する <Icon glyph={ArrowUpRight} />
-        </Button>
-      );
+      return <AnswerButton onClick={() => jumpCard(block.cardId, view.thread !== "coord")} />;
     case "send_to_resume":
       return (
         <>
@@ -142,7 +146,7 @@ function BlockActions({
     case "open_dependency":
       return block.dependencies.map((dep) => (
         <AsyncButton size="xs" key={dep.thread} onClick={() => openThread(dep.thread)}>
-          {dep.title || dep.thread} <StateBadge state={dep.state} />
+          {dep.title || dep.thread} <ThreadStateBadge thread={dep} />
           <Icon glyph={ArrowUpRight} />
         </AsyncButton>
       ));
@@ -166,6 +170,49 @@ function BlockActions({
     default:
       return null;
   }
+}
+
+const slotLabels = {
+  work: "作業枠",
+  human: "人の再開専用枠",
+  coordinator: "調整役枠",
+} as const;
+
+function Capacity({ hub }: { hub: DiagnosticsResponse["hub"] }) {
+  const { slots } = hub;
+  return (
+    <div className="delivery-group">
+      <strong>
+        <Icon glyph={Layers} />
+        使用中の実行枠{!slots && ` ${hub.activeCount} / ${hub.maxConcurrent ?? "—"}`}
+      </strong>
+      {slots && (
+        <ul className="delivery-slots" aria-label="実行枠の内訳">
+          {(Object.keys(slotLabels) as (keyof typeof slotLabels)[]).map((slot) => {
+            const { active, limit } = slots[slot];
+            return (
+              <li key={slot}>
+                <Badge tone={limit !== null && active >= limit ? "amber" : "subtle"}>
+                  {slotLabels[slot]} {active} / {limit ?? "上限なし"}
+                </Badge>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <ul>
+        {hub.activeWorkers.map((w) => (
+          <li key={w.casmId}>
+            {w.title}{" "}
+            <small>
+              {w.project} · {w.agent}
+              {w.slot && ` · ${slotLabels[w.slot]}`}
+            </small>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 const requestLabels = {
@@ -215,7 +262,7 @@ export function DeliveryStatusBanner({
   controls: Controls;
 }) {
   const { inbox, diagnostics, project, jumpCard, hubDeliveryByThread } = useWorkspace();
-  const { block, undelivered } = diagnostic;
+  const { block, display, undelivered } = diagnostic;
   const coordinator = view.thread === "coord";
   const requests = coordinator ? diagnostics?.coordinator.pendingRequests : undefined;
   const activeStep =
@@ -242,7 +289,19 @@ export function DeliveryStatusBanner({
     view.casmId &&
     !inbox.archived &&
     block?.action !== "renew_coord";
-  const urgent = needsAction(block, diagnostics) || !!inbox.archived || !!recoverCoordinator;
+  // An open card or a missing question needs the person even while something else holds the
+  // thread, such as a stopped hub.
+  const unanswered =
+    !inbox.archived && block?.action !== "answer_card" && display.state === "awaiting_answer"
+      ? display.cardId
+      : null;
+  const noQuestion = !inbox.archived && display.state === "no_question";
+  const urgent =
+    needsAction(block, diagnostics) ||
+    !!inbox.archived ||
+    !!recoverCoordinator ||
+    !!unanswered ||
+    noQuestion;
   if (!block && !undelivered.total && !requests?.length && !deliveryCount && !urgent) return null;
   const human = urgent || !!sshRequest || requests?.some((r) => r.reason === "approval_card");
   const hasDetails =
@@ -250,7 +309,11 @@ export function DeliveryStatusBanner({
   const heading = (attention: boolean | undefined) => (
     <div className="delivery-heading" aria-live="polite" aria-atomic="true">
       <Icon glyph={attention ? AlertCircle : Clock3} />
-      <strong>{attention ? "あなたの操作が必要" : "待てば自動で進みます"}</strong>
+      <strong>
+        {["awaiting_answer", "resume_pending", "no_question"].includes(display.state) &&
+          `${display.label} · `}
+        {attention ? "あなたの操作が必要" : "待てば自動で進みます"}
+      </strong>
       {!coordinator && undelivered.total > 0 && (
         <span className="queue-total">
           <Icon glyph={Inbox} />
@@ -259,7 +322,7 @@ export function DeliveryStatusBanner({
       )}
     </div>
   );
-  const reason = block && (
+  const blockReason = block && (
     <div className="delivery-reason">
       <p>
         {block.summary}
@@ -270,8 +333,29 @@ export function DeliveryStatusBanner({
       {block.kind === "paused" && view.reason && <p>{view.reason}</p>}
     </div>
   );
-  const blockActions = block && (
-    <BlockActions block={block} view={view} count={undelivered.total} controls={controls} />
+  const reason = (
+    <>
+      {(unanswered || noQuestion) && (
+        <div className="delivery-reason">
+          <p>{display.summary}</p>
+          {noQuestion && view.reason && <p>{view.reason}</p>}
+        </div>
+      )}
+      {blockReason}
+    </>
+  );
+  const blockActions = (
+    <>
+      {unanswered && <AnswerButton onClick={() => jumpCard(unanswered, !coordinator)} />}
+      {noQuestion && (
+        <Button size="xs" disabled={controls.disabled} onClick={() => controls.focus()}>
+          メッセージを入力して再開
+        </Button>
+      )}
+      {block && (
+        <BlockActions block={block} view={view} count={undelivered.total} controls={controls} />
+      )}
+    </>
   );
   const immediate = (
     <>
@@ -304,24 +388,7 @@ export function DeliveryStatusBanner({
   );
   const queueDetails = (
     <>
-      {capacity && hub && (
-        <div className="delivery-group">
-          <strong>
-            <Icon glyph={Layers} />
-            使用中の実行枠 {hub.activeCount} / {hub.maxConcurrent ?? "—"}
-          </strong>
-          <ul>
-            {hub.activeWorkers.map((w) => (
-              <li key={w.casmId}>
-                {w.title}{" "}
-                <small>
-                  {w.project} · {w.agent}
-                </small>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {capacity && hub && <Capacity hub={hub} />}
       {!!requests?.length && (
         <div className="delivery-group">
           <strong>起票予定のスレッド {requests.length} 件</strong>

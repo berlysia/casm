@@ -5,19 +5,18 @@ import { Suspense, useLayoutEffect, useMemo, useRef, useState, type ReactNode } 
 import { flushSync } from "react-dom";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import type { ThreadResponse } from "../types.ts";
-import { Chat, DetailToggle, StateBadge } from "./Chat.tsx";
+import { Chat, DetailToggle } from "./Chat.tsx";
 import { ChatScroll, readingPosition } from "./ChatScroll.tsx";
 import { LiveMessageTarget } from "./LiveOutput.tsx";
 import { errorText, hubPolling, threadQuery } from "./data.ts";
 import { canSendToThread, diagnosticFor } from "./model/diagnostics.ts";
-import { openCardsOf } from "./model/cards.ts";
 import { diffFiles } from "./model/diff.ts";
 import { projectHash } from "./model/routes.ts";
 import { verdictLabel } from "./model/status.ts";
 import { threadTimeline } from "./model/timeline.ts";
 import { CloseSection, DiffSection, Verify } from "./Review.tsx";
 import { AgentModel } from "./Models.tsx";
-import { SectionButton, ThreadProcessingBadge } from "./ThreadOperation.tsx";
+import { SectionButton, ThreadProcessingBadge, ThreadStateBadge } from "./ThreadOperation.tsx";
 import { useThreadOperation, useWorkspace, type Section } from "./workspace-context.ts";
 
 function ClearButton() {
@@ -104,27 +103,12 @@ function guideButton(section: Section, label: string, primary = false) {
 }
 
 function Guide({ data }: { data: ThreadResponse }) {
-  const { jumpCard, setTab } = useWorkspace();
+  const { setTab } = useWorkspace();
   const { view } = data;
   let title = "待機中";
   let body: string | null = null;
   let actions: ReactNode;
   switch (view.state) {
-    case "blocked":
-      title = "質問に回答する";
-      actions = (
-        <button
-          type="button"
-          className="btn-sm btn-primary"
-          onClick={() => {
-            const card = openCardsOf(view)[0];
-            if (card) jumpCard(card.card, true);
-          }}
-        >
-          質問を開く
-        </button>
-      );
-      break;
     case "review_ready":
       title = "変更差分を確かめて閉じる";
       if (view.branch && !view.delivery?.review) {
@@ -245,6 +229,7 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
     positions,
     inbox,
     diagnostics,
+    diagnosticByThread,
     section: requested,
     detail,
     detailShown,
@@ -254,7 +239,14 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
   } = useWorkspace();
   const { locked, label } = useThreadOperation(id);
   const { view, diff } = data;
-  const diagnostic = diagnosticFor(project, inbox, view, diagnostics, data);
+  // The list and this pane must agree, so prefer the state derived for the whole workspace.
+  const diagnostic =
+    (diagnostics && diagnosticByThread.get(id)) ||
+    diagnosticFor(project, inbox, view, diagnostics, data);
+  // The banner above the composer explains these states and carries their only actions.
+  const bannerOnly = ["awaiting_answer", "resume_pending", "no_question"].includes(
+    diagnostic.display.state,
+  );
   const canSend = canSendToThread(view, diagnostic.block);
   const follow = readingPosition(positions, id);
   const section = requested === "close" && view.state === "done" ? "chat" : requested;
@@ -295,7 +287,11 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
           <ClearButton />
         </div>
         <div className="thread-meta">
-          {label ? <ThreadProcessingBadge id={id} /> : <StateBadge state={view.state} />}
+          {label ? (
+            <ThreadProcessingBadge id={id} />
+          ) : (
+            <ThreadStateBadge thread={view} display={diagnostic.display} />
+          )}
           <details key={id}>
             <summary>詳細</summary>
             <div className="marks">
@@ -317,6 +313,7 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
         <ProcessingGuide id={id} />
       ) : (
         section === "chat" &&
+        !bannerOnly &&
         (["review_ready", "done"].includes(view.state) ||
           !diagnostic.block ||
           (view.state === "failed" && !canSend && diagnostic.block.kind !== "failed")) && (

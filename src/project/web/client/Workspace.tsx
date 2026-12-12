@@ -6,7 +6,8 @@ import { flushSync } from "react-dom";
 import { useDeferredValue, useLayoutEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Outlet, useNavigate } from "@tanstack/react-router";
-import { Chat, DetailToggle, StateBadge } from "./Chat.tsx";
+import { Chat, DetailToggle } from "./Chat.tsx";
+import { ThreadStateBadge } from "./ThreadOperation.tsx";
 import {
   diagnosticsQuery,
   hubPolling,
@@ -22,7 +23,7 @@ import {
   canQueueAutomaticDelivery,
   type HubDelivery,
 } from "./model/delivery.ts";
-import { ATTENTION_STATES, workerThreads } from "./model/status.ts";
+import { awaitsPerson, displayRank, workerThreads } from "./model/status.ts";
 import { clip } from "./model/text.ts";
 import { coordinatorTimeline } from "./model/timeline.ts";
 import { CoordinatorModel } from "./Models.tsx";
@@ -63,6 +64,15 @@ export function Workspace({
   const diagnosticQuery = useQuery(diagnosticsQuery(project, hubDown));
   const diagnostics = diagnosticQuery.data;
   const diagnostic = diagnosticFor(project, inbox, coord.view, diagnostics, coord);
+  const diagnosticByThread = useMemo(
+    () =>
+      new Map(
+        inbox.threads.map(
+          (t) => [t.thread, diagnosticFor(project, inbox, t, diagnostics)] as const,
+        ),
+      ),
+    [project, inbox, diagnostics],
+  );
   const { connection, refreshError } = useProjectEvents(project, !!inbox.archived);
   const [expanded, setExpanded] = useState(false);
   const [threadCollapsed, setThreadCollapsed] = useState(false);
@@ -168,14 +178,21 @@ export function Workspace({
     () => coordinatorTimeline(inbox, coord, mainDetailShown),
     [inbox, coord, mainDetailShown],
   );
-  const threads = useMemo(() => workerThreads(inbox.threads), [inbox]);
+  const displayOf = (t: { thread: string }) => diagnosticByThread.get(t.thread)!.display;
+  const threads = useMemo(
+    () =>
+      workerThreads(inbox.threads, (t) =>
+        displayRank(diagnosticByThread.get(t.thread)!.display.state),
+      ),
+    [inbox, diagnosticByThread],
+  );
   const isFinishing = (id: string) =>
     hubDeliveryByThread.has(id) || isThreadFinishing(inFlightByThread.get(id));
   const attention = threads.filter(
     (t) =>
-      ATTENTION_STATES.has(t.state) &&
+      awaitsPerson(displayOf(t)) &&
       !isFinishing(t.thread) &&
-      !(t.state === "review_ready" && t.branch && !t.delivery?.review),
+      !(displayOf(t).state === "review_ready" && t.branch && !t.delivery?.review),
   );
   const deliveryApprovals = conversation.waitingDeliveries.filter((id) => !isFinishing(id));
   const waiting = [
@@ -248,6 +265,7 @@ export function Workspace({
           archived: !!inbox.archived,
           inbox,
           diagnostics,
+          diagnosticByThread,
           jumpCard,
           openThread,
           setTab,
@@ -319,7 +337,7 @@ export function Workspace({
                     </h2>
                     <div className="marks">
                       {view.casmId != null ? (
-                        <StateBadge state={view.state} />
+                        <ThreadStateBadge thread={view} display={diagnostic.display} />
                       ) : (
                         <span className="badge state-idle">未起動</span>
                       )}
@@ -410,10 +428,13 @@ export function Workspace({
                                 className="quick-btn"
                                 key={t.thread}
                                 onClick={() =>
-                                  openThread(t.thread, t.state === "review_ready" ? "diff" : "chat")
+                                  openThread(
+                                    t.thread,
+                                    displayOf(t).state === "review_ready" ? "diff" : "chat",
+                                  )
                                 }
                               >
-                                <StateBadge state={t.state} />
+                                <ThreadStateBadge thread={t} />
                                 <span className="quick-title-text">{t.title || t.thread}</span>
                                 <span className="muted small">{t.thread}</span>
                               </AsyncButton>

@@ -3,6 +3,7 @@ import { createContext, useContext, type RefObject } from "react";
 import type { DiagnosticsResponse, InboxResponse } from "../types.ts";
 import type { ReadingPosition } from "./ChatScroll.tsx";
 import type { HubDelivery } from "./model/delivery.ts";
+import type { DeliveryDiagnostic } from "./model/diagnostics.ts";
 
 export type Section = "chat" | "diff" | "close";
 export type Pane = "coord" | "list" | "thread";
@@ -22,6 +23,8 @@ export type WorkspaceState = {
   threadSwitching: boolean;
   hubDown: boolean;
   diagnostics: DiagnosticsResponse | null | undefined;
+  // Every list, badge and count reads the same derived state.
+  diagnosticByThread: ReadonlyMap<string, DeliveryDiagnostic>;
   inbox: InboxResponse;
   jumpCard: (id: string, inThread?: boolean) => void;
   archived: boolean;
