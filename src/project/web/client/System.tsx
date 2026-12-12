@@ -21,8 +21,9 @@ type Service = {
   generation: string | null;
   updateAvailable: boolean;
   running: boolean;
+  restarting?: boolean;
 };
-type Snapshot = { staticHash: string; web: Service; hub: Service };
+type Snapshot = { upgrading?: boolean; staticHash: string; web: Service; hub: Service };
 
 const System = createContext<{
   state: Snapshot | null;
@@ -102,9 +103,14 @@ export function SystemMenu() {
   const { state, changed, refresh } = useContext(System);
   const [theme, setTheme] = useTheme();
   const [restarting, setRestarting] = useState<"web" | "hub">();
-  const upgrade = useUpgrade();
-  const busy = restarting !== undefined || upgrade.busy;
-  const [webRestarted, setWebRestarted] = useState(false);
+  const hasUpdate = Boolean(state && (state.web.updateAvailable || state.hub.updateAvailable));
+  const upgrade = useUpgrade(!!state?.upgrading, hasUpdate);
+  const busy =
+    restarting !== undefined ||
+    upgrade.busy ||
+    (!upgrade.completed && !!(state?.hub.restarting || state?.web.restarting));
+  const [manualRestarted, setManualRestarted] = useState(false);
+  const webRestarted = manualRestarted || upgrade.completed;
   const [blocked, setBlocked] = useState(false);
   const composing = useRef(false);
   const say = useStatus();
@@ -159,36 +165,56 @@ export function SystemMenu() {
     if (!generation || busy) return;
     setRestarting(target);
     try {
+      const latest = await api<Snapshot>("/api/system");
+      refresh(latest);
+      if (
+        latest[target].generation !== generation ||
+        latest[target].restarting ||
+        latest.upgrading
+      ) {
+        say("稼働状態が変わりました。最新の状態を確認してください", "info");
+        return;
+      }
       const options = await api<ChallengeResponse & { opId: string }>(
         "/api/system/restart-challenge",
         { target, generation },
       );
       const credential = await signOptions(options);
       await api("/api/system/restart", { credential, opId: options.opId });
-      const deadline = AbortSignal.timeout(20_000);
+      const deadline = AbortSignal.timeout(35_000);
       while (!deadline.aborted) {
         await new Promise((resolve) => setTimeout(resolve, 1000));
         const current = await api<Snapshot>("/api/system", undefined, deadline).catch(() => null);
-        if (current?.[target].generation && current[target].generation !== generation) {
+        if (
+          current?.[target].generation &&
+          current[target].generation !== generation &&
+          !current[target].updateAvailable
+        ) {
           refresh(current);
           say((target === "web" ? "Web" : "Hub") + " を再起動しました", "ok");
-          if (target === "web") setWebRestarted(true);
+          if (target === "web") setManualRestarted(true);
           return;
         }
       }
       throw new Error("再起動後の世代を確認できませんでした");
     } catch (error) {
-      say(errorText(error), "error");
+      await api<Snapshot>("/api/system")
+        .then(refresh)
+        .catch(() => {});
+      say(
+        /[ぁ-んァ-ヶ一-龠]/.test(errorText(error))
+          ? errorText(error)
+          : "再起動を確認できませんでした。稼働状態を確認して再試行してください",
+        "error",
+      );
     } finally {
       setRestarting(undefined);
     }
   }
 
-  const hasUpdate = Boolean(state && (state.web.updateAvailable || state.hub.updateAvailable));
-
   return (
     <>
-      {changed && (
+      {changed && !busy && !webRestarted && (
         <button
           type="button"
           disabled={busy || blocked}
@@ -236,6 +262,11 @@ export function SystemMenu() {
                   {upgrade.message}
                 </div>
               )}
+              {upgrade.busy && upgrade.reconnecting && (
+                <Button size="xs" variant="secondary" onClick={upgrade.refresh}>
+                  再接続を試す
+                </Button>
+              )}
               {!upgrade.busy && (
                 <div className="flex items-center justify-between gap-2">
                   <strong>{upgrade.summary}</strong>
@@ -268,7 +299,7 @@ export function SystemMenu() {
                   onClick={upgrade.start}
                 >
                   <ArrowDownToLine className="size-3" aria-hidden="true" />
-                  main（{upgrade.info?.to.slice(0, 8)}）に更新
+                  main（{upgrade.info?.to.slice(0, 8)}）に更新{upgrade.failed ? "（再試行）" : ""}
                 </Button>
               </>
             )}
@@ -278,6 +309,8 @@ export function SystemMenu() {
             <div className="space-y-2">
               {(["web", "hub"] as const).map((target) => {
                 const svc = state[target];
+                const transitioning =
+                  svc.restarting || restarting === target || upgrade.phase === target;
                 const title = target === "web" ? "Web" : "Hub";
                 return (
                   <div
@@ -290,14 +323,18 @@ export function SystemMenu() {
                           aria-hidden="true"
                           className={cn(
                             "size-2 rounded-full shrink-0",
-                            svc.running ? "bg-[var(--green)]" : "bg-[var(--red)]",
+                            transitioning
+                              ? "bg-[var(--amber)]"
+                              : svc.running
+                                ? "bg-[var(--green)]"
+                                : "bg-[var(--red)]",
                           )}
                         />
                         <h3 className="m-0 text-sm font-bold text-[var(--fg)]">{title}</h3>
-                        <Badge tone={svc.running ? "green" : "red"}>
-                          {svc.running ? "稼働中" : "停止中"}
+                        <Badge tone={transitioning ? "amber" : svc.running ? "green" : "red"}>
+                          {transitioning ? "再起動中…" : svc.running ? "稼働中" : "停止中"}
                         </Badge>
-                        {svc.updateAvailable ? (
+                        {transitioning ? null : svc.updateAvailable ? (
                           <Badge tone="amber">再起動待ち</Badge>
                         ) : (
                           <Badge tone="subtle">変更なし</Badge>
@@ -326,7 +363,7 @@ export function SystemMenu() {
                       </code>
                     </div>
 
-                    {target === "hub" && !svc.running && (
+                    {target === "hub" && !transitioning && !svc.running && (
                       <div className="pt-1.5 border-t border-[var(--border)] space-y-1">
                         <div className="text-[11px] text-[var(--fg-secondary)]">
                           端末で Hub を起動

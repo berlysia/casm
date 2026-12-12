@@ -27,6 +27,8 @@ export type Bound =
       name: string;
       repo: string;
       coordinator: "claude" | "codex" | "agy";
+      coordinatorModel?: string;
+      coordinatorEffort?: string;
       agents: string[];
       proposalId: string | null;
     }

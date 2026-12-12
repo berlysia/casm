@@ -1,5 +1,11 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures.ts";
 import { origin, serveWorkspace, staticHash, shots } from "./shot-fixture.ts";
+
+test.use({
+  baseURL: origin.replace("http:", "https:"),
+  browserName: "firefox",
+  launchOptions: process.env.FIREFOX_BIN ? { executablePath: process.env.FIREFOX_BIN } : {},
+});
 
 test("配信版の差を確認し、本人確認から再接続後まで更新を追跡する", async ({ page }) => {
   const secure = origin.replace("http:", "https:");
@@ -21,6 +27,16 @@ test("配信版の差を確認し、本人確認から再接続後まで更新�
     },
   };
   await page.addInitScript(() => {
+    const NativeSource = window.EventSource;
+    window.EventSource = class extends NativeSource {
+      constructor(url: string | URL, init?: EventSourceInit) {
+        super(url, init);
+        if (url === "/api/events")
+          window.addEventListener("snapshot", (event) =>
+            this.dispatchEvent(new MessageEvent("system", { data: (event as CustomEvent).detail })),
+          );
+      }
+    };
     Object.defineProperty(navigator.credentials, "get", {
       value: async () => {
         const bytes = new Uint8Array([1]).buffer;
@@ -45,12 +61,16 @@ test("配信版の差を確認し、本人確認から再接続後まで更新�
     expect(body.credential.id).toBe("AQ");
     posts++;
     responses[path] = { job };
-    return route.fulfill({ json: { opId: job.opId } });
+    // The job was accepted but the POST response never reached the browser.
+    return route.abort();
   });
   await page.goto(secure + "/#/");
   const menu = page.getByRole("dialog", { name: "システムと表示設定" });
   const capture = async (name: string) => {
-    if (process.env.CASM_UPGRADE_SHOTS)
+    if (
+      process.env.CASM_UPGRADE_SHOTS === "all" ||
+      (process.env.CASM_UPGRADE_SHOTS && ["hub", "web", "complete"].includes(name))
+    )
       await menu.screenshot({ path: new URL("upgrade-" + name + ".png", shots).pathname });
   };
   await page.locator(".system-trigger").click();
@@ -61,15 +81,52 @@ test("配信版の差を確認し、本人確認から再接続後まで更新�
   await expect(menu.getByRole("button", { name: "Web 再起動" })).toBeDisabled();
   await capture("pending");
   expect(posts).toBe(1);
+  const snapshot = async (data: unknown) => {
+    await page.evaluate(
+      (detail) => window.dispatchEvent(new CustomEvent("snapshot", { detail })),
+      JSON.stringify(data),
+    );
+  };
+  await page.evaluate(() => {
+    new MutationObserver(() => {
+      if (
+        document.querySelector(".static-update-label") ||
+        /端末で Hub を起動|停止中|Runtime generation changed/.test(document.body.innerText)
+      )
+        sessionStorage.setItem("interruption", "true");
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+  job.phase = "hub";
+  await snapshot({
+    staticHash: "new",
+    upgrading: true,
+    web: { ...service, updateAvailable: true },
+    hub: { running: false, generation: null, restarting: true },
+  });
+  await expect(menu.getByText(/Hub の再起動中/)).toBeVisible();
+  await expect(menu.getByText("再起動中…", { exact: true })).toBeVisible();
+  await capture("hub");
+  job.phase = "web";
+  const hub = { ...service, generation: "b", gitHead: to.slice(0, 8) };
+  await snapshot({ staticHash: "new", web: { ...service, restarting: true }, hub });
+  await expect(menu.getByText(/Web の再起動中/)).toBeVisible();
+  await capture("web");
+  await page.route("**" + path, (route) => route.abort(), { times: 1 });
+  await expect(menu.getByText(/再接続を待っています/)).toBeVisible();
+  await expect(menu.getByRole("button", { name: "再接続を試す" })).toBeEnabled();
+  const navigation = page.waitForEvent("framenavigated");
+  responses["/api/system"] = { staticHash, hub, web: { ...hub, generation: "c" } };
   job.state = "done";
   service.gitHead = to.slice(0, 8);
   job.phase = "web";
   responses[path + "-check"] = { to, behind: 0, needed: false, reason: "" };
-  await page.reload();
+  await navigation;
   await page.locator(".system-trigger").click();
+  expect(await page.evaluate(() => sessionStorage.getItem("interruption"))).toBeNull();
+  expect(posts).toBe(1);
   await expect(menu.getByText(/更新完了/)).toBeVisible();
   await expect(menu.getByText(/配信版は最新/)).toBeVisible();
-  await capture("done");
+  await capture("complete");
   job.state = "failed";
   responses[path + "-check"] = {
     to,

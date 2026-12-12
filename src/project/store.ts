@@ -161,12 +161,12 @@ export function projectSettings(
   list: unknown = ["claude", "codex", "opencode", "agy"],
 ): Pick<ProjectConfig, "coordinator" | "agents"> {
   if (coordinator !== "claude" && coordinator !== "codex" && coordinator !== "agy")
-    throw failure(2, `--coordinator must be claude, codex or agy`);
+    throw failure(2, `調整役は claude、codex、agy から選んでください`);
   if (!Array.isArray(list) || list.length === 0)
-    throw failure(2, `--agents is empty — カンマ区切りで渡す。例: --agents claude,codex`);
+    throw failure(2, `利用するエージェントを1つ以上選んでください`);
   for (const agent of list)
     if (!(agents as readonly string[]).includes(agent))
-      throw failure(2, `Unknown agent in --agents (choose from: ${agents.join(", ")})`);
+      throw failure(2, `利用できるエージェントは ${agents.join("、")} です`);
   return { coordinator, agents: [...new Set<Agent>(list)] };
 }
 
@@ -209,7 +209,9 @@ export function initProject(
     if (lstatSync(path, { throwIfNoEntry: false }))
       throw failure(
         2,
-        `Project already exists: ${options.name} — 別の名前にするか、既存のものを使う（casm project list / casm inbox ${options.name}）`,
+        options.canonicalRepo
+          ? "同じ名前のプロジェクトがあります。別の名前を指定してください"
+          : `Project already exists: ${options.name} — 別の名前にするか、既存のものを使う（casm project list / casm inbox ${options.name}）`,
       );
     const config: ProjectConfig = {
       schemaVersion: LEDGER_VERSION,

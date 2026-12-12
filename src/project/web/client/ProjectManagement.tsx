@@ -3,7 +3,8 @@ import { Archive, ArchiveRestore, Ellipsis, FolderPlus, Trash2 } from "lucide-re
 import { useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useStatus } from "./Shell.tsx";
 import { api, errorText, projectKey, projectsQuery, sign } from "./data.ts";
-import { projectBase } from "./model/routes.ts";
+import { COORDINATOR_AGENTS, modelsQuery } from "./Models.tsx";
+import { projectBase, projectHash } from "./model/routes.ts";
 import { Badge, Button, Popover, buttonVariants, cn } from "./ui/index.tsx";
 
 export type ManagedProject = {
@@ -25,6 +26,7 @@ type Management = {
   archived: ManagedProject[];
   proposals: Proposal[];
   repos: string[];
+  reposConfigured: boolean;
 };
 type Action = (
   path: string,
@@ -271,16 +273,23 @@ export function ProjectActions({
 
 export function CreateProject({
   repos,
+  reposConfigured,
   act,
   pendingKey,
 }: {
   repos: string[];
+  reposConfigured: boolean;
   act: Action;
   pendingKey: string | undefined;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [error, setError] = useState<string>();
   const busy = pendingKey === "/api/projects/create";
+  const [coordinator, setCoordinator] = useState("claude");
+  const [advanced, setAdvanced] = useState(false);
+  const models = useQuery({ ...modelsQuery, enabled: advanced });
+  const options = models.data?.agents.find((agent) => agent.agent === coordinator);
+  const modelList = useId();
   return (
     <>
       <Button
@@ -291,6 +300,7 @@ export function CreateProject({
         onClick={() => {
           setError(undefined);
           dialog.current?.showModal();
+          dialog.current?.querySelector("input")?.focus();
         }}
       >
         <FolderPlus className="size-4" aria-hidden="true" />
@@ -302,104 +312,183 @@ export function CreateProject({
         busy={busy}
         onClose={() => setError(undefined)}
       >
-        {repos.length ? (
-          <form
-            className="mt-3 space-y-2.5"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setError(undefined);
-              const form = e.currentTarget;
-              const values = new FormData(form);
-              const agents = values.getAll("agents");
-              if (!agents.length) {
-                setError("エージェントを選んでください");
-                return;
-              }
-              if (
-                await act(
-                  "/api/projects/create",
-                  {
-                    name: String(values.get("name")).trim(),
-                    repo: values.get("repo"),
-                    coordinator: values.get("coordinator"),
-                    agents,
-                  },
-                  { onError: setError },
-                )
-              ) {
-                form.reset();
-                dialog.current?.close();
-              }
-            }}
-          >
-            <fieldset disabled={busy} className="m-0 min-w-0 space-y-2.5 border-0 p-0">
-              <label className="block text-xs font-medium text-[var(--fg-secondary)]">
-                プロジェクト名
-                <input className="mt-1" name="name" required pattern="[a-z0-9][a-z0-9-]{0,39}" />
-              </label>
-              <label className="block text-xs font-medium text-[var(--fg-secondary)]">
-                リポジトリ
-                <select className="mt-1" name="repo">
-                  {repos.map((repo) => (
-                    <option key={repo}>{repo}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-xs font-medium text-[var(--fg-secondary)]">
-                調整役
-                <select className="mt-1" name="coordinator">
-                  {["claude", "codex", "agy"].map((agent) => (
-                    <option key={agent}>{agent}</option>
-                  ))}
-                </select>
-              </label>
-              <fieldset className="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-2.5">
-                <legend className="px-1 text-xs font-semibold text-[var(--fg-secondary)]">
-                  エージェント
-                </legend>
-                <div className="flex flex-wrap gap-3">
-                  {["claude", "codex", "agy", "opencode"].map((agent) => (
-                    <label
-                      key={agent}
-                      className="inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer"
-                    >
-                      <input
-                        defaultChecked
-                        type="checkbox"
-                        name="agents"
-                        value={agent}
-                        className="accent-[var(--accent)]"
-                      />
-                      <span>{agent}</span>
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-            </fieldset>
-            {error && (
-              <p className="notice notice-error small" role="alert">
-                {error}
+        {repos.length === 0 && (
+          <div className="guide-box small grid gap-2">
+            <strong>
+              {reposConfigured
+                ? "設定した場所に利用できるリポジトリがありません"
+                : "web.json にリポジトリが設定されていません"}
+            </strong>
+            {reposConfigured && (
+              <p className="m-0">
+                パスと読み取り権限を確認してください。Git リポジトリ以外、シンボリックリンク、casm
+                の状態ディレクトリと重なる場所は除外されます。
               </p>
             )}
-            <DialogActions busy={busy}>
-              <Button
-                type="submit"
-                variant="primary"
-                size="sm"
-                pending={pendingKey === "/api/projects/create" ? "作成中…" : undefined}
-              >
-                作成（passkey）
-              </Button>
-            </DialogActions>
-          </form>
-        ) : (
-          <>
-            <p className="muted small m-0">
-              web.json の repos または repoRoots にリポジトリを設定してください。
+            <p className="m-0">
+              web.json の repoRoots にリポジトリの親ディレクトリを指定し、casm web
+              を再起動してください。
             </p>
-            <DialogActions busy={busy} />
-          </>
+            <code className="block text-xs! [overflow-wrap:anywhere]">
+              {'"repoRoots": ["~/workspace"]'}
+            </code>
+            <p className="m-0">
+              この例では ~/workspace 直下が対象です。個別に指定するには repos を使います。
+            </p>
+          </div>
         )}
+        <form
+          className="mt-3 space-y-2.5"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            setError(undefined);
+            const form = e.currentTarget;
+            const values = new FormData(form);
+            if (!repos.length) return;
+            const name = String(values.get("name")).trim();
+            const coordinatorModel = String(values.get("coordinatorModel") ?? "").trim();
+            const coordinatorEffort = values.get("coordinatorEffort");
+            const agents = values.getAll("agents");
+            if (!agents.length) {
+              setError("エージェントを選んでください");
+              return;
+            }
+            if (
+              await act(
+                "/api/projects/create",
+                {
+                  name,
+                  ...(coordinatorModel && { coordinatorModel }),
+                  ...(coordinatorEffort && { coordinatorEffort }),
+                  repo: values.get("repo"),
+                  coordinator: values.get("coordinator"),
+                  agents,
+                },
+                { project: name, onError: setError },
+              )
+            ) {
+              dialog.current?.close();
+              location.hash = projectHash(name);
+            }
+          }}
+        >
+          <fieldset disabled={busy} className="m-0 min-w-0 space-y-2.5 border-0 p-0">
+            <label className="block text-xs font-medium text-[var(--fg-secondary)]">
+              プロジェクト名
+              <input
+                className="mt-1"
+                name="name"
+                autoComplete="off"
+                placeholder="例　my-app"
+                required
+                maxLength={40}
+                pattern="[a-z0-9][a-z0-9\-]{0,39}"
+              />
+              <span className="block mt-1 muted">
+                英小文字・数字・ハイフンで40文字以内（先頭は英数字）
+              </span>
+            </label>
+            <label className="block text-xs font-medium text-[var(--fg-secondary)]">
+              リポジトリ
+              <select className="mt-1" name="repo" required disabled={!repos.length}>
+                {!repos.length && <option value="">候補がありません</option>}
+                {repos.map((repo) => (
+                  <option key={repo}>{repo}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-xs font-medium text-[var(--fg-secondary)]">
+              調整役
+              <select
+                className="mt-1"
+                name="coordinator"
+                value={coordinator}
+                onChange={(e) => setCoordinator(e.target.value)}
+              >
+                {COORDINATOR_AGENTS.map((agent) => (
+                  <option key={agent}>{agent}</option>
+                ))}
+              </select>
+            </label>
+            <fieldset className="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-2.5">
+              <legend className="px-1 text-xs font-semibold text-[var(--fg-secondary)]">
+                利用エージェント
+              </legend>
+              <div className="flex flex-wrap gap-3">
+                {["claude", "codex", "agy", "opencode"].map((agent) => (
+                  <label
+                    key={agent}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer"
+                  >
+                    <input
+                      defaultChecked
+                      type="checkbox"
+                      name="agents"
+                      value={agent}
+                      className="accent-[var(--accent)]"
+                    />
+                    <span>{agent}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <details onToggle={(event) => setAdvanced(event.currentTarget.open)}>
+              <summary className="cursor-pointer py-1 text-sm font-medium">
+                調整役の詳細設定（任意）
+              </summary>
+              <div
+                key={coordinator}
+                className="mt-2 grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-2 text-xs font-medium"
+              >
+                <label>
+                  モデル
+                  <input
+                    className="mt-1"
+                    name="coordinatorModel"
+                    list={modelList}
+                    placeholder="既定"
+                    autoComplete="off"
+                    maxLength={100}
+                  />
+                  <datalist id={modelList}>
+                    {options?.models.map((model) => (
+                      <option key={model.id} value={model.id}>
+                        {model.label}
+                      </option>
+                    ))}
+                  </datalist>
+                </label>
+                <label>
+                  effort
+                  <select name="coordinatorEffort" className="mt-1">
+                    <option value="">既定</option>
+                    {(options?.efforts ?? ["low", "medium", "high", "xhigh", "max"]).map(
+                      (effort) => (
+                        <option key={effort}>{effort}</option>
+                      ),
+                    )}
+                  </select>
+                </label>
+              </div>
+            </details>
+          </fieldset>
+          {error && (
+            <p className="notice notice-error small" role="alert">
+              {error}
+            </p>
+          )}
+          <DialogActions busy={busy}>
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              disabled={!repos.length || busy}
+              pending={busy ? "作成中…" : undefined}
+            >
+              作成（passkey）
+            </Button>
+          </DialogActions>
+        </form>
       </ProjectDialog>
     </>
   );
