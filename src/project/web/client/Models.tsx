@@ -52,6 +52,7 @@ export function CoordinatorModel({
   const [effort, setEffort] = useState(configured.effort ?? "");
   const [saving, setSaving] = useState(false);
   const pending = running !== null && !sameSetting(running, configured);
+  const current = running ?? configured;
   const dirty = !sameSetting({ agent, model: model || null, effort: effort || null }, configured);
   const options = data?.agents.find((a) => a.agent === agent);
   const fallback = options?.default.model;
@@ -90,7 +91,10 @@ export function CoordinatorModel({
   return (
     <details className="coord-model">
       <summary title="調整役のエージェントとモデルを切り替える">
-        <AgentModel {...(running ?? configured)} />
+        <span className="badge min-h-8 flex-wrap bg-[var(--accent-bg)] text-[var(--accent-fg)]">
+          <span className="wrap-anywhere">{modelLabel({ ...current, effort: null }, data)}</span>
+          <span className="border-l pl-2 ml-1">effort {current.effort ?? "既定"}</span>
+        </span>
         {pending && (
           <span className="badge badge-subtle coord-model-next">
             次から {modelLabel(configured, data)}
