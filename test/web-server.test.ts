@@ -587,7 +587,7 @@ test("static UI assets satisfy CSP and hook invariants", async () => {
 
 test("the React client defines unified Japanese state labels, verdicts, and passkey enroll guard", () => {
   for (const [state, label] of [
-    ["blocked", "回答待ち"],
+    ["blocked", "停止中"],
     ["review_ready", "確認待ち"],
     ["failed", "失敗"],
     ["paused", "一時停止"],

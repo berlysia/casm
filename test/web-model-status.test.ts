@@ -29,7 +29,7 @@ import { verifySummary } from "../src/project/web/client/model/verify.ts";
 
 test("thread states have Japanese labels and attention ranks, with an unknown-state fallback", () => {
   const expected = [
-    ["blocked", "回答待ち"],
+    ["blocked", "停止中"],
     ["review_ready", "確認待ち"],
     ["failed", "失敗"],
     ["paused", "一時停止"],
@@ -194,7 +194,7 @@ test("only an open card reads as a question, with or without the server's displa
       false,
     ],
     [{ state: "review_ready", undelivered: [queued] }, "resume_pending", "再開待ち", false],
-    [{}, "no_question", "質問なし", true],
+    [{}, "no_question", "連絡待ち", true],
     [{ state: "review_ready" }, "review_ready", "確認待ち", true],
     [{ state: "failed", cards: [question] }, "failed", "失敗", true],
     [{ state: "working", undelivered: [queued] }, "working", "作業中", false],

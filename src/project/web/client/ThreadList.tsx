@@ -48,7 +48,10 @@ function ThreadRow({ t }: { t: ThreadView }) {
             return `${d.title || d.thread}（${displayLabel(state)}）`;
           })
           .join("、")
-      : [block && shortReason(block), display.state === "no_question" && display.summary]
+      : [
+          block && shortReason(block),
+          (display.state === "no_question" || display.answer) && display.summary,
+        ]
           .filter(Boolean)
           .join(" · ");
   const attention = awaitsPerson(display) || !!needsAction(block, diagnostics);
@@ -95,6 +98,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
         {(hint || undelivered.total > 0 || verifyState === "running") && (
           <div
             className="thread-row-hint"
+            data-guidance={display.state === "no_question" || !!display.answer}
             data-human={display.state === "no_question" || !!needsAction(block, diagnostics)}
           >
             {[

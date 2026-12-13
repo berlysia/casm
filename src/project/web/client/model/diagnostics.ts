@@ -9,7 +9,7 @@ import type {
   UndeliveredCounts,
 } from "../../types.ts";
 import { openCardsOf } from "./cards.ts";
-import { displayLabel } from "./status.ts";
+import { threadDisplay } from "../../../thread-state.ts";
 
 export type DeliveryDiagnostic = Pick<
   ThreadDiagnostic,
@@ -176,40 +176,6 @@ function fallbackBlock(
   return null;
 }
 
-// Mirrors the server's display rules for servers that do not send one, or sent a stale one.
-function fallbackDisplay(view: ThreadView, block: DiagnosticBlock | null): ThreadDisplay {
-  const show = (
-    state: ThreadDisplay["state"],
-    detail: Partial<ThreadDisplay> = {},
-  ): ThreadDisplay => ({
-    state,
-    label: displayLabel(state),
-    reason: block?.kind ?? null,
-    summary: block?.summary ?? view.reason,
-    action: block?.action ?? null,
-    cardId: null,
-    rejection: null,
-    ...detail,
-  });
-  const card = openCardsOf(view)[0];
-  if (card)
-    return show("awaiting_answer", {
-      reason: "blocked_card",
-      summary: "カードの回答を待っています",
-      action: "answer_card",
-      cardId: card.card,
-    });
-  if (view.undelivered.length && !["working", "waiting", "failed", "done"].includes(view.state))
-    return show(view.delivery?.owner === "hub" ? "delivering" : "resume_pending");
-  if (view.state === "blocked")
-    return show("no_question", {
-      reason: "no_card",
-      summary: "未回答のカードがありません。メッセージを送ると再開します。",
-      action: "send_to_resume",
-    });
-  return show(view.state);
-}
-
 export function diagnosticFor(
   project: string,
   inbox: InboxResponse,
@@ -221,13 +187,19 @@ export function diagnosticFor(
     view.thread === "coord" ? diagnostics?.coordinator : diagnostics?.threads[view.thread];
   // Diagnostics and views refresh separately. Never offer an answer the view cannot take:
   // the card may be answered already, or its thread may have failed.
+  const current = threadDisplay(view, known?.block);
   const stale =
     !!known?.display &&
-    (known.display.state === "awaiting_answer") !== openCardsOf(view).length > 0;
+    ((known.display.state === "awaiting_answer") !== openCardsOf(view).length > 0 ||
+      known.display.answer !== current.answer ||
+      (known.display.state === "no_question") !== (current.state === "no_question") ||
+      (current.state === "no_question" &&
+        !!known.display.summary &&
+        known.display.summary !== current.summary));
   if (known && (!stale || view.state === "failed"))
     return {
       ...known,
-      display: (!stale && known.display) || fallbackDisplay(view, known.block),
+      display: (!stale && known.display) || current,
     };
   const undelivered: UndeliveredCounts = {
     total: view.undelivered.length,
@@ -253,7 +225,7 @@ export function diagnosticFor(
   const block = fallbackBlock(project, inbox, view, verifyState === "running");
   return {
     block,
-    display: fallbackDisplay(view, block),
+    display: threadDisplay(view, block),
     undelivered,
     verifyState,
     deliveredAt: known?.deliveredAt ?? {},

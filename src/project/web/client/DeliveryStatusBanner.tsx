@@ -335,10 +335,9 @@ export function DeliveryStatusBanner({
   );
   const reason = (
     <>
-      {(unanswered || noQuestion) && (
+      {(unanswered || noQuestion || display.answer === "pending") && (
         <div className="delivery-reason">
           <p>{display.summary}</p>
-          {noQuestion && view.reason && <p>{view.reason}</p>}
         </div>
       )}
       {blockReason}
@@ -423,7 +422,9 @@ export function DeliveryStatusBanner({
         data-attention="auto"
         aria-label="状態と届け待ち"
       >
-        <summary>作業中 · 操作は不要です</summary>
+        <summary>
+          {display.answer === "working" ? display.summary : "作業中"} · 操作は不要です
+        </summary>
         {reason}
       </details>
     );
