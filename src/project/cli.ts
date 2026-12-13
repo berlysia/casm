@@ -1,8 +1,8 @@
 // casm project: CLI commands (project init, thread, answer, say, inbox, hub, coordinator).
-import { projectDiagnostics } from "./diagnostics.ts";
 import { controlQueue, queueAction } from "./reroute.ts";
 import { createInterface } from "node:readline/promises";
 import { describePlan } from "./types.ts";
+import { projectDiagnostics } from "./diagnostics.ts";
 import { prepareDelivery } from "./delivery.ts";
 import { resolve as resolvePath } from "node:path";
 import { localAgentName } from "../envelope.ts";

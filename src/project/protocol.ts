@@ -312,12 +312,12 @@ function checkFields(record: Record<string, unknown>, kind: string, role: Role):
 export type Read = { events: Proto[]; rejected: Rejection[]; rest: string; seen: string[] };
 // Reads the candidates in text. budget is shared across calls in one turn (live and final reads).
 export function read(text: string, role: Role, budget: Budget = { lines: 0, bytes: 0 }): Read {
+  const dispatch = /@casm\s*\{\s*"kind"\s*:\s*"(thread\.(?:new|send))"/;
+  let misplacedReported = false;
   const events: Proto[] = [];
   const rejected: Rejection[] = [];
   const kept: string[] = [];
   const seen: string[] = [];
-  const dispatch = /@casm\s*\{\s*"kind"\s*:\s*"(thread\.(?:new|send))"/;
-  let misplacedReported = false;
   for (const raw of splitLines(text)) {
     const line = raw.trim();
     if (!line.startsWith(PREFIX)) {
