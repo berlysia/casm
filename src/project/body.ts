@@ -1,7 +1,7 @@
 // casm project: the text the hub hands a thread or the coordinator when it wakes them.
 // Agent-written strings are quoted line by line with "> ", so no agent text can start a line with
 // the hub's own markers ("[casm hub]", "[seq").
-import { coordinatorRejection, threadDisplay, turnRejection, rejectionNotice } from "./thread-state.ts";
+import { threadDisplay, turnRejection, rejectionNotice } from "./thread-state.ts";
 import { createHash } from "node:crypto";
 import { isUtf8 } from "node:buffer";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -9,6 +9,7 @@ import { basename, join } from "node:path";
 import { atomicWrite, ensurePrivateSubdir, failure, type SessionRecord } from "../state.ts";
 import { filesOf, rasterMime, shelfBytes } from "./files.ts";
 import { pendingProposals } from "./memory.ts";
+import { coordinatorRejection } from "./thread-state.ts";
 import { splitLines } from "./protocol.ts";
 import { isHumanInput, isOpen } from "./derive.ts";
 import type { Card, ThreadView } from "./derive.ts";
