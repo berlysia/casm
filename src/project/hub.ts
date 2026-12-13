@@ -55,6 +55,7 @@ import {
   cardsOf,
   deriveAll,
   deriveThread,
+  isBlocking,
   isOpen,
   reviewReport,
   visible,
@@ -121,7 +122,7 @@ function reports(
   recipients = [COORD],
 ): NewEvent[] {
   const state = closed ? "done" : view.state;
-  const card = view.cards.find(isOpen);
+  const card = view.cards.find(isBlocking);
   return recipients
     .filter(
       (thread) =>

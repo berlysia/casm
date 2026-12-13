@@ -429,6 +429,16 @@ export async function serviceRestart(
   return managerRestart(dir, target, record.generation, service, run, options.timeoutMs);
 }
 
+// The launchd domain a launch agent is loaded in. The gui domain exists only while someone is
+// logged in at the screen, so a Mac used over SSH runs its agents in the user domain. Asked of
+// launchd rather than kept in the runtime record, which a hub from an older casm wrote without it.
+function launchdDomain(uid: number, service: string, run: Exec): string {
+  const loaded = ["gui", "user"].find(
+    (kind) => run("launchctl", ["print", `${kind}/${uid}/${service}`]).status === 0,
+  );
+  return `${loaded ?? "gui"}/${uid}`;
+}
+
 async function managerRestart(
   dir: string,
   target: Target,
@@ -441,7 +451,7 @@ async function managerRestart(
   const uid = process.getuid?.() ?? 0;
   const [command, args]: [string, string[]] =
     via === "launchd"
-      ? ["launchctl", ["kickstart", "-k", `gui/${uid}/${service}`]]
+      ? ["launchctl", ["kickstart", "-k", `${launchdDomain(uid, service, run)}/${service}`]]
       : ["systemctl", ["--user", "restart", service]];
   const result = run(command, args);
   if (result.status !== 0)

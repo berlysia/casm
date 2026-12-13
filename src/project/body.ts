@@ -15,6 +15,12 @@ import type { Card, ThreadView } from "./derive.ts";
 import { COORD, projectPath } from "./store.ts";
 import type { Event } from "./store.ts";
 
+// The thread went on with the recommendation; a different answer overturns that choice.
+function overturn(card: Card | undefined): string {
+  if (card?.proceeding !== true || card.recommended === null) return "";
+  const label = card.options[card.recommended]?.label ?? "";
+  return `。推奨の「${label}」で進めた分を、この答えに合わせてやり直す`;
+}
 export function quote(text: string): string {
   return splitLines(text)
     .map((line) => `> ${line}`)
@@ -154,7 +160,7 @@ export function eventBody(
   if (event.kind === "card.answered") {
     const card = cards.get(event.card as string);
     return {
-      text: `${head} [casm hub] カード ${String(event.card)} で人が選択肢 ${String(event.option)}（1 から数える。ask の options[${Number(event.option) - 1}]）を選んだ\n${quote(`${String(event.label)}${card === undefined ? "" : `（問い: ${card.question}）`}`)}`,
+      text: `${head} [casm hub] カード ${String(event.card)} で人が選択肢 ${String(event.option)}（1 から数える。ask の options[${Number(event.option) - 1}]）を選んだ${overturn(card)}\n${quote(`${String(event.label)}${card === undefined ? "" : `（問い: ${card.question}）`}`)}`,
       tainted: card?.tainted === true,
     };
   }
@@ -235,7 +241,7 @@ export function eventBody(
     for (const proposal of pendingProposals(all, event.about as string))
       lines.push(
         quote(
-          `記憶の提案 seq ${proposal.seq}: ${String(proposal.topic)}（${String(proposal.op)}）— ${clip(String(proposal.why), 300)}${proposal.tainted === true ? "（本人の承認待ち）" : "（memory.accept で入れられる）"}`,
+          `記憶の提案 seq ${proposal.seq}: ${String(proposal.topic)}（${String(proposal.op)}）— ${clip(String(proposal.why), 300)}（hub が記憶に書く）`,
         ),
       );
     for (const path of filesOf(all, event.about as string))

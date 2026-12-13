@@ -84,7 +84,13 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
   "read.revoke": { roles: ["coordinator"], fields: { ...readFields, thread: { type: "thread" } } },
   post: { roles: ["thread"], fields: { text: { type: "text", min: 1, max: 8000, newline: true } } },
   progress: { roles: ["thread"], fields: {} },
-  ask: { roles: ["thread"], fields: { question: { type: "text", min: 1, max: 300 } } },
+  ask: {
+    roles: ["thread"],
+    fields: {
+      question: { type: "text", min: 1, max: 300 },
+      irreversible: { type: "boolean", optional: true },
+    },
+  },
   state: {
     roles: ["thread"],
     fields: {

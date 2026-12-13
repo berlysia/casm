@@ -1,7 +1,6 @@
 // casm project stage 2: the project memory (MEMORY.md index + topics/<slug>.md). Only the hub and
-// the person's CLI write it. Agents propose; how a proposal gets in depends on who wrote it and
-// whether that turn read outside content (K12): memory reaches every later turn, so an injected
-// line would persist, and the person's card is the only way for a tainted proposal.
+// the person's CLI write it. Agents propose and the hub writes every proposal; a proposal from a
+// turn that read outside content is marked in the topic's source line and in the ledger.
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -16,7 +15,7 @@ import { join } from "node:path";
 import { atomicWrite, failure, isMissing, rethrow } from "../state.ts";
 import { clip, quote } from "./body.ts";
 import { cardsOf, visible } from "./derive.ts";
-import { appendEvents, COORD, projectPath, readConfig, readEvents } from "./store.ts";
+import { appendEvents, projectPath, readConfig, readEvents } from "./store.ts";
 import type { Event, NewEvent } from "./store.ts";
 
 export const TOPIC_BYTES = 4096;
@@ -109,6 +108,7 @@ export type Change = {
   description?: string;
   proposal?: number;
   thread?: string;
+  tainted?: boolean;
 };
 // Checks a change against the limits; returns the new body or a reason.
 export function planChange(dir: string, project: string, change: Change): string {
@@ -135,7 +135,8 @@ function write(dir: string, project: string, change: Change, origin: "hub" | "hu
       reason: planned,
     };
   const body = planned.slice(3);
-  const header = `<!-- source: ${change.proposal === undefined ? `person` : `seq=${change.proposal} thread=${change.thread ?? "?"}`} -->\n`;
+  const previous = topicBody(dir, project, change.topic);
+  const header = `<!-- source: ${change.proposal === undefined ? `person` : `seq=${change.proposal} thread=${change.thread ?? "?"}${change.tainted ? " tainted" : ""}`} -->\n`;
   atomicWrite(
     join(topicsDir(dir, project), `${change.topic}.md`),
     `${header}${body.replace(/\n*$/, "\n")}`,
@@ -154,6 +155,9 @@ function write(dir: string, project: string, change: Change, origin: "hub" | "hu
     origin,
     topic: change.topic,
     ...(change.proposal === undefined ? {} : { proposal: change.proposal }),
+    ...(change.tainted ? { tainted: true } : {}),
+    // What the write replaced, so a wrong write can be put back.
+    ...(previous === null ? {} : { previous }),
     sha256: createHash("sha256").update(body, "utf8").digest("hex"),
   };
 }
@@ -171,10 +175,12 @@ function resolved(events: Event[], seq: number): boolean {
       (e.kind === "memory.rejected" && e.about === seq),
   );
 }
-// One hub step: apply, hold or ask about each open proposal.
+// One hub step: write each open proposal. Proposals no longer wait on the coordinator or the
+// person (the person's decision, 2026-12-14): the gate belongs at a long-lived layer's
+// entrance, not on every note, and a write that turns out wrong is overturned afterwards —
+// memory.applied keeps the body it replaced, and the person edits or deletes the topic.
 export function processProposals(dir: string, project: string): void {
   const events = visible(readEvents(dir, project));
-  const cards = cardsOf(events);
   for (const proposal of events.filter((e) => e.kind === "memory.proposed")) {
     if (resolved(events, proposal.seq)) continue;
     const change: Change = {
@@ -183,58 +189,12 @@ export function processProposals(dir: string, project: string): void {
       text: proposal.text as string,
       proposal: proposal.seq,
       thread: proposal.thread!,
+      tainted: proposal.tainted === true,
       ...(typeof proposal.description === "string" ? { description: proposal.description } : {}),
     };
-    let decision: "apply" | "reject" | "ask" | "wait";
-    if (proposal.tainted === true) {
-      const card = [...cards.values()].find((c) => c.about === proposal.seq && c.origin === "hub");
-      decision =
-        card === undefined
-          ? "ask"
-          : card.answered === null
-            ? "wait"
-            : card.answered.option === 1
-              ? "apply"
-              : "reject";
-    } else if (proposal.thread === COORD) decision = "apply";
-    else
-      decision = events.some((e) => e.kind === "memory.accepted" && e.proposal === proposal.seq)
-        ? "apply"
-        : "wait";
-    if (decision === "wait") continue;
-    appendEvents(dir, project, (latest) => {
-      if (resolved(latest, proposal.seq)) return [];
-      if (decision === "apply") return [write(dir, project, change, "hub")];
-      if (decision === "reject")
-        return [
-          {
-            kind: "memory.rejected",
-            origin: "hub",
-            about: proposal.seq,
-            topic: change.topic,
-            reason: "declined",
-          },
-        ];
-      if (latest.some((e) => e.kind === "ask" && e.about === proposal.seq)) return [];
-      return [
-        {
-          kind: "ask",
-          origin: "hub",
-          thread: COORD,
-          about: proposal.seq,
-          question: clip(
-            `外部由来の内容を含む可能性があります。${proposal.thread!} が記憶「${change.topic}」への${change.op === "append" ? "追記" : "置き換え"}を提案した。入れますか（理由: ${String(proposal.why)}）`,
-            300,
-          ),
-          options: [
-            { label: "入れる", consequence: "提案の文を記憶に書く。以後の全ターンに載る" },
-            { label: "入れない", consequence: "提案を捨てる" },
-          ],
-          recommended: null,
-          tainted: false,
-        },
-      ];
-    });
+    appendEvents(dir, project, (latest) =>
+      resolved(latest, proposal.seq) ? [] : [write(dir, project, change, "hub")],
+    );
   }
 }
 // What a woken worker sees first: the index and where the topics are.

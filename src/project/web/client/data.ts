@@ -318,6 +318,24 @@ export function actionError(prefix: string, error: unknown) {
 }
 
 export const unsupportedPasskey = "このブラウザでは passkey（WebAuthn）を利用できません";
+// A card about a step that can be undone is answered without a passkey; an irreversible one
+// is signed against a challenge bound to the option.
+export async function answerCard(
+  base: string,
+  card: { irreversible?: boolean; cardSha256: string },
+  option: number,
+  signal?: AbortSignal,
+) {
+  if (card.irreversible === false)
+    return api<{ card: string; option: number; label: string }>(
+      `${base}/answer`,
+      { option, cardSha256: card.cardSha256 },
+      signal,
+    );
+  const credential = await sign(`${base}/challenge`, { option }, signal);
+  signal?.throwIfAborted();
+  return api<{ card: string; option: number; label: string }>(`${base}/answer`, { credential });
+}
 export async function sign(challengePath: string, body: unknown, signal?: AbortSignal) {
   const options = await api<ChallengeResponse>(challengePath, body, signal);
   return signOptions(options, signal);

@@ -293,7 +293,8 @@ export function threadDisplay(
     rejection: null,
   };
   if (view.state === "done" || view.state === "failed") return base;
-  const card = view.cards.find((c) => !c.answered && !c.withdrawn);
+  // A card the thread went on past with its recommendation does not hold it up.
+  const card = view.cards.find((c) => !c.answered && !c.withdrawn && !c.proceeding);
   if (card)
     return {
       ...base,
