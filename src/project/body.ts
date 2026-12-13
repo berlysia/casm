@@ -1,7 +1,7 @@
 // casm project: the text the hub hands a thread or the coordinator when it wakes them.
 // Agent-written strings are quoted line by line with "> ", so no agent text can start a line with
 // the hub's own markers ("[casm hub]", "[seq").
-import { turnRejection, rejectionNotice } from "./thread-state.ts";
+import { coordinatorRejection, turnRejection, rejectionNotice } from "./thread-state.ts";
 import { createHash } from "node:crypto";
 import { isUtf8 } from "node:buffer";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -226,6 +226,14 @@ export function eventBody(
   if (event.kind === "protocol.rejected" && event.action === "thread.close")
     return {
       text: head + " [casm hub] 閉じられませんでした。\n" + quote(String(event.reason)),
+      tainted: false,
+    };
+  if (event.kind === "protocol.rejected" && event.feedback === true)
+    return {
+      text:
+        head +
+        " [casm hub] 前の指示を確認し、人への説明を訂正する。受理済みの操作は繰り返さず、必要な分だけ書式や宛先を直す。再開できない場合は別スレッドを検討する。\n" +
+        quote(coordinatorRejection(event)),
       tainted: false,
     };
   if (event.kind === "thread.closed" && event.from === COORD)

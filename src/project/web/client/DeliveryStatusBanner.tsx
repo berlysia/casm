@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowUpRight, ChevronDown, Clock3, Inbox, Layers, Zap } from "lucide-react";
 import { flushSync } from "react-dom";
 import { useState } from "react";
+import { requestLabels } from "../../thread-state.ts";
 import type { ThreadView } from "../../types.ts";
 import type { DiagnosticBlock, DiagnosticsResponse } from "../types.ts";
 import { RestoreProject } from "./ProjectManagement.tsx";
@@ -214,14 +215,6 @@ function Capacity({ hub }: { hub: DiagnosticsResponse["hub"] }) {
     </div>
   );
 }
-
-const requestLabels = {
-  ssh_locked: "SSH 鍵の解錠待ち",
-  approval_card: "承認待ち",
-  concurrency_full: "同時実行枠待ち",
-  hub_stopped: "Hub 起動待ち",
-  pending_sweep: "次の巡回待ち",
-};
 
 function DeliveryItem({ thread }: { thread: ThreadView }) {
   const { openThread } = useWorkspace();

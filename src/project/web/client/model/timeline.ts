@@ -1,4 +1,4 @@
-import { rejectionNotice } from "../../../thread-state.ts";
+import { coordinatorRejection, rejectionNotice } from "../../../thread-state.ts";
 import type {
   Attachment,
   Card,
@@ -278,6 +278,10 @@ function coordinatorEvent(
         agent,
       });
     }
+    case "protocol.rejected":
+      return event.feedback === true
+        ? divider(event, coordinatorRejection(event), "failed")
+        : logItem(event);
     case "thread.refused":
       return divider(event, `スレッドの手配が見送られました${reasonSuffix(event)}`, "failed");
     case "coordinator.failed":

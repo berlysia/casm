@@ -9,9 +9,10 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { acquireKeyedLock, findRecord, processStart, saveRecord } from "../src/state.ts";
 import { deriveAll } from "../src/project/derive.ts";
+import { deliverySummary } from "../src/project/coordinator.ts";
 import { diagnoseProject, projectDiagnostics } from "../src/project/diagnostics.ts";
 import { sweep } from "../src/project/hub.ts";
-import { inboxJson } from "../src/project/render.ts";
+import { inboxJson, inboxText } from "../src/project/render.ts";
 import { hubRuntime, registerRuntime, setHubSsh } from "../src/project/runtime.ts";
 import {
   append,
@@ -607,4 +608,35 @@ test("read notices give the same next step on the CLI and in diagnostics", (t) =
     add("turn.finished", { ...turn, turn: 3, status: "done" });
     assert.equal(display().state, "no_question");
   }
+});
+
+test("inbox shows the diagnosed wait until the request starts", (t) => {
+  const { create, add, diagnose, events } = fixture(t);
+  create();
+  const request = add("thread.requested", { title: "比較作業", agent: "codex" });
+  const render = () =>
+    inboxText("demo", [], events, {}, { diagnostics: diagnose({ activeCount: 1 }) });
+  assert.match(render(), /比較作業.*同時実行枠待ち/);
+  create(T, { requestSeq: request.seq });
+  assert.doesNotMatch(render(), /同時実行枠待ち/);
+});
+
+test("coordinator sees pending dispatches without duplicating created requests", (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const request = append(box.dir, "demo", {
+    kind: "thread.requested",
+    thread: "coord",
+    origin: "agent",
+    agent: "codex",
+    title: "調査依頼",
+  });
+  assert.match(deliverySummary(box.dir, "demo"), /調査依頼.*Hub 起動待ち/);
+  append(box.dir, "demo", {
+    kind: "thread.created",
+    thread: T,
+    origin: "hub",
+    requestSeq: request.seq,
+  });
+  assert.doesNotMatch(deliverySummary(box.dir, "demo"), /調査依頼/);
 });

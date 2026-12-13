@@ -9,7 +9,7 @@ export const LINE_LIMIT = 20;
 export const BYTE_LIMIT = 256 * 1024;
 export type Role = "thread" | "coordinator";
 export type Proto = { kind: string; [key: string]: unknown };
-export type Rejection = { reason: string; bytes: number };
+export type Rejection = { action?: string; reason: string; bytes: number };
 export type Budget = { lines: number; bytes: number };
 
 // Every line terminator a terminal or a model may render as a break, so none can start a line
@@ -316,9 +316,24 @@ export function read(text: string, role: Role, budget: Budget = { lines: 0, byte
   const rejected: Rejection[] = [];
   const kept: string[] = [];
   const seen: string[] = [];
+  const dispatch = /@casm\s*\{\s*"kind"\s*:\s*"(thread\.(?:new|send))"/;
+  let misplacedReported = false;
   for (const raw of splitLines(text)) {
     const line = raw.trim();
     if (!line.startsWith(PREFIX)) {
+      // A misplaced dispatch must never become executable. Diagnose only the
+      // protocol marker and structured kind, never prose in a reply.
+      if (role === "coordinator" && !misplacedReported) {
+        const misplaced = dispatch.exec(line);
+        if (misplaced) {
+          misplacedReported = true;
+          rejected.push({
+            action: misplaced[1]!,
+            reason: "misplaced prefix",
+            bytes: Buffer.byteLength(line),
+          });
+        }
+      }
       kept.push(raw);
       continue;
     }
@@ -338,14 +353,20 @@ export function read(text: string, role: Role, budget: Budget = { lines: 0, byte
     try {
       value = JSON.parse(line.slice(PREFIX.length));
     } catch {
-      rejected.push({ reason: "not JSON", bytes });
+      const action = role === "coordinator" ? dispatch.exec(line)?.[1] : undefined;
+      rejected.push({ reason: "not JSON", bytes, ...(action && { action }) });
       continue;
     }
     const checked = check(value, role);
     if (typeof checked === "string") {
-      const ask =
-        typeof value === "object" && value !== null && "kind" in value && value.kind === "ask";
-      rejected.push({ reason: ask ? "ask: " + checked : checked, bytes });
+      const kind =
+        typeof value === "object" && value !== null && "kind" in value ? value.kind : null;
+      const action = typeof kind === "string" && Object.hasOwn(shapes, kind) ? kind : undefined;
+      rejected.push({
+        ...(role === "coordinator" && action && { action }),
+        reason: kind === "ask" ? "ask: " + checked : checked,
+        bytes,
+      });
     } else events.push(checked);
   }
   return { events, rejected, rest: kept.join("\n").replace(/^\n+|\n+$/g, ""), seen };

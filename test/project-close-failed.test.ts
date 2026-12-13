@@ -19,7 +19,7 @@ import {
 } from "../src/project/store.ts";
 import { sweep } from "../src/project/hub.ts";
 import { threadView } from "../src/project/thread.ts";
-import { threadTimeline } from "../src/project/web/client/model/timeline.ts";
+import { coordinatorTimeline, threadTimeline } from "../src/project/web/client/model/timeline.ts";
 import { requireRecord, resume } from "../src/run.ts";
 import { acquireLock, processStart, saveRecord } from "../src/state.ts";
 import { git, parentRecord } from "./helpers.ts";
@@ -395,4 +395,69 @@ test("a grant notice cannot mask other pending input", linux, (t) => {
   f.add({ kind: "message", origin: "agent", from: "coord", text: "未配達" });
   assert.match(String(f.run(f.grant, close).reason), /未配達/);
   assert.equal(f.view().state, "failed");
+});
+
+for (const [name, input] of [
+  ["failed recipient", line({ kind: "thread.send", thread, text: "追加" })],
+  ["invalid JSON", '@casm {"kind":"thread.new",'],
+  ["misplaced prefix", '- @casm {"kind":"thread.new","agent":"codex"}'],
+  [
+    "invalid request",
+    line({ kind: "thread.new", agent: "codex", brief: "作業", title: "長".repeat(81) }),
+  ],
+] as const)
+  test("dispatch feedback: " + name, (t) => {
+    const f = fixture(t, "done");
+    f.add({ kind: "state", origin: "agent", state: "failed", casmId: f.worker.casmId, turn: 1 });
+    const reply = line({ kind: "reply", text: "依頼しました" });
+    assert.ok(ingestTurn(f.dir, f.coord, reply + "\n" + input, "done", null, false).ok);
+    const view = f.view("coord");
+    const denied = view.undelivered.at(-1);
+    assert.equal(denied?.kind, "protocol.rejected");
+    assert.match(eventBody(denied!, new Map(), new Map()).text, /受理されませんでした/);
+    assert.match(
+      JSON.stringify(coordinatorTimeline({ threads: [view] }, { view, events: f.events() }).items),
+      /受理されませんでした/,
+    );
+    assert.equal(
+      f.events().some((e) => e.kind === "thread.requested" || e.kind === "message"),
+      false,
+    );
+  });
+
+test("dispatch feedback: accepted requests do not warn", (t) => {
+  const f = fixture(t, "done");
+  f.run(
+    { kind: "thread.new", agent: "codex", title: "確認", brief: "作業" },
+    { kind: "thread.send", thread, text: "追加" },
+  );
+  assert.equal(
+    f.events().some((e) => e.kind === "protocol.rejected"),
+    false,
+  );
+  assert.equal(f.view("coord").undelivered.length, 0);
+});
+
+test("dispatch feedback: a partial failure is delivered once without replaying older rejections", (t) => {
+  const f = fixture(t, "done");
+  f.add({ kind: "protocol.rejected", thread: "coord", origin: "agent", reason: "not JSON" });
+  const denied = f.run(
+    { kind: "thread.new", agent: "codex", title: "調査", brief: "確認" },
+    { kind: "thread.send", thread: "t-99999999", text: "追加" },
+  );
+  const coord = f.view("coord");
+  assert.deepEqual(
+    coord.undelivered.map((e) => e.seq),
+    [denied.seq],
+  );
+  assert.match(eventBody(denied, new Map(), new Map()).text, /t-99999999/);
+  const claim = claimDelivery(f.dir, "demo", coord, coord.undelivered, {
+    casmId: f.coord.casmId,
+    turn: 2,
+    prompt: "feedback",
+  });
+  assert.ok(claim);
+  f.add(finishClaim(claim, true));
+  assert.equal(f.view("coord").undelivered.length, 0);
+  assert.equal(f.events().filter((e) => e.kind === "thread.requested").length, 1);
 });

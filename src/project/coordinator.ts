@@ -33,6 +33,8 @@ import type { Event } from "./store.ts";
 import type { ProjectConfig } from "./store.ts";
 import { memoryHead } from "./memory.ts";
 import { route } from "./route.ts";
+import { projectDiagnostics, unhandledRequests } from "./diagnostics.ts";
+import { requestLabels } from "./thread-state.ts";
 import { outstandingLines } from "./delivery-state.ts";
 import { allThreads, newThread, recordLookup } from "./thread.ts";
 
@@ -41,6 +43,9 @@ export function deliverySummary(dir: string, project: string): string {
   const views = allThreads(dir, project, events);
   const policy = policyOf(readConfig(dir, project));
   const automatic = policy.delivery.mode === "auto";
+  const pending = unhandledRequests(visible(events)).length
+    ? projectDiagnostics(dir, project, events, views).coordinator.pendingRequests
+    : [];
   const outstanding = views.map((view) => {
     if (!automatic || view.delivery?.stage !== "review" || view.state !== "review_ready")
       return view;
@@ -87,6 +92,9 @@ export function deliverySummary(dir: string, project: string): string {
             ),
           ]
         : [],
+    ),
+    ...pending.map((request) =>
+      quote("起票待ち（再依頼不要） " + request.title + "　" + requestLabels[request.reason]),
     ),
     ...views.flatMap((view) =>
       view.undelivered

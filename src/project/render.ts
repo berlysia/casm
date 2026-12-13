@@ -8,7 +8,14 @@ import { overThreshold } from "./compact.ts";
 import { filesOf } from "./files.ts";
 import { COORD } from "./store.ts";
 import type { Event, ProjectConfig } from "./store.ts";
-import { STATE_LABELS, threadDisplay, rejectionNotice } from "./thread-state.ts";
+import type { DiagnosticsResponse } from "./web/types.ts";
+import {
+  requestLabels,
+  coordinatorRejection,
+  STATE_LABELS,
+  threadDisplay,
+  rejectionNotice,
+} from "./thread-state.ts";
 import type { InboxJson } from "./types.ts";
 
 export type { InboxJson } from "./types.ts";
@@ -60,7 +67,7 @@ export function inboxText(
   list: ThreadView[],
   events: Event[],
   config: Pick<ProjectConfig, "compact"> = {},
-  options?: { hubRunning?: boolean },
+  options?: { hubRunning?: boolean; diagnostics?: DiagnosticsResponse },
 ): string {
   project = line(project);
   const out: string[] = [`プロジェクト ${project}`];
@@ -88,8 +95,22 @@ export function inboxText(
         : `  立て直し: casm coordinator renew ${project}`,
     );
   }
-  for (const reply of replies(events))
-    for (const text of sanitize(reply.text as string, true).split("\n")) out.push(`│ ${text}`);
+  const recent = replies(events);
+  for (const e of events) {
+    if (recent.includes(e)) {
+      for (const text of sanitize(e.text as string, true).split("\n")) out.push(`│ ${text}`);
+    } else if (
+      e.kind === "protocol.rejected" &&
+      e.thread === COORD &&
+      e.feedback === true &&
+      (coord?.undelivered.some((item) => item.seq === e.seq) ||
+        recent.some((reply) => reply.casmId === e.casmId && reply.turn === e.turn))
+    ) {
+      out.push("  ⚠ " + line(coordinatorRejection(e)));
+    }
+  }
+  for (const request of options?.diagnostics?.coordinator.pendingRequests ?? [])
+    out.push("  起票待ち　" + line(request.title) + "　" + requestLabels[request.reason]);
   if (coord !== undefined) out.push(...openCardLines(coord, project));
   const threads = list.filter((view) => view.thread !== COORD);
   if (threads.length === 0 && unstarted) {
@@ -102,7 +123,9 @@ export function inboxText(
     if (group.length === 0) continue;
     out.push("", stateLabel(state));
     for (const view of group) {
+      const block = options?.diagnostics?.threads[view.thread]?.block;
       const marks = [
+        block && (view.state === "waiting" || view.undelivered.length) ? line(block.summary) : null,
         view.closedFailed ? FAILED_CLOSE_LABEL : null,
         view.delivery
           ? line(view.delivery.label + (view.delivery.reason ? " " + view.delivery.reason : ""))
@@ -222,7 +245,9 @@ function eventSummary(event: Event): string {
     return "終了を拒否　" + field("reason");
   switch (event.kind) {
     case "protocol.rejected":
-      return rejectionNotice(field("reason")).text;
+      return event.feedback === true
+        ? line(coordinatorRejection(event))
+        : rejectionNotice(field("reason")).text;
     case "thread.created":
       return [field("title"), field("agent"), field("mode")].filter(Boolean).join("  ");
     case "card.answered":
