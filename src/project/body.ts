@@ -310,6 +310,23 @@ export function wakeBody(
   );
   const parts = ordered.map((event) => eventBody(event, cards, views, all, verify));
   const current = views.get(thread);
+  // Piggyback on the next ordinary wake. Never enqueue a message or echo a body.
+  const receipt =
+    current &&
+    all.findLast(
+      (e) =>
+        e.kind === "feedback.receipt" &&
+        e.sourceThread === thread &&
+        e.casmId === current.casmId &&
+        e.turn === current.turns,
+    );
+  const extra =
+    receipt &&
+    (receipt.extra ||
+      all.some(
+        (e) =>
+          e.kind === "feedback.limit" && e.casmId === receipt.casmId && e.turn === receipt.turn,
+      ));
   const rejection = current?.turnRejection && rejectionNotice(current.turnRejection);
   const tainted = parts.some((part) => part.tainted);
   return {
@@ -324,6 +341,15 @@ export function wakeBody(
         : []),
       ...(rejection && !current?.cards.some(isOpen)
         ? ["[casm hub] 前回の停止時に未回答のカードはありません。" + rejection.text]
+        : []),
+      ...(receipt
+        ? [
+            "[casm hub] casm へのフィードバック" +
+              (receipt.reason
+                ? "を記録できませんでした。理由は " + quote(String(receipt.reason))
+                : "を手元に記録しました。") +
+              (extra ? " 1ターン1件までのため2件目以降は記録していません。" : ""),
+          ]
         : []),
       ...(head === null ? [] : [head]),
       ...parts.map((part) => part.text),
