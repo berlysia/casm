@@ -54,7 +54,6 @@ function setup(t: TestContext) {
       kind === "read.request" ? thread : "coord",
       { kind, thread, path: file, reason, request },
       readEvents(box.dir, "demo"),
-      [],
     );
     assert.notEqual(typeof value, "string", String(value));
     return append(box.dir, "demo", value as NewEvent);
@@ -102,7 +101,6 @@ test(
         "coord",
         { kind: "read.grant", thread, path, reason, request: request.seq },
         readEvents(dir, "demo"),
-        [],
       ),
       "string",
     );
@@ -245,7 +243,6 @@ test("approval cannot be retargeted, replayed after revocation or exceed the lim
       "coord",
       { kind: "read.grant", thread, path: file, reason, request },
       readEvents(dir, "demo"),
-      [],
     );
   assert.equal(typeof decide("other"), "string");
   perform("read.revoke");
@@ -335,7 +332,6 @@ test(
             "coord",
             { kind, thread, path, reason, request: outstanding.seq },
             readEvents(dir, "demo"),
-            [],
           ),
         ),
         /納品中/,

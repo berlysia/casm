@@ -223,6 +223,22 @@ export function eventBody(
     // The output is the thread's code running, so it is data like the thread's own words.
     return { text: lines.join("\n"), tainted: about?.tainted === true };
   }
+  if (event.kind === "protocol.rejected" && event.action === "thread.close")
+    return {
+      text: head + " [casm hub] 閉じられませんでした。\n" + quote(String(event.reason)),
+      tainted: false,
+    };
+  if (event.kind === "thread.closed" && event.from === COORD)
+    return {
+      text:
+        head +
+        " [casm hub] 調整役が失敗したスレッド " +
+        event.thread +
+        " を閉じました。\n" +
+        quote(String(event.reason)) +
+        (event.retained ? "\n" + quote(String(event.retained)) : ""),
+      tainted: event.tainted === true,
+    };
   if (event.kind === "thread.refused")
     return {
       text: `${head} [casm hub] 依頼（seq ${String(event.about)}）を立てなかった\n${quote(`理由: ${String(event.reason)}`)}`,

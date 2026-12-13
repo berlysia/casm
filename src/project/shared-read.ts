@@ -124,7 +124,6 @@ export function readOperation(
   self: string,
   proto: Proto,
   events: Event[],
-  batch: NewEvent[],
   now = Date.now(),
 ): NewEvent | string {
   const root = readConfig(dir, project).sharedReadRoot;
@@ -190,10 +189,14 @@ export function readOperation(
   if (
     !request ||
     queueIndex(events).withdrawn.has(request.seq) ||
-    [...events.filter((e) => e.seq > request.seq), ...batch].some(
-      (e) => e.thread === thread && e.readAction === "revoke" && e.readPath === readPath,
+    events.some(
+      (e) =>
+        e.seq > request.seq &&
+        e.thread === thread &&
+        e.readAction === "revoke" &&
+        e.readPath === readPath,
     ) ||
-    [...events, ...batch].some((e) => e.readRequest === proto.request)
+    events.some((e) => e.readRequest === proto.request)
   )
     return "未回答の読み取り申請とスレッド・パスを確認してください";
   const decision = { ...message, readRequest: request.seq, reason: proto.reason };
@@ -201,7 +204,6 @@ export function readOperation(
   if (proto.kind === "read.deny") return reject(String(proto.reason));
   if (!root || root !== request.readRoot) return reject("専用領域の設定が変わりました。");
   const paths = new Set(active(events, thread, now).map((e) => e.readPath));
-  for (const e of batch) if (e.thread === thread && e.readAction === "grant") paths.add(e.readPath);
   if (paths.add(readPath).size > 4) return reject("同時に許可できるのは4件までです。");
   const file = inspect(root, readPath);
   if (!file.data) return reject(file.problem);

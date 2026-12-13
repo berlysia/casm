@@ -460,7 +460,9 @@ function threadEvent(
       return [
         divider(
           event,
-          `スレッドを閉じました（結果　${verdictLabel(event.verdict == null ? null : String(event.verdict))}）`,
+          event.from === "coord"
+            ? `調整役が失敗したスレッドを閉じました。理由　${String(event.reason)}`
+            : `スレッドを閉じました（結果　${verdictLabel(event.verdict == null ? null : String(event.verdict))}）`,
           "done",
         ),
       ];

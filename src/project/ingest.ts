@@ -7,14 +7,17 @@ import { queueOperation, queueAction } from "./reroute.ts";
 import { approvedDelivery } from "./delivery-state.ts";
 import { join } from "node:path";
 import { CLAIMED, names, readJson, steerDir, type Inbox } from "./steer-inbox.ts";
-import { errorMessage } from "../state.ts";
+import { messageControl } from "./queue-view.ts";
+import { queueIndex } from "./queue-state.ts";
+import { repoGit } from "./git.ts";
+import { acquireLock, errorMessage, keyedLockHeld } from "../state.ts";
 import type { SessionRecord } from "../state.ts";
 import { failedTurnProblem, recordLookup } from "./thread.ts";
-import { currentSession, deriveThread } from "./derive.ts";
+import { currentSession, deriveThread, isOpen, visible } from "./derive.ts";
 import { putFromBranch, snapshotAttachments } from "./files.ts";
 import { PREFIX, read, splitLines } from "./protocol.ts";
 import type { Budget, Proto } from "./protocol.ts";
-import { appendEvents, COORD, readConfig } from "./store.ts";
+import { appendEvents, COORD, LEDGER_VERSION, readConfig } from "./store.ts";
 import type { Event, NewEvent } from "./store.ts";
 
 export type IngestResult = { result: string | null; note: string | null; ok: boolean };
@@ -28,6 +31,7 @@ type Context = {
   tainted: boolean;
   taintSource: "direct" | "inherited" | null;
   agents: string[];
+  releases: Map<string, () => void>;
 };
 function base(context: Context): Record<string, unknown> {
   return {
@@ -43,7 +47,8 @@ function threadProblem(events: Event[], thread: string, dependency = false): str
     events.some(
       (e) =>
         e.thread === thread &&
-        (e.kind === "thread.failed" || (!dependency && e.kind === "thread.closed")),
+        (e.kind === "thread.failed" ||
+          (e.kind === "thread.closed" && (!dependency || e.from === COORD))),
     )
   )
     return "thread is done or failed";
@@ -55,6 +60,111 @@ function linked(events: Event[], a: string, b: string): boolean {
       e.kind === "thread.linked" && ((e.from === a && e.to === b) || (e.from === b && e.to === a)),
   );
 }
+function retainedChanges(record: SessionRecord | null): string | undefined {
+  const tree = record?.worktree;
+  if (!tree) {
+    if (record?.mode === "in-place") {
+      const dirty = repoGit(record.cwd, ["--no-optional-locks", "status", "--porcelain"]);
+      if (dirty.status !== 0) return "作業場所の変更の有無を確認できません　" + record.cwd;
+      if (dirty.stdout) return "作業場所に未コミットの変更があります　" + record.cwd;
+    }
+    if (record?.cloud?.branch) return "クラウドの作業枝を確認してください　" + record.cloud.branch;
+    return;
+  }
+  const ref = tree.branch + " " + tree.head;
+  if (tree.head !== tree.base || tree.commits > 0) return "作業枝に変更が残っています　" + ref;
+  if (tree.error || tree.removed) return "変更の有無を確認できません　" + ref;
+  const dirty = repoGit(tree.path, ["--no-optional-locks", "status", "--porcelain"]);
+  const head = repoGit(tree.path, ["rev-parse", "HEAD"]);
+  if (dirty.status !== 0 || head.status !== 0 || !head.stdout)
+    return "変更の有無を確認できません　" + ref;
+  if (dirty.stdout || head.stdout.trim() !== tree.base)
+    return "作業ツリーに変更が残っています　" + tree.branch + " " + head.stdout.trim();
+}
+
+// The project lock serializes hub reservations and messages. Also exclude direct
+// resume until the ledger write finishes. Never wait on a worker holding its lock.
+function closeFailed(
+  context: Context,
+  events: Event[],
+  thread: string,
+  reason: string,
+): NewEvent | string {
+  const session = currentSession(events, thread);
+  if (!session || session.role === "coordinator")
+    return "このプロジェクトに対象スレッドがありません";
+  if (events.some((e) => e.kind === "thread.closed" && e.thread === thread))
+    return "既に閉じています";
+  if (session.casmId && keyedLockHeld(context.dir, "launch:" + session.casmId))
+    return "起動処理中です";
+  if (approvedDelivery(events, thread)) return "納品中です";
+  const queue = queueIndex(visible(events));
+  if ([...queue.claims.values()].some((e) => e.thread === thread))
+    return "配達または再開の処理中です";
+  if (typeof session.handle === "string" && !context.releases.has(session.handle)) {
+    try {
+      context.releases.set(session.handle, acquireLock(context.dir, session.handle, true));
+    } catch {
+      return "実行中または再開中でセッションを確保できません";
+    }
+  }
+  const lookup = recordLookup(context.dir);
+  const view = deriveThread(events, thread, lookup);
+  const record = view.casmId ? lookup(view.casmId) : null;
+  if (record?.status === "running" || view.state !== "failed")
+    return "失敗したスレッドだけを閉じられます。現在の状態は " + view.state;
+  // Closing invalidates the grant, so its notice no longer needs delivery.
+  const pending = view.undelivered.filter(
+    (e) =>
+      !(
+        e.kind === "message" &&
+        e.origin === "agent" &&
+        e.from === COORD &&
+        e.readAction === "grant" &&
+        e.readThread === thread
+      ),
+  );
+  if (pending.length) {
+    const seqs = pending
+      .filter((e) => messageControl(e, queue, view, lookup).canReroute)
+      .map((e) => e.seq);
+    if (seqs.length)
+      return (
+        '未配達の入力があります。引き継ぐ場合は先に message.reroute で "waitDelivery":false を指定して移送してください。対象は ' +
+        JSON.stringify(seqs)
+      );
+    return "未配達の入力があります。再試行や配達が済むまで閉じられません";
+  }
+  if (view.cards.some(isOpen)) return "未回答のカードがあります";
+  const retained =
+    !record &&
+    session.mode === "worktree" &&
+    events.some(
+      (e) => e.thread === thread && (e.kind === "thread.started" || e.kind === "turn.finished"),
+    )
+      ? "セッション記録がなく、作業枝の変更の有無を確認できません　" + session.casmId
+      : retainedChanges(record);
+  return {
+    kind: "thread.closed",
+    origin: "agent",
+    thread,
+    from: COORD,
+    reason,
+    turn: context.turn,
+    casmId: context.record.casmId,
+    tainted: context.tainted || view.tainted,
+    ...(retained && { retained }),
+  };
+}
+
+function appendTurn(context: Context, build: (events: Event[]) => NewEvent[]) {
+  try {
+    appendEvents(context.dir, context.record.project!.name, build);
+  } finally {
+    for (const release of context.releases.values()) release();
+  }
+}
+
 function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | string {
   const { kind, ...fields } = proto;
   const common = {
@@ -108,6 +218,9 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         ...(fields.effort === undefined ? {} : { effort: fields.effort }),
       };
     }
+    case "thread.close":
+      if (self !== COORD || context.record.project!.role !== "coordinator") return "調整役専用です";
+      return closeFailed(context, events, String(fields.thread), String(fields.reason));
     case "thread.reviewed": {
       const thread = String(fields.thread);
       const problem = threadProblem(events, thread);
@@ -193,6 +306,12 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
 function rejection(context: Context, reason: string, bytes: number): NewEvent {
   return { kind: "protocol.rejected", origin: "agent", ...base(context), reason, bytes };
 }
+function rejectOperation(context: Context, proto: Proto, reason: string): NewEvent {
+  const event = rejection(context, reason, Buffer.byteLength(PREFIX + JSON.stringify(proto)));
+  return proto.kind === "thread.close"
+    ? { ...event, action: proto.kind, reason: proto.thread + "　" + reason }
+    : event;
+}
 function stale(events: Event[], record: SessionRecord): boolean {
   const session = currentSession(events, record.project!.thread);
   return session === null || session.casmId !== record.casmId;
@@ -237,16 +356,54 @@ function eventsFor(
     );
   inheritHook(context, events);
   const out: NewEvent[] = [];
+  const firstSeq = (events.at(-1)?.seq ?? 0) + 1;
   for (const proto of parsed.events) {
+    // Apply earlier queue and close decisions to this append only. Every handler
+    // sees the same state as if the preceding line had arrived live.
+    const previous = out.at(-1);
+    if (
+      previous &&
+      firstSeq + out.length - 1 > (events.at(-1)?.seq ?? 0) &&
+      [
+        "message",
+        "message.rerouted",
+        "message.withdrawn",
+        "thread.closed",
+        "read.revoked",
+      ].includes(previous.kind)
+    )
+      events = events.concat({
+        ...previous,
+        v: LEDGER_VERSION,
+        seq: firstSeq + out.length - 1,
+        at: new Date().toISOString(),
+      });
     if (proto.kind.startsWith("read.")) {
       const binding = context.record.project!;
-      const result = readOperation(context.dir, binding.name, binding.thread, proto, events, out);
+      const result = readOperation(context.dir, binding.name, binding.thread, proto, events);
       out.push(
         typeof result === "string"
-          ? rejection(context, result, Buffer.byteLength(PREFIX + JSON.stringify(proto)))
+          ? rejectOperation(context, proto, result)
           : { ...result, casmId: context.record.casmId, turn: context.turn },
       );
       continue;
+    }
+    if (
+      proto.kind === "message.reroute" &&
+      proto.waitDelivery !== false &&
+      deriveThread(events, String(proto.thread), recordLookup(context.dir)).state === "failed"
+    ) {
+      if (proto.waitDelivery === true) {
+        out.push(
+          rejectOperation(
+            context,
+            proto,
+            '失敗したスレッドの納品は待てません。"waitDelivery":false を指定してください',
+          ),
+        );
+        continue;
+      }
+      proto.waitDelivery = false;
     }
     if (defer && proto.kind === "file.put") {
       defer.push(proto);
@@ -302,14 +459,14 @@ function eventsFor(
         event = errorMessage(error as Error);
       }
     }
-    if (typeof event === "string")
-      out.push(
-        rejection(context, event, Buffer.byteLength(`${PREFIX}${JSON.stringify(proto)}`, "utf8")),
-      );
+    if (typeof event === "string") out.push(rejectOperation(context, proto, event));
     else out.push(event);
   }
   for (const rejected of parsed.rejected)
-    out.push(rejection(context, rejected.reason, rejected.bytes));
+    out.push({
+      ...rejection(context, rejected.reason, rejected.bytes),
+      ...(rejected.reason.startsWith("thread.close: ") && { action: "thread.close" }),
+    });
   return out;
 }
 function contextOf(
@@ -326,6 +483,7 @@ function contextOf(
     tainted,
     taintSource: direct ? "direct" : tainted ? "inherited" : null,
     agents: config.agents,
+    releases: new Map(),
   };
 }
 
@@ -349,9 +507,7 @@ export function ingestLive(
     const trial = { ...budget };
     const parsed = read(candidates.join("\n"), record.project!.role, trial);
     const deferred: Proto[] = [];
-    appendEvents(dir, record.project!.name, (events) =>
-      eventsFor(context, events, parsed, deferred),
-    );
+    appendTurn(context, (events) => eventsFor(context, events, parsed, deferred));
     if (deferred.length) (live.deferred ??= []).push(...deferred);
     budget.lines = trial.lines;
     budget.bytes = trial.bytes;
@@ -403,7 +559,7 @@ export function ingestTurn(
   }
   try {
     const context = contextOf(dir, record, tainted, options.direct);
-    appendEvents(dir, binding.name, (events) => {
+    appendTurn(context, (events) => {
       if (stale(events, record)) return eventsFor(context, events, parsed);
       return [
         ...eventsFor(context, events, parsed),

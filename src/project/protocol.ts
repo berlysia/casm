@@ -101,6 +101,13 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       effort: { type: "enum", values: ["low", "medium", "high", "xhigh", "max"], optional: true },
     },
   },
+  "thread.close": {
+    roles: ["coordinator"],
+    fields: {
+      thread: { type: "thread" },
+      reason: { type: "text", min: 1, max: 500 },
+    },
+  },
   "thread.reviewed": {
     roles: ["coordinator"],
     fields: {
@@ -159,6 +166,7 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(head))) return "bad head";
     return String(checks).trim() ? null : "bad checks";
   },
+  "thread.close": (value) => (String(value.reason).trim() ? null : "bad reason"),
   progress: (value) => {
     const items = value.items;
     if (!Array.isArray(items) || items.length < 1 || items.length > 30) return "bad items";
@@ -205,6 +213,13 @@ export function check(value: unknown, role: Role): Proto | string {
   const record = value as Record<string, unknown>;
   const kind = record.kind;
   if (typeof kind !== "string" || !Object.hasOwn(shapes, kind)) return "unknown kind";
+  const result = checkFields(record, kind, role);
+  return typeof result === "string" && role === "coordinator" && kind === "thread.close"
+    ? "thread.close: " + result
+    : result;
+}
+
+function checkFields(record: Record<string, unknown>, kind: string, role: Role): Proto | string {
   const shape = shapes[kind]!;
   if (!shape.roles.includes(role)) return `${kind} is not allowed for a ${role}`;
   const allowed = new Set(["kind", ...Object.keys(shape.fields), ...(fieldsWithExtra[kind] ?? [])]);

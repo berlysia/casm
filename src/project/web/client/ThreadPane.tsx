@@ -21,6 +21,7 @@ import { errorText, hubPolling, threadQuery } from "./data.ts";
 import { canSendToThread, diagnosticFor } from "./model/diagnostics.ts";
 import { diffFiles } from "./model/diff.ts";
 import { projectHash } from "./model/routes.ts";
+import { FAILED_CLOSE_LABEL } from "../../types.ts";
 import { verdictLabel } from "./model/status.ts";
 import { threadTimeline } from "./model/timeline.ts";
 import { Shots, useThreadShelf } from "./ShelfSlides.tsx";
@@ -155,6 +156,11 @@ function Guide({ data }: { data: ThreadResponse }) {
       );
       break;
     case "done": {
+      if (view.closedFailed) {
+        title = FAILED_CLOSE_LABEL;
+        body = view.delivery?.reason ?? null;
+        break;
+      }
       const verdict =
         data.closedVerdict ?? data.events.findLast((e) => e.kind === "thread.closed")?.verdict;
       title = verdict ? `「${verdictLabel(String(verdict))}」で閉じました` : "閉じました";

@@ -30,6 +30,7 @@ export type QueueMessageState = {
 };
 export type QueueMessage = Event & QueueMessageState;
 
+export const FAILED_CLOSE_LABEL = "失敗後に終了";
 export type ThreadState =
   | "working"
   | "waiting"
@@ -96,6 +97,7 @@ export type ThreadView = {
   createdSeq: number | null;
   requestSeq: number | null;
   state: ThreadState;
+  closedFailed?: boolean;
   reason: string | null;
   lastPost: string | null;
   progress: { text: string; status: string }[] | null;
