@@ -52,6 +52,7 @@ type Field =
   | { type: "seqs"; optional?: boolean }
   | { type: "boolean"; optional?: boolean }
   | { type: "seq"; optional?: boolean }
+  | { type: "paths"; optional?: boolean }
   | { type: "files"; optional?: boolean }
   | { type: "threads"; optional?: boolean };
 export const KINDS = ["research", "impl", "mechanical", "review", "triage", "draft"] as const;
@@ -64,7 +65,19 @@ const decisionFields = {
   thread: { type: "thread" },
   request: { type: "seq" },
 } as const;
+const copyFields = {
+  subject: { type: "text", min: 1, max: 150 },
+  why: { type: "text", min: 1, max: 2000, newline: true, optional: true },
+} as const;
 const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> = {
+  commit: {
+    roles: ["thread"],
+    fields: { ...copyFields, paths: { type: "paths", optional: true } },
+  },
+  pr: {
+    roles: ["thread"],
+    fields: { ...copyFields, description: { type: "text", min: 1, max: 8000, newline: true } },
+  },
   "read.request": { roles: ["thread"], fields: readFields },
   "read.grant": { roles: ["coordinator"], fields: decisionFields },
   "read.deny": { roles: ["coordinator"], fields: decisionFields },
@@ -248,6 +261,20 @@ function checkFields(record: Record<string, unknown>, kind: string, role: Role):
         return "bad seqs";
     } else if (field.type === "seq") {
       if (!Number.isSafeInteger(raw) || (raw as number) < 1) return `bad ${name}`;
+    } else if (field.type === "paths") {
+      if (
+        !Array.isArray(raw) ||
+        !raw.length ||
+        raw.length > 100 ||
+        raw.some(
+          (p) =>
+            typeof p !== "string" ||
+            p.length > 500 ||
+            textProblem(p, false) ||
+            p.split("/").some((part) => !part || part === "." || part === ".."),
+        )
+      )
+        return "bad paths";
     } else if (field.type === "files") {
       if (
         !Array.isArray(raw) ||

@@ -2755,6 +2755,7 @@
   }
 
   .plan-value code {
+    white-space: pre-wrap;
     border: none;
     background: transparent;
     padding: 0;

@@ -90,7 +90,8 @@ test("clean upstream advances get a new snapshot and verification before approva
   );
   await until(() => verifyOf(w.events(), w.thread)?.state === "passed", 5000);
   assert.equal(verifyOf(w.events(), w.thread)?.commit, next.head);
-  w.approve(next.id);
+  assert.throws(() => w.approve(next.id), /納品案/);
+  w.approve(w.plan().id);
   w.run();
   assert.equal(w.view().state, "done");
 });
@@ -165,6 +166,8 @@ test("an already created PR survives interruption before its ledger receipt", as
     JSON.stringify({
       state: "OPEN",
       number: 7,
+      title: p.message!.subject,
+      body: p.message!.description,
       headRefName: p.branch,
       headRefOid: p.head,
       baseRefName: p.target,
@@ -368,7 +371,7 @@ for (const success of [true, false]) {
       });
       startVerifies(w.dir, w.env, "demo", config, [w.view()]);
       await until(() => verifyOf(w.events(), w.thread)?.state === "passed", 5000);
-      w.approve(plan.id);
+      w.approve(w.plan().id);
       w.advance("later");
       w.run();
       assert.equal(w.remote(), "");

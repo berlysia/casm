@@ -132,6 +132,7 @@ export type InboxJson = {
 };
 
 export type DeliveryPlan = {
+  message?: { subject: string; body: string; description: string };
   hostVerify?: string[];
   id: string;
   repo: string;
@@ -173,6 +174,14 @@ export function planGroups(plan: DeliveryPlan): PlanGroup[] {
     { label: "origin", value: plan.remote ?? "未設定", kind: "text" },
     { label: "採用する head", value: plan.branch, kind: "ref", hash: plan.head },
   ];
+  if (plan.message) {
+    const pr = !plan.intermediate && plan.route !== "direct";
+    subject.push(
+      { label: pr ? "PR とマージの題" : "マージの題", value: plan.message.subject, kind: "text" },
+      { label: "マージ本文", value: plan.message.body, kind: "text" },
+    );
+    if (pr) subject.push({ label: "PR 概要", value: plan.message.description, kind: "text" });
+  }
   if (plan.hostVerify)
     subject.push({
       label: "ホスト検査",

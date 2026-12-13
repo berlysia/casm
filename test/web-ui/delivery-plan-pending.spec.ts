@@ -54,6 +54,12 @@ const updating: DeliveryStatus = {
   reason: null,
 };
 const plan: DeliveryPlan = {
+  message: {
+    subject: "fix(palette): 選択した色を再読み込み後も保つ",
+    body: "intent: 編集を再開したときに色を選び直す手間を省く\n\nCasm-Thread: t-00000001",
+    description:
+      "再読み込みすると選択が初期色に戻っていました。最後に選んだ色で編集を再開できます。\n\n## 見立てと確認\n\nブラウザで再読み込み後も選択が残ることを確認しました。",
+  },
   id: "a03ac2f02a8cb962",
   repo: "/work/project",
   branch: "casm/palette",
@@ -451,7 +457,9 @@ for (const direct of [true, false]) {
       await expect(button(card, merge)).toBeEnabled();
       const detail = pane.getByRole("region", { name: "納品案" });
       await expect(detail).toBeVisible();
+      await expect(detail.getByText(plan.message!.subject, { exact: true })).toBeVisible();
       if (direct) {
+        await expect(detail.getByText("PR 概要")).toHaveCount(0);
         await expect(card.locator(".option-consequence")).toContainText("origin/main に直接 push");
         await expect(card.locator(".option-consequence")).not.toContainText("PR");
         await expect(detail.locator(".plan-rows")).not.toHaveCount(0);
@@ -467,6 +475,9 @@ for (const direct of [true, false]) {
       } else {
         await expect(card.locator(".option-consequence")).toContainText("PR の必須チェック");
         await expect(detail.getByText("PR", { exact: true })).toBeVisible();
+        await expect(detail.getByText(plan.message!.description, { exact: true })).toBeVisible();
+        if (process.env.CASM_CAPTURE_COPY)
+          await detail.screenshot({ path: new URL("delivery-copy.png", shots).pathname });
       }
     },
   );

@@ -1,3 +1,4 @@
+import type { Publication } from "./project/change-message.ts";
 import type { Attachment } from "./project/types.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -72,6 +73,7 @@ export type SessionRecord = {
   // Absent in records written before the worker profile: derived from write, null.
   mode: WorkerMode;
   worktree: Worktree | null;
+  copy?: Publication & { head: string };
   // The worker CODEX_HOME; null means the user's (records written before the worker profile).
   workerHome: string | null;
   // The project thread this worker runs (casm project); null outside a project and in older records.

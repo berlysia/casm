@@ -35,6 +35,8 @@ else if (command === "create") {
     file,
     JSON.stringify({
       number,
+      title: arg("--title"),
+      body: arg("--body"),
       state: "OPEN",
       headRefName: arg("--head"),
       baseRefName: arg("--base"),
@@ -79,7 +81,18 @@ else if (command === "create") {
   const head = git("rev-parse", "refs/heads/" + pull.headRefName);
   if (head !== pull.headRefOid) throw Error("head changed");
   const tree = git("merge-tree", "--write-tree", base, head);
-  const commit = git("commit-tree", tree, "-p", base, "-p", head, "-m", "Merge PR " + number);
+  const commit = git(
+    "commit-tree",
+    tree,
+    "-p",
+    base,
+    "-p",
+    head,
+    "-m",
+    arg("--subject"),
+    "-m",
+    arg("--body"),
+  );
   git("update-ref", ref, commit, base);
   writeFileSync(file, JSON.stringify({ ...pull, state: "MERGED", mergeCommit: { oid: commit } }));
   if (process.env.REPLACE_BRANCH) git("update-ref", "refs/heads/" + pull.headRefName, commit, head);

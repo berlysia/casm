@@ -405,6 +405,10 @@ function eventsFor(
       }
       proto.waitDelivery = false;
     }
+    if (proto.kind === "commit" || proto.kind === "pr") {
+      defer?.push(proto);
+      continue;
+    }
     if (defer && proto.kind === "file.put") {
       defer.push(proto);
       continue;
@@ -529,6 +533,14 @@ function withoutLive(text: string, live: LiveLines): string {
       return false;
     })
     .join("\n");
+}
+
+// Preview before snapshot. Final ingest owns the budget and runs afterwards for file.put.
+export function snapshotLines(text: string | null, budget: Budget, live: LiveLines) {
+  const final = read(withoutLive(text ?? "", live), "thread", { ...budget });
+  return [...(live.deferred ?? []), ...final.events].filter(
+    (p) => p.kind === "commit" || p.kind === "pr",
+  );
 }
 
 export function ingestTurn(

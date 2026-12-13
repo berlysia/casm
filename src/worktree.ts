@@ -1,7 +1,8 @@
 // Writing workers get a git worktree and branch of their own, so parallel workers and the caller
 // never write the same files. The worker cannot commit (the worktree's git metadata lives in the
 // caller's .git, outside the worker sandbox), so the supervisor snapshots each turn as a commit.
-import { changeMessage } from "./project/change-message.ts";
+import type { Proto } from "./project/protocol.ts";
+import { changeMessage, fallbackSubject, publication } from "./project/change-message.ts";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -33,7 +34,7 @@ function git(
   const result = spawnSync("git", ["-C", cwd, ...args], { shell: false, env, encoding: "utf8" });
   return {
     status: result.status,
-    stdout: result.stdout?.trim() ?? "",
+    stdout: (args.includes("-z") ? result.stdout : result.stdout?.trim()) ?? "",
     stderr: (result.stderr?.trim() || result.error?.message) ?? "",
   };
 }
@@ -74,7 +75,11 @@ export function createWorktree(
 }
 
 // Commits what the worker left in its worktree. A failure is recorded, never fatal to the turn.
-export function snapshot(record: SessionRecord, env: NodeJS.ProcessEnv): void {
+export function snapshot(
+  record: SessionRecord,
+  env: NodeJS.ProcessEnv,
+  drafts: Proto[] = [],
+): void {
   const tree = record.worktree;
   if (tree === null || tree.removed) return;
   const fail = (step: string, result: { stderr: string }): void => {
@@ -86,35 +91,90 @@ export function snapshot(record: SessionRecord, env: NodeJS.ProcessEnv): void {
   const add = git(tree.path, ["add", "--all"], env);
   if (add.status !== 0) return fail("git add", add);
   const diff = git(tree.path, ["diff", "--cached", "--quiet"], env);
-  if (diff.status === 0 && !merging) return;
+  const thread = record.project?.thread ?? tree.branch;
+  const pr = drafts.findLast((p) => p.kind === "pr");
+  if (diff.status === 0 && !merging) {
+    if (pr)
+      record.copy = { head: tree.head, ...publication(pr, fallbackSubject([], tree.head), thread) };
+    return;
+  }
   if (diff.status !== 1 && diff.status !== 0) return fail("git diff", diff);
   const turn = record.turns.length + 1;
-  const paths = git(tree.path, ["diff", "--cached", "--name-only", "-z"], env);
-  const message = changeMessage(
-    record.project?.title,
-    paths.stdout.split("\0"),
-    record.project?.thread ?? tree.branch,
-    turn,
+  const run = (args: string[]) => git(tree.path, args, env);
+  const names = run(["diff", "--cached", "--no-renames", "--name-status", "-z"]);
+  const entries = names.status === 0 ? names.stdout.split("\0") : [];
+  const status = new Map<string, string>();
+  for (let i = 0; i + 1 < entries.length; i += 2) status.set(entries[i + 1]!, entries[i]!);
+  const paths = [...status.keys()];
+  const pending = new Set(paths);
+  const commits = drafts.filter((p) => p.kind === "commit");
+  const used = new Set(
+    run(["log", "--first-parent", "--format=%s", tree.base + "..HEAD"]).stdout.split("\n"),
   );
-  const commit = git(
-    tree.path,
-    [
+  const id = run(["write-tree"]).stdout || tree.head;
+  const save = (draft: Proto | undefined, files: string[], partial: boolean) => {
+    const action = merging
+      ? "統合"
+      : files.length && files.every((p) => status.get(p) === "A")
+        ? "追加"
+        : files.length && files.every((p) => status.get(p) === "D")
+          ? "削除"
+          : "更新";
+    const alternative = fallbackSubject(files, id, action);
+    const message = changeMessage(draft, alternative, thread, turn);
+    if (used.has(message.subject) || message.subject === record.project?.title)
+      message.subject = alternative;
+    const result = run([
+      "--literal-pathspecs",
       "-c",
       "commit.gpgsign=false",
       "commit",
       "--quiet",
       "--no-verify",
+      "--cleanup=verbatim",
       "-m",
       message.subject,
       "-m",
       message.body,
-    ],
-    env,
-  );
-  if (commit.status !== 0) return fail("git commit", commit);
-  tree.head = git(tree.path, ["rev-parse", "HEAD"], env).stdout;
-  tree.commits += 1;
-  tree.error = null;
+      ...(partial ? ["--only", "--", ...files] : []),
+    ]);
+    if (result.status !== 0) return result;
+    used.add(message.subject);
+    tree.head = run(["rev-parse", "HEAD"]).stdout;
+    tree.commits++;
+    tree.error = null;
+    for (const path of files) pending.delete(path);
+    return null;
+  };
+  // Never pass unverified pathspecs to Git. A merge must commit the entire index.
+  // If a partial commit cannot be made, the final snapshot still takes everything left.
+  let whole = commits.length === 1 && (!commits[0]!.paths || merging) ? commits[0] : undefined;
+  if (!merging && !whole) {
+    for (const draft of commits) {
+      const files = draft.paths as string[] | undefined;
+      if (!files || new Set(files).size !== files.length || !files.every((p) => pending.has(p)))
+        continue;
+      if (files.length === pending.size) {
+        whole = draft;
+        break;
+      }
+      // A deleted file replaced by a directory can match descendants even as a literal.
+      if (
+        files.some((file) =>
+          paths.some((path) => path.startsWith(file + "/") || file.startsWith(path + "/")),
+        )
+      )
+        break;
+      if (save(draft, files, true)) break;
+    }
+  }
+  const error = save(whole, [...pending], false);
+  if (error) return fail("git commit", error);
+  if (pr)
+    record.copy = {
+      head: tree.head,
+      ...publication(pr, fallbackSubject(paths, tree.head, "統合"), thread),
+    };
 }
 
 // Removes worktrees of finished workers idle for `days`. Branches stay, so the commits remain.

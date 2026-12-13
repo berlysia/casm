@@ -4,6 +4,8 @@ import { failure } from "../state.ts";
 import type { DeliveryPlan } from "./types.ts";
 
 type Pull = {
+  title: string;
+  body: string;
   number: number;
   state: string;
   headRefOid: string;
@@ -14,7 +16,7 @@ type Pull = {
   reviewDecision: string;
 };
 const fields =
-  "number,state,headRefOid,headRefName,baseRefName,isCrossRepository,mergeStateStatus,reviewDecision";
+  "number,title,body,state,headRefOid,headRefName,baseRefName,isCrossRepository,mergeStateStatus,reviewDecision";
 function gh(plan: DeliveryPlan, args: string[], env: NodeJS.ProcessEnv): string {
   const remote = plan
     .remote!.replace(/^git@([^:]+):/, "https://$1/")
@@ -92,6 +94,8 @@ export function mergePullRequest(
   )
     throw failure(4, "PR の head または base が承認後に変わりました");
   if (pr.state === "OPEN") {
+    if (pr.title !== message.subject || pr.body.replaceAll("\r\n", "\n") !== message.description)
+      throw failure(4, "PR の題または概要が承認した内容と異なります");
     if (
       ["BEHIND", "UNKNOWN"].includes(pr.mergeStateStatus) ||
       ["REVIEW_REQUIRED", "CHANGES_REQUESTED"].includes(pr.reviewDecision)

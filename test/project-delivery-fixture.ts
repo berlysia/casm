@@ -8,7 +8,7 @@ import { prepareDelivery, resumeDeliveries } from "../src/project/delivery.ts";
 import { git, IDENTITY } from "./helpers.ts";
 import { human, projectBox, settle } from "./project-helpers.ts";
 
-export async function fixture(t: { after(fn: () => void): void }) {
+export async function fixture(t: { after(fn: () => void): void }, first = "") {
   const box = projectBox(IDENTITY);
   t.after(box.cleanup);
   const bare = join(box.root, "upstream.git");
@@ -34,7 +34,7 @@ export async function fixture(t: { after(fn: () => void): void }) {
   copyFileSync(new URL("./fake-delivery-gh.ts", import.meta.url), fake);
   chmodSync(fake, 0o700);
   const env = { ...box.env, FAKE_ORIGIN: bare, FAKE_WRITE: "out.txt" };
-  box.setResult('@casm {"kind":"state","state":"review_ready"}');
+  box.setResult(first + '@casm {"kind":"state","state":"review_ready"}');
   const { thread, casmId } = await newThread(box.dir, env, {
     project: "demo",
     origin: "human",
