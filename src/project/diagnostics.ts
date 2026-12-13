@@ -7,6 +7,7 @@ import {
   cardsOf,
   currentSession,
   deriveAll,
+  dependencyIndex,
   isHumanInput,
   isOpen,
   isPersonMessage,
@@ -464,7 +465,7 @@ export function diagnoseProject(
   lookup?: RecordLookup,
 ): DiagnosticsResponse {
   const ledger = visible(events);
-  const byThread = new Map(list.map((view) => [view.thread, view]));
+  const byThread = dependencyIndex(list);
   const coord = byThread.get(COORD)!;
   const compact = compacting(events) !== null;
   const requests = pendingRequests(ledger, hub, operations);

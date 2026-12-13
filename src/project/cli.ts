@@ -260,6 +260,8 @@ ${START}
       adopted は納品案を表示。--plan <id> で承認すると hub が既定の枝へ納品し、枝と worktree を削除する
 
   <thread> は t- と 16 進 8 桁（例: t-0123abcd）。casm thread list <project> で確かめる。
+  調整役は失敗したスレッドだけを @casm {"kind":"thread.close","thread":"t-0123abcd","reason":"別の手段に引き継いだため"} で閉じられる。
+  未配達の入力・未回答のカード・再開処理が残る間は閉じられない。採否は記録せず、枝と worktree は残る。
   ふだんスレッドは調整役が作る。人は list / read で様子を見て、send で伝え、close で閉じる。
 
 例:

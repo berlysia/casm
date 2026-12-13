@@ -1,3 +1,4 @@
+import { dependencyIndex } from "./derive.ts";
 import { cleanStaging } from "./files.ts";
 import { queueIndex } from "./queue-state.ts";
 import { randomUUID } from "node:crypto";
@@ -198,6 +199,7 @@ function reportAndClose(
   )) {
     if (
       candidate.thread === COORD ||
+      candidate.closedFailed ||
       reportedDone.has(candidate.thread) ||
       ["working", "waiting"].includes(candidate.state)
     )
@@ -259,6 +261,8 @@ function reportAndClose(
         out.push(auto);
         closed = auto;
       }
+      // A coordinator closure is delivered directly, never as a successful completion.
+      if (closed.from === COORD) return [];
       const recipients = new Set([COORD]);
       for (const link of events) {
         if (
@@ -643,7 +647,7 @@ async function prepare(
       return false;
     };
     const snapshot = views(dir, project);
-    const byThread = new Map(snapshot.list.map((v) => [v.thread, v]));
+    const byThread = dependencyIndex(snapshot.list);
     const startable = snapshot.list.some((view) => {
       if (view.state !== "waiting") return false;
       const deps = waitingDependencies(view, byThread);

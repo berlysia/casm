@@ -39,7 +39,8 @@ export function messageControl(
     e.kind === "message" &&
     deliveryState === "queued" &&
     view.state !== "done" &&
-    view.state !== "failed";
+    (view.state !== "failed" ||
+      (view.thread !== COORD && e.origin === "agent" && e.from === COORD && !e.vouched));
   // A worker needs its existing native session and worktree to resume. Remote cloud jobs
   // cannot be stopped by cancelling the local supervisor.
   const record = view.state === "working" && view.casmId ? lookup(view.casmId) : null;

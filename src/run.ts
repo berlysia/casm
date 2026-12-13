@@ -1,3 +1,4 @@
+import { readEvents, COORD } from "./project/store.ts";
 import type { Attachment } from "./project/types.ts";
 import { rmSync, writeFileSync } from "node:fs";
 import { ingestTurn } from "./project/ingest.ts";
@@ -457,6 +458,15 @@ export async function resume(
       throw failure(5, "Request deadline exceeded");
     const record = readRecord(dir, existing.casmId);
     if (record.status === "running") throw failure(4, `Session is running: ${handle}`);
+    // The coordinator holds this same session lock until its close is durable.
+    const binding = record.project;
+    if (
+      binding?.role === "thread" &&
+      readEvents(dir, binding.name).some(
+        (e) => e.kind === "thread.closed" && e.thread === binding.thread && e.from === COORD,
+      )
+    )
+      throw failure(2, "Thread closed by coordinator");
     if (record.nativeId === null) throw failure(2, `Session has no nativeId: ${handle}`);
     let cloud = record.cloud;
     if (record.agent === CLOUD_AGENT) {

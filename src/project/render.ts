@@ -1,5 +1,6 @@
 // casm project: what a person reads (inbox, thread read). Agent strings are cleaned of control
 // and invisible characters here as well, and only this code adds the recommended/closed marks.
+import { FAILED_CLOSE_LABEL } from "./types.ts";
 import { sanitize } from "./protocol.ts";
 import { cardsOf, isOpen, visible } from "./derive.ts";
 import type { Card, ThreadState, ThreadView } from "./derive.ts";
@@ -101,6 +102,7 @@ export function inboxText(
     out.push("", stateLabel(state));
     for (const view of group) {
       const marks = [
+        view.closedFailed ? FAILED_CLOSE_LABEL : null,
         view.delivery
           ? line(view.delivery.label + (view.delivery.reason ? " " + view.delivery.reason : ""))
           : null,
@@ -147,6 +149,7 @@ export function threadListText(list: ThreadView[], project = "<プロジェク�
     .map((view) => {
       const openCards = view.cards.filter(isOpen);
       const marks = [
+        view.closedFailed ? FAILED_CLOSE_LABEL : null,
         view.delivery
           ? line(view.delivery.label + (view.delivery.reason ? " " + view.delivery.reason : ""))
           : null,
@@ -214,6 +217,8 @@ function eventSummary(event: Event): string {
     const value = event[name];
     return typeof value === "string" || typeof value === "number" ? line(String(value)) : "";
   };
+  if (event.kind === "protocol.rejected" && event.action === "thread.close")
+    return "終了を拒否　" + field("reason");
   switch (event.kind) {
     case "protocol.rejected":
       return rejectionNotice(field("reason")).text;
@@ -224,7 +229,7 @@ function eventSummary(event: Event): string {
     case "thread.reviewed":
       return ["調整役確認済み", field("head"), field("checks")].join("  ");
     case "thread.closed":
-      return field("verdict");
+      return event.from === COORD ? "調整役が失敗後に終了　" + field("reason") : field("verdict");
     case "state": {
       const state = field("state") as ThreadState;
       return [ORDER.includes(state) ? stateLabel(state) : state, field("reason")]

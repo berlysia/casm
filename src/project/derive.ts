@@ -211,6 +211,9 @@ export function reviewReport(events: Event[], view: ThreadView) {
 
 // Events delivered to a thread on waking: messages, card answers and (for coord) reports.
 function deliverable(event: Event, thread: string, cards: Map<string, Card>): boolean {
+  if (event.kind === "thread.closed" && event.from === COORD) return thread === COORD;
+  if (event.kind === "protocol.rejected" && event.action === "thread.close")
+    return thread === COORD && event.thread === COORD;
   if (event.kind === "message" || event.kind === "report") return event.thread === thread;
   // A refused request is news for the coordinator (daily limit, router wait, the person's no).
   if (event.kind === "thread.refused") return thread === COORD && event.thread === COORD;
@@ -262,7 +265,7 @@ export function deriveThread(
       !(event.seqs as number[]).some((seq) => humanSeqs.has(seq))
     )
       autonomousWakes += 1;
-  const closed = mine.some((e) => e.kind === "thread.closed");
+  const closed = mine.find((e) => e.kind === "thread.closed");
   const failedEvent = mine.findLast((e) => e.kind === "thread.failed") ?? null;
   const coordFailed =
     thread === COORD
@@ -392,6 +395,7 @@ export function deriveThread(
     createdSeq: created?.seq ?? null,
     requestSeq: typeof created?.requestSeq === "number" ? created.requestSeq : null,
     state,
+    ...(closed?.from === COORD && { closedFailed: true }),
     reason,
     lastPost: (posts.at(-1)?.text as string) ?? null,
     progress: (progress?.items as { text: string; status: string }[]) ?? null,
@@ -423,6 +427,13 @@ export function deriveThread(
     }),
     after: Array.isArray(created?.after) ? (created.after as string[]) : [],
   };
+}
+// A coordinator closure is terminal for the inbox but still a failure for the dependency graph.
+export function dependencyView(view: ThreadView): ThreadView {
+  return view.closedFailed ? { ...view, state: "failed" } : view;
+}
+export function dependencyIndex(views: ThreadView[]): Map<string, ThreadView> {
+  return new Map(views.map((view) => [view.thread, dependencyView(view)]));
 }
 export function deriveAll(events: Event[], recordOf: RecordLookup): ThreadView[] {
   const cards = cardsOf(visible(events));

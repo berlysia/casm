@@ -21,7 +21,7 @@ import {
 import type { Failure, SessionRecord } from "../state.ts";
 import type { WorkerMode } from "../worktree.ts";
 import { clip, quote } from "./body.ts";
-import { cardsOf, deriveAll, deriveThread } from "./derive.ts";
+import { cardsOf, deriveAll, dependencyIndex, dependencyView, deriveThread } from "./derive.ts";
 import { filesOf } from "./files.ts";
 import type { RecordLookup, ThreadView } from "./derive.ts";
 import {
@@ -185,7 +185,7 @@ export async function newThread(
       for (const id of after) {
         if (id === COORD || !events.some((e) => e.kind === "thread.created" && e.thread === id))
           throw failure(2, `--after names no thread: ${id}`);
-        if (deriveThread(events, id, recordLookup(dir)).state === "failed")
+        if (dependencyView(deriveThread(events, id, recordLookup(dir))).state === "failed")
           throw failure(2, `--after names a failed thread: ${id}`);
       }
       if (role === "thread") thread = freshId(events);
@@ -351,7 +351,7 @@ export async function startWaiting(
 ): Promise<void> {
   const events = readEvents(dir, project);
   const lookup = recordLookup(dir);
-  const views = new Map(deriveAll(events, lookup).map((view) => [view.thread, view]));
+  const views = dependencyIndex(deriveAll(events, lookup));
   const config = requireActiveProject(dir, project);
   for (const view of views.values()) {
     if (view.state !== "waiting" || (only !== undefined && only !== view.thread)) continue;
