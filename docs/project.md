@@ -168,7 +168,7 @@ casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_read
 - **プロジェクトの記憶**: `projects/<name>/memory/`（`MEMORY.md` と `topics/<slug>.md`、1 topic 4 KiB、64 件まで）。worker は `memory.propose` で提案し、外部由来の印がある提案は、提案者を問わず本人のカードで決まります。印がない提案は、調整役の提案ならそのまま、スレッドの提案なら調整役の `memory.accept` で入ります。起こすときの本文の頭と調整役の要約に索引が付きます。
 - **棚**: worktree のスレッドは、ファイルを作成・更新したターンに `@casm {"kind":"file.put","path":"screen.png","from":"shots/screen.png"}` と書けます。casm がターン終了時に作業枝を自動記録した後、リポジトリ直下からの相対パス `from` で指定した通常ファイル（8 MiB まで）を作業枝から読み、`projects/<name>/files/<thread>/<path>` に置きます。作業枝にないファイルやシンボリックリンクは拒否します。report と inbox に出て、依存先のスレッドの最初の本文にも載ります。opencode・agy の sandbox は、記憶と棚だけを読み取り専用で見せます。
 - **作業途中の待ち先**　起動後は `@casm {"kind":"state","state":"blocked","waitFor":"t-0123abcd","reason":"撮影結果を待っています"}` のように同じプロジェクトのスレッドを指定します。`after` は起動前だけの依存です。`waitFor` は伝言の権限を増やしません。
-  - 調整役は `coordinator`、hub の処理は `hub`、外部の処理は `external`、人の作業は `human` です。人の判断には `ask`（質問文は 1〜300 文字）を使います。未回答カードを優先し、質問が拒否された場合も再送の案内を表示します。
+  - 調整役は `coordinator`、hub の処理は `hub`、外部の処理は `external`、人の作業は `human` です。人の判断には `ask`（質問文は 1〜300 文字）を使います。スレッドが回答を待つカードを優先し、質問が拒否された場合も再送の案内を表示します。
   - `unknown`、省略、同じプロジェクトに存在しない ID、循環は調整役が確認します。理由の文章は分類に使いません。指定はそのターンの停止だけに有効です。
   - hub は待ち先の確認待ち・完了・失敗・停止の報告に待っているスレッドを示します。先に結果が届いた場合は停止報告に待ち先の情報を添えます。調整役が結果を確認し、枝・コミット・棚のパスなどを添えて `thread.send` で再開します。相手が閉じた場合も調整役が成果の有無を確認します。自動再開はしません。
 - **依存と伝言**: `--after`（調整役は `thread.new` の `after`）のスレッドは、相手がすべて review_ready か done になるまで worker を起動せず（`waiting`）、相手の最後の post・ブランチ・棚のファイルを本文の前に付けて始まります。相手が failed なら `dependency failed` で failed になります。依存でつながるスレッドどうしは `send {to, text}` で伝言でき、人の発言なしに `autonomy.coordinatorTurns` 回起こし合うと `thread.paused` で止まります。

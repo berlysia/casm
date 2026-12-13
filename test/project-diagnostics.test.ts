@@ -731,3 +731,35 @@ test("a wait can cycle through an unstarted dependency and never suppresses a ca
   add("ask", { ...fields, origin: "agent", question: "進めますか", options });
   assert.equal(diagnose().threads[T]!.display!.state, "awaiting_answer");
 });
+
+test("a waiting thread mentions a target card only when the target is waiting for its answer", (t) => {
+  const { record, add, create, diagnose } = fixture(t);
+  create(T);
+  create(DEP);
+  const turn = { casmId: record.casmId, turn: 1 };
+  for (const [thread, waitFor] of [
+    [T, DEP],
+    [DEP, "external"],
+  ] as const) {
+    add("state", { ...turn, thread, state: "blocked", waitFor });
+    add("turn.finished", { ...turn, thread, status: "done" });
+  }
+  const ask = {
+    ...turn,
+    thread: DEP,
+    origin: "agent" as const,
+    question: "進めますか",
+    options,
+    recommended: 0,
+  };
+  for (const irreversible of [false, true]) {
+    add("ask", { ...ask, irreversible });
+    const { threads } = diagnose();
+    const source = threads[T]!.display!;
+    const target = threads[DEP]!.display!;
+    assert.equal(source.state, "thread_wait");
+    assert.equal(source.action, "wait");
+    assert.equal(source.summary!.includes("回答待ち"), target.state === "awaiting_answer");
+    if (irreversible) assert.equal(target.state, "awaiting_answer");
+  }
+});

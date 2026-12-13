@@ -234,7 +234,7 @@ export function resolveWait(
       cycle,
       ...(closedFailed && { closedFailed }),
       ...(state === "blocked" &&
-        target.cards.some((c) => !c.answered && !c.withdrawn) && { awaitingAnswer: true }),
+        threadDisplay(target).state === "awaiting_answer" && { awaitingAnswer: true }),
     },
   };
 }

@@ -9,7 +9,6 @@ import type {
   UndeliveredCounts,
 } from "../../types.ts";
 import { awaitsPerson } from "./status.ts";
-import { openCardsOf } from "./cards.ts";
 import { threadDisplay } from "../../../thread-state.ts";
 
 export type DeliveryDiagnostic = Pick<
@@ -114,13 +113,13 @@ function fallbackBlock(
       summary: "ターンを実行中です",
       resolution: "実行中のターンが終わると次の入力を届けます。",
     };
-  const card = openCardsOf(view)[0];
+  const card = threadDisplay(view).cardId;
   if (card)
     return {
       kind: "blocked_card",
       needsHuman: true,
       action: "answer_card",
-      cardId: card.card,
+      cardId: card,
       summary: "カードの回答を待っています",
       resolution: "質問の選択肢から回答してください。",
     };
@@ -191,7 +190,7 @@ export function diagnosticFor(
   const current = threadDisplay(view, known?.block);
   const stale =
     !!known?.display &&
-    ((known.display.state === "awaiting_answer") !== openCardsOf(view).length > 0 ||
+    ((known.display.state === "awaiting_answer") !== (current.state === "awaiting_answer") ||
       known.display.answer !== current.answer ||
       ((known.display.passiveWait || current.passiveWait || known.display.read || current.read) &&
         (known.display.state !== current.state || known.display.summary !== current.summary)) ||
