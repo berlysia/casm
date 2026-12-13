@@ -26,7 +26,7 @@ const title =
   "WebUI: 調整役モデル・effort表示と切替UIの配置ビジュアル案作成・実装とモバイル端末での動作確認・スクリーンショットの撮影";
 const states = [
   // A blocked report without a card has no question to answer.
-  ["blocked", "質問なし"],
+  ["blocked", "連絡待ち"],
   ["review_ready", "確認待ち"],
   ["done", "完了"],
 ] as const;

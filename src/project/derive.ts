@@ -1,5 +1,6 @@
 // casm project: thread and card state, derived from the ledger and each thread's casm record.
 // Nothing here writes; the hub and the CLI act on what this returns.
+import { threadDisplay, turnRejection } from "./thread-state.ts";
 import { queueIndex } from "./queue-state.ts";
 import { approvedDelivery, deliveryState } from "./delivery-state.ts";
 import { createHash } from "node:crypto";
@@ -340,6 +341,20 @@ export function deriveThread(
     state = declared === undefined ? "idle" : (declared.state as ThreadState);
     if (declared !== undefined) reason = (declared.reason as string) ?? null;
   }
+  // Only a delivery in this session and turn can explain the current work or stop.
+  const turn = state === "working" ? turnsFinished.length + 1 : lastTurn?.turn;
+  const receivedAnswer =
+    (state === "working" || state === "blocked") &&
+    mine.some(
+      (e) =>
+        e.kind === "delivered" &&
+        e.casmId === casmId &&
+        e.turn === turn &&
+        (e.seqs as number[]).some(
+          (seq) => delivered.has(seq) && myCards.some((c) => c.answered?.seq === seq),
+        ),
+    );
+  const rejection = state === "blocked" && lastTurn && turnRejection(mine, thread, casmId, turn);
   // Coordinator provenance belongs to individual inputs and outputs, never to the session.
   const provenance = thread === COORD ? [] : mine;
   const posts = mine.filter((e) => e.kind === "post");
@@ -373,6 +388,8 @@ export function deriveThread(
     progress: (progress?.items as { text: string; status: string }[]) ?? null,
     cards: myCards,
     undelivered,
+    ...(receivedAnswer && { receivedAnswer }),
+    ...(rejection && { turnRejection: rejection }),
     rejected: mine.filter((e) => e.kind === "protocol.rejected").length,
     inheritedTainted: provenance.some(
       (e) =>
@@ -459,6 +476,7 @@ export function decisionsOf(
   for (const view of views) {
     const { thread, title, delivery } = view;
     const open = view.cards.filter(isOpen);
+    const display = threadDisplay(view);
     if (view.state !== "done" && view.state !== "failed")
       for (const card of open)
         items.push({ id: card.card, kind: "ask", thread, title, reason: card.question, card });
@@ -502,14 +520,16 @@ export function decisionsOf(
       });
     } else if (
       view.state === "failed" ||
-      (["paused", "blocked"].includes(view.state) && !open.length)
+      (view.state === "paused" && !open.length) ||
+      display.state === "no_question"
     ) {
       items.push({
         kind: "stop",
         id: "stop:" + thread,
         thread,
         title,
-        reason: view.reason ?? "作業が停止しています",
+        reason:
+          (view.state === "blocked" ? display.summary : view.reason) ?? "作業が停止しています",
         stage: view.state,
       });
     }

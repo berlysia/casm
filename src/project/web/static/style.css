@@ -3603,6 +3603,9 @@ button[aria-busy="true"]:disabled {
     font-weight: 550;
     color: var(--teal-fg);
   }
+  .thread-row-hint[data-guidance="true"] {
+    display: block;
+  }
   .thread-row-hint[data-human="true"] {
     color: var(--amber-fg);
   }

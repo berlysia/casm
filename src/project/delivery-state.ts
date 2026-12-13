@@ -3,7 +3,7 @@ import { hasOrigin, repoGit } from "./git.ts";
 import type { DeliveryStatus, Event, ThreadState, ThreadView } from "./types.ts";
 
 const stages = {
-  work: ["作業中", "作業と検査を終える", "スレッド"],
+  work: ["レビュー前", "作業と検査を終える", "スレッド"],
   review: ["承認待ち", "納品案を確認する", "人"],
   pushed: ["PR 待ち", "PR を作成または再利用する", "hub"],
   pr: ["チェック待ち", "必須チェックとレビューを確認する", "hub"],

@@ -21,12 +21,12 @@ test.use({
   colorScheme: "dark",
 });
 
-const rejection = "ask: options は 2〜4 件必要です";
+const rejection = "ask: question length 605 (1-300)";
 // Each row is what the list, the detail header and the banner must all say.
 const cases = {
   asking: { id: "t-0000000a", title: "配色の方針を相談", label: "回答待ち" },
-  rejected: { id: "t-0000000b", title: "質問の形式が拒否された作業", label: "質問なし" },
-  silent: { id: "t-0000000c", title: "質問を出さずに止まった作業", label: "質問なし" },
+  rejected: { id: "t-0000000b", title: "質問の形式が拒否された作業", label: "連絡待ち" },
+  silent: { id: "t-0000000c", title: "見本を使って配色を確認", label: "連絡待ち" },
   ready: { id: "t-0000000d", title: "確認できる作業", label: "確認待ち" },
   answered: { id: "t-0000000e", title: "回答を受け取る前の作業", label: "再開待ち" },
   followUp: { id: "t-0000000f", title: "確認待ちに追加の依頼が届いた作業", label: "再開待ち" },
@@ -83,8 +83,23 @@ async function fixture(page: Page) {
   const threads = [
     thread("coord", "調整役", "idle"),
     worker(cases.asking, "blocked"),
-    worker(cases.rejected, "blocked"),
-    { ...worker(cases.silent, "blocked"), reason: "方針を決められません" },
+    {
+      ...worker(cases.rejected, "blocked"),
+      turnRejection: rejection,
+      reason: "配色の承認待ちです。",
+      delivery: {
+        stage: "work",
+        label: "未納品（レビュー前）",
+        next: "作業と検査を終える",
+        owner: "スレッド",
+        reason: null,
+      },
+    },
+    {
+      ...worker(cases.silent, "blocked"),
+      receivedAnswer: true,
+      reason: "見本の保存先が分かりません。ファイルの場所を待っています。",
+    },
     worker(cases.ready, "review_ready"),
     worker(cases.answered, "blocked", [20]),
     worker(cases.followUp, "review_ready", [21]),
@@ -181,6 +196,15 @@ for (const [width, height] of [
       }
       const narrow = width < 900;
       const capture = async (name: string) => {
+        if (
+          process.env.CASM_CAPTURE_ANSWER_SHOTS &&
+          !legacy &&
+          ["silent", "rejected", "list"].includes(name)
+        )
+          await page.screenshot({
+            path: new URL(`answer-${name}-${width}.png`, shots).pathname,
+            animations: "disabled",
+          });
         if (process.env.CASM_CAPTURE_DISPLAY_SHOTS && !legacy)
           await page.screenshot({
             path: new URL(`thread-display-${name}-${width}.png`, shots).pathname,
@@ -196,7 +220,7 @@ for (const [width, height] of [
       };
       await expect(
         page.getByRole("region", { name: "調整役との会話" }).getByRole("separator"),
-      ).toContainText(`${cases.silent.title} が「質問なし」になりました`);
+      ).toContainText(`${cases.silent.title} が「連絡待ち」になりました`);
       await showList();
 
       // Four threads need the person; waiting for a slot is not one of them.
@@ -205,7 +229,7 @@ for (const [width, height] of [
       const groups = list.locator(".group");
       await expect(groups.locator(".group-head")).toHaveText([
         /^回答待ち1 件$/,
-        /^質問なし2 件$/,
+        /^連絡待ち2 件$/,
         /^確認待ち1 件$/,
         /^再開待ち2 件$/,
         /^処理中1 件$/,
@@ -217,10 +241,11 @@ for (const [width, height] of [
         await expect(row(cases[name].title)).toContainText("届け待ち 1 件 · 同時実行枠待ち");
         await expect(row(cases[name].title)).not.toHaveClass(/needs-you/);
       }
-      await expect(row(cases.rejected.title)).toContainText(
-        legacy ? "未回答のカードがありません" : rejection,
-      );
+      await expect(row(cases.rejected.title)).toContainText("質問カードが届いていません");
       await expect(page.locator("#status")).toBeEmpty();
+      await expect(row(cases.silent.title)).toContainText("ファイルの場所を待っています");
+      await expect(row(cases.answered.title)).toContainText("配達待ちです");
+      await expect(row(cases.rejected.title)).toContainText("直して再送");
       await capture("list");
 
       for (const name of names) {
@@ -247,10 +272,11 @@ for (const [width, height] of [
           await capture("asking");
           await answer.click();
           await expect(detail.locator('[data-card="c-2"]')).toHaveClass(/is-flash/);
-        } else if (label === "質問なし") {
+        } else if (label === "連絡待ち") {
           await expect(banner).toHaveAttribute("data-attention", "human");
-          if (name === "silent") await expect(banner).toContainText("方針を決められません");
-          else if (!legacy) await expect(banner).toContainText(rejection);
+          if (name === "silent")
+            await expect(banner).toContainText("回答が届いた後、再び停止しました。");
+          else await expect(banner).toContainText("605文字");
           await capture(name);
           await banner.getByRole("button", { name: "メッセージを入力して再開" }).click();
           await expect(detail.getByRole("textbox")).toBeFocused();

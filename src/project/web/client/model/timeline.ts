@@ -1,3 +1,4 @@
+import { rejectionNotice } from "../../../thread-state.ts";
 import type {
   Attachment,
   Card,
@@ -85,6 +86,8 @@ export function eventSummary(event: Event): string {
     if (event.turn !== undefined) parts.push(`turn ${event.turn}`);
     if (event.status) parts.push(`status: ${event.status}`);
     if (event.reason) parts.push(`理由　${event.reason}`);
+  } else if (event.kind === "protocol.rejected") {
+    parts.push(rejectionNotice(String(event.reason)).text);
   } else if (event.kind === "report") {
     if (event.about) parts.push(String(event.about));
     if (event.state) parts.push(stateLabel(String(event.state)));
