@@ -72,6 +72,7 @@ test("serviceRestart restarts a managed runtime through its service manager", as
       onlyIfStale: true,
       run: (command, args) => {
         calls.push([command, ...args]);
+        if (args[0] === "print") return { status: 0, stderr: "" };
         old.child.kill();
         started.push(fakeRuntime(b.dir, "hub", { service: "casm-hub.service" }));
         return { status: 0, stderr: "" };
@@ -82,7 +83,10 @@ test("serviceRestart restarts a managed runtime through its service manager", as
     assert.deepEqual(
       calls,
       process.platform === "darwin"
-        ? [["launchctl", "kickstart", "-k", `gui/${process.getuid!()}/casm-hub.service`]]
+        ? [
+            ["launchctl", "print", `gui/${process.getuid!()}/casm-hub.service`],
+            ["launchctl", "kickstart", "-k", `gui/${process.getuid!()}/casm-hub.service`],
+          ]
         : [["systemctl", "--user", "restart", "casm-hub.service"]],
     );
   } finally {
@@ -90,6 +94,36 @@ test("serviceRestart restarts a managed runtime through its service manager", as
     b.cleanup();
   }
 });
+
+test(
+  "serviceRestart restarts a launch agent loaded in the user domain there",
+  { skip: process.platform !== "darwin" },
+  async () => {
+    const b = sandbox();
+    const started: ReturnType<typeof fakeRuntime>[] = [];
+    const service = "com.berlysia.casm-hub";
+    const loaded = `user/${process.getuid!()}/${service}`;
+    try {
+      const old = fakeRuntime(b.dir, "hub", { service });
+      started.push(old);
+      const result = await serviceRestart(b.dir, "hub", {
+        run: (_command, args) => {
+          if (args.at(-1) !== loaded) return { status: 125, stderr: "no such domain" };
+          if (args[0] === "kickstart") {
+            old.child.kill();
+            started.push(fakeRuntime(b.dir, "hub", { service }));
+          }
+          return { status: 0, stderr: "" };
+        },
+      });
+      assert.equal(result.state, "restarted");
+      assert.equal(result.generation, started[1]!.record.generation);
+    } finally {
+      for (const { child } of started) child.kill();
+      b.cleanup();
+    }
+  },
+);
 
 test("serviceRestart skips a stopped or current runtime and reports a failed manager", async () => {
   const b = sandbox();
