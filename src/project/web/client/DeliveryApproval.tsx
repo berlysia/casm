@@ -1,7 +1,7 @@
 import { ReviewNotice, DeliveryNotice, DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
 import { ArrowUpRight } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
-import { describePlan } from "../../types.ts";
+import { describePlan, type DeliveryPlan } from "../../types.ts";
 import { readingPosition, rememberRow } from "./ChatScroll.tsx";
 import type { DeliveryOwner } from "./model/timeline.ts";
 import { VERDICTS } from "./model/status.ts";
@@ -16,6 +16,16 @@ const VERIFY_LABELS: Record<string, string> = {
   running: "確認中",
   skipped: "確認は未実行",
 };
+
+function approvalDetail(plan: DeliveryPlan) {
+  if (plan.intermediate)
+    return `passkey で承認すると、hub が ${plan.target} に中間統合します。作業枝と worktree は残ります。`;
+  const action =
+    plan.route === "direct"
+      ? `マージコミットを origin/${plan.target} に直接 push します。`
+      : `作業枝を push し、PR の必須チェックとレビューを待って ${plan.target} にマージします。`;
+  return `passkey で承認すると、hub が${action}納品先への到達を確認後、作業枝と worktree を削除します。`;
+}
 
 export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
   const { openThread, diagnostics, positions } = useWorkspace();
@@ -95,7 +105,7 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
             {!label && (
               <div className="option-consequence">
                 {plan
-                  ? "passkey で承認すると、hub が push・PR・チェック待ち・merge commit での取り込み・枝の削除まで進めます"
+                  ? approvalDetail(plan)
                   : "head SHA・納品先・削除対象を表示します。まだ何も変わりません"}
               </div>
             )}

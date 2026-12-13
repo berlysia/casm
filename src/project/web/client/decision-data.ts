@@ -20,7 +20,7 @@ export function decisionQuery<T>(project: string, resource: string) {
 export type PolicySettings = {
   spawnPolicy: "auto" | "gate-tainted" | "manual";
   autonomousSpawnLimit: number;
-  delivery: { mode: "auto" | "manual" };
+  delivery: { mode: "auto" | "manual"; route?: "pr" | "direct" };
 };
 
 export type DecisionSummary = Omit<DecisionsResponse, "items">;

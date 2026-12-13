@@ -79,7 +79,12 @@ export type SessionRecord = {
   // claude-cloud only; null for other agents and older records.
   cloud: CloudState | null;
 };
-export type ProjectBinding = { name: string; thread: string; role: "thread" | "coordinator" };
+export type ProjectBinding = {
+  title?: string;
+  name: string;
+  thread: string;
+  role: "thread" | "coordinator";
+};
 
 export function hashPrompt(prompt: string): string {
   return createHash("sha256").update(prompt, "utf8").digest("hex");

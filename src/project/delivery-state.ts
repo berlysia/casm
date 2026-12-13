@@ -77,7 +77,10 @@ function stageOf(mine: Event[], record: SessionRecord | null, state: ThreadState
     if (audit?.complete === true) return;
     return status("legacy", audit?.reason);
   }
-  if (last?.kind === "delivery.approved") return status("pushed");
+  if (last?.kind === "delivery.approved")
+    return status(
+      (last.plan as { route?: string } | undefined)?.route === "direct" ? "merging" : "pushed",
+    );
   if (last?.kind === "delivery.progress" && Object.hasOwn(stages, String(last.stage))) {
     if (
       last.stage === "conflict" &&

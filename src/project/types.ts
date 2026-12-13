@@ -124,6 +124,7 @@ export type DeliveryPlan = {
   defaultBranch: string;
   target: string;
   method: "merge commit";
+  route?: "direct";
   worktree: string | null;
   localBranch: string | null;
   remoteBranch: string;
@@ -165,15 +166,24 @@ export function planGroups(plan: DeliveryPlan): PlanGroup[] {
     { label: "納品先", value: plan.defaultBranch, kind: "ref" },
     ...(plan.intermediate
       ? [{ label: "中間統合先", value: plan.target, kind: "ref", note: "未納品のまま" } as const]
-      : [
-          { label: "push", value: "origin/" + plan.branch, kind: "ref" } as const,
-          {
-            label: "PR",
-            value: plan.branch + " → " + plan.target,
-            kind: "ref",
-            note: plan.method + "、既に到達済みなら省略",
-          } as const,
-        ]),
+      : plan.route === "direct"
+        ? [
+            {
+              label: "直接 push",
+              value: "origin/" + plan.target,
+              kind: "ref",
+              note: "PR なし、merge commit、到達済みなら省略",
+            } as const,
+          ]
+        : [
+            { label: "push", value: "origin/" + plan.branch, kind: "ref" } as const,
+            {
+              label: "PR",
+              value: plan.branch + " → " + plan.target,
+              kind: "ref",
+              note: plan.method + "、既に到達済みなら省略",
+            } as const,
+          ]),
   ];
   const cleanup: PlanRow[] = plan.intermediate
     ? []

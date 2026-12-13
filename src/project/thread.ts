@@ -195,6 +195,7 @@ export async function newThread(
         origin: options.origin,
         thread,
         title: options.title ?? firstLineOfPrompt(options.brief, 80),
+        ...(options.title && { explicitTitle: true }),
         agent: options.agent,
         handle,
         casmId,
@@ -244,6 +245,7 @@ export async function newThread(
         cwd,
         baseBranch,
         brief: options.brief,
+        title: options.title,
         attachments: options.attachments,
         agent: options.agent,
         model: options.model,
@@ -258,6 +260,7 @@ export async function newThread(
   }
 }
 type Launch = {
+  title?: string | undefined;
   baseBranch: string | undefined;
   thread: string;
   casmId: string;
@@ -317,7 +320,7 @@ export async function launch(
         ...(startCommit ? { startCommit } : {}),
         background: true,
         casmId: spec.casmId,
-        project: { name: project, thread, role },
+        project: { name: project, thread, role, ...(spec.title && { title: spec.title }) },
         ...(spec.model === undefined ? {} : { model: spec.model }),
         ...(spec.effort === undefined ? {} : { effort: spec.effort }),
       },
@@ -473,6 +476,7 @@ export async function startWaiting(
           cwd: typeof created.cwd === "string" ? created.cwd : config.repo,
           baseBranch: typeof branch === "string" ? branch : undefined,
           brief,
+          ...(created.explicitTitle === true && { title: view.title }),
           attachments: created.attachments,
           agent: String(created.agent),
           model: typeof input.model === "string" ? input.model : undefined,
