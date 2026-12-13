@@ -104,7 +104,16 @@ export type HubSlots = Record<
   { active: number; limit: number | null }
 >;
 export type ThreadDisplay = {
-  state: ThreadView["state"] | "awaiting_answer" | "resume_pending" | "no_question" | "delivering";
+  read?: boolean;
+  answer?: "pending" | "working" | "stopped";
+  state:
+    | ThreadView["state"]
+    | "read_wait"
+    | "read_setup"
+    | "awaiting_answer"
+    | "resume_pending"
+    | "no_question"
+    | "delivering";
   label: string;
   reason: DeliveryBlockCode | "protocol_rejected" | "no_card" | null;
   summary: string | null;
@@ -150,6 +159,14 @@ export type DiagnosticsResponse = {
   threads: Record<string, ThreadDiagnostic>;
 };
 
+export type { QueueAction as QueueActionRequest } from "../types.ts";
+export type QueueActionResponse = {
+  thread: string;
+  seqs: number[];
+  operationSeq: number;
+  requestSeq: number | null;
+  waitDelivery: boolean;
+};
 export type QueueChangeResponse = {
   seq: number;
   operationSeq: number;

@@ -1,3 +1,4 @@
+import { rejectionNotice } from "../../../thread-state.ts";
 import type {
   Attachment,
   Card,
@@ -85,6 +86,8 @@ export function eventSummary(event: Event): string {
     if (event.turn !== undefined) parts.push(`turn ${event.turn}`);
     if (event.status) parts.push(`status: ${event.status}`);
     if (event.reason) parts.push(`理由　${event.reason}`);
+  } else if (event.kind === "protocol.rejected") {
+    parts.push(rejectionNotice(String(event.reason)).text);
   } else if (event.kind === "report") {
     if (event.about) parts.push(String(event.about));
     if (event.state) parts.push(stateLabel(String(event.state)));
@@ -256,11 +259,12 @@ function coordinatorEvent(
       if (!REPORT_DIVIDER_STATES.has(state) && !(state === "blocked" && !event.card))
         return logItem(event);
       const about = String(event.about ?? "");
+      const notice = event.readNotice as ThreadView["readNotice"];
       const name = owners.get(about)?.title || about || "スレッド";
       return divider(
         event,
         // Only a blocked report without a card reaches here.
-        `${name} が「${displayLabel(state === "blocked" ? "no_question" : state)}」になりました`,
+        `${name} が「${displayLabel(notice?.state ?? (state === "blocked" ? "no_question" : state))}」になりました`,
         state,
         about ? { kind: "thread", thread: about, label: name } : null,
       );

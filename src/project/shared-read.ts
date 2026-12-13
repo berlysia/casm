@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { approvedDelivery } from "./delivery-state.ts";
 import { shelfPath } from "./files.ts";
 import { append, COORD, readConfig, readEvents, type Event, type NewEvent } from "./store.ts";
 import type { Proto } from "./protocol.ts";
@@ -19,7 +20,8 @@ const sensitive =
 
 function policy(root: string | undefined, path: string): string | null {
   if (process.platform !== "linux") return "この環境では安全にパスを検証できません。";
-  if (!root) return "人による sharedReadRoot の設定がありません。";
+  if (!root)
+    return "専用領域が未設定です。管理者が project.json に sharedReadRoot を設定するまで再申請を待ってください。";
   if (typeof root !== "string" || !shelfPath(root) || !shelfPath(path))
     return "専用領域と資料には通常の相対パスが必要です。";
   if ([...root.split("/"), ...path.split("/")].some((part) => sensitive.test(part)))
@@ -96,7 +98,7 @@ function active(events: Event[], thread: string, now: number) {
     )
       grants.delete(event.readPath);
     if (
-      event.kind !== "message" ||
+      (event.kind !== "message" && event.kind !== "read.revoked") ||
       event.origin !== "agent" ||
       event.from !== COORD ||
       typeof event.readPath !== "string"
@@ -136,6 +138,11 @@ export function readOperation(
     )
   )
     return "読み取り対象のスレッドが終了済みか存在しません";
+  const delivering = approvedDelivery(events, thread);
+  // An approved delivery cannot consume new mail. Revocation still takes
+  // effect immediately in the ledger without enqueuing an undeliverable notice.
+  if (delivering && proto.kind !== "read.revoke")
+    return "納品中のため読み取り申請や回答を追加できません";
   const message = {
     kind: "message",
     origin: "agent" as const,
@@ -148,11 +155,11 @@ export function readOperation(
   const deny = (why: string) => ({
     ...message,
     readAction: "deny",
-    text: "読み取り拒否 " + readPath + "。" + why + " " + retry,
+    text: "読み取り拒否 " + readPath + "。" + why + (root ? " " + retry : ""),
   });
   if (proto.kind === "read.request") {
     const problem = policy(root, readPath);
-    if (problem) return deny(problem);
+    if (problem) return { ...deny(problem), ...(!root && { readCode: "unconfigured" }) };
     if (created.mode === "cloud" || created.agent === "claude-cloud")
       return deny("ローカルスレッド専用です。");
     return {
@@ -167,6 +174,7 @@ export function readOperation(
   if (proto.kind === "read.revoke")
     return {
       ...message,
+      ...(delivering && { kind: "read.revoked" }),
       readAction: "revoke",
       text: "読み取り許可を取り消しました。" + readPath + "。" + proto.reason + " " + retry,
     };

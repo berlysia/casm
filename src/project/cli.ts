@@ -1,4 +1,5 @@
 // casm project: CLI commands (project init, thread, answer, say, inbox, hub, coordinator).
+import { controlQueue, queueAction } from "./reroute.ts";
 import { createInterface } from "node:readline/promises";
 import { describePlan } from "./types.ts";
 import { prepareDelivery } from "./delivery.ts";
@@ -40,6 +41,7 @@ import {
   threadListJson,
   threadListText,
   threadText,
+  threadHint,
 } from "./render.ts";
 import { putByPerson, listShelf } from "./files.ts";
 import { deleteTopic, indexText, topicBody, writeByPerson } from "./memory.ts";
@@ -153,6 +155,8 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   project verify <name> [--off | [--timeout <sec>] -- <command> [args...]]   (person only; the hub runs it on each review_ready branch)
   project instructions <name> [--off | -- <https-url|absolute-path>...]   (person only; read again on every turn)
   thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
+  thread reroute <project> <thread> <seq[,seq...]> [--now]
+  thread withdraw <project> <thread> <seq[,seq...]>
   thread send <project> <thread> [--reply-to <seq>] -- <message|->
   thread list <project> [--json]
   thread read <project> <thread> [--json]
@@ -246,6 +250,8 @@ ${START}
 使い方:
   casm thread list <project> [--json]
   casm thread read <project> <thread> [--json]
+  casm thread reroute <project> <thread> <seq[,seq...]> [--now]   （本人のみ。既定は元枝の取り込みを待つ）
+  casm thread withdraw <project> <thread> <seq[,seq...]>   （本人のみ。未配達の発言を取り下げる）
   casm thread send <project> <thread> [--reply-to <seq>] -- <message|->
   casm thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place]
                   [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
@@ -723,6 +729,25 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       json({ seq: event.seq, targetRef: event.targetRef });
       return 0;
     }
+    if (sub === "reroute" || sub === "withdraw") {
+      const parsed = parse(rest, [], sub === "reroute" ? ["--now"] : []);
+      const [project, thread, ids] = positionals(
+        parsed,
+        3,
+        "casm thread " + sub + " <project> <thread> <seq[,seq...]>",
+      );
+      checkName(project!);
+      checkThread(thread!);
+      if (!/^[1-9]\d*(,[1-9]\d*)*$/.test(ids!)) throw failure(2, "Invalid message seqs");
+      const action = queueAction(
+        sub,
+        ids!.split(",").map(Number),
+        sub === "reroute" ? !parsed.flags.has("--now") : undefined,
+      );
+      requireHuman(process.env, tty(), "thread " + sub);
+      json(controlQueue(dir, project!, thread!, action, { assurance: "tty" }));
+      return 0;
+    }
     if (sub === "send") {
       const parsed = parse(
         rest,
@@ -757,7 +782,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       readConfig(dir, project!);
       const list = allThreads(dir, project!);
       if (parsed.flags.has("--json")) json(threadListJson(list));
-      else process.stdout.write(threadListText(list));
+      else process.stdout.write(threadListText(list, project!));
       return 0;
     }
     if (sub === "read") {
@@ -765,10 +790,13 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       const [project, thread] = positionals(parsed, 2, "casm thread read <project> <thread>");
       checkName(project!);
       checkThread(thread!);
-      threadView(dir, project!, thread!);
+      const view = threadView(dir, project!, thread!);
       const events = threadEvents(readEvents(dir, project!), thread!);
       if (parsed.flags.has("--json")) json(events);
-      else process.stdout.write(threadText(events));
+      else {
+        const hint = threadHint(view, project!);
+        process.stdout.write(threadText(events) + (hint ? hint + "\n" : ""));
+      }
       return 0;
     }
     if (sub === "close") {
@@ -806,7 +834,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     }
     throw failure(
       2,
-      `usage: casm thread new|send|list|read|target|close ... (unknown subcommand: ${sub})`,
+      `usage: casm thread new|send|reroute|withdraw|list|read|target|close ... (unknown subcommand: ${sub})`,
     );
   },
   say: async (args) => {

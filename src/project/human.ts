@@ -1,6 +1,6 @@
 import { attachmentIds, snapshotAttachments } from "./files.ts";
 import { queueIndex } from "./queue-state.ts";
-import { approvedDelivery } from "./delivery-state.ts";
+import { approvedDelivery, pendingInputReason } from "./delivery-state.ts";
 // casm project: entry points that record the person's own word (answer, close, human send/say).
 // The check is a fence, not a boundary: a process with the user's uid can allocate a terminal and
 // clear these variables. Stage 5 adds presence-bound approval; until then assurance is "tty".
@@ -202,6 +202,22 @@ function writeMessage(
     )
       throw failure(4, "Wait three seconds between interrupts");
     if (ids.length) message.attachments = snapshotAttachments(dir, project, ids, "message");
+    const approval = approvedDelivery(events, thread);
+    if (approval) {
+      if (author.origin !== "human" && !author.vouched)
+        throw failure(4, "納品中です。別スレッドを起票してください");
+      return [
+        message,
+        {
+          kind: "delivery.progress",
+          origin: "hub",
+          thread,
+          stage: "review",
+          reason: pendingInputReason,
+          approval: approval.seq,
+        },
+      ];
+    }
     if (!interrupt) return [message];
     const record = view.casmId ? lookup(view.casmId) : null;
     return record?.status === "running"

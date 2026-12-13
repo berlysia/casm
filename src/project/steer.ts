@@ -1,4 +1,12 @@
-import { steerDir, steerInbox, CLAIMED, names, readJson, type Inbox } from "./steer-inbox.ts";
+import {
+  retract,
+  steerDir,
+  steerInbox,
+  CLAIMED,
+  names,
+  readJson,
+  type Inbox,
+} from "./steer-inbox.ts";
 export { steerDir, steerInbox, type Inbox } from "./steer-inbox.ts";
 // casm project: messages for a thread whose turn is still running. Without this they wait for the
 // turn to end, so the coordinator or the person cannot steer a thread while it works.
@@ -10,15 +18,7 @@ export { steerDir, steerInbox, type Inbox } from "./steer-inbox.ts";
 // agy and OpenCode have no such hook: the hub interrupts their turn, and the next wake resumes it
 // with the messages. Claimed hooks carry provenance into subsequent worker output.
 import { spawnSync } from "node:child_process";
-import {
-  accessSync,
-  constants,
-  mkdirSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  statSync,
-} from "node:fs";
+import { accessSync, constants, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { claimDelivery, finishClaim, reserveInterrupt } from "./queue-control.ts";
 import { queueIndex } from "./queue-state.ts";
@@ -145,19 +145,6 @@ export function collectClaims(dir: string, project: string): number {
     collected += 1;
   }
   return collected;
-}
-
-// Takes back an unclaimed inbox. False when a hook claimed it first (collect it, then retry).
-function retract(path: string): boolean {
-  const taken = `${path}.retract`;
-  try {
-    renameSync(path, taken);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-    throw error;
-  }
-  rmSync(taken, { force: true });
-  return true;
 }
 
 // An inbox outlives its turn when the turn ended without another tool call. The next wake carries

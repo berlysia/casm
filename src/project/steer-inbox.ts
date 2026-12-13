@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { renameSync, rmSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 export function steerDir(dir: string): string {
   return join(dir, "steer");
@@ -47,4 +47,17 @@ export function legacyReservations(dir: string, project: string): number[] {
   for (const name of names(dir)) if (name.endsWith(".json")) inspect(name);
   for (const name of names(dir)) if (CLAIMED.test(name)) inspect(name);
   return reserved;
+}
+
+// Takes back an unclaimed inbox. False when a hook claimed it first (collect it, then retry).
+export function retract(path: string): boolean {
+  const taken = `${path}.retract`;
+  try {
+    renameSync(path, taken);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  rmSync(taken, { force: true });
+  return true;
 }

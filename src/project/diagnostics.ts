@@ -3,6 +3,7 @@ import { isMissing, keyedLockHeld } from "../state.ts";
 import { compacting } from "./compact.ts";
 import { approvedDelivery } from "./delivery-state.ts";
 import {
+  isThreadRequest,
   cardsOf,
   currentSession,
   deriveAll,
@@ -23,12 +24,11 @@ import type {
   DiagnosticsResponse,
   PendingRequestItem,
   ThreadDiagnostic,
-  ThreadDisplay,
   UndeliveredCounts,
 } from "./web/types.ts";
 
 import { activeSlots, deliveryBatch, priorityOf, selectSlot, type Priority } from "./scheduler.ts";
-import { STATE_LABELS } from "./thread-state.ts";
+import { threadDisplay } from "./thread-state.ts";
 
 type Hub = DiagnosticsResponse["hub"];
 
@@ -172,7 +172,7 @@ export function unhandledRequests(events: Event[]) {
     if (e.kind === "thread.created" && typeof e.requestSeq === "number") handled.add(e.requestSeq);
     if (e.kind === "thread.refused" && typeof e.about === "number") handled.add(e.about);
   }
-  const requests = events.filter((e) => e.kind === "thread.requested" && !handled.has(e.seq));
+  const requests = events.filter((e) => isThreadRequest(e) && !handled.has(e.seq));
   const gates = new Map<number, string>();
   if (requests.length) {
     for (const card of cardsOf(events).values()) {
@@ -221,7 +221,9 @@ function pendingRequests(events: Event[], hub: Hub, operations: string[]): Pendi
 export function waitingDependencies(view: ThreadView, byThread: Map<string, ThreadView>) {
   return view.after.flatMap((id) => {
     const dep = byThread.get(id);
-    return dep && dep.state !== "done" && dep.state !== "review_ready" ? [dep] : [];
+    return dep && dep.state !== "done" && (view.waitDelivery || dep.state !== "review_ready")
+      ? [dep]
+      : [];
   });
 }
 
@@ -368,7 +370,9 @@ function blockFor(
           ? `先行スレッド（${failed.thread}）の失敗理由を確認してください。次の巡回でこのスレッドにも失敗が記録されます。`
           : attention.length
             ? `先行スレッド（${attention.map((d) => d.thread).join("、")}）を開いて対応状況を確認してください。`
-            : "先行スレッドがレビュー待ちか完了になると自動で起動します。",
+            : view.waitDelivery
+              ? "元の枝が取り込まれると自動で起動します。"
+              : "先行スレッドがレビュー待ちか完了になると自動で起動します。",
       };
     }
   }
@@ -451,59 +455,6 @@ function blockFor(
   return null;
 }
 
-function displayFor(
-  view: ThreadView,
-  mine: Event[],
-  block: DiagnosticBlock | null,
-  events: Event[],
-): ThreadDisplay {
-  const base: ThreadDisplay = {
-    state: view.state,
-    label: STATE_LABELS[view.state],
-    reason: block?.kind ?? null,
-    summary: block?.summary ?? view.reason,
-    action: block?.action ?? null,
-    cardId: null,
-    rejection: null,
-  };
-  if (view.state === "done") return base;
-  const card = view.cards.find(isOpen);
-  if (card)
-    return {
-      ...base,
-      state: "awaiting_answer",
-      label: "回答待ち",
-      reason: "blocked_card",
-      summary: "カードの回答を待っています",
-      action: "answer_card",
-      cardId: card.card,
-    };
-  if (view.undelivered.length && !["working", "waiting", "failed"].includes(view.state)) {
-    if (approvedDelivery(events, view.thread))
-      return { ...base, state: "delivering", label: "納品中" };
-    return { ...base, state: "resume_pending", label: "再開待ち" };
-  }
-  if (view.state !== "blocked") return base;
-  const turn = mine.findLast((e) => e.kind === "turn.finished" && e.casmId === view.casmId);
-  const rejected =
-    turn &&
-    mine.findLast(
-      (e) => e.kind === "protocol.rejected" && e.casmId === view.casmId && e.turn === turn.turn,
-    );
-  const rejection = typeof rejected?.reason === "string" ? rejected.reason : null;
-  return {
-    ...base,
-    state: "no_question",
-    label: "質問なし",
-    action: "send_to_resume",
-    rejection,
-    reason: rejection ? "protocol_rejected" : "no_card",
-    summary: rejection
-      ? "指示行が拒否されました（" + rejection + "）。メッセージを送ると再開します。"
-      : "未回答のカードがありません。メッセージを送ると再開します。",
-  };
-}
-
 export function diagnoseProject(
   config: ProjectConfig,
   events: Event[],
@@ -528,7 +479,15 @@ export function diagnoseProject(
       ...deliveryHistory(mine),
     };
     const block = blockFor(view, detail, context);
-    return { ...detail, block, display: displayFor(view, mine, block, events) };
+    return {
+      ...detail,
+      block,
+      display: threadDisplay(
+        view,
+        block,
+        !!view.undelivered.length && !!approvedDelivery(events, view.thread),
+      ),
+    };
   };
   return {
     hub,

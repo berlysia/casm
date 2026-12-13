@@ -1,7 +1,13 @@
 // casm project: thread and card state, derived from the ledger and each thread's casm record.
 // Nothing here writes; the hub and the CLI act on what this returns.
+import { readNotice, threadDisplay, turnRejection } from "./thread-state.ts";
 import { queueIndex } from "./queue-state.ts";
-import { approvedDelivery, deliveryState } from "./delivery-state.ts";
+import {
+  approvedDelivery,
+  deliveryState,
+  clearedDeliveryBlock,
+  pendingInputReason,
+} from "./delivery-state.ts";
 import { createHash } from "node:crypto";
 import type { SessionRecord } from "../state.ts";
 import { COORD, LEDGER_VERSION } from "./store.ts";
@@ -51,10 +57,12 @@ export const KNOWN = new Set([
   "ask",
   "state",
   "read.refused",
+  "read.revoked",
   "protocol.rejected",
   "turn.finished",
   "message",
   "message.withdrawn",
+  "message.rerouted",
   "message.promoted",
   "queue.claimed",
   "queue.released",
@@ -170,6 +178,9 @@ export function currentSession(events: Event[], thread: string): Event | null {
     )
       current = event;
   return current;
+}
+export function isThreadRequest(event: Event) {
+  return event.kind === "thread.requested" || event.kind === "message.rerouted";
 }
 export function threadIds(events: Event[]): string[] {
   const ids: string[] = [];
@@ -341,8 +352,23 @@ export function deriveThread(
     state = declared === undefined ? "idle" : (declared.state as ThreadState);
     if (declared !== undefined) reason = (declared.reason as string) ?? null;
   }
+  // Only a delivery in this session and turn can explain the current work or stop.
+  const turn = state === "working" ? turnsFinished.length + 1 : lastTurn?.turn;
+  const receivedAnswer =
+    (state === "working" || state === "blocked") &&
+    mine.some(
+      (e) =>
+        e.kind === "delivered" &&
+        e.casmId === casmId &&
+        e.turn === turn &&
+        (e.seqs as number[]).some(
+          (seq) => delivered.has(seq) && myCards.some((c) => c.answered?.seq === seq),
+        ),
+    );
+  const notice = readNotice(events, thread, casmId, turn, state, undelivered, delivered);
+  const rejection = state === "blocked" && lastTurn && turnRejection(mine, thread, casmId, turn);
   // Coordinator provenance belongs to individual inputs and outputs, never to the session.
-  const provenance = thread === COORD ? [] : mine;
+  const provenance = thread === COORD ? [] : mine.filter((e) => e.kind !== "message.rerouted");
   const posts = mine.filter((e) => e.kind === "post");
   const progress = mine.findLast((e) => e.kind === "progress");
   const selection = mine.findLast(
@@ -355,7 +381,7 @@ export function deriveThread(
       : (mine.findLast((e) => e.kind === "thread.base") ?? created);
   return {
     thread,
-    delivery: deliveryState(mine, record, state),
+    delivery: deliveryState(mine, record, state, undelivered.length > 0),
     role: created?.role === "coordinator" || thread === COORD ? "coordinator" : "thread",
     title: (created?.title as string) ?? (thread === COORD ? "調整役" : thread),
     agent: (session?.agent as string) ?? (created?.agent as string) ?? "",
@@ -374,6 +400,9 @@ export function deriveThread(
     progress: (progress?.items as { text: string; status: string }[]) ?? null,
     cards: myCards,
     undelivered,
+    ...(notice && { readNotice: notice }),
+    ...(receivedAnswer && { receivedAnswer }),
+    ...(rejection && { turnRejection: rejection }),
     rejected: mine.filter((e) => e.kind === "protocol.rejected").length,
     inheritedTainted: provenance.some(
       (e) =>
@@ -390,6 +419,12 @@ export function deriveThread(
     turns: turnsFinished.length,
     lastHumanSeq,
     autonomousWakes,
+    ...(created?.waitDelivery === true && { waitDelivery: true }),
+    ...(closed && {
+      adopted: mine.some(
+        (e) => e.kind === "thread.closed" && e.verdict === "adopted" && !!e.merged,
+      ),
+    }),
     after: Array.isArray(created?.after) ? (created.after as string[]) : [],
   };
 }
@@ -400,18 +435,24 @@ export function deriveAll(events: Event[], recordOf: RecordLookup): ThreadView[]
   return ids.map((thread) => deriveThread(events, thread, recordOf, cards));
 }
 
-export function deliveryGate(events: Event[], thread: string) {
+export function deliveryGate(
+  events: Event[],
+  thread: string,
+  pending = deriveThread(events, thread, () => null).undelivered.length > 0,
+) {
   const last = events.findLast(
     (e) =>
       e.thread === thread &&
       ["delivery.gate", "delivery.progress", "delivery.approved", "thread.closed"].includes(e.kind),
   );
-  return last?.kind === "delivery.gate" ? last : undefined;
+  return last?.kind === "delivery.gate" && !clearedDeliveryBlock(events, last, pending)
+    ? last
+    : undefined;
 }
 
 export function automaticBlock(view: ThreadView) {
   if (view.cards.some(isOpen)) return "未回答のカードがあります";
-  if (view.undelivered.length) return "未配達の入力があります";
+  if (view.undelivered.length) return pendingInputReason;
   if (view.rejected) return "プロトコル拒否があります";
   if (view.directTainted) return "スレッドが直接外部を参照しました";
 }
@@ -445,7 +486,7 @@ export function deliveryAutomation(
   const block = automaticBlock(view);
   if (block) return excluded(block);
   if (view.state !== "review_ready") return excluded("スレッドがレビュー待ちの状態ではありません");
-  const gate = deliveryGate(events, thread);
+  const gate = deliveryGate(events, thread, view.undelivered.length > 0);
   if (gate && !verifying) return excluded(String(gate.reason));
   return { state: "waiting" };
 }
@@ -460,11 +501,12 @@ export function decisionsOf(
   for (const view of views) {
     const { thread, title, delivery } = view;
     const open = view.cards.filter(isOpen);
+    const display = threadDisplay(view);
     if (view.state !== "done" && view.state !== "failed")
       for (const card of open)
         items.push({ id: card.card, kind: "ask", thread, title, reason: card.question, card });
     if (ssh?.operations.includes(thread)) continue;
-    const gate = deliveryGate(events, thread);
+    const gate = deliveryGate(events, thread, view.undelivered.length > 0);
     if (
       delivery &&
       (["stopped", "cleanup", "legacy"].includes(delivery.stage) ||
@@ -503,14 +545,17 @@ export function decisionsOf(
       });
     } else if (
       view.state === "failed" ||
-      (["paused", "blocked"].includes(view.state) && !open.length)
+      (view.state === "paused" && !open.length) ||
+      display.state === "read_setup" ||
+      display.state === "no_question"
     ) {
       items.push({
         kind: "stop",
         id: "stop:" + thread,
         thread,
         title,
-        reason: view.reason ?? "作業が停止しています",
+        reason:
+          (view.state === "blocked" ? display.summary : view.reason) ?? "作業が停止しています",
         stage: view.state,
       });
     }

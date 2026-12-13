@@ -1,3 +1,6 @@
+import { eventBody, wakeBody } from "../src/project/body.ts";
+import { read } from "../src/project/protocol.ts";
+import { threadListText, threadHint } from "../src/project/render.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -70,7 +73,7 @@ function fixture(t: TestContext) {
       deriveAll(events, (id) => (id === record.casmId ? record : null)),
       { ...hub, ...over },
     );
-  return { config, record, add, create, diagnose };
+  return { config, record, add, create, diagnose, events };
 }
 function block(
   diagnostic: ThreadDiagnostic,
@@ -464,4 +467,144 @@ test("HTTP diagnostics count live workers across projects and preserve the inbox
     archived: { projectId: archived.projectId, revision: archived.revision },
     hub: { running: true },
   });
+});
+
+test("answers only explain the turn that received them, including a second stop", (t) => {
+  const { record, add, create, diagnose } = fixture(t);
+  create(T);
+  const turn = { thread: T, casmId: record.casmId, turn: 1 };
+  const card = add("ask", {
+    ...turn,
+    origin: "agent",
+    question: "続けますか",
+    options,
+    recommended: 0,
+  });
+  add("state", { ...turn, state: "blocked", reason: "以前の理由" });
+  add("turn.finished", { ...turn, status: "done" });
+  const display = () => diagnose().threads[T]!.display!;
+  assert.equal(display().state, "awaiting_answer");
+  const answer = add("card.answered", {
+    thread: T,
+    card: "c-" + card.seq,
+    origin: "human",
+    option: 1,
+    label: "はい",
+  });
+  assert.equal(display().answer, "pending");
+  assert.doesNotMatch(display().summary!, /以前の理由/);
+  record.status = "running";
+  assert.equal(display().answer, "pending");
+  turn.turn++;
+  add("delivered", { ...turn, seqs: [answer.seq] });
+  assert.equal(display().answer, "working");
+  record.status = "done";
+  add("state", { ...turn, state: "blocked", reason: "保存先を待っています" });
+  add("turn.finished", { ...turn, status: "done" });
+  assert.equal(display().answer, "stopped");
+  assert.match(display().summary!, /回答が届いた後.*保存先を待っています.*送って/);
+  turn.turn++;
+  add("state", { ...turn, state: "blocked" });
+  add("turn.finished", { ...turn, status: "done" });
+  assert.equal(display().answer, undefined);
+  assert.match(display().summary!, /停止理由は不明/);
+});
+
+test("rejected questions are explained to the person, coordinator and next wake", (t) => {
+  const { record, add, create, diagnose, events } = fixture(t);
+  create(T);
+  const turn = { thread: T, casmId: record.casmId, turn: 1 };
+  const { reason } = read(
+    "@casm " + JSON.stringify({ kind: "ask", question: "あ".repeat(605), options, recommended: 0 }),
+    "thread",
+  ).rejected[0]!;
+  add("protocol.rejected", { ...turn, reason });
+  add("protocol.rejected", { ...turn, reason: "not JSON" });
+  add("state", { ...turn, state: "blocked", reason: "合意待ち" });
+  add("turn.finished", { ...turn, status: "done" });
+  const report = add("report", { about: T, casmId: turn.casmId, turn: 1, state: "blocked" });
+  const display = diagnose().threads[T]!.display!;
+  assert.equal(display.state, "no_question");
+  assert.match(display.summary!, /届いていません.*605文字.*300文字.*再送/);
+  const view = deriveAll(events, () => record).find((v) => v.thread === T)!;
+  const views = new Map([[T, view]]);
+  for (const text of [
+    eventBody(report, new Map(), views, events).text,
+    wakeBody("demo", T, [], new Map(), views, events).text,
+    threadListText([view], "demo"),
+    threadHint(view, "demo"),
+  ])
+    assert.match(text, /605文字.*300文字/);
+  turn.turn++;
+  add("ask", { ...turn, origin: "agent", question: "続けますか", options, recommended: 0 });
+  add("turn.finished", { ...turn, status: "done" });
+  assert.equal(diagnose().threads[T]!.display!.state, "awaiting_answer");
+});
+
+test("legacy rejections identify only known question errors and never invent lengths", (t) => {
+  const { record, add, create, diagnose } = fixture(t);
+  create(T);
+  for (const [turn, reason] of [
+    [1, "bad question"],
+    [2, "not JSON"],
+  ] as const) {
+    const context = { thread: T, casmId: record.casmId, turn };
+    add("protocol.rejected", { ...context, reason });
+    add("state", { ...context, state: "blocked" });
+    add("turn.finished", { ...context, status: "done" });
+    const summary = diagnose().threads[T]!.display!.summary!;
+    assert.doesNotMatch(summary, /bad question|605|not JSON/);
+    if (turn === 1) assert.match(summary, /届いていません.*1〜300文字.*再送/);
+    else assert.doesNotMatch(summary, /再送/);
+  }
+});
+
+test("read notices give the same next step on the CLI and in diagnostics", (t) => {
+  for (const [readAction, fields, expected] of [
+    ["grant", { expiresAt: Date.now() + 86400000 }, /調整役が許可.*スレッドが資料/],
+    ["grant", { expiresAt: 1 }, /期限が切れ.*再申請/],
+    ["deny", {}, /拒否.*再申請/],
+    ["deny", { readCode: "unconfigured" }, /管理者.*sharedReadRoot.*再申請/],
+    ["revoke", {}, /取り消し.*再申請/],
+  ] as const) {
+    const { record, add, create, events, diagnose } = fixture(t);
+    create();
+    create(T);
+    const turn = { thread: T, casmId: record.casmId, turn: 1 };
+    const readPath = "reports/notes.md";
+    const request = add("message", {
+      ...turn,
+      thread: "coord",
+      from: T,
+      readAction: "request",
+      readPath,
+    });
+    add("state", { ...turn, state: "blocked" });
+    add("turn.finished", { ...turn, status: "done" });
+    const display = () => diagnose().threads[T]!.display!;
+    const hint = () =>
+      threadHint(
+        deriveAll(events, () => record).find((v) => v.thread === T)!,
+        "demo",
+      );
+    assert.equal(display().state, "read_wait");
+    assert.match(hint(), /notes.md.*調整役の許可.*操作は不要/);
+    const decision = add("message", {
+      thread: T,
+      from: "coord",
+      readAction,
+      readRequest: request.seq,
+      readPath,
+      ...fields,
+    });
+    assert.match(display().summary!, expected);
+    assert.match(hint(), expected);
+    add("delivered", { ...turn, turn: 2, seqs: [decision.seq] });
+    add("state", { ...turn, turn: 2, state: "blocked" });
+    add("turn.finished", { ...turn, turn: 2, status: "done" });
+    assert.equal(display().state, "read_setup");
+    add("state", { ...turn, turn: 3, state: "blocked" });
+    add("turn.finished", { ...turn, turn: 3, status: "done" });
+    assert.equal(display().state, "no_question");
+  }
 });

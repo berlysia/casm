@@ -3,6 +3,8 @@
 // skipped at the end. The final read happens before the record is saved as finished, so the
 // ledger never lags a finished turn even without a hub.
 import { readOperation } from "./shared-read.ts";
+import { queueOperation, queueAction } from "./reroute.ts";
+import { approvedDelivery } from "./delivery-state.ts";
 import { join } from "node:path";
 import { CLAIMED, names, readJson, steerDir, type Inbox } from "./steer-inbox.ts";
 import { errorMessage } from "../state.ts";
@@ -129,6 +131,8 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
       };
     }
     case "thread.send": {
+      if (approvedDelivery(events, String(fields.thread)))
+        return "納品中です。別スレッドを起票してください";
       const problem = threadProblem(events, fields.thread as string);
       if (problem !== null) return problem;
       const lookup = recordLookup(context.dir);
@@ -149,6 +153,8 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
     }
     case "send": {
       const to = fields.to as string;
+      if (approvedDelivery(events, to))
+        return "納品中です。調整役に別スレッドの起票を依頼してください";
       if (to === self) return "send to self";
       const problem = threadProblem(events, to);
       if (problem !== null) return problem;
@@ -244,6 +250,41 @@ function eventsFor(
     }
     if (defer && proto.kind === "file.put") {
       defer.push(proto);
+      continue;
+    }
+    if (proto.kind === "message.reroute" || proto.kind === "message.withdraw") {
+      try {
+        const input = queueAction(
+          proto.kind === "message.reroute" ? "reroute" : "withdraw",
+          proto.seqs,
+          proto.waitDelivery,
+        );
+        if (out.some((e) => Array.isArray(e.seqs) && e.seqs.some((n) => input.seqs.includes(n))))
+          throw new Error("duplicate message control");
+        out.push(
+          queueOperation(
+            context.dir,
+            context.record.project!.name,
+            events,
+            String(proto.thread),
+            input,
+            {
+              origin: "agent",
+              casmId: context.record.casmId,
+              turn: context.turn,
+              tainted: context.tainted,
+            },
+          ),
+        );
+      } catch (error) {
+        out.push(
+          rejection(
+            context,
+            errorMessage(error as Error),
+            Buffer.byteLength(PREFIX + JSON.stringify(proto)),
+          ),
+        );
+      }
       continue;
     }
     let event = toEvent(proto, context, events);

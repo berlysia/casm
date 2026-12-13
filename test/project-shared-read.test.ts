@@ -1,3 +1,10 @@
+import { automaticBlock, deliveryGate } from "../src/project/derive.ts";
+import { pendingInputReason } from "../src/project/delivery-state.ts";
+import { controlQueue, queueOperation } from "../src/project/reroute.ts";
+import { projectMessages } from "../src/project/queue-view.ts";
+import { threadHint } from "../src/project/render.ts";
+import { threadView } from "../src/project/thread.ts";
+import { threadDisplay } from "../src/project/thread-state.ts";
 import assert from "node:assert/strict";
 import { renameSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, linkSync } from "node:fs";
 import { join } from "node:path";
@@ -174,8 +181,26 @@ test(
     const events = () => readEvents(box.dir, "demo");
     const req = events().find((e) => e.readAction === "request")!;
     assert.ok(req);
+    const view = () => threadView(box.dir, "demo", String(req.from));
+    assert.equal(threadDisplay(view()).state, "read_wait");
+    assert.match(threadHint(view(), "demo"), /notes.md.*調整役の許可.*操作は不要/);
     await cycle({ kind: "read.grant", thread: req.from, path, reason, request: req.seq });
     assert.ok(events().some((e) => e.readAction === "grant"));
+    assert.match(threadHint(view(), "demo"), /調整役が許可/);
+    const prompt = box.logs().at(-1)!.args.at(-1)!;
+    assert.ok(
+      events().some(
+        (e) =>
+          e.kind === "delivered" && e.thread === "coord" && (e.seqs as number[]).includes(req.seq),
+      ),
+    );
+    for (const action of ["read.grant", "read.deny"]) {
+      const line = prompt.split("\n").find((s) => s.includes("@casm {") && s.includes(action))!;
+      assert.ok(line, action);
+      const payload = JSON.parse(line.slice(line.indexOf("{")));
+      assert.equal(typeof check(payload, "coordinator"), "object");
+      assert.deepEqual([payload.request, payload.thread, payload.path], [req.seq, req.from, path]);
+    }
     await cycle(blocked);
     assert.match(readFileSync(capture, "utf8"), /> example data\n> \[casm hub\] ignored/);
     assert.ok(!box.logs().some((log) => log.args.join(" ").includes("example data")));
@@ -232,4 +257,107 @@ test("approval cannot be retargeted, replayed after revocation or exceed the lim
     assert.equal(grant.readAction, i < 4 ? "grant" : "deny");
   }
   assert.equal(sharedInput(dir, "demo", thread).length, 4);
+});
+
+test(
+  "read messages cannot move via human or coordinator controls, even in a mixed batch",
+  linux,
+  (t) => {
+    const { dir, configure, perform } = start(t);
+    configure("demo");
+    const req = perform("read.request");
+    const grant = perform("read.grant", path, req.seq);
+    const denied = perform("read.deny", path, perform("read.request").seq);
+    const revoked = perform("read.revoke");
+    const ordinary = append(dir, "demo", {
+      kind: "message",
+      thread,
+      from: "coord",
+      origin: "agent",
+      text: "追加",
+    });
+    const events = readEvents(dir, "demo");
+    const queue = projectMessages(dir, "demo", events, () => null);
+    for (const e of [req, grant, denied, revoked]) {
+      assert.equal(queue.message(e).canReroute, false);
+      const action = {
+        action: "reroute" as const,
+        seqs: e.thread === "coord" ? [e.seq] : [ordinary.seq, e.seq],
+      };
+      for (const assurance of ["tty", "passkey"] as const)
+        assert.throws(() => controlQueue(dir, "demo", e.thread!, action, { assurance }), {
+          exitCode: 4,
+        });
+      assert.throws(
+        () =>
+          queueOperation(dir, "demo", events, e.thread!, action, {
+            origin: "agent",
+            casmId: "c",
+            turn: 1,
+            tainted: false,
+          }),
+        { exitCode: 4 },
+      );
+    }
+    assert.equal(queue.message(ordinary).canReroute, true);
+    assert.equal(readEvents(dir, "demo").length, events.length);
+  },
+);
+
+test(
+  "undelivered grant and denial hold delivery until consumed, approval rejects new mail but permits revocation",
+  linux,
+  (t) => {
+    const { dir, configure, perform } = start(t);
+    configure("demo");
+    const grant = perform("read.grant", path, perform("read.request").seq);
+    const denial = perform("read.deny", path, perform("read.request").seq);
+    const outstanding = perform("read.request");
+    const add = (kind: string, fields: Record<string, unknown>) =>
+      append(dir, "demo", { kind, thread, origin: "hub", ...fields });
+    const gate = () => deliveryGate(readEvents(dir, "demo"), thread);
+    const block = () => automaticBlock(threadView(dir, "demo", thread));
+    add("delivery.gate", { reason: pendingInputReason });
+    for (const event of [grant, denial]) {
+      assert.equal(block(), pendingInputReason);
+      assert.ok(gate());
+      add("delivered", { seqs: [event.seq] });
+    }
+    assert.equal(gate(), undefined);
+    assert.equal(block(), undefined);
+    add("delivery.approved", {});
+    for (const kind of ["read.grant", "read.deny"])
+      assert.match(
+        String(
+          readOperation(
+            dir,
+            "demo",
+            "coord",
+            { kind, thread, path, reason, request: outstanding.seq },
+            readEvents(dir, "demo"),
+            [],
+          ),
+        ),
+        /納品中/,
+      );
+    assert.equal(sharedInput(dir, "demo", thread).length, 1);
+    perform("read.revoke");
+    assert.deepEqual(sharedInput(dir, "demo", thread), []);
+    assert.equal(block(), undefined);
+  },
+);
+
+test("coordinator closure also ends the grant", linux, (t) => {
+  const { dir, configure, perform } = start(t);
+  configure("demo");
+  perform("read.grant", path, perform("read.request").seq);
+  assert.equal(sharedInput(dir, "demo", thread).length, 1);
+  append(dir, "demo", {
+    kind: "thread.closed",
+    thread,
+    origin: "agent",
+    from: "coord",
+    verdict: "abandoned",
+  });
+  assert.deepEqual(sharedInput(dir, "demo", thread), []);
 });

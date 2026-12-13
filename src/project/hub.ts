@@ -49,7 +49,15 @@ import {
   wakeDecision,
   wakeHistory,
 } from "./diagnostics.ts";
-import { cardsOf, deriveAll, deriveThread, isOpen, reviewReport, visible } from "./derive.ts";
+import {
+  isThreadRequest,
+  cardsOf,
+  deriveAll,
+  deriveThread,
+  isOpen,
+  reviewReport,
+  visible,
+} from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
 import {
   append,
@@ -130,6 +138,7 @@ function reports(
       origin: "hub",
       thread,
       about: view.thread,
+      ...(state === "blocked" && !card && view.readNotice && { readNotice: view.readNotice }),
       state,
       casmId: view.casmId,
       turn: view.turns,
@@ -616,7 +625,7 @@ async function prepare(
         run: async () => {
           const canStart = () =>
             !stopping() && selectSlot(activeSlots(dir, limits(options)).slots, "work") !== null;
-          if (event.kind === "thread.requested") {
+          if (isThreadRequest(event)) {
             const count = await processRequests(
               dir,
               env,
@@ -647,6 +656,9 @@ async function prepare(
     if (unhandledRequests(requestEvents).some((request) => request.cardId === null))
       await processRequests(dir, env, project, config, collect, ssh);
     if (stopping()) return;
+    // Fold hook receipts before delivery eligibility and before waking a later turn.
+    collectClaims(dir, project);
+    retractStale(dir, project, recordLookup(dir));
     limitSends(dir, project, config);
     // A speculative preview can expand a conflict and wake both recipients.
     // Defer it until the review passes. Never delay an approved or ongoing delivery.
@@ -674,10 +686,6 @@ async function prepare(
     );
     reportAndClose(review.list, dir, project, config, env, ssh);
     await interruptCoordinator(dir, project, env);
-    // Messages for running threads: claimed injections are recorded, stale inboxes taken back
-    // before any wake below can start a later turn, then new messages are steered in.
-    collectClaims(dir, project);
-    retractStale(dir, project, recordLookup(dir));
     {
       const running = views(dir, project);
       await steerRunning(dir, env, project, running.list, running.events, recordLookup(dir));
