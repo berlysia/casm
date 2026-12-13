@@ -2,6 +2,7 @@
 // while the turn runs (stage 2) and again from the final result; a line already taken live is
 // skipped at the end. The final read happens before the record is saved as finished, so the
 // ledger never lags a finished turn even without a hub.
+import { readOperation } from "./shared-read.ts";
 import { join } from "node:path";
 import { CLAIMED, names, readJson, steerDir, type Inbox } from "./steer-inbox.ts";
 import { errorMessage } from "../state.ts";
@@ -231,6 +232,16 @@ function eventsFor(
   inheritHook(context, events);
   const out: NewEvent[] = [];
   for (const proto of parsed.events) {
+    if (proto.kind.startsWith("read.")) {
+      const binding = context.record.project!;
+      const result = readOperation(context.dir, binding.name, binding.thread, proto, events, out);
+      out.push(
+        typeof result === "string"
+          ? rejection(context, result, Buffer.byteLength(PREFIX + JSON.stringify(proto)))
+          : { ...result, casmId: context.record.casmId, turn: context.turn },
+      );
+      continue;
+    }
     if (defer && proto.kind === "file.put") {
       defer.push(proto);
       continue;

@@ -219,10 +219,12 @@ export async function steerRunning(
       continue;
     }
     if (mode === null) continue;
-    // Hooks accept text only. Preserve order around attachments until a new CLI turn.
-    const attached = mode === "hook" ? pending.findIndex((e) => e.attachments?.length) : -1;
-    if (attached === 0) continue;
-    if (attached > 0) pending = pending.slice(0, attached);
+    // Read decisions take effect only on launch. Hooks also have to wait for attachments.
+    const barrier = pending.findIndex(
+      (e) => e.readAction !== undefined || (mode === "hook" && e.attachments?.length),
+    );
+    if (barrier === 0) continue;
+    if (barrier > 0) pending = pending.slice(0, barrier);
     const parts = pending.map((event) => eventBody(event, cards, byThread, all, null));
     const tainted = parts.some((part) => part.tainted);
     const seqs = pending.map((event) => event.seq);

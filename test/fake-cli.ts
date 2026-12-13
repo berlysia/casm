@@ -217,6 +217,8 @@ if (cmd.startsWith("torifune")) {
           console.log("malformed JSON");
           return;
         }
+        if (process.env.FAKE_CLAUDE_STDIN && cmd.startsWith("claude") && args.at(-1) === "--")
+          writeFileSync(process.env.FAKE_CLAUDE_STDIN, readFileSync(0));
         if (mode === "stdin-eof") readFileSync(0, "utf8");
         const nativeId = args.includes("--resume")
           ? args[args.indexOf("--resume") + 1]
@@ -268,36 +270,32 @@ if (cmd.startsWith("torifune")) {
           const pArg = args.find((value) => value.startsWith("-p="));
           const agyText = process.env.FAKE_AGY_RESPONSE ?? (pArg ? pArg.slice(3) : result);
           if (process.env.FAKE_WRITE) writeFileSync(process.env.FAKE_WRITE, `${agyText}\n`);
-          console.log(
-            JSON.stringify({
-              event: "init",
-              conversation_id: agyId,
-              init: {
-                tools: JSON.parse(process.env.FAKE_TOOLS || '["view_file"]'),
-              },
-            }),
-          );
+          emitEvent({
+            event: "init",
+            conversation_id: agyId,
+            init: {
+              tools: JSON.parse(process.env.FAKE_TOOLS || '["view_file"]'),
+            },
+          });
           if (process.env.FAKE_AGY_HANG_AFTER_INIT === "1") {
             setInterval(() => {}, 1000);
             return;
           }
           for (const event of JSON.parse(process.env.FAKE_EVENTS || "[]") as object[])
-            console.log(JSON.stringify(event));
+            emitEvent(event);
           if (process.env.FAKE_AGY_OMIT_RESULT !== "1") {
-            console.log(
-              JSON.stringify({
-                event: "result",
-                result: {
-                  conversation_id: agyId,
-                  status: process.env.FAKE_AGY_STATUS || "SUCCESS",
-                  response: agyText,
-                  ...(process.env.FAKE_AGY_ERROR ? { error: process.env.FAKE_AGY_ERROR } : {}),
-                  ...(process.env.FAKE_AGY_DENIED
-                    ? { denied_actions: JSON.parse(process.env.FAKE_AGY_DENIED) }
-                    : {}),
-                },
-              }),
-            );
+            emitEvent({
+              event: "result",
+              result: {
+                conversation_id: agyId,
+                status: process.env.FAKE_AGY_STATUS || "SUCCESS",
+                response: agyText,
+                ...(process.env.FAKE_AGY_ERROR ? { error: process.env.FAKE_AGY_ERROR } : {}),
+                ...(process.env.FAKE_AGY_DENIED
+                  ? { denied_actions: JSON.parse(process.env.FAKE_AGY_DENIED) }
+                  : {}),
+              },
+            });
           }
           if (process.env.FAKE_AGY_EXIT) {
             process.exitCode = Number(process.env.FAKE_AGY_EXIT);

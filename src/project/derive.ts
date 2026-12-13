@@ -50,6 +50,7 @@ export const KNOWN = new Set([
   "progress",
   "ask",
   "state",
+  "read.refused",
   "protocol.rejected",
   "turn.finished",
   "message",
