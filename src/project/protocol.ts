@@ -86,6 +86,13 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       effort: { type: "enum", values: ["low", "medium", "high", "xhigh", "max"], optional: true },
     },
   },
+  "thread.close": {
+    roles: ["coordinator"],
+    fields: {
+      thread: { type: "thread" },
+      reason: { type: "text", min: 1, max: 500 },
+    },
+  },
   "thread.reviewed": {
     roles: ["coordinator"],
     fields: {
@@ -132,6 +139,7 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(head))) return "bad head";
     return String(checks).trim() ? null : "bad checks";
   },
+  "thread.close": (value) => (String(value.reason).trim() ? null : "bad reason"),
   progress: (value) => {
     const items = value.items;
     if (!Array.isArray(items) || items.length < 1 || items.length > 30) return "bad items";
@@ -215,6 +223,8 @@ export function check(value: unknown, role: Role): Proto | string {
     } else {
       if (typeof raw !== "string") return `bad ${name}`;
       const size = field.bytes === true ? Buffer.byteLength(raw, "utf8") : raw.length;
+      if (kind === "ask" && name === "question" && (size < field.min || size > field.max))
+        return `question length ${size} (${field.min}-${field.max})`;
       if (size < field.min || size > field.max) return `bad ${name}`;
       const problem = textProblem(raw, field.newline === true);
       if (problem !== null) return problem;
@@ -261,8 +271,20 @@ export function read(text: string, role: Role, budget: Budget = { lines: 0, byte
       continue;
     }
     const checked = check(value, role);
-    if (typeof checked === "string") rejected.push({ reason: checked, bytes });
-    else events.push(checked);
+    if (typeof checked === "string") {
+      const ask =
+        typeof value === "object" && value !== null && "kind" in value && value.kind === "ask";
+      const close =
+        role === "coordinator" &&
+        typeof value === "object" &&
+        value !== null &&
+        "kind" in value &&
+        value.kind === "thread.close";
+      rejected.push({
+        reason: ask ? "ask: " + checked : close ? "thread.close: " + checked : checked,
+        bytes,
+      });
+    } else events.push(checked);
   }
   return { events, rejected, rest: kept.join("\n").replace(/^\n+|\n+$/g, ""), seen };
 }

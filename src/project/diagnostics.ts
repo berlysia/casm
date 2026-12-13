@@ -6,6 +6,7 @@ import {
   cardsOf,
   currentSession,
   deriveAll,
+  failedDependency,
   isHumanInput,
   isOpen,
   isPersonMessage,
@@ -23,12 +24,11 @@ import type {
   DiagnosticsResponse,
   PendingRequestItem,
   ThreadDiagnostic,
-  ThreadDisplay,
   UndeliveredCounts,
 } from "./web/types.ts";
 
 import { activeSlots, deliveryBatch, priorityOf, selectSlot, type Priority } from "./scheduler.ts";
-import { STATE_LABELS } from "./thread-state.ts";
+import { threadDisplay } from "./thread-state.ts";
 
 type Hub = DiagnosticsResponse["hub"];
 
@@ -221,7 +221,9 @@ function pendingRequests(events: Event[], hub: Hub, operations: string[]): Pendi
 export function waitingDependencies(view: ThreadView, byThread: Map<string, ThreadView>) {
   return view.after.flatMap((id) => {
     const dep = byThread.get(id);
-    return dep && dep.state !== "done" && dep.state !== "review_ready" ? [dep] : [];
+    return dep && (dep.closedFailed || (dep.state !== "done" && dep.state !== "review_ready"))
+      ? [dep]
+      : [];
   });
 }
 
@@ -353,7 +355,7 @@ function blockFor(
   if (wake === "waiting") {
     const deps = waitingDependencies(view, byThread);
     if (deps.length) {
-      const failed = deps.find((dep) => dep.state === "failed");
+      const failed = deps.find(failedDependency);
       const attention = deps.filter((dep) => {
         const decision = wakeDecision(dep, false, config.autonomy.coordinatorTurns, context.events);
         return dep.cards.some(isOpen) || decision === "paused" || decision === "pause";
@@ -451,59 +453,6 @@ function blockFor(
   return null;
 }
 
-function displayFor(
-  view: ThreadView,
-  mine: Event[],
-  block: DiagnosticBlock | null,
-  events: Event[],
-): ThreadDisplay {
-  const base: ThreadDisplay = {
-    state: view.state,
-    label: STATE_LABELS[view.state],
-    reason: block?.kind ?? null,
-    summary: block?.summary ?? view.reason,
-    action: block?.action ?? null,
-    cardId: null,
-    rejection: null,
-  };
-  if (view.state === "done") return base;
-  const card = view.cards.find(isOpen);
-  if (card)
-    return {
-      ...base,
-      state: "awaiting_answer",
-      label: "回答待ち",
-      reason: "blocked_card",
-      summary: "カードの回答を待っています",
-      action: "answer_card",
-      cardId: card.card,
-    };
-  if (view.undelivered.length && !["working", "waiting", "failed"].includes(view.state)) {
-    if (approvedDelivery(events, view.thread))
-      return { ...base, state: "delivering", label: "納品中" };
-    return { ...base, state: "resume_pending", label: "再開待ち" };
-  }
-  if (view.state !== "blocked") return base;
-  const turn = mine.findLast((e) => e.kind === "turn.finished" && e.casmId === view.casmId);
-  const rejected =
-    turn &&
-    mine.findLast(
-      (e) => e.kind === "protocol.rejected" && e.casmId === view.casmId && e.turn === turn.turn,
-    );
-  const rejection = typeof rejected?.reason === "string" ? rejected.reason : null;
-  return {
-    ...base,
-    state: "no_question",
-    label: "質問なし",
-    action: "send_to_resume",
-    rejection,
-    reason: rejection ? "protocol_rejected" : "no_card",
-    summary: rejection
-      ? "指示行が拒否されました（" + rejection + "）。メッセージを送ると再開します。"
-      : "未回答のカードがありません。メッセージを送ると再開します。",
-  };
-}
-
 export function diagnoseProject(
   config: ProjectConfig,
   events: Event[],
@@ -528,7 +477,15 @@ export function diagnoseProject(
       ...deliveryHistory(mine),
     };
     const block = blockFor(view, detail, context);
-    return { ...detail, block, display: displayFor(view, mine, block, events) };
+    return {
+      ...detail,
+      block,
+      display: threadDisplay(
+        view,
+        block,
+        !!view.undelivered.length && !!approvedDelivery(events, view.thread),
+      ),
+    };
   };
   return {
     hub,

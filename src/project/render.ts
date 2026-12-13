@@ -7,7 +7,7 @@ import { overThreshold } from "./compact.ts";
 import { filesOf } from "./files.ts";
 import { COORD } from "./store.ts";
 import type { Event, ProjectConfig } from "./store.ts";
-import { STATE_LABELS } from "./thread-state.ts";
+import { STATE_LABELS, threadDisplay, rejectionNotice } from "./thread-state.ts";
 import type { InboxJson } from "./types.ts";
 
 export type { InboxJson } from "./types.ts";
@@ -41,6 +41,19 @@ export function replies(events: Event[], count = 5): Event[] {
     .filter((e) => e.kind === "reply")
     .slice(-count);
 }
+export function threadHint(view: ThreadView, project: string): string {
+  const display = threadDisplay(view);
+  if (view.closedFailed) return display.label;
+  if (display.state === "no_question") {
+    const command =
+      view.thread === COORD
+        ? "casm say " + project
+        : "casm thread send " + project + " " + view.thread;
+    return line(display.summary + "  " + command + ' -- "<発言>"');
+  }
+  if (display.state === "awaiting_answer") return "回答待ち";
+  return display.answer || display.state === "resume_pending" ? line(display.summary ?? "") : "";
+}
 export function inboxText(
   project: string,
   list: ThreadView[],
@@ -56,6 +69,8 @@ export function inboxText(
   const coord = list.find((view) => view.thread === COORD);
   const unstarted = coord === undefined || (coord.casmId === null && coord.state === "idle");
   out.push("", `調整役 ${unstarted ? "（未起動）" : stateLabel(coord.state)}`);
+  const coordHint = coord && threadHint(coord, project);
+  if (coordHint) out.push("  " + coordHint);
   if (coord?.cloneOutstanding) out.push(line(coord.cloneOutstanding));
   if (unstarted) out.push(`  依頼: ${sayExample(project)}`);
   if (coord !== undefined && coord.undelivered.length > 0)
@@ -101,6 +116,8 @@ export function inboxText(
       );
       if (view.reason !== null && (state === "failed" || state === "paused"))
         out.push(`    理由: ${line(view.reason)}`);
+      const hint = threadHint(view, project);
+      if (hint) out.push("    " + hint);
       if (view.lastPost !== null) out.push(`    最後の post: ${line(view.lastPost).slice(0, 300)}`);
       for (const path of filesOf(events, view.thread)) out.push(`    棚: ${line(path)}`);
       out.push(...openCardLines(view, project, state === "done" || state === "failed"));
@@ -134,6 +151,7 @@ export function threadListText(list: ThreadView[], project = "<プロジェク�
         view.delivery
           ? line(view.delivery.label + (view.delivery.reason ? " " + view.delivery.reason : ""))
           : null,
+        threadHint(view, project),
         view.branch ? `ブランチ: ${line(view.branch)}` : null,
         openCards.length > 0
           ? `未回答カード: ${openCards.map((card) => card.card).join(", ")}`
@@ -198,6 +216,10 @@ function eventSummary(event: Event): string {
     return typeof value === "string" || typeof value === "number" ? line(String(value)) : "";
   };
   switch (event.kind) {
+    case "protocol.rejected":
+      return event.action === "thread.close"
+        ? "終了を拒否　" + field("reason")
+        : rejectionNotice(field("reason")).text;
     case "thread.created":
       return [field("title"), field("agent"), field("mode")].filter(Boolean).join("  ");
     case "card.answered":
@@ -205,7 +227,7 @@ function eventSummary(event: Event): string {
     case "thread.reviewed":
       return ["調整役確認済み", field("head"), field("checks")].join("  ");
     case "thread.closed":
-      return field("verdict");
+      return event.from === COORD ? "調整役が失敗後に終了　" + field("reason") : field("verdict");
     case "state": {
       const state = field("state") as ThreadState;
       return [ORDER.includes(state) ? stateLabel(state) : state, field("reason")]

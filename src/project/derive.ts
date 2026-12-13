@@ -1,5 +1,6 @@
 // casm project: thread and card state, derived from the ledger and each thread's casm record.
 // Nothing here writes; the hub and the CLI act on what this returns.
+import { threadDisplay, turnRejection } from "./thread-state.ts";
 import { queueIndex } from "./queue-state.ts";
 import { approvedDelivery, deliveryState } from "./delivery-state.ts";
 import { createHash } from "node:crypto";
@@ -201,6 +202,9 @@ export function reviewReport(events: Event[], view: ThreadView) {
 
 // Events delivered to a thread on waking: messages, card answers and (for coord) reports.
 function deliverable(event: Event, thread: string, cards: Map<string, Card>): boolean {
+  if (event.kind === "thread.closed" && event.from === COORD) return thread === COORD;
+  if (event.kind === "protocol.rejected" && event.action === "thread.close")
+    return thread === COORD && event.thread === COORD;
   if (event.kind === "message" || event.kind === "report") return event.thread === thread;
   // A refused request is news for the coordinator (daily limit, router wait, the person's no).
   if (event.kind === "thread.refused") return thread === COORD && event.thread === COORD;
@@ -252,7 +256,7 @@ export function deriveThread(
       !(event.seqs as number[]).some((seq) => humanSeqs.has(seq))
     )
       autonomousWakes += 1;
-  const closed = mine.some((e) => e.kind === "thread.closed");
+  const closed = mine.find((e) => e.kind === "thread.closed");
   const failedEvent = mine.findLast((e) => e.kind === "thread.failed") ?? null;
   const coordFailed =
     thread === COORD
@@ -340,6 +344,20 @@ export function deriveThread(
     state = declared === undefined ? "idle" : (declared.state as ThreadState);
     if (declared !== undefined) reason = (declared.reason as string) ?? null;
   }
+  // Only a delivery in this session and turn can explain the current work or stop.
+  const turn = state === "working" ? turnsFinished.length + 1 : lastTurn?.turn;
+  const receivedAnswer =
+    (state === "working" || state === "blocked") &&
+    mine.some(
+      (e) =>
+        e.kind === "delivered" &&
+        e.casmId === casmId &&
+        e.turn === turn &&
+        (e.seqs as number[]).some(
+          (seq) => delivered.has(seq) && myCards.some((c) => c.answered?.seq === seq),
+        ),
+    );
+  const rejection = state === "blocked" && lastTurn && turnRejection(mine, thread, casmId, turn);
   // Coordinator provenance belongs to individual inputs and outputs, never to the session.
   const provenance = thread === COORD ? [] : mine;
   const posts = mine.filter((e) => e.kind === "post");
@@ -354,6 +372,7 @@ export function deriveThread(
       : (mine.findLast((e) => e.kind === "thread.base") ?? created);
   return {
     thread,
+    ...(closed?.from === COORD && { closedFailed: true }),
     delivery: deliveryState(mine, record, state),
     role: created?.role === "coordinator" || thread === COORD ? "coordinator" : "thread",
     title: (created?.title as string) ?? (thread === COORD ? "調整役" : thread),
@@ -373,6 +392,8 @@ export function deriveThread(
     progress: (progress?.items as { text: string; status: string }[]) ?? null,
     cards: myCards,
     undelivered,
+    ...(receivedAnswer && { receivedAnswer }),
+    ...(rejection && { turnRejection: rejection }),
     rejected: mine.filter((e) => e.kind === "protocol.rejected").length,
     inheritedTainted: provenance.some(
       (e) =>
@@ -391,6 +412,9 @@ export function deriveThread(
     autonomousWakes,
     after: Array.isArray(created?.after) ? (created.after as string[]) : [],
   };
+}
+export function failedDependency(view: ThreadView): boolean {
+  return view.state === "failed" || view.closedFailed === true;
 }
 export function deriveAll(events: Event[], recordOf: RecordLookup): ThreadView[] {
   const cards = cardsOf(visible(events));
@@ -459,6 +483,7 @@ export function decisionsOf(
   for (const view of views) {
     const { thread, title, delivery } = view;
     const open = view.cards.filter(isOpen);
+    const display = threadDisplay(view);
     if (view.state !== "done" && view.state !== "failed")
       for (const card of open)
         items.push({ id: card.card, kind: "ask", thread, title, reason: card.question, card });
@@ -502,14 +527,16 @@ export function decisionsOf(
       });
     } else if (
       view.state === "failed" ||
-      (["paused", "blocked"].includes(view.state) && !open.length)
+      (view.state === "paused" && !open.length) ||
+      display.state === "no_question"
     ) {
       items.push({
         kind: "stop",
         id: "stop:" + thread,
         thread,
         title,
-        reason: view.reason ?? "作業が停止しています",
+        reason:
+          (view.state === "blocked" ? display.summary : view.reason) ?? "作業が停止しています",
         stage: view.state,
       });
     }

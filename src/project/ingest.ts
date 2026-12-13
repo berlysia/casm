@@ -4,10 +4,13 @@
 // ledger never lags a finished turn even without a hub.
 import { join } from "node:path";
 import { CLAIMED, names, readJson, steerDir, type Inbox } from "./steer-inbox.ts";
-import { errorMessage } from "../state.ts";
+import { approvedDelivery } from "./delivery-state.ts";
+import { queueIndex } from "./queue-state.ts";
+import { repoGit } from "./git.ts";
+import { acquireLock, errorMessage, keyedLockHeld } from "../state.ts";
 import type { SessionRecord } from "../state.ts";
 import { failedTurnProblem, recordLookup } from "./thread.ts";
-import { currentSession, deriveThread } from "./derive.ts";
+import { currentSession, deriveThread, isOpen, visible } from "./derive.ts";
 import { putFromBranch, snapshotAttachments } from "./files.ts";
 import { PREFIX, read, splitLines } from "./protocol.ts";
 import type { Budget, Proto } from "./protocol.ts";
@@ -25,6 +28,7 @@ type Context = {
   tainted: boolean;
   taintSource: "direct" | "inherited" | null;
   agents: string[];
+  releases: (() => void)[];
 };
 function base(context: Context): Record<string, unknown> {
   return {
@@ -40,7 +44,8 @@ function threadProblem(events: Event[], thread: string, dependency = false): str
     events.some(
       (e) =>
         e.thread === thread &&
-        (e.kind === "thread.failed" || (!dependency && e.kind === "thread.closed")),
+        (e.kind === "thread.failed" ||
+          (e.kind === "thread.closed" && (!dependency || e.from === COORD))),
     )
   )
     return "thread is done or failed";
@@ -52,7 +57,96 @@ function linked(events: Event[], a: string, b: string): boolean {
       e.kind === "thread.linked" && ((e.from === a && e.to === b) || (e.from === b && e.to === a)),
   );
 }
-function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | string {
+function retainedChanges(record: SessionRecord | null): string | undefined {
+  const tree = record?.worktree;
+  if (!tree) {
+    if (record?.mode === "in-place") {
+      const dirty = repoGit(record.cwd, ["--no-optional-locks", "status", "--porcelain"]);
+      if (dirty.status !== 0) return "作業場所の変更の有無を確認できません　" + record.cwd;
+      if (dirty.stdout) return "作業場所に未コミットの変更があります　" + record.cwd;
+    }
+    if (record?.cloud?.branch) return "クラウドの作業枝を確認してください　" + record.cloud.branch;
+    return;
+  }
+  const ref = tree.branch + " " + tree.head;
+  if (tree.head !== tree.base || tree.commits > 0) return "作業枝に変更が残っています　" + ref;
+  if (tree.error || tree.removed) return "変更の有無を確認できません　" + ref;
+  const dirty = repoGit(tree.path, ["--no-optional-locks", "status", "--porcelain"]);
+  const head = repoGit(tree.path, ["rev-parse", "HEAD"]);
+  if (dirty.status !== 0 || head.status !== 0 || !head.stdout)
+    return "変更の有無を確認できません　" + ref;
+  if (dirty.stdout || head.stdout.trim() !== tree.base)
+    return "作業ツリーに変更が残っています　" + tree.branch + " " + head.stdout.trim();
+}
+
+// The project lock serializes hub reservations and messages. Also exclude direct
+// resume until the ledger write finishes. Never wait on a worker holding its lock.
+function closeFailed(
+  context: Context,
+  events: Event[],
+  thread: string,
+  reason: string,
+): NewEvent | string {
+  const session = currentSession(events, thread);
+  if (!session || session.role === "coordinator")
+    return "このプロジェクトに対象スレッドがありません";
+  if (events.some((e) => e.kind === "thread.closed" && e.thread === thread))
+    return "既に閉じています";
+  if (session.casmId && keyedLockHeld(context.dir, "launch:" + session.casmId))
+    return "起動処理中です";
+  if (approvedDelivery(events, thread)) return "納品中です";
+  if ([...queueIndex(visible(events)).claims.values()].some((e) => e.thread === thread))
+    return "配達または再開の処理中です";
+  if (typeof session.handle === "string") {
+    try {
+      context.releases.push(acquireLock(context.dir, session.handle, true));
+    } catch {
+      return "実行中または再開中でセッションを確保できません";
+    }
+  }
+  const lookup = recordLookup(context.dir);
+  const view = deriveThread(events, thread, lookup);
+  const record = view.casmId ? lookup(view.casmId) : null;
+  if (record?.status === "running" || view.state !== "failed")
+    return "失敗したスレッドだけを閉じられます。現在の状態は " + view.state;
+  if (view.undelivered.length)
+    return "未配達の入力があります。再試行や配達が済むまで閉じられません";
+  if (view.cards.some(isOpen)) return "未回答のカードがあります";
+  const retained =
+    !record &&
+    session.mode === "worktree" &&
+    events.some(
+      (e) => e.thread === thread && (e.kind === "thread.started" || e.kind === "turn.finished"),
+    )
+      ? "セッション記録がなく、作業枝の変更の有無を確認できません　" + session.casmId
+      : retainedChanges(record);
+  return {
+    kind: "thread.closed",
+    origin: "agent",
+    thread,
+    from: COORD,
+    reason,
+    turn: context.turn,
+    casmId: context.record.casmId,
+    tainted: context.tainted || view.tainted,
+    ...(retained && { retained }),
+  };
+}
+
+function appendTurn(context: Context, build: (events: Event[]) => NewEvent[]) {
+  try {
+    appendEvents(context.dir, context.record.project!.name, build);
+  } finally {
+    for (const release of context.releases) release();
+  }
+}
+
+function toEvent(
+  proto: Proto,
+  context: Context,
+  events: Event[],
+  prior: NewEvent[],
+): NewEvent | string {
   const { kind, ...fields } = proto;
   const common = {
     origin: "agent" as const,
@@ -61,6 +155,17 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
     taintSource: context.taintSource,
   };
   const self = context.record.project!.thread;
+  // Lines within one append are not visible in the ledger yet.
+  for (const e of prior) {
+    if (
+      e.kind === "thread.closed" &&
+      (e.thread === fields.thread ||
+        (Array.isArray(fields.after) && fields.after.includes(e.thread)))
+    )
+      return "対象スレッドは既に閉じています";
+    if (kind === "thread.close" && e.kind === "message" && e.thread === fields.thread)
+      return "未配達の入力があります";
+  }
   switch (kind) {
     case "post":
     case "progress":
@@ -105,6 +210,9 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         ...(fields.effort === undefined ? {} : { effort: fields.effort }),
       };
     }
+    case "thread.close":
+      if (self !== COORD || context.record.project!.role !== "coordinator") return "調整役専用です";
+      return closeFailed(context, events, String(fields.thread), String(fields.reason));
     case "thread.reviewed": {
       const thread = String(fields.thread);
       const problem = threadProblem(events, thread);
@@ -235,7 +343,7 @@ function eventsFor(
       defer.push(proto);
       continue;
     }
-    let event = toEvent(proto, context, events);
+    let event = toEvent(proto, context, events, out);
     if (typeof event !== "string" && Array.isArray(proto.files) && proto.files.length) {
       try {
         event.attachments = snapshotAttachments(
@@ -251,13 +359,24 @@ function eventsFor(
       }
     }
     if (typeof event === "string")
-      out.push(
-        rejection(context, event, Buffer.byteLength(`${PREFIX}${JSON.stringify(proto)}`, "utf8")),
-      );
+      out.push({
+        ...rejection(
+          context,
+          event,
+          Buffer.byteLength(`${PREFIX}${JSON.stringify(proto)}`, "utf8"),
+        ),
+        ...(proto.kind === "thread.close" && {
+          action: proto.kind,
+          reason: proto.thread + "　" + event,
+        }),
+      });
     else out.push(event);
   }
   for (const rejected of parsed.rejected)
-    out.push(rejection(context, rejected.reason, rejected.bytes));
+    out.push({
+      ...rejection(context, rejected.reason, rejected.bytes),
+      ...(rejected.reason.startsWith("thread.close: ") && { action: "thread.close" }),
+    });
   return out;
 }
 function contextOf(
@@ -274,6 +393,7 @@ function contextOf(
     tainted,
     taintSource: direct ? "direct" : tainted ? "inherited" : null,
     agents: config.agents,
+    releases: [],
   };
 }
 
@@ -297,9 +417,7 @@ export function ingestLive(
     const trial = { ...budget };
     const parsed = read(candidates.join("\n"), record.project!.role, trial);
     const deferred: Proto[] = [];
-    appendEvents(dir, record.project!.name, (events) =>
-      eventsFor(context, events, parsed, deferred),
-    );
+    appendTurn(context, (events) => eventsFor(context, events, parsed, deferred));
     if (deferred.length) (live.deferred ??= []).push(...deferred);
     budget.lines = trial.lines;
     budget.bytes = trial.bytes;
@@ -351,7 +469,7 @@ export function ingestTurn(
   }
   try {
     const context = contextOf(dir, record, tainted, options.direct);
-    appendEvents(dir, binding.name, (events) => {
+    appendTurn(context, (events) => {
       if (stale(events, record)) return eventsFor(context, events, parsed);
       return [
         ...eventsFor(context, events, parsed),

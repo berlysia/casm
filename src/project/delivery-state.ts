@@ -3,7 +3,7 @@ import { hasOrigin, repoGit } from "./git.ts";
 import type { DeliveryStatus, Event, ThreadState, ThreadView } from "./types.ts";
 
 const stages = {
-  work: ["作業中", "作業と検査を終える", "スレッド"],
+  work: ["レビュー前", "作業と検査を終える", "スレッド"],
   review: ["承認待ち", "納品案を確認する", "人"],
   pushed: ["PR 待ち", "PR を作成または再利用する", "hub"],
   pr: ["チェック待ち", "必須チェックとレビューを確認する", "hub"],
@@ -18,6 +18,7 @@ const stages = {
   cleanup: ["削除待ち", "変更された枝と残った worktree を確認する", "人"],
   integrated: ["中間統合済み", "既定の枝への納品案を確認する", "人"],
   stopped: ["要確認", "停止理由を確認して納品案を見直す", "人"],
+  retained: ["失敗後の変更を保留", "残った変更の扱いを確認する", "調整役"],
   legacy: ["要確認", "過去の採用結果と既定の枝への到達・後始末を確認する", "調整役"],
 } as const;
 function status(stage: keyof typeof stages, reason?: unknown): DeliveryStatus {
@@ -67,6 +68,7 @@ function stageOf(mine: Event[], record: SessionRecord | null, state: ThreadState
     ["delivery.approved", "delivery.progress", "thread.closed"].includes(e.kind),
   );
   if (last?.kind === "thread.closed") {
+    if (last.from === "coord" && last.retained) return status("retained", last.retained);
     if (
       last.verdict !== "adopted" ||
       (last.cleaned === true && last.pushed === true && last.merged)

@@ -49,7 +49,15 @@ import {
   wakeDecision,
   wakeHistory,
 } from "./diagnostics.ts";
-import { cardsOf, deriveAll, deriveThread, isOpen, reviewReport, visible } from "./derive.ts";
+import {
+  cardsOf,
+  deriveAll,
+  failedDependency,
+  deriveThread,
+  isOpen,
+  reviewReport,
+  visible,
+} from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
 import {
   append,
@@ -190,6 +198,7 @@ function reportAndClose(
   )) {
     if (
       candidate.thread === COORD ||
+      candidate.closedFailed ||
       reportedDone.has(candidate.thread) ||
       ["working", "waiting"].includes(candidate.state)
     )
@@ -251,6 +260,8 @@ function reportAndClose(
         out.push(auto);
         closed = auto;
       }
+      // A coordinator closure is delivered directly, never as a successful completion.
+      if (closed.from === COORD) return [];
       const recipients = new Set([COORD]);
       for (const link of events) {
         if (
@@ -639,7 +650,7 @@ async function prepare(
     const startable = snapshot.list.some((view) => {
       if (view.state !== "waiting") return false;
       const deps = waitingDependencies(view, byThread);
-      return deps.length === 0 || deps.some((dep) => dep.state === "failed");
+      return deps.length === 0 || deps.some(failedDependency);
     });
     if (startable) await startWaiting(dir, env, project, collect, ssh);
     if (stopping()) return;

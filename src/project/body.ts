@@ -1,6 +1,7 @@
 // casm project: the text the hub hands a thread or the coordinator when it wakes them.
 // Agent-written strings are quoted line by line with "> ", so no agent text can start a line with
 // the hub's own markers ("[casm hub]", "[seq").
+import { turnRejection, rejectionNotice } from "./thread-state.ts";
 import { createHash } from "node:crypto";
 import { isUtf8 } from "node:buffer";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -134,6 +135,13 @@ export function eventBody(
         "[casm hub] 自動差し戻しを停止しました。次の問題を確認してください。",
         quote(event.reviewIssue),
       );
+    if (event.state === "blocked" && !event.card) {
+      const rejected = turnRejection(all, String(event.about), event.casmId, event.turn);
+      lines.push(
+        "[casm hub] この停止時に未回答のカードはありません。" +
+          (rejected ? rejectionNotice(rejected).text : ""),
+      );
+    }
     if (event.verdict) lines.push(quote("判定: " + String(event.verdict)));
     const merged = mergedLine(event);
     if (merged !== null) lines.push(merged);
@@ -178,6 +186,22 @@ export function eventBody(
     // The output is the thread's code running, so it is data like the thread's own words.
     return { text: lines.join("\n"), tainted: about?.tainted === true };
   }
+  if (event.kind === "protocol.rejected" && event.action === "thread.close")
+    return {
+      text: head + " [casm hub] 閉じられませんでした。\n" + quote(String(event.reason)),
+      tainted: false,
+    };
+  if (event.kind === "thread.closed" && event.from === COORD)
+    return {
+      text:
+        head +
+        " [casm hub] 調整役が失敗したスレッド " +
+        event.thread +
+        " を閉じました。\n" +
+        quote(String(event.reason)) +
+        (event.retained ? "\n" + quote(String(event.retained)) : ""),
+      tainted: event.tainted === true,
+    };
   if (event.kind === "thread.refused")
     return {
       text: `${head} [casm hub] 依頼（seq ${String(event.about)}）を立てなかった\n${quote(`理由: ${String(event.reason)}`)}`,
@@ -200,6 +224,8 @@ export function wakeBody(
     (a, b) => Number(b.interrupt === true) - Number(a.interrupt === true),
   );
   const parts = ordered.map((event) => eventBody(event, cards, views, all, verify));
+  const current = views.get(thread);
+  const rejection = current?.turnRejection && rejectionNotice(current.turnRejection);
   const tainted = parts.some((part) => part.tainted);
   return {
     text: [
@@ -210,6 +236,9 @@ export function wakeBody(
               ? "[casm hub] 直前ターンは人の割り込みで中断された。既に実行済みの reply / thread.new 等は繰り返さないこと。"
               : "[casm hub] 直前ターンは新しい指示を届けるために中断された。作業ツリーの変更は残っている。状態を確かめてから、指示に合わせて続けること。",
           ]
+        : []),
+      ...(rejection && !current?.cards.some(isOpen)
+        ? ["[casm hub] 前回の停止時に未回答のカードはありません。" + rejection.text]
         : []),
       ...(head === null ? [] : [head]),
       ...parts.map((part) => part.text),
