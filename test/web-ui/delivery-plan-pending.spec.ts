@@ -434,3 +434,40 @@ test("verification survives polling and a failed preview can be retried and refr
     refreshed.resolve();
   }
 });
+
+for (const direct of [true, false]) {
+  test(
+    "approval and plan show the signed delivery route " + (direct ? "direct" : "pr"),
+    async ({ page }) => {
+      const { pane, card, closeTab } = await fixture(page);
+      await page.route(endpoint, (route) =>
+        route.fulfill({
+          json: { ...challenge, plan: direct ? { ...plan, route: "direct" } : plan },
+        }),
+      );
+      await page.goto(workspace);
+      await closeTab.click();
+      await button(card, confirm).click();
+      await expect(button(card, merge)).toBeEnabled();
+      const detail = pane.getByRole("region", { name: "納品案" });
+      await expect(detail).toBeVisible();
+      if (direct) {
+        await expect(card.locator(".option-consequence")).toContainText("origin/main に直接 push");
+        await expect(card.locator(".option-consequence")).not.toContainText("PR");
+        await expect(detail.locator(".plan-rows")).not.toHaveCount(0);
+        await expect(detail.locator(".plan-row").filter({ hasText: "直接 push" })).toContainText(
+          "origin/main",
+        );
+        if (process.env.CASM_CAPTURE_ROUTE_SHOTS) {
+          await card
+            .locator(".card-delivery")
+            .screenshot({ path: new URL("delivery-approval-direct.png", shots).pathname });
+          await detail.screenshot({ path: new URL("delivery-plan-direct.png", shots).pathname });
+        }
+      } else {
+        await expect(card.locator(".option-consequence")).toContainText("PR の必須チェック");
+        await expect(detail.getByText("PR", { exact: true })).toBeVisible();
+      }
+    },
+  );
+}

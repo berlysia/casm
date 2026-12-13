@@ -34,16 +34,19 @@ function PolicyForm({
   const say = useStatus();
   const [spawn, setSpawn] = useState(saved.spawnPolicy);
   const [limit, setLimit] = useState(String(saved.autonomousSpawnLimit));
+  const savedRoute = saved.delivery.route ?? "pr";
+  const [route, setRoute] = useState(savedRoute);
   const [autoDelivery, setAutoDelivery] = useState(saved.delivery.mode === "auto");
   const { pending, error, run } = useDecisionAction(project, String(readOnly));
   const policy: PolicySettings = {
     spawnPolicy: spawn,
     autonomousSpawnLimit: Number(limit),
-    delivery: { mode: autoDelivery ? "auto" : "manual" },
+    delivery: { mode: autoDelivery ? "auto" : "manual", route },
   };
   const changed =
     spawn !== saved.spawnPolicy ||
     policy.autonomousSpawnLimit !== saved.autonomousSpawnLimit ||
+    route !== savedRoute ||
     policy.delivery.mode !== saved.delivery.mode;
   const valid =
     Number.isSafeInteger(policy.autonomousSpawnLimit) && policy.autonomousSpawnLimit >= 1;
@@ -90,6 +93,22 @@ function PolicyForm({
       </fieldset>
       <fieldset disabled={readOnly || !!pending}>
         <legend>納品</legend>
+        <label>
+          納品経路
+          <select
+            value={route}
+            onChange={(event) => setRoute(event.target.value === "direct" ? "direct" : "pr")}
+          >
+            <option value="pr">PR を経由</option>
+            <option value="direct">既定の枝に直接 push</option>
+          </select>
+        </label>
+        {route === "direct" && (
+          <p>
+            PR のチェックやレビューはありません。verify が未設定の場合、hub
+            は検査を実行せずに納品します。
+          </p>
+        )}
         <label className="delivery-toggle">
           <input
             type="checkbox"
