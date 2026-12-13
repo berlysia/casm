@@ -5,7 +5,7 @@ import type { ReadingPosition } from "./ChatScroll.tsx";
 import type { HubDelivery } from "./model/delivery.ts";
 import type { DeliveryDiagnostic } from "./model/diagnostics.ts";
 
-export type Section = "chat" | "diff" | "close";
+export type Section = "chat" | "diff" | "shelf" | "close";
 export type Pane = "coord" | "list" | "thread";
 export type ThreadAction = "delivery" | `close:${string}` | "target" | "preview" | "refresh-plan";
 

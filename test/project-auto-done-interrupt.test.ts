@@ -98,19 +98,14 @@ test("a successful verification leaves cleanup awaiting approval", async () => {
       about: thread,
       commit,
       command: "true",
+      commandKey: JSON.stringify(["true"]),
       pid: process.pid,
       pidStart: processStart(process.pid),
     });
     await sweep(box.dir, box.env, "demo", hubOnce);
     const view = threadView(box.dir, "demo", thread);
     assert.equal(view.state, "review_ready");
-    const events = readEvents(box.dir, "demo");
-    const report = events.find((e) => e.kind === "report" && e.about === thread)!;
-    const body = eventBody(report, new Map(), new Map([[thread, view]]), events, "true").text;
-    assert.ok(body.includes(`> 作業ブランチ: ${tree.branch}\n`));
-    assert.ok(body.includes(`> 最後の post: ${change}\n`));
-    assert.match(body, /このターンで thread\.send.*重なる箇所.*変更の要点.*頼みたい対処/);
-    assert.match(body, /確認（true）を走らせる。結果が届くまで人には渡さない/);
+    assert.ok(!readEvents(box.dir, "demo").some((e) => e.kind === "report" && e.about === thread));
     assert.throws(() => archiveProject(box.dir, "demo", { assurance: "tty" }), { exitCode: 4 });
     append(box.dir, "demo", {
       kind: "verify.finished",
@@ -122,6 +117,13 @@ test("a successful verification leaves cleanup awaiting approval", async () => {
       exitCode: 0,
     });
     await sweep(box.dir, box.env, "demo", hubOnce);
+    const events = readEvents(box.dir, "demo");
+    const report = events.find((e) => e.kind === "report" && e.about === thread)!;
+    const body = eventBody(report, new Map(), new Map([[thread, view]]), events).text;
+    assert.ok(body.includes(`> 作業ブランチ: ${tree.branch}\n`));
+    assert.ok(body.includes(`> 最後の post: ${change}\n`));
+    assert.match(body, /このターンで thread\.send.*重なる箇所.*変更の要点.*頼みたい対処/);
+
     assert.equal(threadView(box.dir, "demo", thread).delivery?.stage, "review");
   } finally {
     box.cleanup();

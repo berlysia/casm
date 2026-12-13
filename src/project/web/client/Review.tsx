@@ -377,7 +377,7 @@ function PlanView({ plan }: { plan: DeliveryPlan }) {
 export function DiffSection({ data }: { data: ThreadResponse }) {
   return (
     <>
-      <Shots data={data} />
+      <Shots data={data} imagesOnly />
       {data.diff ? (
         <Patch diff={data.diff} data={data} />
       ) : (

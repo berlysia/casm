@@ -1,4 +1,13 @@
-import { Maximize2, Minimize2, FileDiff, GitMerge, MessagesSquare, X } from "lucide-react";
+import {
+  Maximize2,
+  Minimize2,
+  FileDiff,
+  FolderOpen,
+  GitMerge,
+  MessagesSquare,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { Button, Icon, PendingContent } from "./ui/index.tsx";
 import { Composer } from "./Composer.tsx";
 import { Suspense, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -14,6 +23,7 @@ import { diffFiles } from "./model/diff.ts";
 import { projectHash } from "./model/routes.ts";
 import { verdictLabel } from "./model/status.ts";
 import { threadTimeline } from "./model/timeline.ts";
+import { Shots, useThreadShelf } from "./ShelfSlides.tsx";
 import { CloseSection, DiffSection, Verify } from "./Review.tsx";
 import { AgentModel } from "./Models.tsx";
 import { SectionButton, ThreadProcessingBadge, ThreadStateBadge } from "./ThreadOperation.tsx";
@@ -254,7 +264,8 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
     () => (section === "chat" ? threadTimeline(data, detailShown) : null),
     [data, detailShown, section],
   );
-  const sections = [
+  const shelfCount = useThreadShelf(data).length;
+  const sections: { id: Section; glyph: LucideIcon; label: string }[] = [
     { id: "chat", glyph: MessagesSquare, label: "会話" },
     {
       id: "diff",
@@ -265,8 +276,11 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
           ? `差分 ${diffFiles(diff.files).length}`
           : "差分",
     },
+    ...(shelfCount || section === "shelf"
+      ? [{ id: "shelf" as const, glyph: FolderOpen, label: `棚 ${shelfCount}` }]
+      : []),
     { id: "close", glyph: GitMerge, label: view.state === "done" ? "結果" : "採否・終了" },
-  ] as const;
+  ];
   return (
     <>
       <div className="pane-head sub-head">
@@ -356,7 +370,13 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
           </ChatScroll>
         ) : (
           <SectionScroll key={section} id={id} section={section}>
-            {section === "diff" ? <DiffSection data={data} /> : <CloseSection data={data} />}
+            {section === "diff" ? (
+              <DiffSection data={data} />
+            ) : section === "shelf" ? (
+              <Shots data={data} />
+            ) : (
+              <CloseSection data={data} />
+            )}
           </SectionScroll>
         )}
         {section === "chat" && (

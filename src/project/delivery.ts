@@ -3,6 +3,7 @@ import type { SshGate } from "./ssh-watch.ts";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { createWorktree } from "../worktree.ts";
 import { mergePullRequest, pullMergeCommit } from "./pull-request.ts";
 import { acquireLock, failure, readRecord, saveRecord } from "../state.ts";
@@ -22,6 +23,7 @@ import {
 import type { DeliveryPlan, ThreadView } from "./types.ts";
 import type { Proof } from "./human.ts";
 import { approvedDelivery, pendingApprovals, preparationWait } from "./delivery-state.ts";
+import { contentMerged } from "./content-merged.ts";
 import { automaticBlock, deriveThread } from "./derive.ts";
 import { changeMessage, pullBody } from "./change-message.ts";
 import { inspectCandidate, integrate, mergeCommit as createMerge } from "./adopt.ts";
@@ -565,6 +567,79 @@ function manualMergeReady(
   return result === "passed" ? merge.stdout.trim() : review(result);
 }
 
+// This receipt authorizes cleanup only. Never resume it through the publication path.
+function finishContentDelivery(
+  dir: string,
+  project: string,
+  thread: string,
+  approval: Event,
+  record: SessionRecord,
+  env: NodeJS.ProcessEnv,
+) {
+  const plan = approval.plan as DeliveryPlan;
+  const { repo, head, branch } = plan;
+  const into = "refs/heads/" + plan.target;
+  const tip = latestBase(repo, plan.target, env);
+  // Keep the final eligibility check, cleanup and close together under the ledger lock.
+  appendEvents(dir, project, (events) => {
+    const config = readConfig(dir, project);
+    const view = deriveThread(events, thread, recordLookup(dir));
+    autoReady(view, record);
+    if (
+      approvedDelivery(events, thread)?.seq !== approval.seq ||
+      !autoAuthorized(config, events) ||
+      (config.policyRevision ?? 0) !== approval.policyRevision ||
+      config.archivedAt ||
+      !verifiedFor(events, thread, head, config) ||
+      verifyOf(events, thread)?.state === "running" ||
+      view.casmId !== record.casmId ||
+      record.worktree?.head !== head ||
+      record.worktree.error ||
+      record.worktree.repo !== repo ||
+      record.worktree.path !== plan.worktree ||
+      record.worktree.branch !== branch ||
+      (plan.previousRemoteHead && plan.previousRemoteHead !== head) ||
+      record.cloud ||
+      events.some(
+        (e) =>
+          e.thread === thread &&
+          e.seq > approval.seq &&
+          ["thread.target", "thread.base", "turn.finished"].includes(e.kind),
+      )
+    )
+      throw failure(4, "実質取り込みの確認条件が変わりました");
+    if (
+      existsSync(record.worktree.path) &&
+      repoGit(record.worktree.path, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], env)
+        .status !== 1
+    )
+      throw failure(4, "衝突解消中です");
+    const proof = contentMerged(dir, project, thread, events, plan, tip, env);
+    if (
+      !proof ||
+      !isDeepStrictEqual(proof, approval.contentMerged) ||
+      remoteHead(repo, into, env) !== tip
+    )
+      throw failure(4, "取り込み先で作業内容の一致を再確認できません");
+    cleanDelivery(dir, plan, record, () => {}, env);
+    return [
+      {
+        kind: "thread.closed",
+        origin: "hub",
+        thread,
+        auto: true,
+        head,
+        planId: plan.id,
+        approval: approval.seq,
+        verdict: "adopted",
+        cleaned: true,
+        pushed: true,
+        merged: { branch, into, commit: tip, contentMerged: true, ...proof },
+      },
+    ];
+  });
+}
+
 // One sweep holds the worker's resume lock. Replay uses remote refs and the PR as receipts
 // for operations that completed immediately before a hub crash.
 function advance(
@@ -587,6 +662,10 @@ function advance(
   try {
     if (endpoint(repo, env).remoteId !== plan.remoteId)
       throw failure(4, "origin が承認後に変わりました");
+    if (approval.contentMerged) {
+      finishContentDelivery(dir, project, thread, approval, record, env);
+      return;
+    }
     if (
       !cleaning &&
       ((plan.cloudSource &&
@@ -825,7 +904,8 @@ function advance(
   } catch (error) {
     if (transportInterrupted(error)) return;
     if (isSshLocked(error)) throw error;
-    progress(cleaning ? "cleanup" : "stopped", { reason: (error as Error).message });
+    const partial = approval.contentMerged && plan.worktree && !existsSync(plan.worktree);
+    progress(cleaning || partial ? "cleanup" : "stopped", { reason: (error as Error).message });
   }
 }
 
@@ -1015,7 +1095,15 @@ function autoDelivery(
     checkTree(plan, env);
     const base = latestBase(plan.repo, plan.target, env);
     inspectCandidate(dir, project, thread, events, plan, record.worktree.base, base, env);
-    if (!ancestor(plan.repo, base, plan.head, env) && !ancestor(plan.repo, plan.head, base, env)) {
+    const proof = !record.cloud && contentMerged(dir, project, thread, events, plan, base, env);
+    if (!proof && view.delivery?.stage !== "review") return;
+    if (proof && plan.previousRemoteHead && plan.previousRemoteHead !== plan.head)
+      throw failure(4, "リモート枝の先端が作業結果と異なります");
+    if (
+      !proof &&
+      !ancestor(plan.repo, base, plan.head, env) &&
+      !ancestor(plan.repo, plan.head, base, env)
+    ) {
       if (verifyOf(events, thread)?.state === "running") throw failure(4, "verify を実行中です");
       const history = events.filter((e) => e.thread === thread);
       updateWorktree(
@@ -1050,6 +1138,7 @@ function autoDelivery(
           kind: "delivery.approved",
           origin: "hub",
           auto: true,
+          ...(proof && { contentMerged: proof }),
           policyRevision: config.policyRevision ?? 0,
           thread,
           plan,
@@ -1105,7 +1194,12 @@ export function resumeDeliveries(
     const last = events.findLast((e) => e.thread === view.thread && e.kind === "delivery.progress");
     const unfinishedUpdate = last?.stage === "updating" ? last : undefined;
     const evaluate =
-      automatic && !busy && view.state === "review_ready" && view.delivery?.stage === "review";
+      automatic &&
+      !busy &&
+      view.state === "review_ready" &&
+      (view.delivery?.stage === "review" ||
+        view.delivery?.stage === "conflict" ||
+        view.delivery?.stage === "stopped");
     if (!approval && !unfinishedUpdate && !evaluate) {
       if (automatic) continue;
       // Leave a rejected snapshot clean until someone requests another preview or

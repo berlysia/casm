@@ -10,7 +10,7 @@ import { git } from "./git.ts";
 import { threadView } from "./thread.ts";
 import { cliPath } from "../proc.ts";
 import { errorMessage, processMatches, processStart, readRecord } from "../state.ts";
-import type { ThreadView } from "./derive.ts";
+import { reviewReport, type ThreadView } from "./derive.ts";
 import { autoAuthorized, appendEvents, COORD, readConfig, readEvents } from "./store.ts";
 import type { Event, ProjectConfig } from "./store.ts";
 import type { DeliveryPlan, VerifyView } from "./types.ts";
@@ -103,7 +103,7 @@ function startVerify(
   verify: VerifyConfig,
   cwd: string,
   commit: string,
-  integration?: { approval: number; base?: string; tree?: string },
+  context: { approval: number; base?: string; tree?: string } | { holdForReview: boolean },
 ) {
   const child = spawn(process.execPath, [cliPath, "__verify", dir, project, thread], {
     shell: false,
@@ -123,7 +123,7 @@ function startVerify(
       commit,
       command: verify.command.join(" "),
       commandKey: JSON.stringify(verify.command),
-      ...integration,
+      ...context,
       pid,
       pidStart: pid === null ? null : processStart(pid),
     },
@@ -238,8 +238,6 @@ export function startVerifies(
   list: ThreadView[],
 ): void {
   const verify = verifyConfig(config);
-  if (verify === null) return;
-  const command = verify.command.join(" ");
   const events = readEvents(dir, project);
   // A run whose child died without finishing (hub host restarted) is closed as interrupted.
   for (const started of events.filter((e) => e.kind === "verify.started")) {
@@ -252,6 +250,9 @@ export function startVerifies(
         : [finishedEvent(started, { ok: false, exitCode: null, reason: "interrupted" })],
     );
   }
+  // Release reports waiting on a dead child even if checks were disabled meanwhile.
+  if (verify === null) return;
+  const command = verify.command.join(" ");
   for (const view of list) {
     if (
       view.thread === COORD ||
@@ -290,10 +291,12 @@ export function startVerifies(
     )
       continue;
     if (verifyOf(latest, view.thread)?.state === "running") continue;
+    const holdForReview = view.state === "review_ready" && !approval && !reviewReport(latest, view);
     if (outside) {
       appendEvents(dir, project, () => [
         {
           kind: "verify.skipped",
+          holdForReview,
           origin: "hub",
           thread: COORD,
           about: view.thread,
@@ -305,7 +308,7 @@ export function startVerifies(
       ]);
       continue;
     }
-    startVerify(dir, env, project, view.thread, verify, worktree.path, commit);
+    startVerify(dir, env, project, view.thread, verify, worktree.path, commit, { holdForReview });
   }
 }
 
@@ -319,6 +322,7 @@ function finishedEvent(
     thread: COORD,
     about: started.about as string,
     started: started.seq,
+    ...(started.holdForReview === true && { holdForReview: true }),
     ok: result.ok,
     exitCode: result.exitCode,
     ...(result.reason === null ? {} : { reason: result.reason }),
