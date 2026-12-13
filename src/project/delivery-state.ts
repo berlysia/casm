@@ -40,12 +40,24 @@ export function preparationWait(events: Event[], thread?: string) {
   );
   return last?.kind === "delivery.prepare" && last.waiting === true ? last : null;
 }
+export const pendingInputReason = "未配達の入力があります";
+export function clearedDeliveryBlock(
+  events: Event[],
+  block: Event,
+  pending: boolean,
+  ready = true,
+) {
+  if (block.reason === pendingInputReason && !pending) return true;
+  const turn = events.findLast((e) => e.thread === block.thread && e.kind === "turn.finished");
+  return ready && !!turn && turn.seq > block.seq && turn.status === "done";
+}
 export function deliveryState(
   mine: Event[],
   record: SessionRecord | null,
   state: ThreadState,
+  pending = true,
 ): DeliveryStatus | undefined {
-  const delivery = stageOf(mine, record, state);
+  const delivery = stageOf(mine, record, state, pending);
   if (!delivery) return;
   const head = record?.worktree?.head ?? record?.cloud?.head;
   if (head) delivery.head = head;
@@ -60,7 +72,12 @@ export function deliveryState(
   return delivery;
 }
 
-function stageOf(mine: Event[], record: SessionRecord | null, state: ThreadState) {
+function stageOf(
+  mine: Event[],
+  record: SessionRecord | null,
+  state: ThreadState,
+  pending: boolean,
+) {
   const waiting = preparationWait(mine);
   if (waiting) return status("review", waiting.reason);
   const last = mine.findLast((e) =>
@@ -82,6 +99,11 @@ function stageOf(mine: Event[], record: SessionRecord | null, state: ThreadState
       (last.plan as { route?: string } | undefined)?.route === "direct" ? "merging" : "pushed",
     );
   if (last?.kind === "delivery.progress" && Object.hasOwn(stages, String(last.stage))) {
+    if (
+      (last.stage === "stopped" || (last.stage === "review" && last.reason)) &&
+      clearedDeliveryBlock(mine, last, pending, state === "review_ready")
+    )
+      return status("review");
     if (
       last.stage === "conflict" &&
       record?.worktree &&

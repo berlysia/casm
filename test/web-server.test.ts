@@ -748,3 +748,66 @@ test("diff line numbers share the row with their code and the thread title keeps
   assert.match(rule(".d2h-host .d2h-code-line"), /display: block/);
   assert.match(rule(".sub-head .pane-head-row"), /flex-wrap: nowrap/);
 });
+
+test("queue action binds the project, thread, operation, seqs and timing to a single passkey assertion", async (t) => {
+  const w = await windowBox("memory");
+  t.after(w.close);
+  await w.enroll();
+  const [, a, b] = appendEvents(w.box.dir, "demo", () => [
+    {
+      kind: "thread.created",
+      thread: T,
+      origin: "human",
+      agent: "codex",
+      title: "original",
+      after: ["t-00000001"],
+    },
+    { kind: "message", thread: T, origin: "agent", from: "coord", text: "first" },
+    { kind: "message", thread: T, origin: "human", text: "second" },
+  ]);
+  const path = "/api/p/demo/threads/" + T + "/messages/";
+  const before = (await w.call("GET", path + a!.seq)).json.message;
+  assert.equal(before.canWithdraw, true);
+  assert.equal(before.canReroute, true);
+  assert.equal(before.withdrawRequiresPasskey, true);
+  assert.equal((await w.call("POST", path + a!.seq + "/withdraw", {})).status, 409);
+  assert.equal(before.canPromote, false);
+  const input = { action: "reroute", seqs: [a!.seq] };
+  const challenge = await w.call("POST", path + "action-challenge", input);
+  assert.equal(challenge.status, 200, challenge.text);
+  assert.equal((await w.call("POST", path + "action", input)).status, 400);
+  const body = {
+    credential: w.passkey.assert(challenge.json.challenge),
+    action: "withdraw",
+    seqs: [b!.seq],
+    waitDelivery: false,
+  };
+  assert.equal((await w.call("POST", path.replace(T, "coord") + "action", body)).status, 400);
+  const result = await w.call("POST", path + "action", body);
+  assert.equal(result.status, 200, result.text);
+  assert.deepEqual(result.json.seqs, [a!.seq]);
+  assert.equal(result.json.waitDelivery, true);
+  assert.equal(result.json.requestSeq, result.json.operationSeq);
+  assert.equal((await w.call("POST", path + "action", body)).status, 400);
+  const after = (await w.call("GET", path + a!.seq)).json.message;
+  assert.equal(after.rerouteRequestSeq, result.json.requestSeq);
+  assert.equal(after.canReroute, false);
+  assert.equal((await w.call("GET", path + b!.seq)).json.message.deliveryState, "queued");
+  assert.equal(readEvents(w.box.dir, "demo").at(-1)?.assurance, "passkey");
+  const delta = await w.call("GET", "/api/p/demo/threads/" + T + "/events?afterSeq=" + b!.seq);
+  assert.deepEqual(delta.json.queueUpdates, [after]);
+  for (const seq of [a!.seq, b!.seq]) {
+    const sign = await w.call("POST", path + "action-challenge", {
+      action: "withdraw",
+      seqs: [seq],
+    });
+    const withdrawn = await w.call("POST", path + "action", {
+      credential: w.passkey.assert(sign.json.challenge),
+    });
+    if (seq === a!.seq) assert.equal(withdrawn.status, 409);
+    else {
+      assert.equal(withdrawn.status, 200, withdrawn.text);
+      assert.equal(withdrawn.json.requestSeq, null);
+    }
+  }
+});

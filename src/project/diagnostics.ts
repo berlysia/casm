@@ -3,6 +3,7 @@ import { isMissing, keyedLockHeld } from "../state.ts";
 import { compacting } from "./compact.ts";
 import { approvedDelivery } from "./delivery-state.ts";
 import {
+  isThreadRequest,
   cardsOf,
   currentSession,
   deriveAll,
@@ -171,7 +172,7 @@ export function unhandledRequests(events: Event[]) {
     if (e.kind === "thread.created" && typeof e.requestSeq === "number") handled.add(e.requestSeq);
     if (e.kind === "thread.refused" && typeof e.about === "number") handled.add(e.about);
   }
-  const requests = events.filter((e) => e.kind === "thread.requested" && !handled.has(e.seq));
+  const requests = events.filter((e) => isThreadRequest(e) && !handled.has(e.seq));
   const gates = new Map<number, string>();
   if (requests.length) {
     for (const card of cardsOf(events).values()) {
@@ -220,7 +221,9 @@ function pendingRequests(events: Event[], hub: Hub, operations: string[]): Pendi
 export function waitingDependencies(view: ThreadView, byThread: Map<string, ThreadView>) {
   return view.after.flatMap((id) => {
     const dep = byThread.get(id);
-    return dep && dep.state !== "done" && dep.state !== "review_ready" ? [dep] : [];
+    return dep && dep.state !== "done" && (view.waitDelivery || dep.state !== "review_ready")
+      ? [dep]
+      : [];
   });
 }
 
@@ -367,7 +370,9 @@ function blockFor(
           ? `先行スレッド（${failed.thread}）の失敗理由を確認してください。次の巡回でこのスレッドにも失敗が記録されます。`
           : attention.length
             ? `先行スレッド（${attention.map((d) => d.thread).join("、")}）を開いて対応状況を確認してください。`
-            : "先行スレッドがレビュー待ちか完了になると自動で起動します。",
+            : view.waitDelivery
+              ? "元の枝が取り込まれると自動で起動します。"
+              : "先行スレッドがレビュー待ちか完了になると自動で起動します。",
       };
     }
   }

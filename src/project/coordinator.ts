@@ -9,6 +9,7 @@ import { errorMessage, failure } from "../state.ts";
 import type { SessionRecord } from "../state.ts";
 import { clip, mergedLine, quote } from "./body.ts";
 import {
+  isThreadRequest,
   deliveryGate,
   cardsOf,
   isPersonMessage,
@@ -43,7 +44,7 @@ export function deliverySummary(dir: string, project: string): string {
   const outstanding = views.map((view) => {
     if (!automatic || view.delivery?.stage !== "review" || view.state !== "review_ready")
       return view;
-    const decision = deliveryGate(events, view.thread);
+    const decision = deliveryGate(events, view.thread, view.undelivered.length > 0);
     if (view.delivery.reason) return view;
     if (decision && !view.delivery.review)
       return { ...view, delivery: { ...view.delivery, reason: String(decision.reason) } };
@@ -86,6 +87,13 @@ export function deliverySummary(dir: string, project: string): string {
             ),
           ]
         : [],
+    ),
+    ...views.flatMap((view) =>
+      view.undelivered
+        .filter((e) => e.kind === "message" && e.origin === "agent" && e.from === COORD)
+        .map((e) =>
+          quote(view.thread + " 自分の未配達の発言 seq " + e.seq + " " + clip(String(e.text), 120)),
+        ),
     ),
     ...outstandingLines(outstanding).map((line) => quote(clip(line, 700))),
   ].join("\n");
@@ -297,7 +305,7 @@ export async function processRequests(
       handled.add(event.about);
   }
   const cards = cardsOf(events);
-  for (const request of events.filter((e) => e.kind === "thread.requested")) {
+  for (const request of events.filter(isThreadRequest)) {
     if ((only !== undefined && only !== request.seq) || handled.has(request.seq)) continue;
     const key = "request:" + request.seq;
 
@@ -414,6 +422,7 @@ export async function processRequests(
           origin: "hub",
           from: COORD,
           requestSeq: request.seq,
+          ...(request.waitDelivery === true && { waitDelivery: true }),
           ...(card?.answered ? { spawnApproval: card.answered.seq } : {}),
           ...(Array.isArray(request.after) ? { after: request.after as string[] } : {}),
         },

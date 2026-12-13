@@ -133,6 +133,7 @@ export type NewThreadOptions = {
   requestSeq?: number;
   spawnApproval?: number;
   after?: string[];
+  waitDelivery?: boolean;
   // The coordinator is the reserved thread coord; everything else gets a fresh t-<hex> id.
   role?: "thread" | "coordinator";
   tainted?: boolean;
@@ -215,6 +216,7 @@ export async function newThread(
           ? {}
           : {
               after,
+              ...(options.waitDelivery && { waitDelivery: true }),
               ...(awaitingBase ? { awaitingBase } : {}),
               brief: options.brief,
               cwd,
@@ -358,7 +360,10 @@ export async function startWaiting(
     const deps = view.after
       .map((id) => views.get(id))
       .filter((dep): dep is ThreadView => dep !== undefined);
-    const failedDep = deps.find((dep) => dep.state === "failed");
+    const failedDep = deps.find(
+      (dep) =>
+        dep.state === "failed" || (view.waitDelivery && dep.state === "done" && !dep.adopted),
+    );
     if (failedDep !== undefined) {
       appendEvents(dir, project, (latest) =>
         latest.some((e) => e.thread === view.thread && e.kind === "thread.failed")
@@ -374,7 +379,12 @@ export async function startWaiting(
       );
       continue;
     }
-    if (!deps.every((dep) => dep.state === "review_ready" || dep.state === "done")) continue;
+    if (
+      !deps.every(
+        (dep) => dep.state === "done" || (!view.waitDelivery && dep.state === "review_ready"),
+      )
+    )
+      continue;
 
     const deferred = events.find((e) => e.kind === "thread.deferred" && e.thread === view.thread);
     const input = created.brief === undefined && deferred ? deferred : created;

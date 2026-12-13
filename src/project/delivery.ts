@@ -22,7 +22,13 @@ import {
 } from "./verify.ts";
 import type { DeliveryPlan, ThreadView } from "./types.ts";
 import type { Proof } from "./human.ts";
-import { approvedDelivery, pendingApprovals, preparationWait } from "./delivery-state.ts";
+import {
+  pendingInputReason,
+  approvedDelivery,
+  pendingApprovals,
+  preparationWait,
+} from "./delivery-state.ts";
+import { deliveryGate, isOpen } from "./derive.ts";
 import { contentMerged } from "./content-merged.ts";
 import { automaticBlock, deriveThread } from "./derive.ts";
 import { changeMessage, pullBody } from "./change-message.ts";
@@ -225,7 +231,7 @@ function transportInterrupted(error: unknown): boolean {
     )
   );
 }
-function pushRef(
+function pushWithLease(
   repo: string,
   ref: string,
   expected: string | null,
@@ -270,14 +276,19 @@ function recordProgress(
   thread: string,
   plan: DeliveryPlan,
   history: Event[],
+  approval?: Event,
 ): Progress {
   return (stage: string, detail: Record<string, unknown> = {}, extra: NewEvent[] = []) => {
     const last = history.findLast((e) => e.kind === "delivery.progress");
     if (last?.stage === stage && last.planId === plan.id && last.reason === detail.reason) return;
-    const added = appendEvents(dir, project, () => [
-      { kind: "delivery.progress", origin: "hub", thread, planId: plan.id, stage, ...detail },
-      ...extra,
-    ]);
+    const added = appendEvents(dir, project, (events) =>
+      approval && approvedDelivery(events, thread)?.seq !== approval.seq
+        ? []
+        : [
+            { kind: "delivery.progress", origin: "hub", thread, planId: plan.id, stage, ...detail },
+            ...extra,
+          ],
+    );
     history.push(...added);
   };
 }
@@ -457,6 +468,7 @@ function cleanDelivery(
   record: SessionRecord,
   progress: Progress,
   env: NodeJS.ProcessEnv,
+  pushRef = pushWithLease,
 ) {
   const { repo, head } = plan;
   const ref = sourceRef(plan);
@@ -533,6 +545,10 @@ function manualMergeReady(
     progress("review", { reason, invalidated: true });
     return false;
   };
+  const current = readEvents(dir, project);
+  if (approvedDelivery(current, thread)?.seq !== approval.seq) return false;
+  if (pendingDeliveryInput(deriveThread(current, thread, recordLookup(dir)), approval))
+    return review(pendingInputReason);
   const { repo, head } = plan;
   if (typeof approval.base === "string" && !ancestor(repo, approval.base, base, env))
     return review("承認時の納品先からの前進を確認できません");
@@ -640,6 +656,15 @@ function finishContentDelivery(
   });
 }
 
+// A signed resolution may supersede the hub's earlier conflict prompt.
+function pendingDeliveryInput(view: ThreadView, approval: Event) {
+  return view.undelivered.some(
+    (e) => approval.auto || e.seq > approval.seq || e.deliveryConflict !== true,
+  );
+}
+
+class DeliveryDeferred extends Error {}
+
 // One sweep holds the worker's resume lock. Replay uses remote refs and the PR as receipts
 // for operations that completed immediately before a hub crash.
 function advance(
@@ -656,10 +681,19 @@ function advance(
   const history = readEvents(dir, project).filter(
     (e) => e.thread === thread && e.seq > approval.seq,
   );
-  const progress = recordProgress(dir, project, thread, plan, history);
+  const progress = recordProgress(dir, project, thread, plan, history, approval);
   let mergeCommit = history.find((e) => e.stage === "merged")?.commit as string | undefined;
   let cleaning = !!mergeCommit;
   try {
+    const latest = readEvents(dir, project);
+    if (approvedDelivery(latest, thread)?.seq !== approval.seq) return;
+    if (
+      !cleaning &&
+      pendingDeliveryInput(deriveThread(latest, thread, recordLookup(dir)), approval)
+    ) {
+      progress("review", { reason: pendingInputReason });
+      return;
+    }
     if (endpoint(repo, env).remoteId !== plan.remoteId)
       throw failure(4, "origin が承認後に変わりました");
     if (approval.contentMerged) {
@@ -747,11 +781,23 @@ function advance(
       )
         throw failure(4, "自動取り込みの設定承認が必要です");
       autoReady(deriveThread(current, thread, recordLookup(dir)), record);
-      if (!verifiedFor(current, thread, head, config))
-        throw failure(4, "verify の再確認が必要です");
+      if (approvedDelivery(current, thread)?.seq !== approval.seq) return false;
+      if (!verifiedFor(current, thread, head, config)) {
+        progress("review", { reason: "verify の再確認が必要です" });
+        return false;
+      }
       if (currentBase === approval.base) return true;
       progress("review", { reason: "取り込み先が前進したため、案件を再検査します" });
       return false;
+    };
+    const pushRef: typeof pushWithLease = (...args) => {
+      // Recheck the receipt after creating the merge commit, before publishing it.
+      const [, destination] = args;
+      if (plan.route === "direct" && destination === "refs/heads/" + plan.target && !canMerge(base))
+        throw new DeliveryDeferred();
+      if (approvedDelivery(readEvents(dir, project), thread)?.seq !== approval.seq)
+        throw new DeliveryDeferred();
+      pushWithLease(...args);
     };
     if (!cleaning && !reached) {
       if ((readConfig(dir, project).delivery?.route ?? "pr") !== (plan.route ?? "pr")) {
@@ -889,7 +935,8 @@ function advance(
       cleaning = true;
     }
     if (!reached) throw failure(4, "既定の枝に採用した head がありません");
-    cleanDelivery(dir, plan, record, progress, env);
+    if (approvedDelivery(readEvents(dir, project), thread)?.seq !== approval.seq) return;
+    cleanDelivery(dir, plan, record, progress, env, pushRef);
     append(dir, project, {
       kind: "thread.closed",
       origin: "hub",
@@ -902,6 +949,10 @@ function advance(
       approval: approval.seq,
     });
   } catch (error) {
+    if (error instanceof DeliveryDeferred) {
+      if (error.message) progress("review", { reason: error.message });
+      return;
+    }
     if (transportInterrupted(error)) return;
     if (isSshLocked(error)) throw error;
     const partial = approval.contentMerged && plan.worktree && !existsSync(plan.worktree);
@@ -994,7 +1045,7 @@ function cleanAdopted(
   const remote = remoteHead(repo, ref, env);
   if (remote) {
     if (!published(remote)) return "リモート枝に既定の枝に無いコミットがあります";
-    pushRef(repo, ref, remote, "", env);
+    pushWithLease(repo, ref, remote, "", env);
   }
   return "";
 }
@@ -1052,20 +1103,21 @@ function auditAdoption(
 
 function autoReady(view: ThreadView, record: SessionRecord) {
   const block = automaticBlock(view);
-  if (block) throw failure(4, block);
+  if (block) {
+    if (view.undelivered.length || view.cards.some(isOpen)) throw new DeliveryDeferred(block);
+    throw failure(4, block);
+  }
   if (
     view.state !== "review_ready" ||
     record.status !== "done" ||
     record.turns.at(-1)?.status !== "done"
   )
-    throw failure(4, "スレッドの作業完了を待っています");
+    throw new DeliveryDeferred("スレッドの作業完了を待っています");
 }
 
 function recordGate(dir: string, project: string, thread: string, reason: string) {
   appendEvents(dir, project, (events) => {
-    const last = events.findLast(
-      (e) => e.thread === thread && ["delivery.gate", "delivery.approved"].includes(e.kind),
-    );
+    const last = deliveryGate(events, thread);
     return last?.kind === "delivery.gate" && last.reason === reason
       ? []
       : [{ kind: "delivery.gate", origin: "hub", thread, reason }];

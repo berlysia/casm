@@ -14,10 +14,18 @@ export type Event = {
   [key: string]: unknown;
 };
 
+export type QueueAction = {
+  action: "withdraw" | "reroute";
+  seqs: number[];
+  waitDelivery?: boolean;
+};
 export type QueueMessageState = {
   deliveryState: "queued" | "delivering" | "delivered" | "redelivering" | "withdrawn" | "refused";
   interrupt: boolean;
   canWithdraw: boolean;
+  canReroute?: boolean;
+  withdrawRequiresPasskey?: boolean;
+  rerouteRequestSeq?: number;
   canPromote: boolean;
 };
 export type QueueMessage = Event & QueueMessageState;
@@ -97,6 +105,8 @@ export type ThreadView = {
   lastHumanSeq: number;
   autonomousWakes: number;
   after: string[];
+  waitDelivery?: boolean;
+  adopted?: boolean;
 };
 
 export type VerifyView = {

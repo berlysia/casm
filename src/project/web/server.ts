@@ -1,4 +1,5 @@
 import { webUpgrade } from "./upgrade.ts";
+import { controlQueue, queueAction } from "../reroute.ts";
 import { changeMessage } from "../queue-control.ts";
 import { changedMessages, detailOnly, watchQueue } from "./queue.ts";
 // casm web: the person's window onto the projects on this machine, served on 127.0.0.1 behind
@@ -109,6 +110,7 @@ import type {
   ModelsResponse,
   RegistrationCredential,
   QueueChangeResponse,
+  QueueActionResponse,
   ThreadResponse,
 } from "./types.ts";
 
@@ -828,6 +830,40 @@ export async function createWebHandler(
         const file = readShelfFile(dir, p, relativePath);
         if (file === null) throw new NotFound(relativePath);
         return file;
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/threads\/([^/]+)\/messages\/action-challenge$/,
+      run: ([name, thread], { body }) => {
+        const p = project(name!);
+        return issue({
+          kind: "queue.action",
+          project: p,
+          projectId: readConfig(dir, p).projectId,
+          thread: checkThread(thread!),
+          input: queueAction(body.action, body.seqs, body.waitDelivery),
+        });
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/threads\/([^/]+)\/messages\/action$/,
+      run: ([name, thread], { login, body }): QueueActionResponse => {
+        const p = project(name!);
+        const { bound, challenge, proof } = approve(body, "queue.action", (candidate) => {
+          if (candidate.project !== p || candidate.thread !== thread)
+            throw new WebAuthnError("challenge was issued for another thread");
+        });
+        consume(challenge);
+        return controlQueue(
+          dir,
+          p,
+          bound.thread,
+          bound.input,
+          { ...proof, assurance: "passkey", by: login },
+          bound.projectId,
+        );
       },
     },
     {

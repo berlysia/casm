@@ -151,7 +151,7 @@ export function eventBody(
     if (about?.lastPost) lines.push(quote(`最後の post: ${clip(about.lastPost, 2000)}`));
     if (event.thread === COORD && (event.state === "review_ready" || event.state === "done"))
       lines.push(
-        "[casm hub] 並行スレッドに影響する変更があれば、このターンで thread.send を使い、分かっている PR・ブランチ・コミット、重なる箇所、変更の要点、頼みたい対処を伝える。",
+        "[casm hub] 並行スレッドに影響する変更があれば、作業中・待機中など未完了の相手に限り、このターンで thread.send を使い、分かっている PR・ブランチ・コミット、重なる箇所、変更の要点、頼みたい対処を伝える。完了済みの枝は hub のマージ確認・統合検証に任せる。",
       );
     for (const card of about?.cards.filter(isOpen) ?? []) lines.push(cardLines(card));
     for (const proposal of pendingProposals(all, event.about as string))
