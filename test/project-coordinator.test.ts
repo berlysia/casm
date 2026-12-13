@@ -167,6 +167,7 @@ test("blocked thread reports once per turn and wakes the coordinator", async () 
           { label: "B", consequence: "b" },
         ],
         recommended: 1,
+        irreversible: true,
       }),
     );
     const created = await newThread(box.dir, box.env, {

@@ -969,6 +969,25 @@ export async function createWebHandler(
       run: ([name, cardId], { login, body }) => {
         const p = project(name!);
         checkCard(cardId!);
+        // A card about a step that can be undone is answered like a message: the tailnet login
+        // is enough. Only an irreversible one needs the passkey.
+        if (body.credential === undefined) {
+          const option = body.option;
+          if (typeof option !== "number" || !Number.isInteger(option) || option < 1)
+            throw failure(2, "option must be a number from 1");
+          return recordAnswer(
+            dir,
+            p,
+            cardId!,
+            String(option),
+            { assurance: "tailnet", by: login },
+            (card) => {
+              if (card.irreversible) throw failure(2, "This card needs a passkey");
+              if (body.cardSha256 !== undefined && body.cardSha256 !== card.cardSha256)
+                throw failure(2, "The card changed; answer again");
+            },
+          );
+        }
         const { bound, challenge, proof } = approve(body, "card");
         if (bound.project !== p || bound.card !== cardId)
           throw new WebAuthnError("challenge was issued for another card");

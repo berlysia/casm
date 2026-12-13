@@ -3,12 +3,15 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { allThreads, newThread } from "../src/project/thread.ts";
+import { wakeBody } from "../src/project/body.ts";
+import { cardsOf } from "../src/project/derive.ts";
+import { answer } from "../src/project/human.ts";
 import { append, readEvents } from "../src/project/store.ts";
 import { start, wait } from "../src/run.ts";
 import { DEFAULT_INSTRUCTIONS } from "../src/profile.ts";
 import { readRecord, recordPath } from "../src/state.ts";
 import { cli } from "./helpers.ts";
-import { projectBox } from "./project-helpers.ts";
+import { human, projectBox } from "./project-helpers.ts";
 
 const line = (value: object): string => `@casm ${JSON.stringify(value)}`;
 const askLine = line({
@@ -19,6 +22,7 @@ const askLine = line({
     { label: "B", consequence: "b" },
   ],
   recommended: 0,
+  irreversible: true,
 });
 
 test("thread new spawns a background worker and records the thread", async () => {
@@ -97,6 +101,62 @@ test("ingest runs without hub and removes the lines from the result", async () =
     assert.equal(view.state, "blocked");
     // codex is judged by its items now; this turn used no tool.
     assert.equal(view.tainted, false);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("an ask about a step that can be undone goes on with the recommendation until overturned", async () => {
+  const box = projectBox();
+  try {
+    const proceed = line({
+      kind: "ask",
+      question: "どちらで進めますか",
+      options: [
+        { label: "A", consequence: "a" },
+        { label: "B", consequence: "b" },
+      ],
+      recommended: 0,
+    });
+    box.setResult(`${proceed}\n${proceed}`);
+    const created = await newThread(box.dir, box.env, {
+      project: "demo",
+      agent: "codex",
+      brief: "x",
+      origin: "human",
+    });
+    await wait(created.handle, 10, box.dir);
+    const asks = readEvents(box.dir, "demo").filter((e) => e.kind === "ask");
+    assert.deepEqual(
+      asks.map((e) => e.irreversible),
+      [false, false],
+    );
+    const view = () => allThreads(box.dir, "demo").find((v) => v.thread === created.thread)!;
+    assert.notEqual(view().state, "blocked");
+    assert.deepEqual(
+      view().cards.map((c) => [c.proceeding, c.answered]),
+      [
+        [true, null],
+        [true, null],
+      ],
+    );
+    // Picking the recommendation only confirms what the thread did: nothing to deliver.
+    answer(box.dir, "demo", `c-${asks[0]!.seq}`, "1", {}, human);
+    assert.deepEqual(view().undelivered, []);
+    // Another option overturns it and reaches the thread.
+    answer(box.dir, "demo", `c-${asks[1]!.seq}`, "2", {}, human);
+    const [delivered] = view().undelivered;
+    assert.equal(delivered?.kind, "card.answered");
+    const events = readEvents(box.dir, "demo");
+    const body = wakeBody(
+      "demo",
+      created.thread,
+      [delivered!],
+      cardsOf(events),
+      new Map([[created.thread, view()]]),
+      events,
+    );
+    assert.match(body.text, /推奨の「A」で進めた分を、この答えに合わせてやり直す/);
   } finally {
     box.cleanup();
   }

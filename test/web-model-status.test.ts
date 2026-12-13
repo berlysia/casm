@@ -84,6 +84,8 @@ test("close verdicts keep their Japanese labels and identifier; missing and futu
 });
 
 const question: Card = {
+  irreversible: true,
+  proceeding: false,
   card: "c-4",
   seq: 4,
   thread: "worker",

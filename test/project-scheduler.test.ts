@@ -33,6 +33,7 @@ const ask = line({
     { label: "B", consequence: "b" },
   ],
   recommended: 0,
+  irreversible: true,
 });
 const worker = {
   project: "demo",

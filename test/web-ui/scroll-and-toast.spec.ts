@@ -25,6 +25,8 @@ design.cards = [
     cardSha256: "",
     origin: "agent",
     about: null,
+    irreversible: true,
+    proceeding: false,
     tainted: false,
     answered: null,
     withdrawn: null,
