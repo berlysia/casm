@@ -29,6 +29,15 @@ export type { Card, Option, ThreadState, ThreadView } from "./types.ts";
 export function isOpen(card: Card): boolean {
   return card.answered === null && card.withdrawn === null;
 }
+// An open card the thread waits on. A card it went on past with the recommended option stays
+// open for the person to overturn, but holds nothing up.
+export function isBlocking(card: Card): boolean {
+  return isOpen(card) && !card.proceeding;
+}
+// An answer that only confirms what the thread already went on with has nothing to tell it.
+export function confirmsProceeding(card: Card | undefined, option: unknown): boolean {
+  return card?.proceeding === true && option === (card.recommended ?? -1) + 1;
+}
 export type RecordLookup = (casmId: string) => SessionRecord | null;
 
 export const KNOWN = new Set([
@@ -117,6 +126,7 @@ export function cardsOf(events: Event[]): Map<string, Card> {
       const options = event.options as Option[];
       const question = event.question as string;
       const recommended = typeof event.recommended === "number" ? event.recommended : null;
+      const irreversible = event.irreversible !== false;
       cards.set(`c-${event.seq}`, {
         card: `c-${event.seq}`,
         seq: event.seq,
@@ -128,6 +138,8 @@ export function cardsOf(events: Event[]): Map<string, Card> {
         origin: event.origin,
         about: typeof event.about === "number" ? event.about : null,
         tainted: event.tainted === true,
+        irreversible,
+        proceeding: !irreversible && event.origin === "agent" && recommended !== null,
         answered: null,
         withdrawn: null,
       });
@@ -158,7 +170,12 @@ export function cardsOf(events: Event[]): Map<string, Card> {
       // nothing. In the asking turn itself the question still stands.
       for (const card of cards.values()) {
         const asked = askedIn.get(card.card);
-        if (card.thread !== event.thread || card.origin !== "agent" || card.answered !== null)
+        if (
+          card.thread !== event.thread ||
+          card.origin !== "agent" ||
+          card.proceeding ||
+          card.answered !== null
+        )
           continue;
         if (asked === undefined || asked.casmId !== event.casmId) continue;
         if (typeof event.turn === "number" && event.turn > asked.turn) card.withdrawn ??= event.seq;
@@ -227,7 +244,10 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
       thread === COORD &&
       ["stopped", "review", "integrated", "cleanup"].includes(String(event.stage))
     );
-  if (event.kind === "card.answered") return cards.get(event.card as string)?.thread === thread;
+  if (event.kind === "card.answered") {
+    const card = cards.get(event.card as string);
+    return card?.thread === thread && !confirmsProceeding(card, event.option);
+  }
   return false;
 }
 
@@ -249,7 +269,7 @@ export function deriveThread(
   const lastTurn = turnsFinished.at(-1) ?? null;
   const { delivered, refused } = queue;
   const myCards = [...cards.values()].filter((card) => card.thread === thread);
-  const openCards = myCards.filter(isOpen);
+  const openCards = myCards.filter(isBlocking);
   let lastHumanSeq = session?.seq ?? 0;
   for (const event of events)
     if (isHumanInput(event) && deliverable(event, thread, cards) && event.seq > lastHumanSeq)
@@ -462,7 +482,8 @@ export function deliveryGate(
 }
 
 export function automaticBlock(view: ThreadView) {
-  if (view.cards.some(isOpen)) return "未回答のカードがあります";
+  if (view.cards.some(isBlocking)) return "未回答のカードがあります";
+  if (view.cards.some(isOpen)) return "推奨で進めたカードが未確認です";
   if (view.undelivered.length) return pendingInputReason;
   if (view.rejected) return "プロトコル拒否があります";
   if (view.directTainted) return "スレッドが直接外部を参照しました";

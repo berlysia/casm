@@ -363,13 +363,14 @@ export async function processRequests(
         e.spawnApproval === undefined &&
         e.seq > lastPerson,
     ).length;
+    const outsideToCloud =
+      agent === "claude-cloud" && (request.tainted === true || request.externalContext === true);
     const reason =
       policy.spawnPolicy === "manual"
         ? "起票方針が手動です"
         : launches >= policy.autonomousSpawnLimit
           ? "連続自律起票の上限に達しました"
-          : agent === "claude-cloud" &&
-              (request.tainted === true || request.externalContext === true)
+          : outsideToCloud
             ? "外部を参照した依頼を cloud に送信します"
             : policy.spawnPolicy === "gate-tainted" && request.tainted === true
               ? "外部の資料を含む依頼です"
@@ -392,6 +393,9 @@ export async function processRequests(
                     { label: "立てない", consequence: "依頼を断り、調整役に伝える" },
                   ],
                   recommended: null,
+                  // Only sending outside content to the cloud cannot be taken back; a thread can
+                  // be closed.
+                  irreversible: outsideToCloud,
                   tainted: false,
                 },
               ],

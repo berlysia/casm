@@ -424,6 +424,8 @@ export async function startWaiting(
                     { label: "起動しない", consequence: "スレッドの起動を中止する" },
                   ],
                   recommended: null,
+                  // Sending outside content to the cloud cannot be taken back.
+                  irreversible: true,
                 },
               ],
         );

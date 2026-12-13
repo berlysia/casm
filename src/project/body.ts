@@ -15,6 +15,12 @@ import type { Card, ThreadView } from "./derive.ts";
 import { COORD, projectPath } from "./store.ts";
 import type { Event } from "./store.ts";
 
+// The thread went on with the recommendation; a different answer overturns that choice.
+function overturn(card: Card | undefined): string {
+  if (card?.proceeding !== true || card.recommended === null) return "";
+  const label = card.options[card.recommended]?.label ?? "";
+  return `。推奨の「${label}」で進めた分を、この答えに合わせてやり直す`;
+}
 export function quote(text: string): string {
   return splitLines(text)
     .map((line) => `> ${line}`)
@@ -143,7 +149,7 @@ export function eventBody(
   if (event.kind === "card.answered") {
     const card = cards.get(event.card as string);
     return {
-      text: `${head} [casm hub] カード ${String(event.card)} で人が選択肢 ${String(event.option)}（1 から数える。ask の options[${Number(event.option) - 1}]）を選んだ\n${quote(`${String(event.label)}${card === undefined ? "" : `（問い: ${card.question}）`}`)}`,
+      text: `${head} [casm hub] カード ${String(event.card)} で人が選択肢 ${String(event.option)}（1 から数える。ask の options[${Number(event.option) - 1}]）を選んだ${overturn(card)}\n${quote(`${String(event.label)}${card === undefined ? "" : `（問い: ${card.question}）`}`)}`,
       tainted: card?.tainted === true,
     };
   }
