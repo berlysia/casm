@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowUpRight, ChevronDown, Clock3, Inbox, Layers, Zap } from "lucide-react";
 import { flushSync } from "react-dom";
 import { useState } from "react";
-import { requestLabels } from "../../thread-state.ts";
+import { requestLabels, requestNext } from "../../thread-state.ts";
 import type { ThreadView } from "../../types.ts";
 import type { DiagnosticBlock, DiagnosticsResponse } from "../types.ts";
 import { RestoreProject } from "./ProjectManagement.tsx";
@@ -403,7 +403,9 @@ export function DeliveryStatusBanner({
                     承認カードを開く <Icon glyph={ArrowUpRight} />
                   </Button>
                 ) : (
-                  <Badge tone="subtle">{requestLabels[r.reason]}</Badge>
+                  <>
+                    <Badge tone="subtle">{requestLabels[r.reason]}</Badge> {requestNext[r.reason]}
+                  </>
                 )}
               </li>
             ))}

@@ -175,8 +175,8 @@ export function Workspace({
     };
   }, []);
   const conversation = useMemo(
-    () => coordinatorTimeline(inbox, coord, mainDetailShown),
-    [inbox, coord, mainDetailShown],
+    () => coordinatorTimeline(inbox, coord, mainDetailShown, diagnostics?.coordinator),
+    [inbox, coord, mainDetailShown, diagnostics?.coordinator],
   );
   const displayOf = (t: { thread: string }) => diagnosticByThread.get(t.thread)!.display;
   const threads = useMemo(

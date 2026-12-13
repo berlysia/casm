@@ -29,12 +29,30 @@ export const requestLabels = {
   pending_sweep: "次の巡回待ち",
 };
 
-export function coordinatorRejection(event: Event) {
+export const requestNext = {
+  concurrency_full: "枠が空き次第、Hub が順番に自動で起動します。",
+  approval_card: "承認カードで判断してください。",
+  hub_stopped: "Hub を起動してください。",
+  ssh_locked: "端末で鍵を解錠すると自動で進みます。",
+  pending_sweep: "次の巡回で Hub が起動条件を確認します。",
+} satisfies Record<keyof typeof requestLabels, string>;
+
+export function coordinatorRejection(
+  event: Event,
+  title?: string,
+  coord?: Pick<ThreadView, "state" | "undelivered">,
+  block?: DiagnosticBlock | null,
+) {
   const reason = String(event.reason);
-  const target = event.target ? "（" + String(event.target) + "）" : "";
+  const target =
+    title && title !== event.target
+      ? "「" + title + "」への"
+      : event.target
+        ? String(event.target) + " への"
+        : "";
   const operation =
     event.action === "thread.send"
-      ? "追加の依頼" + target
+      ? target + "追加の依頼"
       : event.action === "thread.new"
         ? "スレッドの作成"
         : "調整役の指示";
@@ -52,9 +70,21 @@ export function coordinatorRejection(event: Event) {
   const detail = reason.startsWith("unknown key ")
     ? "未対応の項目を取り除いてください。"
     : Object.hasOwn(hints, reason)
-      ? hints[reason]
+      ? hints[reason]!
       : reason.slice(0, 500);
-  return operation + "は受理されませんでした。" + detail;
+  const pending = coord?.undelivered.some((item) => item.seq === event.seq);
+  const next =
+    pending && block?.needsHuman
+      ? block.resolution
+      : pending && coord?.state === "paused"
+        ? "調整役にメッセージを送って再開してください。"
+        : undefined;
+  const followup =
+    next ??
+    (event.action === "thread.send"
+      ? "調整役が依頼先を確認し、必要なら出し直します。"
+      : "調整役が内容を確認し、必要なら修正して出し直します。");
+  return operation + "は受理されませんでした。" + detail.replace(/。?$/, "。") + followup;
 }
 
 export function rejectionNotice(reason: string) {

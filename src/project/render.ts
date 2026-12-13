@@ -11,6 +11,7 @@ import type { Event, ProjectConfig } from "./store.ts";
 import type { DiagnosticsResponse } from "./web/types.ts";
 import {
   requestLabels,
+  requestNext,
   coordinatorRejection,
   STATE_LABELS,
   threadDisplay,
@@ -106,11 +107,28 @@ export function inboxText(
       (coord?.undelivered.some((item) => item.seq === e.seq) ||
         recent.some((reply) => reply.casmId === e.casmId && reply.turn === e.turn))
     ) {
-      out.push("  ⚠ " + line(coordinatorRejection(e)));
+      out.push(
+        "  ⚠ " +
+          line(
+            coordinatorRejection(
+              e,
+              list.find((v) => v.thread === e.target)?.title,
+              coord,
+              options?.diagnostics?.coordinator.block,
+            ),
+          ),
+      );
     }
   }
   for (const request of options?.diagnostics?.coordinator.pendingRequests ?? [])
-    out.push("  起票待ち　" + line(request.title) + "　" + requestLabels[request.reason]);
+    out.push(
+      "  起票待ち　" +
+        line(request.title) +
+        "　" +
+        requestLabels[request.reason] +
+        "。" +
+        requestNext[request.reason],
+    );
   if (coord !== undefined) out.push(...openCardLines(coord, project));
   const threads = list.filter((view) => view.thread !== COORD);
   if (threads.length === 0 && unstarted) {

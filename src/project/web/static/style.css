@@ -2216,6 +2216,13 @@
     color: var(--fg);
   }
 
+  .sys-failed .sys-body:not(.sys-thread-row) {
+    border-radius: 0.65rem;
+    padding: 0.55rem 0.8rem;
+    text-align: start;
+    line-height: 1.6;
+  }
+
   .sys-failed .sys-body {
     border-color: var(--red-border);
     background-color: var(--red-bg);

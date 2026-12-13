@@ -143,7 +143,7 @@ function ThreadCreated({
 }
 
 function ThreadRequested({
-  action: { title, agent },
+  action: { title, agent, wait },
   at,
 }: {
   action: Extract<DividerAction, { kind: "thread-request" }>;
@@ -153,10 +153,11 @@ function ThreadRequested({
     <details className="thread-start-request">
       <summary className="sys-body thread-start-row">
         <Icon glyph={ChevronDown} />
-        <span className="thread-start-label">起票依頼</span>
+        <span className="thread-start-label">{wait ? "起票待ち" : "起票依頼"}</span>
         <span className="thread-start-title">{title}</span>
         {agent && <span className="thread-start-agent">{agent}</span>}
         <Time at={at} />
+        {wait && <span className="thread-start-wait">{wait}</span>}
       </summary>
       <p>{title}</p>
     </details>
