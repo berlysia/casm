@@ -14,14 +14,23 @@ export type Event = {
   [key: string]: unknown;
 };
 
+export type QueueAction = {
+  action: "withdraw" | "reroute";
+  seqs: number[];
+  waitDelivery?: boolean;
+};
 export type QueueMessageState = {
   deliveryState: "queued" | "delivering" | "delivered" | "redelivering" | "withdrawn" | "refused";
   interrupt: boolean;
   canWithdraw: boolean;
+  canReroute?: boolean;
+  withdrawRequiresPasskey?: boolean;
+  rerouteRequestSeq?: number;
   canPromote: boolean;
 };
 export type QueueMessage = Event & QueueMessageState;
 
+export const FAILED_CLOSE_LABEL = "失敗後に終了";
 export type ThreadState =
   | "working"
   | "waiting"
@@ -67,7 +76,6 @@ export type DeliveryStatus = {
 export type ThreadView = {
   receivedAnswer?: boolean;
   turnRejection?: string;
-  closedFailed?: boolean;
   delivery?: DeliveryStatus | undefined;
   cloneOutstanding?: string | undefined;
   thread: string;
@@ -85,6 +93,7 @@ export type ThreadView = {
   createdSeq: number | null;
   requestSeq: number | null;
   state: ThreadState;
+  closedFailed?: boolean;
   reason: string | null;
   lastPost: string | null;
   progress: { text: string; status: string }[] | null;
@@ -98,6 +107,8 @@ export type ThreadView = {
   lastHumanSeq: number;
   autonomousWakes: number;
   after: string[];
+  waitDelivery?: boolean;
+  adopted?: boolean;
 };
 
 export type VerifyView = {

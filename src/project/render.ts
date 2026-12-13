@@ -1,5 +1,6 @@
 // casm project: what a person reads (inbox, thread read). Agent strings are cleaned of control
 // and invisible characters here as well, and only this code adds the recommended/closed marks.
+import { FAILED_CLOSE_LABEL } from "./types.ts";
 import { sanitize } from "./protocol.ts";
 import { cardsOf, isOpen, visible } from "./derive.ts";
 import type { Card, ThreadState, ThreadView } from "./derive.ts";
@@ -43,7 +44,6 @@ export function replies(events: Event[], count = 5): Event[] {
 }
 export function threadHint(view: ThreadView, project: string): string {
   const display = threadDisplay(view);
-  if (view.closedFailed) return display.label;
   if (display.state === "no_question") {
     const command =
       view.thread === COORD
@@ -102,6 +102,7 @@ export function inboxText(
     out.push("", stateLabel(state));
     for (const view of group) {
       const marks = [
+        view.closedFailed ? FAILED_CLOSE_LABEL : null,
         view.delivery
           ? line(view.delivery.label + (view.delivery.reason ? " " + view.delivery.reason : ""))
           : null,
@@ -148,6 +149,7 @@ export function threadListText(list: ThreadView[], project = "<プロジェク�
     .map((view) => {
       const openCards = view.cards.filter(isOpen);
       const marks = [
+        view.closedFailed ? FAILED_CLOSE_LABEL : null,
         view.delivery
           ? line(view.delivery.label + (view.delivery.reason ? " " + view.delivery.reason : ""))
           : null,
@@ -215,11 +217,11 @@ function eventSummary(event: Event): string {
     const value = event[name];
     return typeof value === "string" || typeof value === "number" ? line(String(value)) : "";
   };
+  if (event.kind === "protocol.rejected" && event.action === "thread.close")
+    return "終了を拒否　" + field("reason");
   switch (event.kind) {
     case "protocol.rejected":
-      return event.action === "thread.close"
-        ? "終了を拒否　" + field("reason")
-        : rejectionNotice(field("reason")).text;
+      return rejectionNotice(field("reason")).text;
     case "thread.created":
       return [field("title"), field("agent"), field("mode")].filter(Boolean).join("  ");
     case "card.answered":

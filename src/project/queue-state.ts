@@ -3,6 +3,7 @@ import type { Event } from "./types.ts";
 
 export function queueIndex(events: Event[]) {
   const withdrawn = new Set<number>();
+  const rerouted = new Map<number, number>();
   const promoted = new Set<number>();
   const interrupted = new Set(
     events
@@ -21,7 +22,11 @@ export function queueIndex(events: Event[]) {
       (e.kind === "message.promoted" || (e.kind === "message" && e.interrupt === true))
     )
       nextInterrupt.set(e.thread, Date.parse(e.at) + 3000);
-    if (e.kind === "message.withdrawn") withdrawn.add(Number(e.about));
+    if (e.kind === "message.withdrawn" || e.kind === "message.rerouted")
+      for (const seq of Array.isArray(e.seqs) ? e.seqs : [Number(e.about)]) {
+        withdrawn.add(seq);
+        if (e.kind === "message.rerouted") rerouted.set(seq, e.seq);
+      }
     if (e.kind === "message.promoted") promoted.add(Number(e.about));
     if (e.kind === "thread.refused") refused.add(Number(e.about));
     if ((e.kind === "coord.interrupt" || e.kind === "thread.interrupt") && Array.isArray(e.seqs))
@@ -37,6 +42,7 @@ export function queueIndex(events: Event[]) {
   const reserved = new Set([...claims.values()].flatMap((e) => e.seqs as number[]));
   return {
     withdrawn,
+    rerouted,
     promoted,
     delivered,
     refused,

@@ -2,9 +2,11 @@
 // while the turn runs (stage 2) and again from the final result; a line already taken live is
 // skipped at the end. The final read happens before the record is saved as finished, so the
 // ledger never lags a finished turn even without a hub.
+import { queueOperation, queueAction } from "./reroute.ts";
+import { approvedDelivery } from "./delivery-state.ts";
 import { join } from "node:path";
 import { CLAIMED, names, readJson, steerDir, type Inbox } from "./steer-inbox.ts";
-import { approvedDelivery } from "./delivery-state.ts";
+import { messageControl } from "./queue-view.ts";
 import { queueIndex } from "./queue-state.ts";
 import { repoGit } from "./git.ts";
 import { acquireLock, errorMessage, keyedLockHeld } from "../state.ts";
@@ -14,7 +16,7 @@ import { currentSession, deriveThread, isOpen, visible } from "./derive.ts";
 import { putFromBranch, snapshotAttachments } from "./files.ts";
 import { PREFIX, read, splitLines } from "./protocol.ts";
 import type { Budget, Proto } from "./protocol.ts";
-import { appendEvents, COORD, readConfig } from "./store.ts";
+import { appendEvents, COORD, LEDGER_VERSION, readConfig } from "./store.ts";
 import type { Event, NewEvent } from "./store.ts";
 
 export type IngestResult = { result: string | null; note: string | null; ok: boolean };
@@ -28,7 +30,7 @@ type Context = {
   tainted: boolean;
   taintSource: "direct" | "inherited" | null;
   agents: string[];
-  releases: (() => void)[];
+  releases: Map<string, () => void>;
 };
 function base(context: Context): Record<string, unknown> {
   return {
@@ -95,11 +97,12 @@ function closeFailed(
   if (session.casmId && keyedLockHeld(context.dir, "launch:" + session.casmId))
     return "起動処理中です";
   if (approvedDelivery(events, thread)) return "納品中です";
-  if ([...queueIndex(visible(events)).claims.values()].some((e) => e.thread === thread))
+  const queue = queueIndex(visible(events));
+  if ([...queue.claims.values()].some((e) => e.thread === thread))
     return "配達または再開の処理中です";
-  if (typeof session.handle === "string") {
+  if (typeof session.handle === "string" && !context.releases.has(session.handle)) {
     try {
-      context.releases.push(acquireLock(context.dir, session.handle, true));
+      context.releases.set(session.handle, acquireLock(context.dir, session.handle, true));
     } catch {
       return "実行中または再開中でセッションを確保できません";
     }
@@ -109,8 +112,17 @@ function closeFailed(
   const record = view.casmId ? lookup(view.casmId) : null;
   if (record?.status === "running" || view.state !== "failed")
     return "失敗したスレッドだけを閉じられます。現在の状態は " + view.state;
-  if (view.undelivered.length)
+  if (view.undelivered.length) {
+    const seqs = view.undelivered
+      .filter((e) => messageControl(e, queue, view, lookup).canReroute)
+      .map((e) => e.seq);
+    if (seqs.length)
+      return (
+        '未配達の入力があります。引き継ぐ場合は先に message.reroute で "waitDelivery":false を指定して移送してください。対象は ' +
+        JSON.stringify(seqs)
+      );
     return "未配達の入力があります。再試行や配達が済むまで閉じられません";
+  }
   if (view.cards.some(isOpen)) return "未回答のカードがあります";
   const retained =
     !record &&
@@ -137,16 +149,11 @@ function appendTurn(context: Context, build: (events: Event[]) => NewEvent[]) {
   try {
     appendEvents(context.dir, context.record.project!.name, build);
   } finally {
-    for (const release of context.releases) release();
+    for (const release of context.releases.values()) release();
   }
 }
 
-function toEvent(
-  proto: Proto,
-  context: Context,
-  events: Event[],
-  prior: NewEvent[],
-): NewEvent | string {
+function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | string {
   const { kind, ...fields } = proto;
   const common = {
     origin: "agent" as const,
@@ -155,17 +162,6 @@ function toEvent(
     taintSource: context.taintSource,
   };
   const self = context.record.project!.thread;
-  // Lines within one append are not visible in the ledger yet.
-  for (const e of prior) {
-    if (
-      e.kind === "thread.closed" &&
-      (e.thread === fields.thread ||
-        (Array.isArray(fields.after) && fields.after.includes(e.thread)))
-    )
-      return "対象スレッドは既に閉じています";
-    if (kind === "thread.close" && e.kind === "message" && e.thread === fields.thread)
-      return "未配達の入力があります";
-  }
   switch (kind) {
     case "post":
     case "progress":
@@ -236,6 +232,8 @@ function toEvent(
       };
     }
     case "thread.send": {
+      if (approvedDelivery(events, String(fields.thread)))
+        return "納品中です。別スレッドを起票してください";
       const problem = threadProblem(events, fields.thread as string);
       if (problem !== null) return problem;
       const lookup = recordLookup(context.dir);
@@ -256,6 +254,8 @@ function toEvent(
     }
     case "send": {
       const to = fields.to as string;
+      if (approvedDelivery(events, to))
+        return "納品中です。調整役に別スレッドの起票を依頼してください";
       if (to === self) return "send to self";
       const problem = threadProblem(events, to);
       if (problem !== null) return problem;
@@ -293,6 +293,12 @@ function toEvent(
 }
 function rejection(context: Context, reason: string, bytes: number): NewEvent {
   return { kind: "protocol.rejected", origin: "agent", ...base(context), reason, bytes };
+}
+function rejectOperation(context: Context, proto: Proto, reason: string): NewEvent {
+  const event = rejection(context, reason, Buffer.byteLength(PREFIX + JSON.stringify(proto)));
+  return proto.kind === "thread.close"
+    ? { ...event, action: proto.kind, reason: proto.thread + "　" + reason }
+    : event;
 }
 function stale(events: Event[], record: SessionRecord): boolean {
   const session = currentSession(events, record.project!.thread);
@@ -338,12 +344,79 @@ function eventsFor(
     );
   inheritHook(context, events);
   const out: NewEvent[] = [];
+  const firstSeq = (events.at(-1)?.seq ?? 0) + 1;
   for (const proto of parsed.events) {
+    // Apply earlier queue and close decisions to this append only. Every handler
+    // sees the same state as if the preceding line had arrived live.
+    const previous = out.at(-1);
+    if (
+      previous &&
+      firstSeq + out.length - 1 > (events.at(-1)?.seq ?? 0) &&
+      ["message", "message.rerouted", "message.withdrawn", "thread.closed"].includes(previous.kind)
+    )
+      events = events.concat({
+        ...previous,
+        v: LEDGER_VERSION,
+        seq: firstSeq + out.length - 1,
+        at: new Date().toISOString(),
+      });
+    if (
+      proto.kind === "message.reroute" &&
+      proto.waitDelivery !== false &&
+      deriveThread(events, String(proto.thread), recordLookup(context.dir)).state === "failed"
+    ) {
+      if (proto.waitDelivery === true) {
+        out.push(
+          rejectOperation(
+            context,
+            proto,
+            '失敗したスレッドの納品は待てません。"waitDelivery":false を指定してください',
+          ),
+        );
+        continue;
+      }
+      proto.waitDelivery = false;
+    }
     if (defer && proto.kind === "file.put") {
       defer.push(proto);
       continue;
     }
-    let event = toEvent(proto, context, events, out);
+    if (proto.kind === "message.reroute" || proto.kind === "message.withdraw") {
+      try {
+        const input = queueAction(
+          proto.kind === "message.reroute" ? "reroute" : "withdraw",
+          proto.seqs,
+          proto.waitDelivery,
+        );
+        if (out.some((e) => Array.isArray(e.seqs) && e.seqs.some((n) => input.seqs.includes(n))))
+          throw new Error("duplicate message control");
+        out.push(
+          queueOperation(
+            context.dir,
+            context.record.project!.name,
+            events,
+            String(proto.thread),
+            input,
+            {
+              origin: "agent",
+              casmId: context.record.casmId,
+              turn: context.turn,
+              tainted: context.tainted,
+            },
+          ),
+        );
+      } catch (error) {
+        out.push(
+          rejection(
+            context,
+            errorMessage(error as Error),
+            Buffer.byteLength(PREFIX + JSON.stringify(proto)),
+          ),
+        );
+      }
+      continue;
+    }
+    let event = toEvent(proto, context, events);
     if (typeof event !== "string" && Array.isArray(proto.files) && proto.files.length) {
       try {
         event.attachments = snapshotAttachments(
@@ -358,18 +431,7 @@ function eventsFor(
         event = errorMessage(error as Error);
       }
     }
-    if (typeof event === "string")
-      out.push({
-        ...rejection(
-          context,
-          event,
-          Buffer.byteLength(`${PREFIX}${JSON.stringify(proto)}`, "utf8"),
-        ),
-        ...(proto.kind === "thread.close" && {
-          action: proto.kind,
-          reason: proto.thread + "　" + event,
-        }),
-      });
+    if (typeof event === "string") out.push(rejectOperation(context, proto, event));
     else out.push(event);
   }
   for (const rejected of parsed.rejected)
@@ -393,7 +455,7 @@ function contextOf(
     tainted,
     taintSource: direct ? "direct" : tainted ? "inherited" : null,
     agents: config.agents,
-    releases: [],
+    releases: new Map(),
   };
 }
 

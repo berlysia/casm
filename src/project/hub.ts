@@ -1,3 +1,4 @@
+import { dependencyIndex } from "./derive.ts";
 import { cleanStaging } from "./files.ts";
 import { queueIndex } from "./queue-state.ts";
 import { randomUUID } from "node:crypto";
@@ -50,9 +51,9 @@ import {
   wakeHistory,
 } from "./diagnostics.ts";
 import {
+  isThreadRequest,
   cardsOf,
   deriveAll,
-  failedDependency,
   deriveThread,
   isOpen,
   reviewReport,
@@ -627,7 +628,7 @@ async function prepare(
         run: async () => {
           const canStart = () =>
             !stopping() && selectSlot(activeSlots(dir, limits(options)).slots, "work") !== null;
-          if (event.kind === "thread.requested") {
+          if (isThreadRequest(event)) {
             const count = await processRequests(
               dir,
               env,
@@ -646,11 +647,11 @@ async function prepare(
       return false;
     };
     const snapshot = views(dir, project);
-    const byThread = new Map(snapshot.list.map((v) => [v.thread, v]));
+    const byThread = dependencyIndex(snapshot.list);
     const startable = snapshot.list.some((view) => {
       if (view.state !== "waiting") return false;
       const deps = waitingDependencies(view, byThread);
-      return deps.length === 0 || deps.some(failedDependency);
+      return deps.length === 0 || deps.some((dep) => dep.state === "failed");
     });
     if (startable) await startWaiting(dir, env, project, collect, ssh);
     if (stopping()) return;
@@ -658,6 +659,9 @@ async function prepare(
     if (unhandledRequests(requestEvents).some((request) => request.cardId === null))
       await processRequests(dir, env, project, config, collect, ssh);
     if (stopping()) return;
+    // Fold hook receipts before delivery eligibility and before waking a later turn.
+    collectClaims(dir, project);
+    retractStale(dir, project, recordLookup(dir));
     limitSends(dir, project, config);
     // A speculative preview can expand a conflict and wake both recipients.
     // Defer it until the review passes. Never delay an approved or ongoing delivery.
@@ -685,10 +689,6 @@ async function prepare(
     );
     reportAndClose(review.list, dir, project, config, env, ssh);
     await interruptCoordinator(dir, project, env);
-    // Messages for running threads: claimed injections are recorded, stale inboxes taken back
-    // before any wake below can start a later turn, then new messages are steered in.
-    collectClaims(dir, project);
-    retractStale(dir, project, recordLookup(dir));
     {
       const running = views(dir, project);
       await steerRunning(dir, env, project, running.list, running.events, recordLookup(dir));

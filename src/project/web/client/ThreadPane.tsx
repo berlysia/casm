@@ -21,7 +21,7 @@ import { errorText, hubPolling, threadQuery } from "./data.ts";
 import { canSendToThread, diagnosticFor } from "./model/diagnostics.ts";
 import { diffFiles } from "./model/diff.ts";
 import { projectHash } from "./model/routes.ts";
-import { threadDisplay } from "../../thread-state.ts";
+import { FAILED_CLOSE_LABEL } from "../../types.ts";
 import { verdictLabel } from "./model/status.ts";
 import { threadTimeline } from "./model/timeline.ts";
 import { Shots, useThreadShelf } from "./ShelfSlides.tsx";
@@ -157,7 +157,7 @@ function Guide({ data }: { data: ThreadResponse }) {
       break;
     case "done": {
       if (view.closedFailed) {
-        title = threadDisplay(view).label;
+        title = FAILED_CLOSE_LABEL;
         body = view.delivery?.reason ?? null;
         break;
       }

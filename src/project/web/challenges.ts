@@ -16,6 +16,13 @@ export type Bound =
       policy: AutonomyPolicy;
     }
   | { kind: "memory.delete"; project: string; topic: string; version: string }
+  | {
+      kind: "queue.action";
+      project: string;
+      projectId: string;
+      thread: string;
+      input: import("../types.ts").QueueAction;
+    }
   | { kind: "hub.start" }
   | { kind: "coordinator.renew"; project: string; casmId: string }
   | { kind: "system.upgrade"; plan: import("./upgrade.ts").Plan; opId: string }

@@ -21,7 +21,7 @@ import {
 import type { Failure, SessionRecord } from "../state.ts";
 import type { WorkerMode } from "../worktree.ts";
 import { clip, quote } from "./body.ts";
-import { cardsOf, deriveAll, failedDependency, deriveThread } from "./derive.ts";
+import { cardsOf, deriveAll, dependencyIndex, dependencyView, deriveThread } from "./derive.ts";
 import { filesOf } from "./files.ts";
 import type { RecordLookup, ThreadView } from "./derive.ts";
 import {
@@ -133,6 +133,7 @@ export type NewThreadOptions = {
   requestSeq?: number;
   spawnApproval?: number;
   after?: string[];
+  waitDelivery?: boolean;
   // The coordinator is the reserved thread coord; everything else gets a fresh t-<hex> id.
   role?: "thread" | "coordinator";
   tainted?: boolean;
@@ -184,7 +185,7 @@ export async function newThread(
       for (const id of after) {
         if (id === COORD || !events.some((e) => e.kind === "thread.created" && e.thread === id))
           throw failure(2, `--after names no thread: ${id}`);
-        if (failedDependency(deriveThread(events, id, recordLookup(dir))))
+        if (dependencyView(deriveThread(events, id, recordLookup(dir))).state === "failed")
           throw failure(2, `--after names a failed thread: ${id}`);
       }
       if (role === "thread") thread = freshId(events);
@@ -215,6 +216,7 @@ export async function newThread(
           ? {}
           : {
               after,
+              ...(options.waitDelivery && { waitDelivery: true }),
               ...(awaitingBase ? { awaitingBase } : {}),
               brief: options.brief,
               cwd,
@@ -349,7 +351,7 @@ export async function startWaiting(
 ): Promise<void> {
   const events = readEvents(dir, project);
   const lookup = recordLookup(dir);
-  const views = new Map(deriveAll(events, lookup).map((view) => [view.thread, view]));
+  const views = dependencyIndex(deriveAll(events, lookup));
   const config = requireActiveProject(dir, project);
   for (const view of views.values()) {
     if (view.state !== "waiting" || (only !== undefined && only !== view.thread)) continue;
@@ -358,7 +360,10 @@ export async function startWaiting(
     const deps = view.after
       .map((id) => views.get(id))
       .filter((dep): dep is ThreadView => dep !== undefined);
-    const failedDep = deps.find(failedDependency);
+    const failedDep = deps.find(
+      (dep) =>
+        dep.state === "failed" || (view.waitDelivery && dep.state === "done" && !dep.adopted),
+    );
     if (failedDep !== undefined) {
       appendEvents(dir, project, (latest) =>
         latest.some((e) => e.thread === view.thread && e.kind === "thread.failed")
@@ -374,7 +379,12 @@ export async function startWaiting(
       );
       continue;
     }
-    if (!deps.every((dep) => dep.state === "review_ready" || dep.state === "done")) continue;
+    if (
+      !deps.every(
+        (dep) => dep.state === "done" || (!view.waitDelivery && dep.state === "review_ready"),
+      )
+    )
+      continue;
 
     const deferred = events.find((e) => e.kind === "thread.deferred" && e.thread === view.thread);
     const input = created.brief === undefined && deferred ? deferred : created;

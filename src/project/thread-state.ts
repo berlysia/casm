@@ -73,7 +73,6 @@ export function threadDisplay(
     cardId: null,
     rejection: null,
   };
-  if (view.closedFailed) return { ...base, label: "失敗後に終了" };
   if (view.state === "done" || view.state === "failed") return base;
   const card = view.cards.find((c) => !c.answered && !c.withdrawn);
   if (card)

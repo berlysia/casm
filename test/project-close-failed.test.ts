@@ -253,3 +253,74 @@ test("an active delivery approval prevents closing", (t) => {
   assert.match(String(f.run(close).reason), /納品中/);
   assert.equal(f.view().state, "failed");
 });
+
+test("the coordinator can move its pending input before closing a failed worker", (t) => {
+  const f = fixture(t);
+  const message = f.add({
+    kind: "message",
+    origin: "agent",
+    from: "coord",
+    text: "別の方法で続けてください",
+  });
+  const refusal = f.run(close);
+  assert.equal(refusal.kind, "protocol.rejected");
+  const notice = eventBody(refusal, new Map(), new Map()).text;
+  assert.match(notice, /message\.reroute.*waitDelivery.*false/);
+  assert.ok(notice.includes(JSON.stringify([message.seq])));
+  const move = { kind: "message.reroute", thread, seqs: [message.seq] };
+  assert.equal(f.run({ ...move, waitDelivery: true }).kind, "protocol.rejected");
+  assert.equal(f.view().undelivered.length, 1);
+  assert.equal(f.run({ ...move, waitDelivery: false }).kind, "message.rerouted");
+  assert.equal(f.view().undelivered.length, 0);
+  assert.equal(f.run(close).kind, "thread.closed");
+});
+
+test("moving then closing in one batch does not wait on the failed source", (t) => {
+  const f = fixture(t);
+  const msg = f.add({ kind: "message", origin: "agent", from: "coord", text: "引き継ぎ" });
+  const end = f.run({ kind: "message.reroute", thread, seqs: [msg.seq] }, close);
+  assert.equal(end.kind, "thread.closed");
+  const move = f.events().find((e) => e.kind === "message.rerouted")!;
+  assert.equal(move.waitDelivery, false);
+  assert.deepEqual(move.after, []);
+  assert.match(String(move.brief), /引き継ぎ/);
+  assert.equal(end.thread, thread);
+  assert.equal(f.view().state, "done");
+});
+
+test("the coordinator cannot move another sender's input out of a failed worker", (t) => {
+  const f = fixture(t);
+  const msg = f.add({ kind: "message", origin: "human", text: "再試行" });
+  f.run({ kind: "message.reroute", thread, seqs: [msg.seq], waitDelivery: false }, close);
+  assert.equal(f.view().state, "failed");
+  assert.equal(f.view().undelivered[0]?.seq, msg.seq);
+  assert.equal(f.events().filter((e) => e.kind === "protocol.rejected").length, 2);
+  assert.ok(!f.events().some((e) => e.kind === "message.rerouted"));
+});
+
+test("a refused close can be retried after moving the input in the same turn", (t) => {
+  const f = fixture(t);
+  const msg = f.add({ kind: "message", origin: "agent", from: "coord", text: "続き" });
+  const end = f.run(
+    close,
+    { kind: "message.reroute", thread, seqs: [msg.seq], waitDelivery: false },
+    close,
+  );
+  assert.equal(end.kind, "thread.closed");
+  assert.deepEqual(
+    f
+      .events()
+      .slice(-4)
+      .map((e) => e.kind),
+    ["protocol.rejected", "message.rerouted", "thread.closed", "turn.finished"],
+  );
+});
+
+test("a malformed closure returns its reason to the coordinator without affecting the worker", (t) => {
+  const f = fixture(t);
+  const denied = f.run({ ...close, reason: "" });
+  assert.equal(denied.kind, "protocol.rejected");
+  assert.match(String(denied.reason), /thread.close: bad reason/);
+  assert.equal(f.view("coord").undelivered.at(-1)?.seq, denied.seq);
+  assert.equal(f.view().state, "failed");
+});

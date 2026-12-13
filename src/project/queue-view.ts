@@ -36,10 +36,11 @@ export function messageControl(
   const interrupt = e.interrupt === true || queue.promoted.has(seq);
   const deliveryState = deliveryStateOf(seq, queue);
   const editable =
-    isPersonMessage(e) &&
+    e.kind === "message" &&
     deliveryState === "queued" &&
     view.state !== "done" &&
-    view.state !== "failed";
+    (view.state !== "failed" ||
+      (view.thread !== COORD && e.origin === "agent" && e.from === COORD && !e.vouched));
   // A worker needs its existing native session and worktree to resume. Remote cloud jobs
   // cannot be stopped by cancelling the local supervisor.
   const record = view.state === "working" && view.casmId ? lookup(view.casmId) : null;
@@ -51,7 +52,11 @@ export function messageControl(
     deliveryState,
     interrupt,
     canWithdraw: editable,
+    ...(editable && !isPersonMessage(e) && { withdrawRequiresPasskey: true }),
+    canReroute: editable,
+    ...(queue.rerouted.has(seq) && { rerouteRequestSeq: queue.rerouted.get(seq)! }),
     canPromote:
+      isPersonMessage(e) &&
       editable &&
       !interrupt &&
       resumable &&
@@ -76,7 +81,7 @@ export function projectMessages(dir: string, project: string, all: Event[], look
     return {
       ...e,
       ...messageControl(e, index, view(e.thread!), lookup),
-      ...(archived && { canWithdraw: false, canPromote: false }),
+      ...(archived && { canWithdraw: false, canReroute: false, canPromote: false }),
     };
   }
   function messages(v: ThreadView) {
