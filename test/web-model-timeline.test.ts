@@ -56,6 +56,8 @@ function card(seq: number, fields: Partial<Card> = {}): Card {
     cardSha256: "hash",
     origin: "agent",
     about: null,
+    irreversible: true,
+    proceeding: false,
     tainted: false,
     answered: null,
     withdrawn: null,

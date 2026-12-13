@@ -84,7 +84,13 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
   "read.revoke": { roles: ["coordinator"], fields: { ...readFields, thread: { type: "thread" } } },
   post: { roles: ["thread"], fields: { text: { type: "text", min: 1, max: 8000, newline: true } } },
   progress: { roles: ["thread"], fields: {} },
-  ask: { roles: ["thread"], fields: { question: { type: "text", min: 1, max: 300 } } },
+  ask: {
+    roles: ["thread"],
+    fields: {
+      question: { type: "text", min: 1, max: 300 },
+      irreversible: { type: "boolean", optional: true },
+    },
+  },
   state: {
     roles: ["thread"],
     fields: {
@@ -175,6 +181,14 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
   },
 };
 const extras: Record<string, (value: Record<string, unknown>) => string | null> = {
+  state: ({ state, waitFor }) => {
+    if (waitFor === undefined) return null;
+    return state === "blocked" &&
+      typeof waitFor === "string" &&
+      /^(?:human|coordinator|hub|external|unknown|t-[0-9a-f]{8})$/.test(waitFor)
+      ? null
+      : "bad waitFor";
+  },
   "thread.reviewed": ({ head, checks }) => {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(head))) return "bad head";
     return String(checks).trim() ? null : "bad checks";
@@ -217,6 +231,7 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
   },
 };
 const fieldsWithExtra: Record<string, string[]> = {
+  state: ["waitFor"],
   progress: ["items"],
   ask: ["options", "recommended"],
 };

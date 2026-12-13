@@ -8,7 +8,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { acquireKeyedLock, findRecord, processStart, saveRecord } from "../src/state.ts";
-import { deriveAll } from "../src/project/derive.ts";
+import { pickForCaller } from "../src/project/follow.ts";
+import { pick } from "../src/project/web/notify.ts";
+import { deriveAll, decisionsOf } from "../src/project/derive.ts";
 import { deliverySummary } from "../src/project/coordinator.ts";
 import { diagnoseProject, projectDiagnostics } from "../src/project/diagnostics.ts";
 import { sweep } from "../src/project/hub.ts";
@@ -500,7 +502,7 @@ test("answers only explain the turn that received them, including a second stop"
   add("delivered", { ...turn, seqs: [answer.seq] });
   assert.equal(display().answer, "working");
   record.status = "done";
-  add("state", { ...turn, state: "blocked", reason: "保存先を待っています" });
+  add("state", { ...turn, state: "blocked", waitFor: "human", reason: "保存先を待っています" });
   add("turn.finished", { ...turn, status: "done" });
   assert.equal(display().answer, "stopped");
   assert.match(display().summary!, /回答が届いた後.*保存先を待っています.*送って/);
@@ -508,7 +510,7 @@ test("answers only explain the turn that received them, including a second stop"
   add("state", { ...turn, state: "blocked" });
   add("turn.finished", { ...turn, status: "done" });
   assert.equal(display().answer, undefined);
-  assert.match(display().summary!, /停止理由は不明/);
+  assert.match(display().summary!, /待ち先が指定されていません/);
 });
 
 test("rejected questions are explained to the person, coordinator and next wake", (t) => {
@@ -606,7 +608,160 @@ test("read notices give the same next step on the CLI and in diagnostics", (t) =
     assert.equal(display().state, "read_setup");
     add("state", { ...turn, turn: 3, state: "blocked" });
     add("turn.finished", { ...turn, turn: 3, status: "done" });
-    assert.equal(display().state, "no_question");
+    assert.equal(display().state, "unknown_wait");
+  }
+});
+
+test("only a human wait reaches decisions, follow and notifications", (t) => {
+  const { config, record, add, create, diagnose, events } = fixture(t);
+  create(T);
+  let turn = 0;
+  for (const [waitFor, state] of [
+    ["human", "no_question"],
+    ["coordinator", "coordinator_wait"],
+    ["external", "external_wait"],
+    ["hub", "hub_wait"],
+    ["unknown", "unknown_wait"],
+    [undefined, "unknown_wait"],
+    [DEP, "unknown_wait"],
+  ] as const) {
+    const fields = { thread: T, casmId: record.casmId, turn: ++turn };
+    const line = {
+      kind: "state",
+      state: "blocked",
+      waitFor,
+      reason: "人と " + DEP + " の回答待ち",
+    };
+    assert.equal(read("@casm " + JSON.stringify(line), "thread").events.length, 1);
+    add("state", { ...fields, ...line });
+    add("turn.finished", { ...fields, status: "done" });
+    const display = diagnose().threads[T]!.display!;
+    assert.equal(display.state, state);
+    const report = add("report", {
+      about: T,
+      casmId: record.casmId,
+      turn,
+      state: "blocked",
+      displayState: display.state,
+    });
+    const views = deriveAll(events, () => record);
+    const expected = waitFor === "human" ? 1 : 0;
+    assert.equal(decisionsOf(events, views, policyOf(config)).counts.stop, expected);
+    assert.equal(pickForCaller("demo", events, views, report.seq - 1).length, expected);
+    assert.equal(pick("demo", events, report.seq - 1).length, expected);
+    if (!expected)
+      assert.doesNotMatch(
+        threadHint(
+          views.find((v) => v.thread === T)!,
+          "demo",
+        ),
+        /casm thread send/,
+      );
+    if (waitFor === DEP) assert.match(display.summary!, /このプロジェクトに.*ありません/);
+  }
+  for (const [state, waitFor] of [
+    ["blocked", "other/" + DEP],
+    ["review_ready", T],
+    ["blocked", "invalid"],
+  ]) {
+    assert.equal(
+      read("@casm " + JSON.stringify({ kind: "state", state, waitFor }), "thread").rejected.length,
+      1,
+    );
+  }
+});
+
+test("waits track the current target, including cycles, late registration and closure", (t) => {
+  const { record, add, create, diagnose, events } = fixture(t);
+  create(T);
+  create(DEP, { title: "撮影" });
+  const stop = (thread: string, turn: number, state: string, waitFor?: string) => {
+    const fields = { thread, turn, casmId: record.casmId };
+    add("state", { ...fields, state, waitFor });
+    add("turn.finished", { ...fields, status: "done" });
+  };
+  const display = () => diagnose().threads[T]!.display!;
+  const body = (event: Event) =>
+    eventBody(
+      event,
+      new Map(),
+      new Map(deriveAll(events, () => record).map((v) => [v.thread, v])),
+      events,
+    ).text;
+  stop(T, 1, "blocked", T);
+  assert.match(display().summary!, /循環/);
+  stop(T, 2, "blocked", DEP);
+  stop(DEP, 1, "blocked", T);
+  assert.match(display().summary!, /撮影.*停止中.*循環/);
+  stop(DEP, 2, "blocked", "external");
+  assert.match(display().summary!, /停止理由/);
+  assert.doesNotMatch(display().summary!, /循環/);
+  stop(DEP, 3, "review_ready");
+  add("post", { thread: DEP, text: "撮影完了 abc1234" });
+  assert.match(display().summary!, /撮影.*確認待ち.*調整役/);
+  assert.match(
+    body(add("report", { about: DEP, state: "review_ready" })),
+    new RegExp(T + ".*thread.send"),
+  );
+  assert.match(
+    body(add("report", { about: T, turn: 2, casmId: record.casmId, state: "blocked" })),
+    /待ち先の報告: 撮影完了 abc1234/,
+  );
+  stop(DEP, 4, "failed");
+  assert.match(display().summary!, /失敗.*調整役.*再試行/);
+  assert.match(body(add("report", { about: DEP, state: "failed" })), /結果を待つスレッド/);
+  const closed = add("thread.closed", { thread: DEP, from: "coord" });
+  assert.match(display().summary!, /失敗後に終了.*調整役/);
+  assert.match(body(closed), /結果を待つスレッド/);
+  events.pop();
+  add("thread.closed", { thread: DEP, verdict: "adopted" });
+  assert.match(display().summary!, /終了.*調整役.*成果/);
+  add("message", { thread: T, from: "coord", text: "成果を確認してください" });
+  assert.equal(display().state, "resume_pending");
+  assert.doesNotMatch(body(add("report", { about: DEP, state: "done" })), /結果を待つスレッド/);
+});
+
+test("a wait can cycle through an unstarted dependency and never suppresses a card", (t) => {
+  const { record, add, create, diagnose } = fixture(t);
+  create(T);
+  create(DEP, { after: [T], casmId: "not-started" });
+  const fields = { thread: T, casmId: record.casmId, turn: 1 };
+  add("state", { ...fields, state: "blocked", waitFor: DEP });
+  add("turn.finished", { ...fields, status: "done" });
+  assert.match(diagnose().threads[T]!.display!.summary!, /依存待ち.*循環/);
+  add("ask", { ...fields, origin: "agent", question: "進めますか", options });
+  assert.equal(diagnose().threads[T]!.display!.state, "awaiting_answer");
+});
+
+test("a waiting thread mentions a target card only when the target is waiting for its answer", (t) => {
+  const { record, add, create, diagnose } = fixture(t);
+  create(T);
+  create(DEP);
+  const turn = { casmId: record.casmId, turn: 1 };
+  for (const [thread, waitFor] of [
+    [T, DEP],
+    [DEP, "external"],
+  ] as const) {
+    add("state", { ...turn, thread, state: "blocked", waitFor });
+    add("turn.finished", { ...turn, thread, status: "done" });
+  }
+  const ask = {
+    ...turn,
+    thread: DEP,
+    origin: "agent" as const,
+    question: "進めますか",
+    options,
+    recommended: 0,
+  };
+  for (const irreversible of [false, true]) {
+    add("ask", { ...ask, irreversible });
+    const { threads } = diagnose();
+    const source = threads[T]!.display!;
+    const target = threads[DEP]!.display!;
+    assert.equal(source.state, "thread_wait");
+    assert.equal(source.action, "wait");
+    assert.equal(source.summary!.includes("回答待ち"), target.state === "awaiting_answer");
+    if (irreversible) assert.equal(target.state, "awaiting_answer");
   }
 });
 

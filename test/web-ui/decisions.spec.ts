@@ -44,6 +44,8 @@ const card: Card = {
   cardSha256: "fixture",
   origin: "agent",
   about: null,
+  irreversible: true,
+  proceeding: false,
   tainted: true,
   answered: null,
   withdrawn: null,

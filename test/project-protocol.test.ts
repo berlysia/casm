@@ -25,12 +25,34 @@ test("each kind is read and removed from the text", () => {
   assert.equal(result.rest, "前置き\n後書き");
 });
 
+test("an ask may say its step cannot be undone", () => {
+  const result = read(
+    line({
+      kind: "ask",
+      question: "q",
+      options: [opt("A"), opt("B")],
+      recommended: 0,
+      irreversible: true,
+    }),
+    "thread",
+  );
+  assert.equal(result.rejected.length, 0);
+  assert.equal(result.events[0]?.irreversible, true);
+});
+
 test("malformed cards and states are rejected", () => {
   const bad = [
     ask([opt("A")]),
     ask([opt("A"), opt("B"), opt("C"), opt("D"), opt("E")]),
     ask([opt("A"), opt("B"), opt("C")], 3),
     ask([opt("A"), opt("B")], 0.5),
+    line({
+      kind: "ask",
+      question: "q",
+      options: [opt("A"), opt("B")],
+      recommended: 0,
+      irreversible: "yes",
+    }),
     line({ kind: "state", state: "done" }),
     line({ kind: "state", state: "working" }),
     line({ kind: "post", text: "x", extra: 1 }),

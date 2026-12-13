@@ -16,7 +16,7 @@ import { approvedDelivery, preparationWait } from "./delivery-state.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { stamped } from "../progress.ts";
 import { sanitize } from "./protocol.ts";
-import { STATE_LABELS } from "./thread-state.ts";
+import { STATE_LABELS, threadDisplay } from "./thread-state.ts";
 import {
   activeSlots,
   deliveryBatch,
@@ -55,6 +55,7 @@ import {
   cardsOf,
   deriveAll,
   deriveThread,
+  isBlocking,
   isOpen,
   reviewReport,
   visible,
@@ -121,7 +122,7 @@ function reports(
   recipients = [COORD],
 ): NewEvent[] {
   const state = closed ? "done" : view.state;
-  const card = view.cards.find(isOpen);
+  const card = view.cards.find(isBlocking);
   return recipients
     .filter(
       (thread) =>
@@ -139,6 +140,7 @@ function reports(
       origin: "hub",
       thread,
       about: view.thread,
+      ...(state === "blocked" && !card && { displayState: threadDisplay(view).state }),
       ...(state === "blocked" && !card && view.readNotice && { readNotice: view.readNotice }),
       state,
       casmId: view.casmId,

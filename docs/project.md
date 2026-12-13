@@ -22,7 +22,7 @@ Linux と macOS で同じ手順です。macOS で書き込むスレッドに使�
 
    hub は起動時に対象と各プロジェクトの状態を、その後はスレッドや調整役の状態が変わるたびに時刻つきの 1 行を標準エラーへ出します（例: `casm hub: [16:30:05] demo 調整役: 待機中 → 作業中`）。何も出ていなければ、状態の変化がまだ無いということです。
 
-   常駐させるときは、dotfiles が配る unit を hub の 1 台でだけ有効にします（Linux は `systemctl --user enable --now casm-hub casm-web`、macOS は `Disabled` 付きで配られるので、`launchctl enable gui/$(id -u)/com.berlysia.casm-hub` の後に `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.berlysia.casm-hub.plist`、casm-web も同じ）。ログは `~/Library/Logs/casm-hub.log` です。
+   常駐させるときは、dotfiles が配る unit を hub の 1 台でだけ有効にします（Linux は `systemctl --user enable --now casm-hub casm-web`、macOS は `Disabled` 付きで配られるので、`launchctl enable gui/$(id -u)/com.berlysia.casm-hub` の後に `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.berlysia.casm-hub.plist`、casm-web も同じ。画面にログインせず SSH で使う Mac では `gui` を `user` に読み替える）。ログは `~/Library/Logs/casm-hub.log` です。
 
 3. **頼む**: 端末か、普段の Claude Code・Codex のセッションから調整役に話します。対話セッションからの `say` は、人に代わって届いた依頼として扱います。
 
@@ -30,7 +30,7 @@ Linux と macOS で同じ手順です。macOS で書き込むスレッドに使�
    casm say demo -- "README の誤字を直して、直した箇所を一覧にして"
    ```
 
-   agent のセッションから頼んだときは、`say` の出力の `seq` を `casm follow demo --after <seq> --once` に渡して待ちます。調整役の返信、カード、スレッドの確認待ち・失敗・一時停止・ブロック、調整役の停止が届くと、1 件 1 行の JSON を出して終わります。Claude Code ならバックグラウンドの Bash で走らせると、終わったときに知らせが届きます。`--once` を外すと出し続けるので、出力の行ごとに知らせる道具（Claude Code の Monitor など）に向きます。各行の `seq` を次の `--after` に渡すと、取りこぼさずに続きを待てます。
+   agent のセッションから頼んだときは、`say` の出力の `seq` を `casm follow demo --after <seq> --once` に渡して待ちます。調整役の返信、カード、スレッドの確認待ち・失敗・一時停止・人の対応が要る停止、調整役の停止が届くと、1 件 1 行の JSON を出して終わります。Claude Code ならバックグラウンドの Bash で走らせると、終わったときに知らせが届きます。`--once` を外すと出し続けるので、出力の行ごとに知らせる道具（Claude Code の Monitor など）に向きます。各行の `seq` を次の `--after` に渡すと、取りこぼさずに続きを待てます。
 
 4. **見る**: 別の端末で `casm watch demo` を開いておくと、返信・カード・スレッドの状態が変わるたびに描き直します。一度だけ見るなら `casm inbox demo`、1 本を詳しく見るなら `casm thread read demo <t-…>` です。
 5. **答える**: カードが出たら、watch の画面で `c-12 1` のように打つか、`casm answer demo c-12 1` を打ちます。答えは人の端末からだけ通ります（agent から打つと終了コード 13）。
@@ -86,6 +86,7 @@ casm coordinator set demo --agent agy --model gemini-4-neon-medium   # 調整役
 
 - **帳簿**: `$XDG_STATE_HOME/casm/projects/<name>/events.jsonl`（0600、追記のみ）が真実の元です。1 行 1 JSON `{v: 1, seq, at, kind, origin, thread?, ...}` で、読み手は未知の kind と新しい `v` の行を読み飛ばします。追記はプロジェクトの鍵つきロックの下で行い、書きかけの最終行は無視して次の追記で切り詰めます。
 - **@casm 行**: worker は発言に、行頭から `@casm {json}` を 1 行で書きます。スレッドは `post`・`progress`・`file.put`（worktree のみ）・`ask`（カード）・`state`（`review_ready`|`blocked`|`failed`。`done` は宣言できません）、調整役は `reply`・`thread.new`・`thread.send`・`thread.close` を使えます。worker の監督（casm の `_worker`）が、出力中とターン終了時に読み、レコードを終了状態にする前に帳簿に書きます。hub が動いていなくても取り込まれ、行は結果の本文から除かれます。形違い・制御文字・双方向文字・幅の無い文字・hub の印（`（推奨）`・`（閉じた）`）を含む label・1 ターン 20 行か 256 KiB を超えた分は、理由と大きさだけを `protocol.rejected` に残します。
+- **カード**: スレッドの `ask` は推奨を付けて出し、答えを待たずに同じターンのうちに推奨案で進めます（利用者の判断。2026-12-14）。カードは開いたまま残り、人が後から別の選択肢を選ぶと、その答えが「推奨で進めた分をやり直す」という添え書きとともにスレッドに届きます。推奨と同じ選択肢を選んだ答えは帳簿に残すだけで、スレッドは起こしません。答えを待つのは、取り消せない操作（納品以外の外への送信、秘密情報、削除、worktree の外への書き込みなど）を確かめる `"irreversible":true` のカードだけで、このカードが開いている間スレッドは blocked です。hub が出すカードのうち、外部を参照した内容を cloud に送るかの確認は取り消せない操作として扱い、それ以外の起票の確認は推奨なしで答えを待つものの、取り消せる操作として扱います。`irreversible` の無い古いカードは取り消せない操作として扱います。推奨で進めたカードが開いている間は、自動の納品を待ちます（覆す余地がいちばん安く残る時点だからです）。人の承認による納品は待ちません。
 - **状態**: スレッドの状態（working・idle・blocked・review_ready・paused・failed・done）は帳簿と casm レコードから導きます。保存はしません。
 - **hub**: 決定的なループで、判断はしません。調整役の依頼（`thread.requested`）からスレッドを立て、スレッドが blocked・review_ready・failed になったらターンごとに 1 回 `report` を調整役に足し、届けていない出来事のあるスレッドを `resume` で 1 ターン起こします。本文は `[seq N]` で区切り、agent が書いた文字列は全行の頭に `> ` を付けて載せます。届け方は少なくとも 1 回です。
 - **作業中のスレッドへの指示**: ターンの実行中に届いた発言とカードの答えは、ターンの終わりを待たずに届けます（`src/project/steer.ts`。利用者の判断。2026-12-08）。Claude と Codex は、casm が渡す PostToolUse hook がツール実行のたびに受け箱（`<state>/steer/<casmId>.json`）を見て、あれば名前を替えて取り、追加の文脈として渡します。hub は取られた分を `delivered`（`steered: true`）として帳簿に書きます。ツールを呼ばずにターンが終わったときは、hub が受け箱を引き取り、次の起こしで届けます。Codex は `--dangerously-bypass-hook-trust` が要るので、`codex exec resume --help` にこのオプションがある版だけで hook を付けます（結果はバイナリごとに覚え、`CASM_CODEX_STEER=on|off` で上書き）。agy と OpenCode には差し込み口が無いので、hub がターンを中断し（`thread.interrupt`）、次の起こしで「新しい指示を届けるために中断された」と添えて届けます。外部由来の伝言も hook で届けます。受け取った後の出力に由来を記録します。調整役への割り込みは従来どおり `say --interrupt` です。
@@ -165,8 +166,12 @@ casm files add demo notes/spec.md ./spec.md         # 人だけ。棚の human/ 
 casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_ready か done になってから始まる
 ```
 
-- **プロジェクトの記憶**: `projects/<name>/memory/`（`MEMORY.md` と `topics/<slug>.md`、1 topic 4 KiB、64 件まで）。worker は `memory.propose` で提案し、外部由来の印がある提案は、提案者を問わず本人のカードで決まります。印がない提案は、調整役の提案ならそのまま、スレッドの提案なら調整役の `memory.accept` で入ります。起こすときの本文の頭と調整役の要約に索引が付きます。
+- **プロジェクトの記憶**: `projects/<name>/memory/`（`MEMORY.md` と `topics/<slug>.md`、1 topic 4 KiB、64 件まで）。worker が `memory.propose` を出すと、hub が提案者や外部由来の印を問わずそのまま書きます（利用者の判断。2026-12-14。ゲートは長期の層の入口に置き、記憶の書き込みは後から覆せる形にする）。外部を読んだターンの提案は、topic の先頭の出典行と帳簿の `memory.applied` に `tainted` の印が付きます。`memory.applied` は置き換える前の本文を `previous` に残すので、誤った書き込みは人が `casm memory write` か削除で戻せます。以前の版が出した記憶のカードは、提案が書かれた時点で取り下げになります。`memory.accept` は受け付けますが、何もしません。起こすときの本文の頭と調整役の要約に索引が付きます。
 - **棚**: worktree のスレッドは、ファイルを作成・更新したターンに `@casm {"kind":"file.put","path":"screen.png","from":"shots/screen.png"}` と書けます。casm がターン終了時に作業枝を自動記録した後、リポジトリ直下からの相対パス `from` で指定した通常ファイル（8 MiB まで）を作業枝から読み、`projects/<name>/files/<thread>/<path>` に置きます。作業枝にないファイルやシンボリックリンクは拒否します。report と inbox に出て、依存先のスレッドの最初の本文にも載ります。opencode・agy の sandbox は、記憶と棚だけを読み取り専用で見せます。
+- **作業途中の待ち先**　起動後は `@casm {"kind":"state","state":"blocked","waitFor":"t-0123abcd","reason":"撮影結果を待っています"}` のように同じプロジェクトのスレッドを指定します。`after` は起動前だけの依存です。`waitFor` は伝言の権限を増やしません。
+  - 調整役は `coordinator`、hub の処理は `hub`、外部の処理は `external`、人の作業は `human` です。人の判断には `ask`（質問文は 1〜300 文字）を使います。スレッドが回答を待つカードを優先し、質問が拒否された場合も再送の案内を表示します。
+  - `unknown`、省略、同じプロジェクトに存在しない ID、循環は調整役が確認します。理由の文章は分類に使いません。指定はそのターンの停止だけに有効です。
+  - hub は待ち先の確認待ち・完了・失敗・停止の報告に待っているスレッドを示します。先に結果が届いた場合は停止報告に待ち先の情報を添えます。調整役が結果を確認し、枝・コミット・棚のパスなどを添えて `thread.send` で再開します。相手が閉じた場合も調整役が成果の有無を確認します。自動再開はしません。
 - **依存と伝言**: `--after`（調整役は `thread.new` の `after`）のスレッドは、相手がすべて review_ready か done になるまで worker を起動せず（`waiting`）、相手の最後の post・ブランチ・棚のファイルを本文の前に付けて始まります。相手が failed なら `dependency failed` で failed になります。依存でつながるスレッドどうしは `send {to, text}` で伝言でき、人の発言なしに `autonomy.coordinatorTurns` 回起こし合うと `thread.paused` で止まります。
 - **振り分けと記録**: 調整役が `thread.new` で `agent` に `auto` を指定すると、hub がルーターを呼びます。`work` と `size` も指定してください。担当を直接指定した場合はルーターを呼びません。
   - hub は `project.json` の `router.command` を優先します。指定がなければ `$XDG_CONFIG_HOME/casm/router`（通常は `~/.config/casm/router`）を実行します。
@@ -235,7 +240,7 @@ casm project instructions demo                                                  
 4. `https://<host>:<httpsPort>/` を開きます。`casm web open [<project>]` がこの URL を出し、手元のデスクトップならブラウザで開きます（ssh 越しでは URL だけ。`casm web` が動いていなければそう伝えます）。`casm web` を 2 つ目に起動しようとすると、URL を示して止まります。
 
 - **誰を通すか**: `casm web` は 127.0.0.1 で待ち、接続の相手を確かめてから HTTP を読みます。同じ uid の agent が直接つないで `Tailscale-User-Login` を偽ることを防ぐためです。Linux では `/proc/net/tcp` で相手の uid を調べ、root（tailscaled）以外は切ります。macOS には `/proc` が無いので、`lsof` で相手の socket を探し、自分と同じ uid のプロセスなら切ります（tailscaled やネットワーク拡張は別ユーザーなので、見えないか root として見えます）。macOS の判定は「同じ uid ではない」までで、同じ Mac の別ユーザーのプロセスは区別しません。リクエストは Host が `host:httpsPort`、`Tailscale-User-Login` が `owner` のときだけ通り、書き込みは Origin も同じ窓であることを求めます。
-- **passkey が要る操作**: カードへの答えとスレッドを閉じることです。サーバが選択肢（閉じるときは verdict）に結び付けた 60 秒・1 回限りの challenge に passkey で署名し、記録されるのは結び付けた値です（本文の値は使いません）。帳簿の `assurance` は `passkey` で、署名（`credential`・`authenticatorData`・`clientDataJSON`・`signature`）をそのまま残します。発言（`say`・スレッドへの送信）は passkey なしで、`assurance: tailnet` の人の発言になります。
+- **passkey が要る操作**: 取り消せない操作のカード（`irreversible`）への答えとスレッドを閉じることです。取り消せる操作のカードへの答えは、発言と同じく passkey なしで `assurance: tailnet` になります。サーバが選択肢（閉じるときは verdict）に結び付けた 60 秒・1 回限りの challenge に passkey で署名し、記録されるのは結び付けた値です（本文の値は使いません）。帳簿の `assurance` は `passkey` で、署名（`credential`・`authenticatorData`・`clientDataJSON`・`signature`）をそのまま残します。発言（`say`・スレッドへの送信）は passkey なしで、`assurance: tailnet` の人の発言になります。
 - **記憶と棚**: スレッド一覧の下の「記憶」「棚」で、右から引き出しが開きます。記憶は左に一覧（索引の説明と更新日時）、右に本文を並べます。棚は、人が置いた「プロジェクト共通」と「会話への添付」、その下にファイルを置いたスレッドごとのまとまり（件数と最終日時、新しい順）を並べます。「プロジェクト共通」以外は畳んであり、スレッドのまとまりを開くとファイルの一覧と「スレッドの棚へ移動」が出ます。パスかスレッド名で絞り込めます。人が置いたファイルは引き出しの右側で読み、スレッドのファイルは、同じスレッドの棚を順に見るスライドショーとして会話と並べて開きます。スレッドの画面でも、棚にファイルがあれば「棚」のタブに並び、「棚へ保存」の行の「開く」からも同じスライドショーが開きます。開いている項目は URL の `?library=memory|shelf&item=...` に残るので、リンクで同じ項目を開けます。Esc か背景のクリックで閉じます。幅 760px 未満では一覧と本文を切り替えて全画面で見せます。
 - **passkey の管理**: `casm web passkeys` で一覧、`casm web revoke <id の先頭 8 文字以上>` で取り消します（enroll と revoke は人だけ。agent からは終了コード 13）。端末を失くしたら、残った端末か手元の端末で revoke します。
 - **通知（ntfy）**: `web.json` に `"notify": {"ntfy": "https://ntfy.sh/<推測されにくいトピック>"}` を足すと、`casm web` が各プロジェクトの帳簿を 1 秒ごとに読み、答えの無いカード、スレッドの確認待ち（review_ready）と失敗、調整役の返信を送ります。本文は「<プロジェクト>: <種類> — <スレッドの題の先頭 40 文字>」だけで、押すと窓のそのスレッドが開きます。同じスレッドの同じ種類は 1 分に 1 回まで、blocked はカードの通知にまとめます。読み位置は `web/notify.json` に残すので、再起動しても同じ出来事を 2 度送りません（初めて動くときは今の末尾から始めます）。3 回送れなければログに残して先へ進みます。ntfy.sh を使うと、本文はそのサーバに見えます。

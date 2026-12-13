@@ -41,7 +41,7 @@ test("thread states have Japanese labels and attention ranks, with an unknown-st
   for (const [rank, [state, label]] of expected.entries()) {
     assert.equal(stateLabel(state), label);
     assert.equal(stateRank(state), rank);
-    assert.equal(ATTENTION_STATES.has(state), rank < 4);
+    assert.equal(ATTENTION_STATES.has(state), rank > 0 && rank < 4);
   }
   assert.equal(stateLabel("starting"), "starting");
   assert.equal(stateRank("starting"), 8);
@@ -84,6 +84,8 @@ test("close verdicts keep their Japanese labels and identifier; missing and futu
 });
 
 const question: Card = {
+  irreversible: true,
+  proceeding: false,
   card: "c-4",
   seq: 4,
   thread: "worker",
@@ -206,7 +208,8 @@ test("only an open card reads as a question, with or without the server's displa
       "資料の確認が必要",
       true,
     ],
-    [{}, "no_question", "連絡待ち", true],
+    [{}, "unknown_wait", "待ち先不明", false],
+    [{ waitFor: "human" }, "no_question", "連絡待ち", true],
     [{ state: "review_ready" }, "review_ready", "確認待ち", true],
     [{ state: "failed", cards: [question] }, "failed", "失敗", true],
     [{ state: "working", undelivered: [queued] }, "working", "作業中", false],
@@ -228,7 +231,7 @@ test("only an open card reads as a question, with or without the server's displa
 
 test("the server's display state wins unless the view contradicts its card", () => {
   const rejected = { state: "no_question", rejection: "options が必要です" } as const;
-  assert.equal(shown({}, rejected).rejection, rejected.rejection);
+  assert.equal(shown({ waitFor: "human" }, rejected).rejection, rejected.rejection);
   const stale = { state: "awaiting_answer", action: "answer_card", cardId: "c-4" } as const;
   assert.equal(shown({ cards: [question] }, stale).cardId, "c-4");
   const answered = [{ ...question, answered: answer }];

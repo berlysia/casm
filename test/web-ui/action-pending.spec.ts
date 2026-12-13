@@ -108,6 +108,8 @@ async function fixture(page: Page, initialDelivery: DeliveryStatus = review) {
       recommended: 0,
       cardSha256: "fixture",
       about: null,
+      irreversible: true,
+      proceeding: false,
       tainted: false,
       answered: null,
       withdrawn: null,

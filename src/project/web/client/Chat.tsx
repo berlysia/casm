@@ -23,12 +23,11 @@ import { SanitizedContent } from "./SanitizedContent.tsx";
 import { useStatus } from "./Shell.tsx";
 import {
   actionError,
-  api,
   errorText,
   historyPageSize,
   loadOlder,
   projectKey,
-  sign,
+  answerCard,
   threadQuery,
 } from "./data.ts";
 import { cardOptions, isCardAnswerable } from "./model/cards.ts";
@@ -220,15 +219,11 @@ function Question({
     passkey.current = active.current = controller;
     setAnswering(option);
     setSigning(true);
-    say("passkey で確かめています…", "progress");
+    if (card.irreversible !== false) say("passkey で確かめています…", "progress");
     const base = `${projectBase(project)}/cards/${encodeURIComponent(card.card)}`;
     try {
-      const credential = await sign(`${base}/challenge`, { option }, controller.signal);
-      controller.signal.throwIfAborted();
+      const result = await answerCard(base, card, option, controller.signal);
       active.current = null;
-      const result = await api<{ card: string; option: number; label: string }>(`${base}/answer`, {
-        credential,
-      });
       say(`${result.card} に ${result.option}（${result.label}）と答えました`, "ok");
     } catch (error) {
       if (active.current === controller && controller.signal.aborted) say("");
@@ -270,6 +265,11 @@ function Question({
           {main && !coordinator && <OpenThread id={owner.thread} />}
         </div>
         <SanitizedContent className="card-question" text={card.question} />
+        {answerable && card.proceeding && (
+          <p className="card-note">
+            推奨で進めています。別の選択肢を選ぶと、スレッドがその答えに合わせてやり直します
+          </p>
+        )}
         {!answerable &&
           (card.answered ? (
             <p className="card-note card-note-answered">

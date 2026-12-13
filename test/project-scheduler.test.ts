@@ -33,6 +33,7 @@ const ask = line({
     { label: "B", consequence: "b" },
   ],
   recommended: 0,
+  irreversible: true,
 });
 const worker = {
   project: "demo",
@@ -78,7 +79,7 @@ test("round robin rotates the first project and promotes old work without giving
   assert.equal(selectSlot(slots, "coordinator"), null);
 });
 
-test("a rejected ask or a lone blocked declaration needs a follow-up, never an answer", async (t) => {
+test("only a rejected ask needs human follow-up when the wait is unspecified", async (t) => {
   const b = projectBox();
   t.after(b.cleanup);
   for (const invalid of [false, true]) {
@@ -87,9 +88,9 @@ test("a rejected ask or a lone blocked declaration needs a follow-up, never an a
     await settle(b.dir);
     assert.equal(threadView(b.dir, "demo", thread).state, "blocked");
     const display = projectDiagnostics(b.dir, "demo").threads[thread]!.display!;
-    assert.equal(display.state, "no_question");
-    assert.equal(display.action, "send_to_resume");
-    assert.equal(display.reason, invalid ? "protocol_rejected" : "no_card");
+    assert.equal(display.state, invalid ? "no_question" : "unknown_wait");
+    assert.equal(display.action, invalid ? "send_to_resume" : "start_hub");
+    assert.equal(display.reason, invalid ? "protocol_rejected" : "hub_stopped");
     assert.equal(!!display.rejection, invalid);
   }
 });

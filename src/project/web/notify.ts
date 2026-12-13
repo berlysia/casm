@@ -40,6 +40,7 @@ function writeState(dir: string, state: NotifyState): void {
 const LABELS: Record<string, string> = {
   ssh_locked: "SSH 鍵の解錠を待っています",
   card: "カード",
+  no_question: "連絡待ち",
   review_ready: "確認待ち",
   failed: "失敗",
   reply: "調整役の返信",
@@ -61,7 +62,14 @@ export function pick(project: string, events: Event[], after: number): Notice[] 
   for (const e of visible(events)) {
     if (e.seq <= after) continue;
     if (e.kind === "ask" && typeof e.thread === "string") add(e.thread, "card");
-    // A blocked report goes with its card (the ask), so it is not sent on its own.
+    else if (
+      e.kind === "report" &&
+      e.state === "blocked" &&
+      !e.card &&
+      e.displayState === "no_question" &&
+      typeof e.about === "string"
+    )
+      add(e.about, "no_question");
     else if (
       e.kind === "report" &&
       typeof e.about === "string" &&

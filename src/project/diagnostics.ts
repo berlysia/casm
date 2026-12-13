@@ -9,6 +9,7 @@ import {
   deriveAll,
   dependencyIndex,
   isHumanInput,
+  isBlocking,
   isOpen,
   isPersonMessage,
   visible,
@@ -343,7 +344,7 @@ function blockFor(
       summary: "調整役のセッションを引き継いでいます",
       resolution: "引き継ぎを待つか、急ぐ場合は調整役に割り込んでください。",
     };
-  const card = view.cards.find(isOpen);
+  const card = view.cards.find(isBlocking);
   if (card)
     return {
       kind: "blocked_card",
@@ -359,7 +360,7 @@ function blockFor(
       const failed = deps.find((dep) => dep.state === "failed");
       const attention = deps.filter((dep) => {
         const decision = wakeDecision(dep, false, config.autonomy.coordinatorTurns, context.events);
-        return dep.cards.some(isOpen) || decision === "paused" || decision === "pause";
+        return dep.cards.some(isBlocking) || decision === "paused" || decision === "pause";
       });
       return {
         kind: "waiting_after",

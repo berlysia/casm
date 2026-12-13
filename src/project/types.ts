@@ -53,6 +53,13 @@ export type Card = {
   origin: string;
   about: number | null;
   tainted: boolean;
+  // The step the card is about cannot be undone (an outward send, a delete...): the thread waits
+  // for the answer and the window asks for a passkey. Cards from before this flag count as
+  // irreversible.
+  irreversible: boolean;
+  // The thread went on with the recommended option without waiting; an answer that picks
+  // another option reaches it later and overturns the choice.
+  proceeding: boolean;
   answered: { option: number; label: string; seq: number; at: string } | null;
   // seq of the thread's later state line that moved on without the answer (the card is stale).
   withdrawn: number | null;
@@ -74,6 +81,15 @@ export type DeliveryStatus = {
   reason: string | null;
 };
 export type ThreadView = {
+  waitFor?: string;
+  waitTarget?: {
+    thread: string;
+    title: string;
+    state: ThreadState;
+    closedFailed?: boolean;
+    cycle: boolean;
+    awaitingAnswer?: boolean;
+  };
   readNotice?: {
     state: "read_wait" | "read_setup" | "resume_pending" | "working";
     summary: string;

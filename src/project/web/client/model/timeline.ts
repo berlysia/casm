@@ -278,7 +278,7 @@ function coordinatorEvent(
       return divider(
         event,
         // Only a blocked report without a card reaches here.
-        `${name} が「${displayLabel(notice?.state ?? (state === "blocked" ? "no_question" : state))}」になりました`,
+        `${name} が「${displayLabel(notice?.state ?? (state === "blocked" ? String(event.displayState ?? "unknown_wait") : state))}」になりました`,
         state,
         about ? { kind: "thread", thread: about, label: name } : null,
       );
