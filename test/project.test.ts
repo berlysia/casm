@@ -9,6 +9,7 @@ import {
   renameSync,
   statSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -170,6 +171,10 @@ test("keyed locks retry quietly and keep the plain lock unchanged", async () => 
       { env: box.env },
     );
     assert.equal(dead.status, 0);
+    acquireKeyedLock(box.dir, "project:demo", { attempts: 3, retryMs: 1 })();
+    // A lock whose owner never reached the disk (an empty file after a crash) is taken over.
+    const lockPath = join(box.dir, "locks", "project_demo");
+    writeFileSync(lockPath, "", { mode: 0o600 });
     acquireKeyedLock(box.dir, "project:demo", { attempts: 3, retryMs: 1 })();
     assert.throws(() => acquireKeyedLock(box.dir, "Bad Key"), { exitCode: 2 });
   } finally {
