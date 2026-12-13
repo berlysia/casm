@@ -1,3 +1,4 @@
+import { publication, fallbackSubject } from "./project/change-message.ts";
 import { createInterface } from "node:readline";
 import { spawn, spawnSync } from "node:child_process";
 import {
@@ -51,13 +52,13 @@ import {
 import { agySandboxPlan, hiddenStateDir, homeOf, opencodeStateDirs, sandboxed } from "./sandbox.ts";
 import type { Launch } from "./sandbox.ts";
 import { snapshot } from "./worktree.ts";
-import { ingestLive, ingestTurn } from "./project/ingest.ts";
+import { snapshotLines, ingestLive, ingestTurn } from "./project/ingest.ts";
 import type { LiveLines } from "./project/ingest.ts";
 import { sharedInput } from "./project/shared-read.ts";
 import { prepareAttachmentInput, quote } from "./project/body.ts";
 import { ensureShelfRoot } from "./project/files.ts";
 import { projectReadable } from "./project/store.ts";
-import { projectAppendix, withAppendix } from "./project/instructions.ts";
+import { COMMIT_INSTRUCTIONS, projectAppendix, withAppendix } from "./project/instructions.ts";
 import {
   loadProjectInstructions,
   takeUnseen,
@@ -337,7 +338,8 @@ export async function worker(dir: string, id: string): Promise<void> {
   )
     prompt = `${projectInstructions.text}\n\n${prompt}`;
   const instructions = withAppendix(
-    workerInstructions(process.env),
+    workerInstructions(process.env) +
+      (!record.project && record.worktree ? "\n\n" + COMMIT_INSTRUCTIONS : ""),
     record.project,
     projectInstructions?.text ?? null,
   );
@@ -586,7 +588,22 @@ export async function worker(dir: string, id: string): Promise<void> {
       forcedReason ?? (record.status === "failed" ? stderr.slice(-2000) || parsed.reason : null);
     if (!interrupted && profileNote !== null)
       record.reason = [record.reason, profileNote].filter(Boolean).join("; ");
-    if (!cloud) snapshot(record, process.env);
+    if (record.worktree || cloud) {
+      const drafts =
+        record.status === "done" && !interrupted
+          ? snapshotLines(record.result, projectBudget, projectLive)
+          : [];
+      if (!cloud) snapshot(record, process.env, drafts);
+      else if (record.cloud?.head && record.project) {
+        const pr = drafts.findLast((p) => p.kind === "pr");
+        const head = record.cloud.head;
+        if (pr)
+          record.copy = {
+            head,
+            ...publication(pr, fallbackSubject([], head), record.project.thread),
+          };
+      }
+    }
     if (record.project !== null) {
       // Written before the record is saved as finished: a hub that sees the turn end finds its events.
       const ingested = ingestTurn(

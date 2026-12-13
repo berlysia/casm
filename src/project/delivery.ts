@@ -31,7 +31,7 @@ import {
 import { deliveryGate, isOpen } from "./derive.ts";
 import { contentMerged } from "./content-merged.ts";
 import { automaticBlock, deriveThread } from "./derive.ts";
-import { changeMessage, pullBody } from "./change-message.ts";
+import { fallbackSubject, publication, pullBody } from "./change-message.ts";
 import { inspectCandidate, integrate, mergeCommit as createMerge } from "./adopt.ts";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -121,7 +121,38 @@ export function deliveryPlan(
   if (branch === base || branch === target) throw failure(2, "作業枝を納品先に指定できません");
   const config = readConfig(dir, project);
   const verify = verifyConfig(config);
+  const copy =
+    record.copy?.head === head
+      ? record.copy
+      : publication(
+          undefined,
+          fallbackSubject(
+            tree
+              ? (
+                  repoGit(repo, ["diff", "--name-only", "-z", tree.base, head], env).stdout ?? ""
+                ).split("\0")
+              : [],
+            head,
+            "統合",
+          ),
+          thread,
+        );
+  const check = verifyOf(events, thread);
+  const verification =
+    check?.commit === head
+      ? check.state === "passed" && copy.description
+        ? ""
+        : "承認案作成時の verify (" + head.slice(0, 12) + ") " + check.state
+      : copy.description
+        ? ""
+        : "未確認（この変更の検査記録なし）";
   const plan = {
+    message: {
+      subject: copy.subject,
+      body: copy.body,
+      description:
+        target === base && config.delivery?.route !== "direct" ? pullBody(copy, verification) : "",
+    },
     ...(tree &&
       verify &&
       needsVerifyApproval(view, config, events) && { hostVerify: verify.command }),
@@ -365,13 +396,15 @@ function updateWorktree(
       [
         "commit",
         "-m",
-        "chore(sync): " + plan.defaultBranch + " の変更を作業枝に統合",
+        "chore(sync): " + plan.defaultBranch + " の変更を作業枝に統合 (" + base.slice(0, 10) + ")",
         "-m",
-        "Casm-Thread: " + thread,
+        "intent: 納品先の変更と合わせて作業結果を検査する\n\nCasm-Thread: " + thread,
       ],
       env,
     );
     record.worktree.head = git(path, ["rev-parse", "HEAD"], env);
+    // A clean host sync changes the parent, not the worker's proposal.
+    if (record.copy?.head === plan.head) record.copy.head = record.worktree.head;
     saveRecord(dir, record);
     progress("review");
   }
@@ -719,6 +752,7 @@ function advance(
         record.worktree
       ) {
         record.worktree.head = current;
+        if (record.copy?.head === head) record.copy.head = current;
         saveRecord(dir, record);
         progress("review");
         return;
@@ -744,15 +778,18 @@ function advance(
         return;
       }
     }
-    const describe = (base: string) => {
-      const paths = git(repo, ["diff", "--name-only", "-z", base + "..." + head], env).split("\0");
-      return changeMessage(record.project?.title, paths, thread);
-    };
+    const message = plan.message ?? publication(undefined, fallbackSubject([], head), thread);
+    if (!plan.message && !cleaning) {
+      progress("review", {
+        reason: "題と概要を含む納品案を改めて確認してください",
+        invalidated: true,
+      });
+      return;
+    }
     if (plan.intermediate) {
       if (!plan.localBranch) throw failure(4, "中間統合にはローカル枝が必要です");
       checkTree(plan, env);
       const targetRef = "refs/heads/" + plan.target;
-      const message = describe(targetRef);
       const commit = integrate(repo, targetRef, head, message.subject + "\n\n" + message.body, env);
       progress("integrated", { targetRef, commit });
       return;
@@ -822,7 +859,6 @@ function advance(
         const remote = remoteHead(repo, ref, env);
         if (remote !== plan.previousRemoteHead || (remote && !ancestor(repo, remote, head, env)))
           throw failure(4, "リモート枝に別の変更があります");
-        const message = describe(base);
         const tree = verifiedTree || git(repo, ["rev-parse", head + "^{tree}"], env);
         mergeCommit = createMerge(
           repo,
@@ -872,28 +908,10 @@ function advance(
         const previous = history.findLast((e) => typeof e.pr === "number")?.pr as
           | number
           | undefined;
-        const message = describe(base);
-        const events = readEvents(dir, project);
-        const check = verifyOf(events, thread);
-        const integrated = events.findLast(
-          (e) =>
-            e.kind === "verify.started" &&
-            e.about === thread &&
-            e.approval === approval.seq &&
-            e.base === base,
-        );
-        const verification =
-          integrated &&
-          events.some((e) => e.kind === "verify.finished" && e.started === integrated.seq && e.ok)
-            ? "統合結果の verify 通過 (" + base.slice(0, 12) + " + " + head.slice(0, 12) + ")"
-            : "verify (" +
-              head.slice(0, 12) +
-              ") " +
-              (check?.commit === head ? check.state : "検査記録なし");
         if (
           !mergePullRequest(
             plan,
-            { ...message, description: pullBody(message, verification) },
+            message,
             previous,
             history.some((e) => e.stage === "merging"),
             progress,

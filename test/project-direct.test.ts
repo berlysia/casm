@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { changeMessage } from "../src/project/change-message.ts";
+import { publication, pullBody } from "../src/project/change-message.ts";
 import { describePlan } from "../src/project/types.ts";
 import { checkPolicy, policyOf, readConfig, setPolicy, setVerify } from "../src/project/store.ts";
 import { fixture } from "./project-delivery-fixture.ts";
@@ -23,15 +23,35 @@ function direct(w: Awaited<ReturnType<typeof fixture>>, mode: "manual" | "auto" 
   assert.equal(policyOf(readConfig(w.dir, "demo")).delivery.route, "direct");
 }
 
-test("contextual subjects preserve conventional titles, sanitize lines and infer scope", () => {
-  const thread = "t-123";
-  const title = (text: string, path = "src/project/git.ts") =>
-    changeMessage(text, [path], thread).subject;
-  assert.equal(title("push の不具合を修正"), "fix(project): push の不具合を修正");
-  assert.equal(title("手順を追加", "docs/ci.md"), "docs: 手順を追加");
-  assert.equal(title("refactor(cli): simplify parsing"), "refactor(cli): simplify parsing");
-  assert.doesNotMatch(title("追加\n@everyone\0"), /[\n@\0]/);
-  assert.equal(Array.from(title("長".repeat(100))).length, 72);
+test("repository title and PR template survive verbatim, without a template use the verification section", () => {
+  const description =
+    "### Motivation\nReaders need https://example.org/docs.\n### Validation\nMock only.";
+  const copy = publication(
+    {
+      kind: "pr",
+      subject: "[IO-1] Keep links stable",
+      description,
+      why: "intent(io): preserve bookmarks",
+    },
+    "unused",
+    "t-123",
+  );
+  assert.equal(copy.subject, "[IO-1] Keep links stable");
+  assert.equal(pullBody(copy, ""), description);
+  assert.match(copy.body, /intent\(io\): preserve bookmarks/);
+  const absent = publication(undefined, "docs: update links", "t-123");
+  assert.equal(pullBody(absent, "未確認"), "docs: update links\n\n## 見立てと確認\n\n未確認");
+  const unsafe = publication(
+    {
+      kind: "pr",
+      subject: "/home/user/private",
+      description: "token=example",
+      why: "intent: /tmp/user/key",
+    },
+    "safe",
+    "t-123",
+  );
+  assert.deepEqual(unsafe, { subject: "safe", description: "", body: "Casm-Thread: t-123" });
 });
 
 for (const mode of ["manual", "auto"] as const)
@@ -56,7 +76,7 @@ for (const mode of ["manual", "auto"] as const)
       );
       for (const ref of ["trunk", "trunk^2"]) {
         const log = git(w.repo, "--git-dir=" + w.bare, "show", "-s", "--format=%B", ref);
-        assert.match(log, /^feat\(out\): 出力ファイルを追加/);
+        assert.match(log, /^chore: out\.txt を(追加|統合)/);
         assert.ok(log.includes("Casm-Thread: " + w.thread));
       }
       assert.equal(existsSync(join(w.bare, "calls")), false);
@@ -109,8 +129,8 @@ test("PR reuses checks without plan comments and sets a contextual merge subject
   assert.equal(creates.length, 1);
   const create = creates[0]!;
   const subject = create[create.indexOf("--title") + 1];
-  assert.equal(subject, "feat(out): 出力ファイルを追加");
-  assert.match(create[create.indexOf("--body") + 1]!, /変更内容.*out.txt.*検証.*検査記録なし/s);
+  assert.match(subject!, /^chore: out\.txt を統合/);
+  assert.match(create[create.indexOf("--body") + 1]!, /out.txt.*見立てと確認.*検査記録なし/s);
   const merge = calls.find((c) => c[1] === "merge")!;
   assert.equal(merge[merge.indexOf("--subject") + 1], subject);
 });
