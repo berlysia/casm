@@ -200,7 +200,7 @@ export function eventBody(
     for (const proposal of pendingProposals(all, event.about as string))
       lines.push(
         quote(
-          `記憶の提案 seq ${proposal.seq}: ${String(proposal.topic)}（${String(proposal.op)}）— ${clip(String(proposal.why), 300)}${proposal.tainted === true ? "（本人の承認待ち）" : "（memory.accept で入れられる）"}`,
+          `記憶の提案 seq ${proposal.seq}: ${String(proposal.topic)}（${String(proposal.op)}）— ${clip(String(proposal.why), 300)}（hub が記憶に書く）`,
         ),
       );
     for (const path of filesOf(all, event.about as string))

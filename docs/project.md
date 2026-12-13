@@ -166,7 +166,7 @@ casm files add demo notes/spec.md ./spec.md         # 人だけ。棚の human/ 
 casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_ready か done になってから始まる
 ```
 
-- **プロジェクトの記憶**: `projects/<name>/memory/`（`MEMORY.md` と `topics/<slug>.md`、1 topic 4 KiB、64 件まで）。worker は `memory.propose` で提案し、外部由来の印がある提案は、提案者を問わず本人のカードで決まります。印がない提案は、調整役の提案ならそのまま、スレッドの提案なら調整役の `memory.accept` で入ります。起こすときの本文の頭と調整役の要約に索引が付きます。
+- **プロジェクトの記憶**: `projects/<name>/memory/`（`MEMORY.md` と `topics/<slug>.md`、1 topic 4 KiB、64 件まで）。worker が `memory.propose` を出すと、hub が提案者や外部由来の印を問わずそのまま書きます（利用者の判断。2026-12-14。ゲートは長期の層の入口に置き、記憶の書き込みは後から覆せる形にする）。外部を読んだターンの提案は、topic の先頭の出典行と帳簿の `memory.applied` に `tainted` の印が付きます。`memory.applied` は置き換える前の本文を `previous` に残すので、誤った書き込みは人が `casm memory write` か削除で戻せます。以前の版が出した記憶のカードは、提案が書かれた時点で取り下げになります。`memory.accept` は受け付けますが、何もしません。起こすときの本文の頭と調整役の要約に索引が付きます。
 - **棚**: worktree のスレッドは、ファイルを作成・更新したターンに `@casm {"kind":"file.put","path":"screen.png","from":"shots/screen.png"}` と書けます。casm がターン終了時に作業枝を自動記録した後、リポジトリ直下からの相対パス `from` で指定した通常ファイル（8 MiB まで）を作業枝から読み、`projects/<name>/files/<thread>/<path>` に置きます。作業枝にないファイルやシンボリックリンクは拒否します。report と inbox に出て、依存先のスレッドの最初の本文にも載ります。opencode・agy の sandbox は、記憶と棚だけを読み取り専用で見せます。
 - **依存と伝言**: `--after`（調整役は `thread.new` の `after`）のスレッドは、相手がすべて review_ready か done になるまで worker を起動せず（`waiting`）、相手の最後の post・ブランチ・棚のファイルを本文の前に付けて始まります。相手が failed なら `dependency failed` で failed になります。依存でつながるスレッドどうしは `send {to, text}` で伝言でき、人の発言なしに `autonomy.coordinatorTurns` 回起こし合うと `thread.paused` で止まります。
 - **振り分けと記録**: 調整役が `thread.new` で `agent` に `auto` を指定すると、hub がルーターを呼びます。`work` と `size` も指定してください。担当を直接指定した場合はルーターを呼びません。

@@ -151,6 +151,11 @@ export function cardsOf(events: Event[]): Map<string, Card> {
       for (const card of cards.values())
         if (card.origin === "hub" && card.about === event.about && isOpen(card))
           card.withdrawn = event.seq;
+    } else if (event.kind === "memory.applied" && typeof event.proposal === "number") {
+      // Proposals no longer wait on the person; a card a former hub raised has nothing to decide.
+      for (const card of cards.values())
+        if (card.origin === "hub" && card.about === event.proposal && isOpen(card))
+          card.withdrawn = event.seq;
     } else if (event.kind === "card.answered") {
       const card = cards.get(event.card as string);
       if (card !== undefined && card.answered === null)

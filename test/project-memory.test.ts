@@ -3,7 +3,6 @@ import { readFileSync, symlinkSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { putByPerson } from "../src/project/files.ts";
-import { answer } from "../src/project/human.ts";
 import { runHub } from "../src/project/hub.ts";
 import { cardsOf } from "../src/project/derive.ts";
 import {
@@ -16,7 +15,7 @@ import {
 } from "../src/project/memory.ts";
 import { append, archiveProject, projectReadable, readEvents } from "../src/project/store.ts";
 import { allThreads, newThread } from "../src/project/thread.ts";
-import { human, hubOnce, projectBox, settle } from "./project-helpers.ts";
+import { hubOnce, projectBox, settle } from "./project-helpers.ts";
 
 const line = (value: object): string => `@casm ${JSON.stringify(value)}`;
 const propose = (topic: string, text: string) =>
@@ -24,7 +23,7 @@ const propose = (topic: string, text: string) =>
 const kinds = (box: ReturnType<typeof projectBox>, kind: string) =>
   readEvents(box.dir, "demo").filter((e) => e.kind === kind);
 
-test("a clean proposal can be accepted even during a marked coordinator turn", async () => {
+test("a thread's proposal is written without being accepted", async () => {
   const box = projectBox();
   try {
     box.setResult(propose("build", "# ビルド\npnpm build を使う"));
@@ -40,29 +39,23 @@ test("a clean proposal can be accepted even during a marked coordinator turn", a
     assert.equal(proposed?.tainted, false);
     await runHub(box.dir, box.env, hubOnce);
     await settle(box.dir);
-    assert.equal(topicBody(box.dir, "demo", "build"), null);
-    append(box.dir, "demo", {
-      kind: "memory.accepted",
-      origin: "agent",
-      thread: "coord",
-      proposal: proposed.seq,
-      tainted: true,
-    });
-    await runHub(box.dir, box.env, hubOnce);
-    await settle(box.dir);
     assert.equal(topicBody(box.dir, "demo", "build"), "# ビルド\npnpm build を使う\n");
     assert.match(indexText(box.dir, "demo")!, /- \[build\]\(topics\/build\.md\) — ビルド/);
     const raw = readFileSync(join(memoryDir(box.dir, "demo"), "topics", "build.md"), "utf8");
     assert.match(raw, /^<!-- source: seq=\d+ thread=t-[0-9a-f]{8} -->/);
-    assert.equal(kinds(box, "memory.applied").length, 1);
+    const [applied] = kinds(box, "memory.applied");
+    assert.equal(applied?.proposal, proposed!.seq);
+    assert.equal(applied?.previous, undefined);
+    assert.equal(kinds(box, "ask").length, 0);
   } finally {
     box.cleanup();
   }
 });
 
-test("a tainted proposal becomes a card and a no rejects it", async () => {
+test("a tainted proposal is written with its mark, keeps what it replaced, and retires an old card", async () => {
   const box = projectBox();
   try {
+    writeByPerson(box.dir, "demo", { topic: "web", op: "replace", text: "人が書いた" });
     const proposed = append(box.dir, "demo", {
       kind: "memory.proposed",
       origin: "agent",
@@ -73,25 +66,32 @@ test("a tainted proposal becomes a card and a no rejects it", async () => {
       why: "w",
       tainted: true,
     });
+    // A card an earlier hub raised for the proposal (no irreversible field).
     append(box.dir, "demo", {
-      kind: "memory.accepted",
-      origin: "agent",
+      kind: "ask",
+      origin: "hub",
       thread: "coord",
-      proposal: proposed.seq,
-      tainted: false,
+      about: proposed.seq,
+      question: "入れますか",
+      options: [
+        { label: "入れる", consequence: "a" },
+        { label: "入れない", consequence: "b" },
+      ],
+      recommended: null,
     });
     await runHub(box.dir, box.env, hubOnce);
     await settle(box.dir);
+    assert.equal(topicBody(box.dir, "demo", "web"), "外で読んだ\n");
+    const raw = readFileSync(join(memoryDir(box.dir, "demo"), "topics", "web.md"), "utf8");
+    assert.match(raw, /^<!-- source: seq=\d+ thread=coord tainted -->/);
+    const applied = kinds(box, "memory.applied").at(-1)!;
+    assert.equal(applied.tainted, true);
+    assert.equal(applied.previous, "人が書いた\n");
     const card = allThreads(box.dir, "demo")
       .find((v) => v.thread === "coord")!
       .cards.find((c) => c.about === proposed.seq)!;
-    assert.ok(card);
-    assert.equal(card.recommended, null);
-    answer(box.dir, "demo", card.card, "2", {}, human);
-    await runHub(box.dir, box.env, hubOnce);
-    await settle(box.dir);
-    assert.equal(topicBody(box.dir, "demo", "web"), null);
-    assert.equal(kinds(box, "memory.rejected")[0]!.reason, "declined");
+    assert.equal(card.withdrawn, applied.seq);
+    assert.equal(card.irreversible, true);
   } finally {
     box.cleanup();
   }
@@ -159,7 +159,7 @@ test("opencode and agy workers see only the memory and shelf of their project", 
   }
 });
 
-test("deleting a topic rebuilds the index, retires pending proposals and withdraws their cards", (t) => {
+test("deleting a topic rebuilds the index, retires pending proposals and withdraws their old cards", (t) => {
   const box = projectBox();
   t.after(box.cleanup);
   const { dir } = box;
@@ -186,18 +186,24 @@ test("deleting a topic rebuilds the index, retires pending proposals and withdra
     });
   const first = addProposal("rules", true);
   const second = addProposal("rules", false);
-  const other = addProposal("rules-more", true);
-  processProposals(dir, "demo");
+  // A card an earlier hub raised for a tainted proposal.
   append(dir, "demo", {
-    kind: "memory.accepted",
-    origin: "agent",
+    kind: "ask",
+    origin: "hub",
     thread: "coord",
-    proposal: second.seq,
+    about: first.seq,
+    question: "入れますか",
+    options: [
+      { label: "入れる", consequence: "a" },
+      { label: "入れない", consequence: "b" },
+    ],
+    recommended: null,
   });
   const deleted = deleteTopic(dir, "demo", "rules", proof);
   assert.equal(deleted.kind, "memory.deleted");
   assert.equal(deleted.origin, "human");
   assert.equal(deleted.topic, "rules");
+  const other = addProposal("rules-more", true);
   processProposals(dir, "demo");
   assert.equal(topicBody(dir, "demo", "rules"), null);
   assert.equal(
@@ -208,12 +214,13 @@ test("deleting a topic rebuilds the index, retires pending proposals and withdra
     kinds(box, "memory.rejected").map((e) => e.about),
     [first.seq, second.seq],
   );
+  assert.equal(topicBody(dir, "demo", "rules-more"), "# rules-more\nproposal\n");
+  assert.ok(kinds(box, "memory.applied").some((e) => e.proposal === other.seq));
   const cards = [...cardsOf(readEvents(dir, "demo")).values()];
   assert.ok(cards.find((c) => c.about === first.seq)?.withdrawn);
-  assert.equal(cards.find((c) => c.about === other.seq)?.withdrawn, null);
   archiveProject(dir, "demo", proof);
   assert.throws(() => deleteTopic(dir, "demo", "rules-more", proof), /archived/);
-  assert.equal(topicBody(dir, "demo", "rules-more"), "# rules-more\n");
+  assert.equal(topicBody(dir, "demo", "rules-more"), "# rules-more\nproposal\n");
   assert.equal(kinds(box, "memory.deleted").length, 1);
 });
 
