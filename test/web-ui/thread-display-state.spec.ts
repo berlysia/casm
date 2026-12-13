@@ -26,8 +26,8 @@ const rejection = "ask: question length 605 (1-300)";
 const cases = {
   asking: { id: "t-0000000a", title: "配色の方針を相談", label: "回答待ち" },
   rejected: { id: "t-0000000b", title: "質問の形式が拒否された作業", label: "連絡待ち" },
-  silent: { id: "t-0000000c", title: "見本を使って配色を確認", label: "連絡待ち" },
-  ready: { id: "t-0000000d", title: "確認できる作業", label: "確認待ち" },
+  silent: { id: "t-0000000c", title: "配色を確認して画像を登録", label: "別スレッド待ち" },
+  ready: { id: "t-0000000d", title: "スマホ幅とデスクトップ幅の撮影", label: "確認待ち" },
   answered: { id: "t-0000000e", title: "回答を受け取る前の作業", label: "再開待ち" },
   followUp: { id: "t-0000000f", title: "確認待ちに追加の依頼が届いた作業", label: "再開待ち" },
 } as const;
@@ -65,6 +65,7 @@ async function fixture(page: Page) {
     event(23, "message", { thread: delivering.id, origin: "human", text: "あとで見ます。" }),
     event(24, "report", {
       about: cases.silent.id,
+      displayState: "thread_wait",
       casmId: cases.silent.id,
       origin: "hub",
       state: "blocked",
@@ -98,7 +99,14 @@ async function fixture(page: Page) {
     {
       ...worker(cases.silent, "blocked"),
       receivedAnswer: true,
-      reason: "見本の保存先が分かりません。ファイルの場所を待っています。",
+      reason: "撮影結果を待っています。",
+      waitFor: cases.ready.id,
+      waitTarget: {
+        thread: cases.ready.id,
+        title: cases.ready.title,
+        state: "review_ready" as const,
+        cycle: false,
+      },
     },
     worker(cases.ready, "review_ready"),
     worker(cases.answered, "blocked", [20]),
@@ -159,7 +167,7 @@ async function fixture(page: Page) {
     [base + "/files"]: { files: [] },
     [base + "/memory"]: { topics: [] },
     [base + "/decisions/summary"]: {
-      counts: { total: 3, ask: 1, delivery: 0, stop: 2 },
+      counts: { total: 2, ask: 1, delivery: 0, stop: 1 },
       cursor: 24,
     },
   };
@@ -205,6 +213,11 @@ for (const [width, height] of [
             path: new URL(`answer-${name}-${width}.png`, shots).pathname,
             animations: "disabled",
           });
+        if (process.env.CASM_CAPTURE_WAIT && !legacy && name === "silent")
+          await page.screenshot({
+            path: new URL(`thread-wait-${width}.png`, shots).pathname,
+            animations: "disabled",
+          });
         if (process.env.CASM_CAPTURE_DISPLAY_SHOTS && !legacy)
           await page.screenshot({
             path: new URL(`thread-display-${name}-${width}.png`, shots).pathname,
@@ -220,21 +233,25 @@ for (const [width, height] of [
       };
       await expect(
         page.getByRole("region", { name: "調整役との会話" }).getByRole("separator"),
-      ).toContainText(`${cases.silent.title} が「連絡待ち」になりました`);
+      ).toContainText(`${cases.silent.title} が「別スレッド待ち」になりました`);
       await showList();
 
-      // Four threads need the person; waiting for a slot is not one of them.
-      if (narrow) await expect(tab.locator(".tab-badge")).toHaveText("4");
-      else await expect(detail.locator(".quick-btn")).toHaveCount(4);
+      // Three threads need the person; waiting for a slot is not one of them.
+      if (narrow) await expect(tab.locator(".tab-badge")).toHaveText("3");
+      else await expect(detail.locator(".quick-btn")).toHaveCount(3);
       const groups = list.locator(".group");
       await expect(groups.locator(".group-head")).toHaveText([
         /^回答待ち1 件$/,
-        /^連絡待ち2 件$/,
+        /^連絡待ち1 件$/,
         /^確認待ち1 件$/,
+        /^別スレッド待ち1 件$/,
         /^再開待ち2 件$/,
         /^処理中1 件$/,
       ]);
-      const row = (title: string) => list.getByRole("link").filter({ hasText: title });
+      const row = (title: string) =>
+        list
+          .getByRole("link")
+          .filter({ has: page.locator(".thread-row-title", { hasText: title }) });
       await expect(row(cases.asking.title)).toContainText("質問 1");
       await expect(row(cases.answered.title)).not.toContainText(/質問 \d/);
       for (const name of ["answered", "followUp"] as const) {
@@ -243,7 +260,7 @@ for (const [width, height] of [
       }
       await expect(row(cases.rejected.title)).toContainText("質問カードが届いていません");
       await expect(page.locator("#status")).toBeEmpty();
-      await expect(row(cases.silent.title)).toContainText("ファイルの場所を待っています");
+      await expect(row(cases.silent.title)).toContainText("撮影結果を待っています");
       await expect(row(cases.answered.title)).toContainText("配達待ちです");
       await expect(row(cases.rejected.title)).toContainText("直して再送");
       await capture("list");
@@ -251,7 +268,7 @@ for (const [width, height] of [
       for (const name of names) {
         const { title, label } = cases[name];
         await showList();
-        const group = groups.filter({ has: page.locator(".thread-row", { hasText: title }) });
+        const group = groups.filter({ has: page.locator(".thread-row-title", { hasText: title }) });
         await expect(group.locator(".group-head")).toContainText(label);
         await row(title).click();
         await expect(detail.getByRole("heading", { name: title, exact: true })).toBeVisible();
@@ -272,11 +289,16 @@ for (const [width, height] of [
           await capture("asking");
           await answer.click();
           await expect(detail.locator('[data-card="c-2"]')).toHaveClass(/is-flash/);
+        } else if (name === "silent") {
+          await expect(banner).toHaveAttribute("data-attention", "auto");
+          await expect(banner).toContainText(cases.ready.title);
+          await expect(banner).toContainText("調整役");
+          await expect(banner).toContainText("操作は不要");
+          await expect(banner.getByRole("button")).toHaveCount(0);
+          await capture(name);
         } else if (label === "連絡待ち") {
           await expect(banner).toHaveAttribute("data-attention", "human");
-          if (name === "silent")
-            await expect(banner).toContainText("回答が届いた後、再び停止しました。");
-          else await expect(banner).toContainText("605文字");
+          await expect(banner).toContainText("605文字");
           await capture(name);
           await banner.getByRole("button", { name: "メッセージを入力して再開" }).click();
           await expect(detail.getByRole("textbox")).toBeFocused();

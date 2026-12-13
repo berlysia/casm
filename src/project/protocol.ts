@@ -181,6 +181,14 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
   },
 };
 const extras: Record<string, (value: Record<string, unknown>) => string | null> = {
+  state: ({ state, waitFor }) => {
+    if (waitFor === undefined) return null;
+    return state === "blocked" &&
+      typeof waitFor === "string" &&
+      /^(?:human|coordinator|hub|external|unknown|t-[0-9a-f]{8})$/.test(waitFor)
+      ? null
+      : "bad waitFor";
+  },
   "thread.reviewed": ({ head, checks }) => {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(head))) return "bad head";
     return String(checks).trim() ? null : "bad checks";
@@ -223,6 +231,7 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
   },
 };
 const fieldsWithExtra: Record<string, string[]> = {
+  state: ["waitFor"],
   progress: ["items"],
   ask: ["options", "recommended"],
 };

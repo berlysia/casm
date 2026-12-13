@@ -12,6 +12,7 @@ import type { ThreadView } from "./derive.ts";
 import { COORD, projectPath, readConfig, readEvents } from "./store.ts";
 import type { Event } from "./store.ts";
 import { recordLookup } from "./thread.ts";
+import { threadDisplay } from "./thread-state.ts";
 import { isHubRunning } from "./watch.ts";
 
 export type FollowItem =
@@ -47,7 +48,7 @@ export type FollowItem =
       reason: string | null;
     };
 
-// A report's state that wants the caller. blocked goes with its card, so it counts only without one.
+// Report only actionable stops. Cards have their own events.
 const THREAD_STATES: ReadonlySet<string> = new Set(["review_ready", "failed", "paused", "blocked"]);
 
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
@@ -101,6 +102,11 @@ export function pickForCaller(
       !(e.state === "blocked" && typeof e.card === "string")
     ) {
       const view = byThread.get(e.about);
+      if (e.state === "blocked") {
+        if (!view || e.turn !== view.turns || e.casmId !== view.casmId) continue;
+        const display = threadDisplay(view);
+        if (display.state !== "no_question" && display.state !== "read_setup") continue;
+      }
       items.push({
         seq: e.seq,
         at: e.at,
