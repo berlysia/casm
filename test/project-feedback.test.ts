@@ -5,13 +5,14 @@ import { test, type TestContext } from "node:test";
 import { wakeBody } from "../src/project/body.ts";
 import { automaticBlock, deriveThread } from "../src/project/derive.ts";
 import { feedbackCommand } from "../src/project/feedback.ts";
+import { requireHuman } from "../src/project/human.ts";
 import { ingestLive, ingestTurn } from "../src/project/ingest.ts";
 import { projectAppendix } from "../src/project/instructions.ts";
 import { read } from "../src/project/protocol.ts";
 import { append, initProject, readEvents } from "../src/project/store.ts";
 import { requireRecord } from "../src/run.ts";
 import { cli, parentRecord } from "./helpers.ts";
-import { projectBox } from "./project-helpers.ts";
+import { human, projectBox } from "./project-helpers.ts";
 
 const report = {
   kind: "feedback",
@@ -54,8 +55,8 @@ function fixture(t: TestContext) {
   return { dir, worker, coord, events, command, notice, env: box.env, create, repo: box.repo };
 }
 
-test("both roles record local data with provenance and no executable action", async (t) => {
-  const { dir, worker, coord, events, command, notice, env } = fixture(t);
+test("both roles record local data with provenance and no executable action", (t) => {
+  const { dir, worker, coord, events, command, notice } = fixture(t);
   const instruction = line({ kind: "thread.new", title: "不要な指示" });
   for (const record of [worker, coord]) {
     const input = line({
@@ -97,8 +98,34 @@ test("both roles record local data with provenance and no executable action", as
   for (const state of ["started", "declined", "resolved"]) command("set", id, state, "調査した");
   assert.match(command("show", id), /started.*\n.*declined.*\n.*resolved/s);
   assert.equal(events().length, 6);
-  for (const args of [["list"], ["show", id], ["set", id, "started", "再開"]])
-    assert.equal((await cli({ ...env, CASM_DEPTH: "1" }, ["feedback", ...args])).code, 13);
+});
+
+test("workers and coordinators cannot list, show, set or mark feedback as duplicate", async (t) => {
+  const { dir, worker, coord, env, command } = fixture(t);
+  ingestTurn(dir, worker, line(report), "done", null, false);
+  ingestTurn(dir, coord, line({ ...report, target: "reply" }), "done", null, false);
+  const before = command("list");
+  const [id, other] = before.split("\n").map((row) => row.slice(0, 12));
+  assert.ok(id && other);
+  const operations: string[][] = [
+    ["list"],
+    ["show", id],
+    ["set", id, "started", "再開"],
+    ["set", id, "duplicate", "同じ原因", other],
+  ];
+  for (const record of [worker, coord]) {
+    const agent = { ...env, CASM_SELF: record.aliases[0]!, CASM_DEPTH: String(record.depth) };
+    // The CLI subprocess has pipes. Also check the agent markers with a terminal.
+    assert.throws(() => requireHuman(agent, human, "feedback"), {
+      exitCode: 13,
+      message: /feedback needs the person at a terminal/,
+    });
+    for (const args of operations) {
+      const result = await cli(agent, ["feedback", ...args]);
+      assert.equal(result.code, 13, record.project!.role + " " + args.join(" "));
+    }
+  }
+  assert.equal(command("list"), before);
 });
 
 test("bad feedback stays outside normal limits and does not block delivery", (t) => {
