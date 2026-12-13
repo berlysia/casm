@@ -1,14 +1,9 @@
 import type { ThreadState, ThreadView } from "../../../types.ts";
-import { READ_LABELS, STATE_LABELS } from "../../../thread-state.ts";
+import { WAIT_LABELS, READ_LABELS, STATE_LABELS } from "../../../thread-state.ts";
 import type { ThreadDisplay } from "../../types.ts";
 
 const STATE_ORDER = Object.keys(STATE_LABELS);
-export const ATTENTION_STATES: ReadonlySet<string> = new Set([
-  "blocked",
-  "review_ready",
-  "failed",
-  "paused",
-]);
+export const ATTENTION_STATES: ReadonlySet<string> = new Set(["review_ready", "failed", "paused"]);
 
 export function stateLabel(state: string): string {
   return Object.hasOwn(STATE_LABELS, state) ? STATE_LABELS[state as ThreadState] : state;
@@ -21,6 +16,7 @@ export type DisplayState = ThreadDisplay["state"];
 export const DISPLAY_LABELS: Record<DisplayState, string> = {
   awaiting_answer: "回答待ち",
   no_question: "連絡待ち",
+  ...WAIT_LABELS,
   ...READ_LABELS,
   ...STATE_LABELS,
   resume_pending: "再開待ち",
@@ -35,6 +31,11 @@ const DISPLAY_ORDER: readonly DisplayState[] = [
   "review_ready",
   "failed",
   "paused",
+  "thread_wait",
+  "coordinator_wait",
+  "hub_wait",
+  "external_wait",
+  "unknown_wait",
   "resume_pending",
   "delivering",
   "working",

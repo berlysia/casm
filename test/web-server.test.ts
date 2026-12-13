@@ -187,7 +187,7 @@ async function windowBox(transport: "tcp" | "memory" = "tcp") {
   };
   return { box, port, call, passkey, enroll, close };
 }
-function seedCard(dir: string): string {
+function seedCard(dir: string, extra: Record<string, unknown> = {}): string {
   const [, ask] = appendEvents(dir, "demo", () => [
     {
       kind: "thread.created",
@@ -210,6 +210,7 @@ function seedCard(dir: string): string {
         { label: "いいえ", consequence: "y" },
       ],
       recommended: 0,
+      ...extra,
     },
   ]);
   return `c-${ask!.seq}`;
@@ -347,6 +348,28 @@ test("a card answer needs a passkey over a challenge bound to that option", asyn
       credential: w.passkey.assert(challenge.json.challenge),
     });
     assert.equal(again.status, 400);
+  } finally {
+    await w.close();
+  }
+});
+
+test("a card about a step that can be undone is answered without a passkey", async () => {
+  const w = await windowBox();
+  try {
+    const card = seedCard(w.box.dir, { irreversible: false });
+    assert.equal((await w.call("POST", `/api/p/demo/cards/${card}/answer`, {})).status, 400);
+    const answered = await w.call("POST", `/api/p/demo/cards/${card}/answer`, { option: 2 });
+    assert.equal(answered.status, 200, answered.text);
+    assert.equal(answered.json.label, "いいえ");
+    const event = readEvents(w.box.dir, "demo").at(-1)!;
+    assert.equal(event.kind, "card.answered");
+    assert.equal(event.assurance, "tailnet");
+    assert.equal(event.by, OWNER);
+    // An irreversible card still refuses the same request.
+    const gated = seedCard(w.box.dir, { irreversible: true });
+    const refused = await w.call("POST", `/api/p/demo/cards/${gated}/answer`, { option: 1 });
+    assert.equal(refused.status, 400);
+    assert.match(refused.text, /passkey/);
   } finally {
     await w.close();
   }

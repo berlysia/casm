@@ -15,6 +15,7 @@ import {
   errorText,
   inboxQuery,
   projectKey,
+  answerCard,
   sign,
   threadBase,
   useProjectEvents,
@@ -253,13 +254,7 @@ function DecisionDetail({
                   run(String(option.number), async (signal) => {
                     const base =
                       projectBase(project) + "/cards/" + encodeURIComponent(item.card.card);
-                    const credential = await sign(
-                      base + "/challenge",
-                      { option: option.number },
-                      signal,
-                    );
-                    signal.throwIfAborted();
-                    await api(base + "/answer", { credential });
+                    await answerCard(base, item.card, option.number, signal);
                   })
                 }
               >

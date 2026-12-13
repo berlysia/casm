@@ -304,6 +304,7 @@ export function DeliveryStatusBanner({
     display.state === "read_setup" ||
     noQuestion;
   if (
+    !display.passiveWait &&
     !display.read &&
     !block &&
     !undelivered.total &&
@@ -319,10 +320,15 @@ export function DeliveryStatusBanner({
     <div className="delivery-heading" aria-live="polite" aria-atomic="true">
       <Icon glyph={attention ? AlertCircle : Clock3} />
       <strong>
-        {(display.read ||
+        {(display.passiveWait ||
+          display.read ||
           ["awaiting_answer", "resume_pending", "no_question"].includes(display.state)) &&
           `${display.label} · `}
-        {attention ? "あなたの操作が必要" : "待てば自動で進みます"}
+        {attention
+          ? "あなたの操作が必要"
+          : display.passiveWait
+            ? "操作は不要です"
+            : "待てば自動で進みます"}
       </strong>
       {!coordinator && undelivered.total > 0 && (
         <span className="queue-total">
@@ -345,7 +351,11 @@ export function DeliveryStatusBanner({
   );
   const reason = (
     <>
-      {(display.read || unanswered || noQuestion || display.answer === "pending") && (
+      {(display.passiveWait ||
+        display.read ||
+        unanswered ||
+        noQuestion ||
+        display.answer === "pending") && (
         <div className="delivery-reason">
           <p>{display.summary}</p>
         </div>

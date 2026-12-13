@@ -182,6 +182,102 @@ export function readNotice(
   };
 }
 
+export const WAIT_LABELS = {
+  thread_wait: "別スレッド待ち",
+  coordinator_wait: "調整役待ち",
+  hub_wait: "Hub の処理待ち",
+  external_wait: "外部の処理待ち",
+  unknown_wait: "待ち先不明",
+} as const;
+
+// Only current, unresolved waits form edges. An unstarted worker can depend
+// on a running one through after. Walk the graph without nesting views in JSON.
+export function resolveWait(
+  view: ThreadView,
+  lookup: (id: string) => ThreadView | undefined,
+): ThreadView {
+  const id = view.waitFor;
+  if (!id?.startsWith("t-") || view.undelivered.length) return view;
+  const target = lookup(id);
+  if (!target || target.createdSeq === null || target.role !== "thread") return view;
+  const pending = [target];
+  const seen = new Set<string>();
+  let cycle = false;
+  while (pending.length) {
+    const current = pending.pop()!;
+    if (current.thread === view.thread) {
+      cycle = true;
+      break;
+    }
+    if (seen.has(current.thread)) continue;
+    seen.add(current.thread);
+    const next =
+      current.state === "waiting"
+        ? current.after
+        : current.state === "blocked" &&
+            !current.undelivered.length &&
+            current.waitFor?.startsWith("t-")
+          ? [current.waitFor]
+          : [];
+    for (const key of next) {
+      const dep = lookup(key);
+      if (dep && dep.createdSeq !== null) pending.push(dep);
+    }
+  }
+  const { thread, title, state, closedFailed } = target;
+  return {
+    ...view,
+    waitTarget: {
+      thread,
+      title,
+      state,
+      cycle,
+      ...(closedFailed && { closedFailed }),
+      ...(state === "blocked" &&
+        threadDisplay(target).state === "awaiting_answer" && { awaitingAnswer: true }),
+    },
+  };
+}
+
+function passiveWait(view: ThreadView): [keyof typeof WAIT_LABELS, string] {
+  switch (view.waitFor) {
+    case "coordinator":
+      return ["coordinator_wait", "調整役が内容を確認して再開します。"];
+    case "hub":
+      return ["hub_wait", "Hub の処理後に調整役が結果を確認します。"];
+    case "external":
+      return ["external_wait", "外部の処理が終わったら、調整役が結果を確認します。"];
+  }
+  const target = view.waitTarget;
+  if (!target)
+    return [
+      "unknown_wait",
+      (view.waitFor?.startsWith("t-")
+        ? "このプロジェクトに指定先 " + view.waitFor + " がありません。"
+        : "待ち先が指定されていません。") + "調整役が状況を確認します。",
+    ];
+  const name = "「" + target.title + "」（" + target.thread + "）";
+  const status = target.awaitingAnswer
+    ? "回答待ち"
+    : target.closedFailed
+      ? "失敗後に終了"
+      : target.state === "done"
+        ? "終了"
+        : STATE_LABELS[target.state];
+  const next = target.awaitingAnswer
+    ? "待ち先のカードに回答が届き、作業が終わったら調整役が成果を渡します。"
+    : target.cycle
+      ? "待ちが循環しています。調整役が作業順を見直します。"
+      : target.state === "failed" || target.closedFailed
+        ? "調整役が再試行や引き継ぎを検討します。"
+        : target.state === "done" || target.state === "review_ready"
+          ? "調整役が成果の有無を確認し、再開を判断します。"
+          : ["blocked", "paused", "idle"].includes(target.state)
+            ? "調整役が停止理由と再開方法を確認します。"
+            : "作業が終わったら、調整役が成果を添えてこのスレッドを再開します。";
+  return ["thread_wait", name + "は" + status + "です。" + next];
+}
+
 export function threadDisplay(
   view: ThreadView,
   block: DiagnosticBlock | null = null,
@@ -197,7 +293,8 @@ export function threadDisplay(
     rejection: null,
   };
   if (view.state === "done" || view.state === "failed") return base;
-  const card = view.cards.find((c) => !c.answered && !c.withdrawn);
+  // A card the thread went on past with its recommendation does not hold it up.
+  const card = view.cards.find((c) => !c.answered && !c.withdrawn && !c.proceeding);
   if (card)
     return {
       ...base,
@@ -244,6 +341,22 @@ export function threadDisplay(
   const rejection = view.turnRejection ?? null;
   const notice = rejection ? rejectionNotice(rejection) : null;
   const reason = view.reason?.trim();
+  if (view.waitFor !== "human" && !notice?.ask) {
+    const [state, detail] = passiveWait(view);
+    return {
+      ...base,
+      state,
+      label: WAIT_LABELS[state],
+      passiveWait: true,
+      action: block?.action ?? "wait",
+      rejection,
+      summary:
+        detail +
+        (block?.needsHuman ? "" : "このスレッドでの操作は不要です。") +
+        (notice?.text ?? "") +
+        (reason ? "スレッドの報告「" + reason + "」" : ""),
+    };
+  }
   const stopped = view.receivedAnswer
     ? "回答が届いた後、再び停止しました。"
     : "質問カードなしで停止しました。";

@@ -14,7 +14,7 @@ import { repoGit } from "./git.ts";
 import { acquireLock, errorMessage, keyedLockHeld } from "../state.ts";
 import type { SessionRecord } from "../state.ts";
 import { failedTurnProblem, recordLookup } from "./thread.ts";
-import { currentSession, deriveThread, isOpen, visible } from "./derive.ts";
+import { currentSession, deriveThread, isBlocking, visible } from "./derive.ts";
 import { putFromBranch, snapshotAttachments } from "./files.ts";
 import { PREFIX, read, splitLines } from "./protocol.ts";
 import type { Budget, Proto } from "./protocol.ts";
@@ -136,7 +136,7 @@ function closeFailed(
       );
     return "未配達の入力があります。再試行や配達が済むまで閉じられません";
   }
-  if (view.cards.some(isOpen)) return "未回答のカードがあります";
+  if (view.cards.some(isBlocking)) return "未回答のカードがあります";
   const retained =
     !record &&
     session.mode === "worktree" &&
@@ -176,9 +176,12 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
   };
   const self = context.record.project!.thread;
   switch (kind) {
+    case "ask":
+      // Without the flag the thread goes on with the recommended option and the person may
+      // overturn it later; only a step that cannot be undone waits for the answer.
+      return { kind, ...common, ...fields, irreversible: fields.irreversible === true };
     case "post":
     case "progress":
-    case "ask":
     case "state":
     case "handoff":
       return { kind, ...common, ...fields };
