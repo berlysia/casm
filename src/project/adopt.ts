@@ -7,10 +7,22 @@ import type { DeliveryPlan, Event } from "./types.ts";
 import { failure } from "../state.ts";
 import { git, repoGit } from "./git.ts";
 
+export function mergeCommit(
+  repo: string,
+  before: string,
+  head: string,
+  tree: string,
+  message: string,
+  env: NodeJS.ProcessEnv,
+) {
+  return git(repo, ["commit-tree", tree, "-p", before, "-p", head, "-m", message], env);
+}
+
 export function integrate(
   repo: string,
   target: string,
   head: string,
+  message: string,
   env: NodeJS.ProcessEnv,
 ): string {
   const before = git(repo, ["rev-parse", "--verify", target], env);
@@ -19,11 +31,7 @@ export function integrate(
   if (checkouts.includes("branch " + target))
     throw failure(4, "中間統合先は worktree で使用中です");
   const tree = git(repo, ["merge-tree", "--write-tree", before, head], env);
-  const merged = git(
-    repo,
-    ["commit-tree", tree, "-p", before, "-p", head, "-m", "Integrate casm work into " + target],
-    env,
-  );
+  const merged = mergeCommit(repo, before, head, tree, message, env);
   git(repo, ["update-ref", target, merged, before], env);
   return merged;
 }

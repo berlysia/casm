@@ -49,6 +49,8 @@ type Field =
   | { type: "enum"; values: readonly string[]; optional?: boolean }
   | { type: "thread"; optional?: boolean }
   | { type: "slug"; optional?: boolean }
+  | { type: "seqs"; optional?: boolean }
+  | { type: "boolean"; optional?: boolean }
   | { type: "seq"; optional?: boolean }
   | { type: "files"; optional?: boolean }
   | { type: "threads"; optional?: boolean };
@@ -93,6 +95,18 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       head: { type: "text", min: 40, max: 64 },
       checks: { type: "text", min: 1, max: 300 },
     },
+  },
+  "message.reroute": {
+    roles: ["coordinator"],
+    fields: {
+      thread: { type: "thread" },
+      seqs: { type: "seqs" },
+      waitDelivery: { type: "boolean", optional: true },
+    },
+  },
+  "message.withdraw": {
+    roles: ["coordinator"],
+    fields: { thread: { type: "thread" }, seqs: { type: "seqs" } },
   },
   "thread.send": {
     roles: ["coordinator"],
@@ -194,6 +208,16 @@ export function check(value: unknown, role: Role): Proto | string {
       if (typeof raw !== "string" || !/^t-[0-9a-f]{8}$/.test(raw)) return `bad ${name}`;
     } else if (field.type === "slug") {
       if (typeof raw !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(raw)) return `bad ${name}`;
+    } else if (field.type === "boolean") {
+      if (typeof raw !== "boolean") return "bad " + name;
+    } else if (field.type === "seqs") {
+      if (
+        !Array.isArray(raw) ||
+        !raw.length ||
+        new Set(raw).size !== raw.length ||
+        raw.some((n) => !Number.isSafeInteger(n) || n < 1)
+      )
+        return "bad seqs";
     } else if (field.type === "seq") {
       if (!Number.isSafeInteger(raw) || (raw as number) < 1) return `bad ${name}`;
     } else if (field.type === "files") {

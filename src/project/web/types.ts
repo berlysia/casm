@@ -150,6 +150,14 @@ export type DiagnosticsResponse = {
   threads: Record<string, ThreadDiagnostic>;
 };
 
+export type { QueueAction as QueueActionRequest } from "../types.ts";
+export type QueueActionResponse = {
+  thread: string;
+  seqs: number[];
+  operationSeq: number;
+  requestSeq: number | null;
+  waitDelivery: boolean;
+};
 export type QueueChangeResponse = {
   seq: number;
   operationSeq: number;

@@ -133,6 +133,7 @@ export type NewThreadOptions = {
   requestSeq?: number;
   spawnApproval?: number;
   after?: string[];
+  waitDelivery?: boolean;
   // The coordinator is the reserved thread coord; everything else gets a fresh t-<hex> id.
   role?: "thread" | "coordinator";
   tainted?: boolean;
@@ -195,6 +196,7 @@ export async function newThread(
         origin: options.origin,
         thread,
         title: options.title ?? firstLineOfPrompt(options.brief, 80),
+        ...(options.title && { explicitTitle: true }),
         agent: options.agent,
         handle,
         casmId,
@@ -214,6 +216,7 @@ export async function newThread(
           ? {}
           : {
               after,
+              ...(options.waitDelivery && { waitDelivery: true }),
               ...(awaitingBase ? { awaitingBase } : {}),
               brief: options.brief,
               cwd,
@@ -244,6 +247,7 @@ export async function newThread(
         cwd,
         baseBranch,
         brief: options.brief,
+        title: options.title,
         attachments: options.attachments,
         agent: options.agent,
         model: options.model,
@@ -258,6 +262,7 @@ export async function newThread(
   }
 }
 type Launch = {
+  title?: string | undefined;
   baseBranch: string | undefined;
   thread: string;
   casmId: string;
@@ -317,7 +322,7 @@ export async function launch(
         ...(startCommit ? { startCommit } : {}),
         background: true,
         casmId: spec.casmId,
-        project: { name: project, thread, role },
+        project: { name: project, thread, role, ...(spec.title && { title: spec.title }) },
         ...(spec.model === undefined ? {} : { model: spec.model }),
         ...(spec.effort === undefined ? {} : { effort: spec.effort }),
       },
@@ -355,7 +360,10 @@ export async function startWaiting(
     const deps = view.after
       .map((id) => views.get(id))
       .filter((dep): dep is ThreadView => dep !== undefined);
-    const failedDep = deps.find((dep) => dep.state === "failed");
+    const failedDep = deps.find(
+      (dep) =>
+        dep.state === "failed" || (view.waitDelivery && dep.state === "done" && !dep.adopted),
+    );
     if (failedDep !== undefined) {
       appendEvents(dir, project, (latest) =>
         latest.some((e) => e.thread === view.thread && e.kind === "thread.failed")
@@ -371,7 +379,12 @@ export async function startWaiting(
       );
       continue;
     }
-    if (!deps.every((dep) => dep.state === "review_ready" || dep.state === "done")) continue;
+    if (
+      !deps.every(
+        (dep) => dep.state === "done" || (!view.waitDelivery && dep.state === "review_ready"),
+      )
+    )
+      continue;
 
     const deferred = events.find((e) => e.kind === "thread.deferred" && e.thread === view.thread);
     const input = created.brief === undefined && deferred ? deferred : created;
@@ -473,6 +486,7 @@ export async function startWaiting(
           cwd: typeof created.cwd === "string" ? created.cwd : config.repo,
           baseBranch: typeof branch === "string" ? branch : undefined,
           brief,
+          ...(created.explicitTitle === true && { title: view.title }),
           attachments: created.attachments,
           agent: String(created.agent),
           model: typeof input.model === "string" ? input.model : undefined,

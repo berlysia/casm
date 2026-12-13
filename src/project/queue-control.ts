@@ -60,6 +60,7 @@ export function changeMessage(
       deliveryState: withdraw ? "withdrawn" : "queued",
       interrupt: !withdraw || flags.interrupt,
       canWithdraw: !withdraw,
+      canReroute: !withdraw,
       canPromote: false,
     };
     return [control];

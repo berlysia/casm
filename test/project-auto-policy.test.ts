@@ -360,6 +360,7 @@ test("the policy CLI requires the person's terminal to change settings", async (
   try {
     assert.equal(await main(["project", "policy", "demo"]), 0);
     assert.equal(await main(["project", "policy", "demo", "--delivery", "auto"]), 13);
+    assert.equal(await main(["project", "policy", "demo", "--route", "direct"]), 13);
     assert.equal(readEvents(box.dir, "demo").length, 0);
   } finally {
     if (saved === undefined) delete process.env.XDG_STATE_HOME;
@@ -413,3 +414,32 @@ for (const outcome of ["pass", "fail", "changed"]) {
     }
   });
 }
+
+test("an undelivered message during automatic checks returns to review and rerouting unblocks the same head", async (t) => {
+  const w = await fixture(t);
+  enableAuto(w);
+  w.run({ WAIT_CHECKS: "1" });
+  assert.equal(w.view().delivery?.stage, "checks");
+  const message = append(w.dir, "demo", {
+    thread: w.thread,
+    origin: "agent",
+    from: "coord",
+    kind: "message",
+    text: "followup",
+  });
+  w.run();
+  assert.equal(w.view().delivery?.stage, "review");
+  assert.match(w.view().delivery!.reason!, /未配達/);
+  const { controlQueue } = await import("../src/project/reroute.ts");
+  controlQueue(
+    w.dir,
+    "demo",
+    w.thread,
+    { action: "reroute", seqs: [message.seq] },
+    { assurance: "tty" },
+  );
+  assert.equal(w.view().delivery?.reason, null);
+  assert.equal(w.view().delivery?.head, w.tree.head);
+  w.run();
+  assert.equal(w.view().state, "done");
+});

@@ -40,6 +40,7 @@ export async function fixture(t: { after(fn: () => void): void }) {
     origin: "human",
     agent: "codex",
     brief: "write",
+    title: "出力ファイルを追加",
     mode: "worktree",
   });
   await settle(box.dir);

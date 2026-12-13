@@ -5,6 +5,7 @@ import type { Event, QueueMessage } from "../types.ts";
 
 export function detailOnly(event: Event) {
   return (
+    event.kind === "message.rerouted" ||
     event.kind === "message.withdrawn" ||
     event.kind === "message.promoted" ||
     event.kind === "queue.claimed" ||
@@ -56,7 +57,8 @@ export function watchQueue(dir: string, project: string, initial: Event[]) {
   const first = projectMessages(dir, project, initial, recordLookup(dir));
   const waiting = new Map<number, QueueMessage>();
   const track = (e: QueueMessage) => {
-    if (e.canWithdraw && !e.interrupt && !e.canPromote) waiting.set(e.seq, e);
+    if ((e.origin === "human" || e.vouched) && e.canWithdraw && !e.interrupt && !e.canPromote)
+      waiting.set(e.seq, e);
     else waiting.delete(e.seq);
   };
   for (const e of initial) {

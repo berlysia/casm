@@ -211,7 +211,8 @@ for (const change of ["input", "target"]) {
       append(w.dir, "demo", { kind: "message", origin: "human", thread: w.thread, text: "wait" });
     else w.advance("out.txt");
     w.run();
-    assert.equal(w.view().delivery?.stage, "stopped");
+    assert.equal(w.view().delivery?.stage, change === "input" ? "review" : "stopped");
+    if (change === "input") assert.match(w.view().delivery!.reason!, /未配達/);
     assert.ok(!w.events().some((e) => e.kind === "thread.closed"));
     assert.equal(git(w.repo, "rev-parse", w.tree.branch), plan.head);
     assert.ok(existsSync(w.tree.path));
