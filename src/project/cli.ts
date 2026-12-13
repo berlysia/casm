@@ -41,6 +41,7 @@ import {
   threadListJson,
   threadListText,
   threadText,
+  threadHint,
 } from "./render.ts";
 import { putByPerson, listShelf } from "./files.ts";
 import { deleteTopic, indexText, topicBody, writeByPerson } from "./memory.ts";
@@ -781,7 +782,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       readConfig(dir, project!);
       const list = allThreads(dir, project!);
       if (parsed.flags.has("--json")) json(threadListJson(list));
-      else process.stdout.write(threadListText(list));
+      else process.stdout.write(threadListText(list, project!));
       return 0;
     }
     if (sub === "read") {
@@ -789,10 +790,13 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       const [project, thread] = positionals(parsed, 2, "casm thread read <project> <thread>");
       checkName(project!);
       checkThread(thread!);
-      threadView(dir, project!, thread!);
+      const view = threadView(dir, project!, thread!);
       const events = threadEvents(readEvents(dir, project!), thread!);
       if (parsed.flags.has("--json")) json(events);
-      else process.stdout.write(threadText(events));
+      else {
+        const hint = threadHint(view, project!);
+        process.stdout.write(threadText(events) + (hint ? hint + "\n" : ""));
+      }
       return 0;
     }
     if (sub === "close") {

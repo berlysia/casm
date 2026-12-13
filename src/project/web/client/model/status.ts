@@ -20,7 +20,7 @@ export type DisplayState = ThreadDisplay["state"];
 // open card turns it into a question the person can answer.
 export const DISPLAY_LABELS: Record<DisplayState, string> = {
   awaiting_answer: "回答待ち",
-  no_question: "質問なし",
+  no_question: "連絡待ち",
   ...STATE_LABELS,
   resume_pending: "再開待ち",
   delivering: "納品中",

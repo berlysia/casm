@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { append, readEvents, readConfig } from "../src/project/store.ts";
 import { controlQueue } from "../src/project/reroute.ts";
 import { deliveryGate } from "../src/project/derive.ts";
+import { threadDisplay } from "../src/project/thread-state.ts";
 import { approvedDelivery, pendingInputReason } from "../src/project/delivery-state.ts";
 import { recordMessage } from "../src/project/human.ts";
 import { threadView, startWaiting } from "../src/project/thread.ts";
@@ -179,7 +180,21 @@ test("delivery waits for adoption, then launches once with the original branch c
     from: "coord",
     text: "作業の続き",
   });
+  append(w.dir, "demo", {
+    kind: "delivery.progress",
+    thread: w.thread,
+    origin: "hub",
+    stage: "stopped",
+    reason: pendingInputReason,
+  });
+  assert.equal(threadDisplay(w.view()).state, "resume_pending");
   const moved = controlQueue(w.dir, "demo", w.thread, { action: "reroute", seqs: [msg.seq] }, tty);
+  const original = w.view();
+  assert.equal(threadDisplay(original).state, "review_ready");
+  assert.equal(original.delivery?.stage, "review");
+  assert.equal(original.delivery?.reason, null);
+  assert.equal(original.undelivered.length, 0);
+  assert.equal(threadDisplay(original).answer, undefined);
   const run = () => processRequests(w.dir, w.env, "demo", readConfig(w.dir, "demo"));
   assert.equal(await run(), 1);
   assert.equal(await run(), 0);

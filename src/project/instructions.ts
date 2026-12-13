@@ -20,7 +20,7 @@ const THREAD = `[casm project] この worker はプロジェクトのスレッ�
 @casm 行の書き方: 発言の中に、行頭から \`@casm \` に続けて JSON を 1 行で書く（1 ターン 20 行まで）。
 - {"kind":"post","text":"結果や途中経過の要約（8000 字まで）"}
 - {"kind":"progress","items":[{"text":"手順","status":"done|doing|todo"}]}
-- {"kind":"ask","question":"問い","options":[{"label":"選択肢（40 字まで）","consequence":"選んだときに起きること"}],"recommended":0}（2〜4 択、recommended は 0 始まり）
+- {"kind":"ask","question":"問い","options":[{"label":"選択肢（40 字まで）","consequence":"選んだときに起きること"}],"recommended":0}（質問は1〜300文字、2〜4 択、説明は1〜200文字、recommended は 0 始まり）
 - {"kind":"state","state":"review_ready|blocked|failed","reason":"理由"}
 - {"kind":"memory.propose","topic":"slug","op":"replace|append","text":"記憶の本文（4096 バイトまで）","why":"残す理由"}（プロジェクトの記憶への提案。調整役か人が採る）
 - {"kind":"file.put","path":"棚での名前","from":"ブランチ上のパス"}（worktree のスレッドだけ。from はリポジトリ直下からの相対パス。ターン終了時の自動記録後に作業枝から読み取るので、新規ファイルも作ったターンに指定できる。自分でコミットしない）

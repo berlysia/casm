@@ -73,6 +73,8 @@ export type DeliveryStatus = {
   reason: string | null;
 };
 export type ThreadView = {
+  receivedAnswer?: boolean;
+  turnRejection?: string;
   delivery?: DeliveryStatus | undefined;
   cloneOutstanding?: string | undefined;
   thread: string;

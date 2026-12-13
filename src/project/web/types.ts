@@ -104,6 +104,7 @@ export type HubSlots = Record<
   { active: number; limit: number | null }
 >;
 export type ThreadDisplay = {
+  answer?: "pending" | "working" | "stopped";
   state: ThreadView["state"] | "awaiting_answer" | "resume_pending" | "no_question" | "delivering";
   label: string;
   reason: DeliveryBlockCode | "protocol_rejected" | "no_card" | null;
