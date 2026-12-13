@@ -1,6 +1,6 @@
 // casm project: thread and card state, derived from the ledger and each thread's casm record.
 // Nothing here writes; the hub and the CLI act on what this returns.
-import { readNotice, threadDisplay, turnRejection } from "./thread-state.ts";
+import { resolveWait, readNotice, threadDisplay, turnRejection } from "./thread-state.ts";
 import { queueIndex } from "./queue-state.ts";
 import {
   approvedDelivery,
@@ -237,6 +237,16 @@ export function deriveThread(
   recordOf: RecordLookup,
   cards = cardsOf(all),
 ): ThreadView {
+  const view = baseView(all, thread, recordOf, cards);
+  return resolveWait(view, (id) => baseView(all, id, recordOf, cards));
+}
+
+function baseView(
+  all: Event[],
+  thread: string,
+  recordOf: RecordLookup,
+  cards = cardsOf(all),
+): ThreadView {
   const known = visible(all);
   const queue = queueIndex(known);
   const events = known.filter((e) => !queue.withdrawn.has(e.seq));
@@ -306,6 +316,7 @@ export function deriveThread(
             !(e.kind === "message" && refused.has(e.seq)),
         )
         .map((e) => (queue.promoted.has(e.seq) ? { ...e, interrupt: true } : e));
+  let waitFor: string | undefined;
   let state: ThreadState;
   let reason: string | null = null;
   const missingTurn =
@@ -353,6 +364,7 @@ export function deriveThread(
         e.kind === "state" && lastTurn !== null && e.turn === lastTurn.turn && e.casmId === casmId,
     );
     state = declared === undefined ? "idle" : (declared.state as ThreadState);
+    if (state === "blocked" && typeof declared?.waitFor === "string") waitFor = declared.waitFor;
     if (declared !== undefined) reason = (declared.reason as string) ?? null;
   }
   // Only a delivery in this session and turn can explain the current work or stop.
@@ -404,6 +416,7 @@ export function deriveThread(
     progress: (progress?.items as { text: string; status: string }[]) ?? null,
     cards: myCards,
     undelivered,
+    ...(waitFor && { waitFor }),
     ...(notice && { readNotice: notice }),
     ...(receivedAnswer && { receivedAnswer }),
     ...(rejection && { turnRejection: rejection }),
@@ -443,7 +456,8 @@ export function deriveAll(events: Event[], recordOf: RecordLookup): ThreadView[]
   const cards = cardsOf(visible(events));
   const ids = threadIds(visible(events));
   if (!ids.includes(COORD)) ids.unshift(COORD);
-  return ids.map((thread) => deriveThread(events, thread, recordOf, cards));
+  const views = new Map(ids.map((id) => [id, baseView(events, id, recordOf, cards)]));
+  return [...views.values()].map((view) => resolveWait(view, (id) => views.get(id)));
 }
 
 export function deliveryGate(

@@ -1,7 +1,7 @@
 // casm project: the text the hub hands a thread or the coordinator when it wakes them.
 // Agent-written strings are quoted line by line with "> ", so no agent text can start a line with
 // the hub's own markers ("[casm hub]", "[seq").
-import { turnRejection, rejectionNotice } from "./thread-state.ts";
+import { threadDisplay, turnRejection, rejectionNotice } from "./thread-state.ts";
 import { createHash } from "node:crypto";
 import { isUtf8 } from "node:buffer";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -106,6 +106,17 @@ function messageBody(event: Event, head: string): Rendered {
     tainted: event.tainted === true,
   };
 }
+function waiters(views: Map<string, ThreadView>, target: unknown): string {
+  const ids = [...views.values()]
+    .filter((v) => v.waitTarget?.thread === target && threadDisplay(v).passiveWait)
+    .map((v) => v.thread);
+  return ids.length
+    ? "\n[casm hub] この結果を待つスレッド: " +
+        ids.join("、") +
+        "。調整役が状態を確認し、成果がそろえばブランチ・コミット・棚のパスを添えて thread.send で再開する。失敗・停止時は対処を判断する。"
+    : "";
+}
+
 export function eventBody(
   event: Event,
   cards: Map<string, Card>,
@@ -179,6 +190,36 @@ export function eventBody(
           (rejected ? rejectionNotice(rejected).text : ""),
       );
     }
+    let waitTainted = false;
+    if (event.thread === COORD) {
+      const waiting = waiters(views, event.about);
+      if (waiting) {
+        lines.push(waiting);
+        if (about?.delivery?.head) lines.push(quote("作業コミット: " + about.delivery.head));
+      }
+      // The target may already have reported before the waiter stopped.
+      if (
+        event.state === "blocked" &&
+        about &&
+        about.casmId === event.casmId &&
+        about.turns === event.turn
+      ) {
+        const display = threadDisplay(about);
+        if (display.passiveWait) {
+          lines.push(quote(display.summary ?? ""));
+          const target = about.waitTarget && views.get(about.waitTarget.thread);
+          if (target) {
+            waitTainted = target.tainted;
+            if (target.branch) lines.push(quote("待ち先の枝: " + target.branch));
+            if (target.delivery?.head)
+              lines.push(quote("待ち先のコミット: " + target.delivery.head));
+            if (target.lastPost) lines.push(quote("待ち先の報告: " + clip(target.lastPost, 2000)));
+            for (const path of filesOf(all, target.thread))
+              lines.push(quote("待ち先の棚: " + path));
+          }
+        }
+      }
+    }
     if (event.verdict) lines.push(quote("判定: " + String(event.verdict)));
     const merged = mergedLine(event);
     if (merged !== null) lines.push(merged);
@@ -203,7 +244,7 @@ export function eventBody(
       lines.push(
         `[casm hub] このあと hub がこのスレッドのブランチで確認（${verify}）を走らせる。結果が届くまで人には渡さない`,
       );
-    return { text: lines.join("\n"), tainted: about?.tainted === true };
+    return { text: lines.join("\n"), tainted: waitTainted || about?.tainted === true };
   }
   if (event.kind === "verify.finished" || event.kind === "verify.skipped") {
     const about = views.get(event.about as string);
@@ -236,7 +277,8 @@ export function eventBody(
         event.thread +
         " を閉じました。\n" +
         quote(String(event.reason)) +
-        (event.retained ? "\n" + quote(String(event.retained)) : ""),
+        (event.retained ? "\n" + quote(String(event.retained)) : "") +
+        waiters(views, event.thread),
       tainted: event.tainted === true,
     };
   if (event.kind === "thread.refused")

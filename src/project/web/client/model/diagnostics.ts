@@ -8,6 +8,7 @@ import type {
   ThreadResponse,
   UndeliveredCounts,
 } from "../../types.ts";
+import { awaitsPerson } from "./status.ts";
 import { openCardsOf } from "./cards.ts";
 import { threadDisplay } from "../../../thread-state.ts";
 
@@ -192,7 +193,7 @@ export function diagnosticFor(
     !!known?.display &&
     ((known.display.state === "awaiting_answer") !== openCardsOf(view).length > 0 ||
       known.display.answer !== current.answer ||
-      ((known.display.read || current.read) &&
+      ((known.display.passiveWait || current.passiveWait || known.display.read || current.read) &&
         (known.display.state !== current.state || known.display.summary !== current.summary)) ||
       (known.display.state === "no_question") !== (current.state === "no_question") ||
       (current.state === "no_question" &&
@@ -241,10 +242,12 @@ export function needsAction(
   if (block?.needsHuman) return true;
   return (
     block?.action === "open_dependency" &&
-    block.dependencies.some(
-      (dep) =>
-        diagnostics?.threads[dep.thread]?.block?.needsHuman ??
-        ["paused", "blocked", "failed"].includes(dep.state),
-    )
+    block.dependencies.some((dep) => {
+      const known = diagnostics?.threads[dep.thread];
+      return (
+        known?.block?.needsHuman ||
+        (known?.display ? awaitsPerson(known.display) : ["paused", "failed"].includes(dep.state))
+      );
+    })
   );
 }
