@@ -154,6 +154,8 @@ export function Badge({ className, tone, ...props }: BadgeProps) {
 const STATE_TONE: Record<string, NonNullable<BadgeProps["tone"]>> = {
   awaiting_answer: "amber",
   no_question: "amber",
+  read_wait: "purple",
+  read_setup: "amber",
   resume_pending: "purple",
   delivering: "teal",
   blocked: "amber",

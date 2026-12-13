@@ -53,7 +53,7 @@ export function messageControl(
     interrupt,
     canWithdraw: editable,
     ...(editable && !isPersonMessage(e) && { withdrawRequiresPasskey: true }),
-    canReroute: editable,
+    canReroute: editable && e.readAction === undefined,
     ...(queue.rerouted.has(seq) && { rerouteRequestSeq: queue.rerouted.get(seq)! }),
     canPromote:
       isPersonMessage(e) &&

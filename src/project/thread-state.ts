@@ -59,6 +59,129 @@ export function turnRejection(events: Event[], thread: string, casmId: unknown, 
   return errors.findLast((reason) => rejectionNotice(reason).ask) ?? errors.at(-1);
 }
 
+export const READ_LABELS = { read_wait: "許可待ち", read_setup: "資料の確認が必要" } as const;
+
+// Only the request made in this turn, or a decision queued for / delivered
+// to this turn, explains the stop. Never reuse a previous turn's request.
+export function readNotice(
+  events: Event[],
+  thread: string,
+  casmId: unknown,
+  turn: unknown,
+  state: ThreadState,
+  pending: Event[],
+  delivered: Set<number>,
+  now = Date.now(),
+): ThreadView["readNotice"] {
+  if (thread === "coord" || (state !== "blocked" && state !== "working")) return;
+  const here = (e: Event) => e.casmId === casmId && e.turn === turn;
+  const requests = events.filter(
+    (e) =>
+      e.kind === "message" &&
+      e.readAction === "request" &&
+      e.from === thread &&
+      e.thread === "coord" &&
+      here(e),
+  );
+  const decisions = events.filter(
+    (e) => e.thread === thread && e.kind === "message" && e.readAction,
+  );
+  const waiting = requests.filter(
+    (r) =>
+      !decisions.some(
+        (d) =>
+          d.readRequest === r.seq ||
+          (d.readAction === "revoke" && d.seq > r.seq && d.readPath === r.readPath),
+      ),
+  );
+  if (waiting.length && state === "blocked" && !pending.length) {
+    const paths = waiting.map((e) => "「" + e.readPath + "」").join("、");
+    if (!events.some((e) => e.thread === "coord" && e.kind === "thread.created"))
+      return {
+        state: "read_setup",
+        summary:
+          paths +
+          "の読み取り申請を受け付けました。調整役は未起動です。調整役に申請の確認を依頼してください。",
+      };
+    const unanswered = waiting.some((request) => {
+      const receipt = events.findLast(
+        (e) =>
+          e.thread === "coord" &&
+          e.kind === "delivered" &&
+          delivered.has(request.seq) &&
+          (e.seqs as number[]).includes(request.seq),
+      );
+      return (
+        receipt &&
+        events.some(
+          (e) =>
+            e.thread === "coord" &&
+            e.kind === "turn.finished" &&
+            e.casmId === receipt.casmId &&
+            e.turn === receipt.turn,
+        )
+      );
+    });
+    if (unanswered)
+      return {
+        state: "read_setup",
+        summary:
+          paths +
+          "の申請は調整役に届きましたが、まだ回答がありません。調整役に許可か拒否の判断を依頼してください。",
+      };
+    return {
+      state: "read_wait",
+      summary: paths + "の読み取りについて、調整役の許可を待っています。あなたの操作は不要です。",
+    };
+  }
+  const received = new Set(
+    events
+      .filter((e) => e.kind === "delivered" && e.thread === thread && here(e))
+      .flatMap((e) => e.seqs as number[]),
+  );
+  const decision = decisions.findLast(
+    (e) => pending.some((p) => p.seq === e.seq) || (delivered.has(e.seq) && received.has(e.seq)),
+  );
+  if (!decision || pending.some((e) => !e.readAction)) return;
+  const name = "「" + decision.readPath + "」";
+  if (decision.readCode === "unconfigured")
+    return {
+      state: "read_setup",
+      summary:
+        name +
+        "を渡せません。プロジェクトの管理者が project.json に sharedReadRoot を設定した後、スレッドに再申請を依頼してください。",
+    };
+  const expired = decision.readAction === "grant" && Number(decision.expiresAt) <= now;
+  const refused = events.some((e) => e.kind === "read.refused" && e.about === decision.seq);
+  const summary = expired
+    ? name + "の許可期限が切れました。"
+    : refused
+      ? name + "の再確認に失敗しました。"
+      : decision.readAction === "grant"
+        ? name + "の読み取りを調整役が許可しました。"
+        : decision.readAction === "revoke"
+          ? name + "の読み取り許可を取り消しました。"
+          : name + "の読み取り申請は拒否されました。";
+  const allowed = decision.readAction === "grant" && !expired && !refused;
+  if (state === "blocked" && !pending.length)
+    return {
+      state: "read_setup",
+      summary:
+        summary +
+        (allowed
+          ? "資料を受け取ったスレッドが再び停止しました。スレッドに状況を確認してください。"
+          : "資料が必要なら、スレッドに対象と目的を確認して再申請するよう伝えてください。"),
+    };
+  return {
+    state: state === "working" ? "working" : "resume_pending",
+    summary:
+      summary +
+      (allowed
+        ? "スレッドが資料を使って作業を続けます。"
+        : "スレッドが理由を確認し、必要なら再申請します。"),
+  };
+}
+
 export function threadDisplay(
   view: ThreadView,
   block: DiagnosticBlock | null = null,
@@ -85,6 +208,23 @@ export function threadDisplay(
       action: "answer_card",
       cardId: card.card,
     };
+  const readStatus = view.readNotice;
+  if (readStatus && !delivering && (view.state === "blocked" || view.state === "working")) {
+    const { state, summary } = readStatus;
+    return {
+      ...base,
+      read: true,
+      state,
+      summary: block?.needsHuman ? summary.replace("あなたの操作は不要です。", "") : summary,
+      label:
+        state === "working"
+          ? "作業中"
+          : state === "resume_pending"
+            ? "再開待ち"
+            : READ_LABELS[state],
+      action: block?.action ?? (state === "read_setup" ? null : "wait"),
+    };
+  }
   if (view.undelivered.some((e) => e.kind === "card.answered")) {
     base.answer = "pending";
     base.summary = "回答を受け付けました。スレッドへの配達待ちです。再回答は不要です。";

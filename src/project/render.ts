@@ -44,6 +44,7 @@ export function replies(events: Event[], count = 5): Event[] {
 }
 export function threadHint(view: ThreadView, project: string): string {
   const display = threadDisplay(view);
+  if (display.read) return line(display.label + "　" + display.summary);
   if (display.state === "no_question") {
     const command =
       view.thread === COORD

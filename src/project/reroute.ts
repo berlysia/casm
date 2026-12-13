@@ -65,7 +65,9 @@ export function queueOperation(
       (e) =>
         e.kind !== "message" ||
         e.thread !== thread ||
-        !messageControl(e, queue, view, lookup).canWithdraw ||
+        !messageControl(e, queue, view, lookup)[
+          action === "reroute" ? "canReroute" : "canWithdraw"
+        ] ||
         (actor.origin === "agent" &&
           (e.origin !== "agent" || e.from !== COORD || e.vouched === true)),
     )

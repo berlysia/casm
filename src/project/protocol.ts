@@ -55,7 +55,20 @@ type Field =
   | { type: "files"; optional?: boolean }
   | { type: "threads"; optional?: boolean };
 export const KINDS = ["research", "impl", "mechanical", "review", "triage", "draft"] as const;
+const readFields = {
+  path: { type: "text", min: 1, max: 400 },
+  reason: { type: "text", min: 1, max: 300 },
+} as const;
+const decisionFields = {
+  ...readFields,
+  thread: { type: "thread" },
+  request: { type: "seq" },
+} as const;
 const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> = {
+  "read.request": { roles: ["thread"], fields: readFields },
+  "read.grant": { roles: ["coordinator"], fields: decisionFields },
+  "read.deny": { roles: ["coordinator"], fields: decisionFields },
+  "read.revoke": { roles: ["coordinator"], fields: { ...readFields, thread: { type: "thread" } } },
   post: { roles: ["thread"], fields: { text: { type: "text", min: 1, max: 8000, newline: true } } },
   progress: { roles: ["thread"], fields: {} },
   ask: { roles: ["thread"], fields: { question: { type: "text", min: 1, max: 300 } } },

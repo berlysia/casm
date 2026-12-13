@@ -558,3 +558,53 @@ test("legacy rejections identify only known question errors and never invent len
     else assert.doesNotMatch(summary, /再送/);
   }
 });
+
+test("read notices give the same next step on the CLI and in diagnostics", (t) => {
+  for (const [readAction, fields, expected] of [
+    ["grant", { expiresAt: Date.now() + 86400000 }, /調整役が許可.*スレッドが資料/],
+    ["grant", { expiresAt: 1 }, /期限が切れ.*再申請/],
+    ["deny", {}, /拒否.*再申請/],
+    ["deny", { readCode: "unconfigured" }, /管理者.*sharedReadRoot.*再申請/],
+    ["revoke", {}, /取り消し.*再申請/],
+  ] as const) {
+    const { record, add, create, events, diagnose } = fixture(t);
+    create();
+    create(T);
+    const turn = { thread: T, casmId: record.casmId, turn: 1 };
+    const readPath = "reports/notes.md";
+    const request = add("message", {
+      ...turn,
+      thread: "coord",
+      from: T,
+      readAction: "request",
+      readPath,
+    });
+    add("state", { ...turn, state: "blocked" });
+    add("turn.finished", { ...turn, status: "done" });
+    const display = () => diagnose().threads[T]!.display!;
+    const hint = () =>
+      threadHint(
+        deriveAll(events, () => record).find((v) => v.thread === T)!,
+        "demo",
+      );
+    assert.equal(display().state, "read_wait");
+    assert.match(hint(), /notes.md.*調整役の許可.*操作は不要/);
+    const decision = add("message", {
+      thread: T,
+      from: "coord",
+      readAction,
+      readRequest: request.seq,
+      readPath,
+      ...fields,
+    });
+    assert.match(display().summary!, expected);
+    assert.match(hint(), expected);
+    add("delivered", { ...turn, turn: 2, seqs: [decision.seq] });
+    add("state", { ...turn, turn: 2, state: "blocked" });
+    add("turn.finished", { ...turn, turn: 2, status: "done" });
+    assert.equal(display().state, "read_setup");
+    add("state", { ...turn, turn: 3, state: "blocked" });
+    add("turn.finished", { ...turn, turn: 3, status: "done" });
+    assert.equal(display().state, "no_question");
+  }
+});

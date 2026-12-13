@@ -192,6 +192,8 @@ export function diagnosticFor(
     !!known?.display &&
     ((known.display.state === "awaiting_answer") !== openCardsOf(view).length > 0 ||
       known.display.answer !== current.answer ||
+      ((known.display.read || current.read) &&
+        (known.display.state !== current.state || known.display.summary !== current.summary)) ||
       (known.display.state === "no_question") !== (current.state === "no_question") ||
       (current.state === "no_question" &&
         !!known.display.summary &&

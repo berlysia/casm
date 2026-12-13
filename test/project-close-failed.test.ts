@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { eventBody } from "../src/project/body.ts";
@@ -8,7 +8,15 @@ import { deliverySummary } from "../src/project/coordinator.ts";
 import { ingestTurn } from "../src/project/ingest.ts";
 import { read } from "../src/project/protocol.ts";
 import { claimDelivery, finishClaim } from "../src/project/queue-control.ts";
-import { append, initProject, readEvents, type NewEvent } from "../src/project/store.ts";
+import { sharedInput } from "../src/project/shared-read.ts";
+import {
+  projectPath,
+  readConfig,
+  append,
+  initProject,
+  readEvents,
+  type NewEvent,
+} from "../src/project/store.ts";
 import { sweep } from "../src/project/hub.ts";
 import { threadView } from "../src/project/thread.ts";
 import { threadTimeline } from "../src/project/web/client/model/timeline.ts";
@@ -322,5 +330,69 @@ test("a malformed closure returns its reason to the coordinator without affectin
   assert.equal(denied.kind, "protocol.rejected");
   assert.match(String(denied.reason), /thread.close: bad reason/);
   assert.equal(f.view("coord").undelivered.at(-1)?.seq, denied.seq);
+  assert.equal(f.view().state, "failed");
+});
+
+function requestedRead(t: TestContext) {
+  const f = fixture(t);
+  const home = process.env.HOME;
+  process.env.HOME = f.root;
+  t.after(() => {
+    if (home === undefined) delete process.env.HOME;
+    else process.env.HOME = home;
+  });
+  const root = join(f.root, ".local/state/shared-tmp/demo");
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const path = "notes.md";
+  writeFileSync(join(root, path), "harmless");
+  writeFileSync(
+    join(projectPath(f.dir, "demo"), "project.json"),
+    JSON.stringify({ ...readConfig(f.dir, "demo"), sharedReadRoot: "demo" }),
+  );
+  assert.ok(
+    ingestTurn(
+      f.dir,
+      f.worker,
+      line({ kind: "read.request", path, reason }),
+      "failed",
+      "failure",
+      false,
+    ).ok,
+  );
+  const request = f.events().find((e) => e.readAction === "request")!.seq;
+  return {
+    ...f,
+    grant: { kind: "read.grant", thread, path, request, reason },
+    input: () => sharedInput(f.dir, "demo", thread),
+  };
+}
+const linux = { skip: process.platform !== "linux" };
+test("coordinator closure expires an existing read grant", linux, (t) => {
+  const f = requestedRead(t);
+  assert.equal(f.run(f.grant).readAction, "grant");
+  assert.match(f.input().join(""), /harmless/);
+  assert.equal(f.run(close).kind, "thread.closed");
+  assert.equal(f.view().state, "done");
+  assert.deepEqual(f.input(), []);
+});
+test("grant after close in the same reply is rejected", linux, (t) => {
+  const f = requestedRead(t);
+  const result = f.run(close, f.grant);
+  assert.equal(f.events().at(-3)?.kind, "thread.closed");
+  assert.equal(result.kind, "protocol.rejected");
+  assert.match(String(result.reason), /終了済み/);
+  assert.deepEqual(f.input(), []);
+});
+test("close after grant in the same reply expires the grant", linux, (t) => {
+  const f = requestedRead(t);
+  assert.equal(f.run(f.grant, close).kind, "thread.closed");
+  assert.equal(f.events().at(-3)?.readAction, "grant");
+  assert.equal(f.view().state, "done");
+  assert.deepEqual(f.input(), []);
+});
+test("a grant notice cannot mask other pending input", linux, (t) => {
+  const f = requestedRead(t);
+  f.add({ kind: "message", origin: "agent", from: "coord", text: "未配達" });
+  assert.match(String(f.run(f.grant, close).reason), /未配達/);
   assert.equal(f.view().state, "failed");
 });

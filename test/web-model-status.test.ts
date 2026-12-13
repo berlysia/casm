@@ -194,6 +194,18 @@ test("only an open card reads as a question, with or without the server's displa
       false,
     ],
     [{ state: "review_ready", undelivered: [queued] }, "resume_pending", "再開待ち", false],
+    [
+      { readNotice: { state: "read_wait", summary: "調整役の許可待ち" } },
+      "read_wait",
+      "許可待ち",
+      false,
+    ],
+    [
+      { readNotice: { state: "read_setup", summary: "未設定" } },
+      "read_setup",
+      "資料の確認が必要",
+      true,
+    ],
     [{}, "no_question", "連絡待ち", true],
     [{ state: "review_ready" }, "review_ready", "確認待ち", true],
     [{ state: "failed", cards: [question] }, "failed", "失敗", true],
@@ -209,7 +221,7 @@ test("only an open card reads as a question, with or without the server's displa
   }
   assert.ok(displayRank("awaiting_answer") < displayRank("no_question"));
   assert.ok(displayRank("no_question") < displayRank("resume_pending"));
-  assert.equal(displayRank("future"), 12);
+  assert.equal(displayRank("future"), displayRank("done") + 1);
   // Reaching the autonomy limit leaves input queued until the person writes.
   assert.equal(awaitsPerson({ state: "resume_pending", action: "send_to_resume" }), true);
 });

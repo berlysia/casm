@@ -1,6 +1,6 @@
 // casm project: thread and card state, derived from the ledger and each thread's casm record.
 // Nothing here writes; the hub and the CLI act on what this returns.
-import { threadDisplay, turnRejection } from "./thread-state.ts";
+import { readNotice, threadDisplay, turnRejection } from "./thread-state.ts";
 import { queueIndex } from "./queue-state.ts";
 import {
   approvedDelivery,
@@ -56,6 +56,8 @@ export const KNOWN = new Set([
   "progress",
   "ask",
   "state",
+  "read.refused",
+  "read.revoked",
   "protocol.rejected",
   "turn.finished",
   "message",
@@ -366,6 +368,7 @@ export function deriveThread(
           (seq) => delivered.has(seq) && myCards.some((c) => c.answered?.seq === seq),
         ),
     );
+  const notice = readNotice(events, thread, casmId, turn, state, undelivered, delivered);
   const rejection = state === "blocked" && lastTurn && turnRejection(mine, thread, casmId, turn);
   // Coordinator provenance belongs to individual inputs and outputs, never to the session.
   const provenance = thread === COORD ? [] : mine.filter((e) => e.kind !== "message.rerouted");
@@ -401,6 +404,7 @@ export function deriveThread(
     progress: (progress?.items as { text: string; status: string }[]) ?? null,
     cards: myCards,
     undelivered,
+    ...(notice && { readNotice: notice }),
     ...(receivedAnswer && { receivedAnswer }),
     ...(rejection && { turnRejection: rejection }),
     rejected: mine.filter((e) => e.kind === "protocol.rejected").length,
@@ -553,6 +557,7 @@ export function decisionsOf(
     } else if (
       view.state === "failed" ||
       (view.state === "paused" && !open.length) ||
+      display.state === "read_setup" ||
       display.state === "no_question"
     ) {
       items.push({

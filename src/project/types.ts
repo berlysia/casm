@@ -74,6 +74,10 @@ export type DeliveryStatus = {
   reason: string | null;
 };
 export type ThreadView = {
+  readNotice?: {
+    state: "read_wait" | "read_setup" | "resume_pending" | "working";
+    summary: string;
+  };
   receivedAnswer?: boolean;
   turnRejection?: string;
   delivery?: DeliveryStatus | undefined;

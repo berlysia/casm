@@ -218,3 +218,25 @@ for (const collected of [true, false])
       }
     },
   );
+
+test("a read grant waits for the next launch even with a working hook", async () => {
+  const box = fixture();
+  try {
+    const { thread, casmId } = await working(box);
+    const grant = append(box.dir, "demo", {
+      kind: "message",
+      origin: "agent",
+      from: "coord",
+      thread,
+      readAction: "grant",
+      text: "資料を許可",
+    });
+    await sweep(box.dir, box.env, "demo", hubOnce);
+    assert.equal(inboxOf(box.dir, casmId), null);
+    assert.ok(threadView(box.dir, "demo", thread).undelivered.some((e) => e.seq === grant.seq));
+  } finally {
+    writeFileSync(join(box.root, "release"), "");
+    await settle(box.dir);
+    box.cleanup();
+  }
+});

@@ -2,6 +2,7 @@
 // while the turn runs (stage 2) and again from the final result; a line already taken live is
 // skipped at the end. The final read happens before the record is saved as finished, so the
 // ledger never lags a finished turn even without a hub.
+import { readOperation } from "./shared-read.ts";
 import { queueOperation, queueAction } from "./reroute.ts";
 import { approvedDelivery } from "./delivery-state.ts";
 import { join } from "node:path";
@@ -112,8 +113,19 @@ function closeFailed(
   const record = view.casmId ? lookup(view.casmId) : null;
   if (record?.status === "running" || view.state !== "failed")
     return "失敗したスレッドだけを閉じられます。現在の状態は " + view.state;
-  if (view.undelivered.length) {
-    const seqs = view.undelivered
+  // Closing invalidates the grant, so its notice no longer needs delivery.
+  const pending = view.undelivered.filter(
+    (e) =>
+      !(
+        e.kind === "message" &&
+        e.origin === "agent" &&
+        e.from === COORD &&
+        e.readAction === "grant" &&
+        e.readThread === thread
+      ),
+  );
+  if (pending.length) {
+    const seqs = pending
       .filter((e) => messageControl(e, queue, view, lookup).canReroute)
       .map((e) => e.seq);
     if (seqs.length)
@@ -352,7 +364,13 @@ function eventsFor(
     if (
       previous &&
       firstSeq + out.length - 1 > (events.at(-1)?.seq ?? 0) &&
-      ["message", "message.rerouted", "message.withdrawn", "thread.closed"].includes(previous.kind)
+      [
+        "message",
+        "message.rerouted",
+        "message.withdrawn",
+        "thread.closed",
+        "read.revoked",
+      ].includes(previous.kind)
     )
       events = events.concat({
         ...previous,
@@ -360,6 +378,16 @@ function eventsFor(
         seq: firstSeq + out.length - 1,
         at: new Date().toISOString(),
       });
+    if (proto.kind.startsWith("read.")) {
+      const binding = context.record.project!;
+      const result = readOperation(context.dir, binding.name, binding.thread, proto, events);
+      out.push(
+        typeof result === "string"
+          ? rejectOperation(context, proto, result)
+          : { ...result, casmId: context.record.casmId, turn: context.turn },
+      );
+      continue;
+    }
     if (
       proto.kind === "message.reroute" &&
       proto.waitDelivery !== false &&

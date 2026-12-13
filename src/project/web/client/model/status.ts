@@ -1,5 +1,5 @@
 import type { ThreadState, ThreadView } from "../../../types.ts";
-import { STATE_LABELS } from "../../../thread-state.ts";
+import { READ_LABELS, STATE_LABELS } from "../../../thread-state.ts";
 import type { ThreadDisplay } from "../../types.ts";
 
 const STATE_ORDER = Object.keys(STATE_LABELS);
@@ -21,6 +21,7 @@ export type DisplayState = ThreadDisplay["state"];
 export const DISPLAY_LABELS: Record<DisplayState, string> = {
   awaiting_answer: "回答待ち",
   no_question: "連絡待ち",
+  ...READ_LABELS,
   ...STATE_LABELS,
   resume_pending: "再開待ち",
   delivering: "納品中",
@@ -28,6 +29,8 @@ export const DISPLAY_LABELS: Record<DisplayState, string> = {
 const DISPLAY_ORDER: readonly DisplayState[] = [
   "awaiting_answer",
   "no_question",
+  "read_setup",
+  "read_wait",
   "blocked",
   "review_ready",
   "failed",
@@ -53,6 +56,7 @@ export function awaitsPerson(display: Pick<ThreadDisplay, "state" | "action">): 
   return (
     display.state === "awaiting_answer" ||
     display.state === "no_question" ||
+    display.state === "read_setup" ||
     ATTENTION_STATES.has(display.state) ||
     // Input is queued, but the autonomy limit still needs a message from the person.
     (display.state === "resume_pending" && display.action === "send_to_resume")

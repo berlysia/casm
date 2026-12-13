@@ -139,6 +139,7 @@ function reports(
       origin: "hub",
       thread,
       about: view.thread,
+      ...(state === "blocked" && !card && view.readNotice && { readNotice: view.readNotice }),
       state,
       casmId: view.casmId,
       turn: view.turns,

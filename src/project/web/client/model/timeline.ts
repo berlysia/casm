@@ -259,11 +259,12 @@ function coordinatorEvent(
       if (!REPORT_DIVIDER_STATES.has(state) && !(state === "blocked" && !event.card))
         return logItem(event);
       const about = String(event.about ?? "");
+      const notice = event.readNotice as ThreadView["readNotice"];
       const name = owners.get(about)?.title || about || "スレッド";
       return divider(
         event,
         // Only a blocked report without a card reaches here.
-        `${name} が「${displayLabel(state === "blocked" ? "no_question" : state)}」になりました`,
+        `${name} が「${displayLabel(notice?.state ?? (state === "blocked" ? "no_question" : state))}」になりました`,
         state,
         about ? { kind: "thread", thread: about, label: name } : null,
       );

@@ -301,8 +301,17 @@ export function DeliveryStatusBanner({
     !!inbox.archived ||
     !!recoverCoordinator ||
     !!unanswered ||
+    display.state === "read_setup" ||
     noQuestion;
-  if (!block && !undelivered.total && !requests?.length && !deliveryCount && !urgent) return null;
+  if (
+    !display.read &&
+    !block &&
+    !undelivered.total &&
+    !requests?.length &&
+    !deliveryCount &&
+    !urgent
+  )
+    return null;
   const human = urgent || !!sshRequest || requests?.some((r) => r.reason === "approval_card");
   const hasDetails =
     undelivered.total > 0 || !!requests?.length || !!deliveryCount || (!!block && !urgent);
@@ -310,7 +319,8 @@ export function DeliveryStatusBanner({
     <div className="delivery-heading" aria-live="polite" aria-atomic="true">
       <Icon glyph={attention ? AlertCircle : Clock3} />
       <strong>
-        {["awaiting_answer", "resume_pending", "no_question"].includes(display.state) &&
+        {(display.read ||
+          ["awaiting_answer", "resume_pending", "no_question"].includes(display.state)) &&
           `${display.label} · `}
         {attention ? "あなたの操作が必要" : "待てば自動で進みます"}
       </strong>
@@ -335,7 +345,7 @@ export function DeliveryStatusBanner({
   );
   const reason = (
     <>
-      {(unanswered || noQuestion || display.answer === "pending") && (
+      {(display.read || unanswered || noQuestion || display.answer === "pending") && (
         <div className="delivery-reason">
           <p>{display.summary}</p>
         </div>
@@ -423,7 +433,8 @@ export function DeliveryStatusBanner({
         aria-label="状態と届け待ち"
       >
         <summary>
-          {display.answer === "working" ? display.summary : "作業中"} · 操作は不要です
+          {display.read || display.answer === "working" ? display.summary : "作業中"} ·
+          操作は不要です
         </summary>
         {reason}
       </details>

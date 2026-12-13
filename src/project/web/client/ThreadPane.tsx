@@ -260,9 +260,9 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
     (diagnostics && diagnosticByThread.get(id)) ||
     diagnosticFor(project, inbox, view, diagnostics, data);
   // The banner above the composer explains these states and carries their only actions.
-  const bannerOnly = ["awaiting_answer", "resume_pending", "no_question"].includes(
-    diagnostic.display.state,
-  );
+  const bannerOnly =
+    !!diagnostic.display.read ||
+    ["awaiting_answer", "resume_pending", "no_question"].includes(diagnostic.display.state);
   const canSend = canSendToThread(view, diagnostic.block);
   const follow = readingPosition(positions, id);
   const section = requested === "close" && view.state === "done" ? "chat" : requested;
