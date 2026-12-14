@@ -16,11 +16,12 @@ export function decisionQuery<T>(project: string, resource: string) {
   });
 }
 
-// Wire format of GET policy and POST policy-challenge.
+// Wire format of GET policy. POST policy-challenge may leave out coordinatorTurns to keep it.
 export type PolicySettings = {
   spawnPolicy: "auto" | "gate-tainted" | "manual";
   autonomousSpawnLimit: number;
   delivery: { mode: "auto" | "manual"; route?: "pr" | "direct" };
+  coordinatorTurns: number;
 };
 
 export type DecisionSummary = Omit<DecisionsResponse, "items">;

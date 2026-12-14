@@ -76,6 +76,7 @@ for (const width of [1440, 390])
         delivery: { mode: "manual" },
         spawnPolicy: "auto",
         autonomousSpawnLimit: 1,
+        coordinatorTurns: 10,
       });
       responses[base + "/decisions"] = queue;
       responses[base + "/decisions/summary"] = { counts: queue.counts, cursor: queue.cursor };
