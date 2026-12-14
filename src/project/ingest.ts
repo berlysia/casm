@@ -2,6 +2,7 @@
 // while the turn runs (stage 2) and again from the final result; a line already taken live is
 // skipped at the end. The final read happens before the record is saved as finished, so the
 // ledger never lags a finished turn even without a hub.
+import { checkHandoff, linkProblem } from "./handoff.ts";
 import { feedbackReceipt } from "./feedback.ts";
 import { readOperation } from "./shared-read.ts";
 import { queueOperation, queueAction } from "./reroute.ts";
@@ -198,6 +199,11 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
           return "auto needs work and size";
       } else if (!context.agents.includes(agent)) return "agent not allowed";
       const after = (fields.after as string[] | undefined) ?? [];
+      if (typeof fields.handoffFrom === "string") {
+        const problem = linkProblem(events, fields.handoffFrom);
+        if (problem) return problem;
+        if (after.includes(fields.handoffFrom)) return "引き継ぎ元を after に指定できません";
+      }
       for (const id of after) {
         const problem = threadProblem(events, id, true);
         if (problem !== null) return `after: ${problem}`;
@@ -215,6 +221,7 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         thread: COORD,
         agent,
         ...(fields.hold === true && { hold: true, holdReason: fields.holdReason }),
+        ...(typeof fields.handoffFrom === "string" && { handoffFrom: fields.handoffFrom }),
         title: fields.title,
         brief: fields.brief,
         mode: fields.mode ?? "worktree",
@@ -225,8 +232,34 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         ...(fields.effort === undefined ? {} : { effort: fields.effort }),
       };
     }
+    case "thread.handoff": {
+      if (self !== COORD || context.record.project!.role !== "coordinator") return "調整役専用です";
+      const thread = String(fields.thread);
+      const to = String(fields.to);
+      return linkProblem(events, thread, to) ?? { kind, ...common, thread, from: COORD, to };
+    }
     case "thread.close":
       if (self !== COORD || context.record.project!.role !== "coordinator") return "調整役専用です";
+      if (typeof fields.handedTo === "string") {
+        const thread = String(fields.thread);
+        const problem = checkHandoff(
+          context.dir,
+          context.record.project!.name,
+          events,
+          thread,
+          fields.handedTo,
+          context.releases,
+        );
+        if (problem) return problem;
+        return {
+          ...common,
+          kind: "thread.closed",
+          thread,
+          from: COORD,
+          handedTo: fields.handedTo,
+          reason: fields.reason,
+        };
+      }
       return closeFailed(context, events, String(fields.thread), String(fields.reason));
     case "thread.reviewed": {
       const thread = String(fields.thread);
@@ -385,6 +418,8 @@ function eventsFor(
       firstSeq + out.length - 1 > (events.at(-1)?.seq ?? 0) &&
       [
         "message",
+        "thread.requested",
+        "thread.handoff",
         "message.rerouted",
         "message.withdrawn",
         "thread.closed",

@@ -272,6 +272,8 @@ function notice(event: Event): ConversationItem {
   switch (event.kind) {
     case "thread.created":
       return divider(event, `スレッドを作成しました${event.title ? `　${event.title}` : ""}`);
+    case "thread.handoff":
+      return divider(event, "引き継ぎ先を記録しました　" + String(event.to ?? ""));
     case "thread.started":
       return divider(event, "作業を開始しました");
     case "thread.deferred":
@@ -613,6 +615,10 @@ function threadEvent(
         ),
       ];
     case "thread.closed":
+      if (event.handedTo)
+        return [
+          divider(event, "引き継ぎ済み → " + String(event.handedTo) + reasonSuffix(event), "done"),
+        ];
       return [
         divider(
           event,

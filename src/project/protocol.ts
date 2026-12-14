@@ -124,6 +124,7 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       files: { type: "files", optional: true },
       hold: { type: "boolean", optional: true },
       holdReason: { type: "text", min: 1, max: 500, optional: true },
+      handoffFrom: { type: "thread", optional: true },
       after: { type: "threads", optional: true },
       work: { type: "enum", values: KINDS, optional: true },
       size: { type: "enum", values: ["S", "M", "L"], optional: true },
@@ -138,9 +139,17 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       reason: { type: "text", min: 1, max: 500, optional: true },
     },
   },
+  "thread.handoff": {
+    roles: ["coordinator"],
+    fields: {
+      thread: { type: "thread" },
+      to: { type: "thread" },
+    },
+  },
   "thread.close": {
     roles: ["coordinator"],
     fields: {
+      handedTo: { type: "thread", optional: true },
       thread: { type: "thread" },
       reason: { type: "text", min: 1, max: 500 },
     },
