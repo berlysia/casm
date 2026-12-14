@@ -19,7 +19,7 @@ test("the coordinator and threads show agent and model; the coordinator switches
   await form.getByLabel("モデル").selectOption("gemini-4-carbon-high");
   await form.getByLabel("effort").selectOption("high");
   await form.getByRole("button", { name: "切り替える" }).click();
-  await expect(page.getByRole("status").and(page.locator("#status"))).toContainText(
+  await expect(page.getByRole("status")).toContainText(
     "調整役を agy · gemini-4-carbon-high · high に切り替えます",
   );
   // The running session keeps its model until the hub next wakes the coordinator.

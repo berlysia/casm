@@ -113,25 +113,6 @@ function ThreadLink({ id, label, className }: { id: string; label: string; class
   );
 }
 
-function AnswerStatus({ item }: { item: Extract<ConversationItem, { kind: "answer" }> }) {
-  const { diagnosticByThread } = useWorkspace();
-  const { owner, seq } = item;
-  if (!owner) return null;
-  const pending = owner.undelivered.some((e) => e.seq === seq);
-  const delivered = diagnosticByThread.get(owner.thread)?.deliveredAt[seq];
-  return (
-    <div className="msg-meta mt-1 max-w-full" role="status">
-      {pending ? <span>回答は配達待ち</span> : delivered && <span>回答を配達済み</span>}
-      <ThreadLink
-        id={owner.thread}
-        label={owner.title || owner.thread}
-        className="min-w-0 max-w-full wrap-anywhere"
-      />
-      <ThreadStateBadge thread={owner} />
-    </div>
-  );
-}
-
 function ThreadCreated({
   item,
   action,
@@ -245,12 +226,7 @@ function Question({
       active.current = null;
       say(`${result.card} に ${result.option}（${result.label}）と答えました`, "ok");
     } catch (error) {
-      if (
-        controller.signal.aborted &&
-        (error === controller.signal.reason ||
-          (error instanceof DOMException && error.name === "AbortError"))
-      )
-        say("");
+      if (active.current === controller && controller.signal.aborted) say("");
       else say(actionError("答えられなかった　", error), "error");
     } finally {
       active.current = passkey.current = null;
@@ -476,7 +452,6 @@ function Row({
             <div className="answer-q">{item.question}</div>
             <div className="answer-a">{item.text}</div>
           </div>
-          {main && <AnswerStatus item={item} />}
         </div>
       );
     case "card":

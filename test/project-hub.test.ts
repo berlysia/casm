@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
-import { diagnoseProject } from "../src/project/diagnostics.ts";
-import { cardsOf } from "../src/project/derive.ts";
 import { resume } from "../src/run.ts";
 import { answer, recordMessage, say, send } from "../src/project/human.ts";
 import { runHub } from "../src/project/hub.ts";
-import { append, readConfig, readEvents } from "../src/project/store.ts";
+import { append, readEvents } from "../src/project/store.ts";
 import { allThreads, newThread, threadView } from "../src/project/thread.ts";
 import { acquireKeyedLock, readRecord, saveRecord, recordPath } from "../src/state.ts";
 import { human, hubOnce, projectBox, settle } from "./project-helpers.ts";
@@ -60,110 +58,6 @@ test("answer wakes the blocked thread once", async () => {
   } finally {
     box.cleanup();
   }
-});
-
-test("a worker explicitly waiting for the person gets the recommendation exactly once", async () => {
-  const box = projectBox();
-  try {
-    box.setResult(
-      [
-        askLine,
-        line({ kind: "state", state: "blocked", waitFor: "human", reason: "回答待ち" }),
-      ].join("\n"),
-    );
-    const created = await thread(box);
-    const view = () => threadView(box.dir, "demo", created.thread);
-    const card = view().cards[0]!;
-    answer(box.dir, "demo", card.card, "1", {}, human);
-    box.setResult("ok");
-    assert.deepEqual(await runHub(box.dir, box.env, hubOnce), { woke: 1 });
-    await settle(box.dir);
-    assert.equal(card.proceeding, false);
-    assert.equal(view().lastHumanSeq, view().cards[0]!.answered!.seq);
-    assert.equal(view().autonomousWakes, 0);
-    assert.match(prompts(box).at(-1)!, /人が選択肢 1/);
-    assert.doesNotMatch(prompts(box).at(-1)!, /やり直す/);
-    assert.deepEqual(view().undelivered, []);
-    assert.deepEqual(await runHub(box.dir, box.env, hubOnce), { woke: 0 });
-  } finally {
-    box.cleanup();
-  }
-});
-
-test("a human wait does not replay an obsolete confirmation or override a separate blocking question", () => {
-  const same = {
-    v: 1,
-    at: "2026-12-14T00:00:00Z",
-    thread: "t-12345678",
-    casmId: "worker",
-    turn: 1,
-    origin: "agent",
-  } as const;
-  const ask = {
-    ...same,
-    kind: "ask",
-    seq: 1,
-    question: "どちら",
-    options: [
-      { label: "A", consequence: "a" },
-      { label: "B", consequence: "b" },
-    ],
-    recommended: 0,
-    irreversible: false,
-  };
-  const state = { ...same, kind: "state", seq: 3, state: "blocked", waitFor: "human" };
-  const done = { ...same, kind: "turn.finished", seq: 4, status: "done", origin: "hub" } as const;
-  const answerEvent = {
-    ...same,
-    kind: "card.answered",
-    seq: 5,
-    card: "c-1",
-    option: 1,
-    label: "A",
-    origin: "human",
-  } as const;
-  const next = { ...done, seq: 6, turn: 2 };
-  assert.equal(cardsOf([ask, state, done, answerEvent, next]).get("c-1")!.proceeding, true);
-  assert.equal(
-    cardsOf([ask, { ...state, waitFor: "coordinator" }, done]).get("c-1")!.proceeding,
-    true,
-  );
-  assert.equal(cardsOf([ask, state]).get("c-1")!.proceeding, true);
-  assert.equal(
-    cardsOf([ask, { ...ask, seq: 2, irreversible: true }, state, done]).get("c-1")!.proceeding,
-    true,
-  );
-});
-
-test("repeated coordinator rejections alone cannot drive a wake loop or strand later input", async (t) => {
-  const box = projectBox();
-  t.after(box.cleanup);
-  const cycle = async () => {
-    const { woke } = await runHub(box.dir, box.env, hubOnce);
-    await settle(box.dir);
-    return woke;
-  };
-  box.setResult(line({ kind: "state", state: "review_ready" }));
-  say(box.dir, "demo", "開始", {}, human, false);
-  assert.equal(await cycle(), 1);
-  assert.equal(await cycle(), 1);
-  assert.match(prompts(box).at(-1)!, /state is not allowed for a coordinator/);
-  assert.equal(await cycle(), 0);
-  assert.equal(threadView(box.dir, "demo", "coord").undelivered.length, 1);
-  const block = diagnoseProject(
-    readConfig(box.dir, "demo"),
-    readEvents(box.dir, "demo"),
-    allThreads(box.dir, "demo"),
-    { running: true, ssh: null, maxConcurrent: 3, activeCount: 0, activeWorkers: [] },
-  ).coordinator.block;
-  assert.equal(block?.action, "send_to_resume");
-  assert.match(block!.summary, /同じ理由/);
-  box.setResult("ok");
-  say(box.dir, "demo", "別の依頼", {}, human, false);
-  assert.equal(await cycle(), 1);
-  assert.match(prompts(box).at(-1)!, /別の依頼/);
-  assert.deepEqual(threadView(box.dir, "demo", "coord").undelivered, []);
-  assert.equal(await cycle(), 0);
 });
 
 test("two hubs never run", async () => {

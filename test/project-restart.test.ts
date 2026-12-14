@@ -434,11 +434,7 @@ test("competing processes reclaim a dead keyed lock without removing a successor
 });
 
 test("a service-managed hub asked to restart exits so its manager starts it again", async () => {
-  const b = projectBox({
-    INVOCATION_ID: "test",
-    XPC_SERVICE_NAME: "test",
-    CASM_NO_SYSTEMD_SCOPE: "1",
-  });
+  const b = projectBox({ INVOCATION_ID: "test", CASM_NO_SYSTEMD_SCOPE: "1" });
   const path = join(b.dir, "runtime/hub.json");
   const hub = spawn(process.execPath, [cliPath, "hub", "run"], { env: b.env, stdio: "ignore" });
   const exited = once(hub, "exit");
@@ -449,10 +445,7 @@ test("a service-managed hub asked to restart exits so its manager starts it agai
     prepareRestart(b.dir, "hub", record.generation, randomUUID()).dispatch();
     assert.deepEqual(await exited, [RELAUNCH_EXIT, null]);
   } finally {
-    if (hub.exitCode === null && hub.signalCode === null) {
-      hub.kill();
-      await exited;
-    }
+    if (hub.exitCode === null && hub.signalCode === null) hub.kill();
     b.cleanup();
   }
 });

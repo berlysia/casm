@@ -62,44 +62,6 @@ function mayRecover(events: Event[]): boolean {
   );
 }
 
-// Give the coordinator its correction turn. If the only input to that turn was the
-// same rejection, keep it pending until another input arrives, even across restarts.
-function repeatedFeedback(view: ThreadView, events: Event[]): boolean {
-  const pending = view.undelivered;
-  if (
-    !pending.every(
-      (e) =>
-        e.kind === "protocol.rejected" &&
-        e.feedback === true &&
-        e.casmId === view.casmId &&
-        e.turn === view.turns,
-    )
-  )
-    return false;
-  const received = new Set(
-    events
-      .filter(
-        (e) =>
-          e.kind === "delivered" &&
-          e.thread === COORD &&
-          e.casmId === view.casmId &&
-          e.turn === view.turns,
-      )
-      .flatMap((e) => e.seqs as number[]),
-  );
-  if (!received.size) return false;
-  const previous = events.filter((e) => received.has(e.seq));
-  return (
-    previous.length === received.size &&
-    previous.every((e) => e.kind === "protocol.rejected" && e.feedback === true) &&
-    pending.every((e) =>
-      previous.some(
-        (old) => old.action === e.action && old.target === e.target && old.reason === e.reason,
-      ),
-    )
-  );
-}
-
 // Only "ready" resumes a session. "pause" asks the Hub to record a newly reached limit.
 export function wakeDecision(
   view: ThreadView,
@@ -147,8 +109,6 @@ export function wakeDecision(
   }
   if (view.state === "paused" && automatic) return "paused";
   if (pending.length === 0) return "idle";
-  if (view.thread === COORD && view.state === "idle" && repeatedFeedback(view, events))
-    return "repeat";
   if (automatic && view.autonomousWakes >= autonomyLimit) return "pause";
   return "ready";
 }
@@ -418,15 +378,6 @@ function blockFor(
       };
     }
   }
-  if (wake === "repeat")
-    return {
-      kind: "paused",
-      needsHuman: true,
-      action: "send_to_resume",
-      summary: "調整役の指示が同じ理由で再び拒否されました",
-      resolution:
-        "同じ拒否だけでの再試行を止めました。新しい報告が届くか、調整役にメッセージを送ると再開します。",
-    };
   if (wake === "paused" || wake === "pause")
     return {
       kind: "paused",
