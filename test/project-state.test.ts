@@ -4,6 +4,7 @@ import { wakeBody } from "../src/project/body.ts";
 import { cardsOf, deriveAll, deriveThread } from "../src/project/derive.ts";
 import { wakeDecision } from "../src/project/diagnostics.ts";
 import { answerEvents, findCard } from "../src/project/human.ts";
+import { missingRelays } from "../src/project/relay.ts";
 import type { Event } from "../src/project/store.ts";
 import type { SessionRecord } from "../src/state.ts";
 
@@ -161,6 +162,7 @@ function answering() {
   const coord = () => deriveThread(events, "coord", lookup);
   return {
     events,
+    lookup,
     ask,
     id,
     coord,
@@ -283,6 +285,92 @@ test("answers in a ledger from before the notice do not wake the coordinator", (
   );
   assert.deepEqual(w.coord().undelivered, []);
   assert.equal(w.decision(), "idle");
+});
+
+// What the hub writes each sweep, until it has nothing more to write.
+function restore(w: ReturnType<typeof answering>): Event[] {
+  const written = missingRelays(w.events, w.lookup).map(({ kind, origin, ...fields }) =>
+    ev(kind, fields, origin),
+  );
+  w.events.push(...written);
+  assert.deepEqual(missingRelays(w.events, w.lookup), []);
+  return written;
+}
+
+for (const how of ["thread.failed", "turn.finished"])
+  test(`an answer lost to a failure (${how}) ends the coordinator's pause and is told once`, () => {
+    const w = answering();
+    w.answer(2);
+    // The limit was reached after the answer, so the first notice is older than the pause.
+    w.events.push(ev("coordinator.paused", { thread: "coord" }, "hub"));
+    assert.deepEqual(restore(w), []);
+    w.events.push(
+      how === "thread.failed" ? ev(how, { reason: "boom" }, "hub") : finished(2, "failed"),
+      ev("report", { thread: "coord", about: T, state: "failed", casmId: "A", turn: 1 }, "hub"),
+    );
+    assert.equal(w.thread().state, "failed");
+    assert.equal(w.decision(), "paused");
+    const [notice] = restore(w);
+    assert.equal(notice?.direct, true);
+    assert.equal(w.decision(), "ready");
+    assert.equal(w.body().text.match(/^> 答え: 2\. b — y$/gm)?.length, 1);
+    assert.match(w.body().text, /失敗していて答えを受け取っていない/);
+    w.deliver();
+    assert.deepEqual(restore(w), []);
+    assert.deepEqual(w.coord().undelivered, []);
+    // The pause is over, as after an answer given once the thread had failed.
+    assert.equal(w.coord().state, "idle");
+    assert.equal(w.coord().autonomousWakes, 0);
+  });
+
+test("a failure adds no notice when the thread, the coordinator or a retry has the answer", () => {
+  const failed = () => ev("thread.failed", { reason: "boom" }, "hub");
+  const taken = answering();
+  taken.answer(2);
+  const seqs = taken.thread().undelivered.map((e) => e.seq);
+  taken.events.push(ev("delivered", { seqs, casmId: "A", turn: 2 }, "hub"), failed());
+  assert.deepEqual(restore(taken), []);
+
+  const told = answering();
+  told.answer(2);
+  told.events.push(ev("message", { thread: "coord", text: "どう", from: "human" }, "human"));
+  told.deliver();
+  told.events.push(failed());
+  assert.deepEqual(restore(told), []);
+
+  const confirmed = answering();
+  confirmed.answer(1);
+  confirmed.events.push(failed());
+  assert.deepEqual(restore(confirmed), []);
+
+  const retried = answering();
+  retried.answer(2);
+  retried.events.push(finished(2, "failed"));
+  retried.events.push(ev("message", { text: "もう一度", from: "human" }, "human"));
+  assert.deepEqual(restore(retried), []);
+});
+
+test("a notice cut off from its answer is restored as planned, but never for older ledgers", () => {
+  for (const ended of [false, true]) {
+    const w = answering();
+    if (ended) w.events.push(ev("thread.closed", { verdict: "discarded" }, "human"));
+    w.answer(2);
+    assert.equal(w.events.pop()!.kind, "card.relayed");
+    assert.throws(() => findCard(w.events, w.id), { exitCode: 2 });
+    assert.deepEqual(w.coord().undelivered, []);
+    const restored = restore(w);
+    assert.deepEqual(
+      restored.map((e) => [e.kind, e.thread, e.about, e.card, e.direct]),
+      [["card.relayed", "coord", T, w.id, ended ? true : undefined]],
+    );
+    assert.equal(w.decision(), ended ? "ready" : "idle");
+  }
+  const old = answering();
+  old.events.push(
+    ev("card.answered", { card: old.id, option: 2, label: "b" }, "human"),
+    ev("thread.failed", { reason: "boom" }, "hub"),
+  );
+  assert.deepEqual(restore(old), []);
 });
 
 test("pause holds until the person speaks", () => {

@@ -3,12 +3,21 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { digest } from "../src/project/coordinator.ts";
+import { digest, recordRenew } from "../src/project/coordinator.ts";
 import { answer, close, requireHuman, say } from "../src/project/human.ts";
 import { eventBody } from "../src/project/body.ts";
+import { handleLine } from "../src/project/watch.ts";
 import { cardsOf, deriveAll, visible } from "../src/project/derive.ts";
 import { runHub } from "../src/project/hub.ts";
-import { projectPath, readConfig, readEvents, setVerify, validVerify } from "../src/project/store.ts";
+import {
+  append as appendEvent,
+  projectPath,
+  readConfig,
+  readEvents,
+  setCoordinator,
+  setVerify,
+  validVerify,
+} from "../src/project/store.ts";
 import type { Event } from "../src/project/store.ts";
 import { newThread, recordLookup, threadView } from "../src/project/thread.ts";
 import { putFromBranch, putVerifyScreenshot, shelfBytes } from "../src/project/files.ts";
@@ -570,17 +579,227 @@ for (const late of [false, true])
       assert.equal(await sweep(), 1);
       assert.match(prompt(), /次のカードは未回答のまま完了した/);
     }
-    answer(box.dir, "demo", card, late ? "2" : "1", {}, human);
+    if (late) answer(box.dir, "demo", card, "2", {}, human);
+    else
+      assert.equal(
+        handleLine(box.dir, "demo", `${card} 1`, {}, human),
+        `${card} に 1（A）と答えた`,
+      );
     // Not in the digest while its own notice is still on the way.
-    assert.doesNotMatch(digest(box.dir, "demo", "test"), /^> 答え:/m);
+    assert.doesNotMatch(digest(box.dir, "demo", "test").text, /^> 答え:/m);
     // Every sweep here is a new hub, as after a restart.
     assert.equal(await sweep(), 1);
     assert.equal(threadView(box.dir, "demo", thread).state, "done");
     assert.match(prompt(), /^> 質問: どちらで進めますか$/m);
     assert.match(prompt(), late ? /^> 答え: 2\. B — b$/m : /^> 答え: 1\. A — a$/m);
     assert.equal(await sweep(), 0);
-    assert.match(digest(box.dir, "demo", "test"), late ? /^> 答え: 2\. B/m : /^> 答え: 1\. A/m);
+    const { text } = digest(box.dir, "demo", "test");
+    assert.match(text, late ? /^> 答え: 2\. B/m : /^> 答え: 1\. A/m);
   });
+
+// Every way a coordinator session is replaced re-tells the answered cards, so each must keep the
+// taint of what it re-tells: a cloud request made from it still asks the person first.
+for (const path of ["manual", "failed", "switch", "compact", "interrupted", "outside-free"])
+  test(`a replaced coordinator keeps an answered card's taint: ${path}`, async (t) => {
+    const box = projectBox(IDENTITY, { coordinator: "claude", agents: ["codex", "claude-cloud"] });
+    t.after(box.cleanup);
+    const events = () => readEvents(box.dir, "demo");
+    const sweep = async (env = box.env) => {
+      await runHub(box.dir, env, hubOnce);
+      await settle(box.dir);
+    };
+    const talk = (text: string, interrupt = false) =>
+      say(box.dir, "demo", text, {}, human, false, { interrupt });
+    const switchAgent = () => setCoordinator(box.dir, "demo", { agent: "codex" }, "human");
+    box.setResult("ok");
+    talk("開始");
+    await sweep();
+    const ask = {
+      kind: "ask",
+      question: "外部の資料の案で進めますか",
+      options: [
+        { label: "A", consequence: "a" },
+        { label: "B", consequence: "b" },
+      ],
+      recommended: 0,
+    };
+    box.setResult(`@casm ${JSON.stringify(ask)}\n${READY}`);
+    const { thread } = await newThread(
+      box.dir,
+      path === "outside-free" ? box.env : { ...box.env, CASM_PROJECT_TAINTED: "1" },
+      { project: "demo", agent: "codex", brief: "調べて", origin: "human", mode: "read-only" },
+    );
+    await settle(box.dir);
+    const { card } = threadView(box.dir, "demo", thread).cards[0]!;
+    answer(box.dir, "demo", card, "1", {}, human);
+    box.setResult("ok");
+    await sweep();
+    await sweep();
+    const before = threadView(box.dir, "demo", "coord");
+    assert.deepEqual(before.undelivered, []);
+    assert.ok(events().some((e) => e.kind === "card.relayed" && e.card === card));
+
+    const request = { kind: "thread.new", agent: "claude-cloud", title: "雲", brief: "続き" };
+    const ready = () => box.setResult(`@casm ${JSON.stringify(request)}`);
+    if (path === "compact") {
+      const file = join(projectPath(box.dir, "demo"), "project.json");
+      const config = JSON.parse(readFileSync(file, "utf8"));
+      writeFileSync(file, JSON.stringify({ ...config, compact: { turns: 1 } }));
+      await sweep();
+      ready();
+      await sweep();
+    } else if (path === "failed") {
+      appendEvent(box.dir, "demo", { kind: "coordinator.failed", origin: "hub", reason: "boom" });
+      ready();
+      talk("続けて");
+      await sweep();
+    } else if (path === "switch") {
+      switchAgent();
+      ready();
+      talk("続けて");
+      await sweep();
+    } else if (path === "interrupted") {
+      // The new session stops before it has a native id, so its whole prompt is sent again.
+      switchAgent();
+      talk("続けて");
+      await runHub(box.dir, { ...box.env, FAKE_MODE: "hang" }, hubOnce);
+      ready();
+      talk("先にこちら", true);
+      await sweep();
+      await sweep();
+      assert.equal(events().findLast((e) => e.kind === "coordinator.renewed")!.reason, path);
+    } else {
+      ready();
+      await recordRenew(box.dir, box.env, "demo", { assurance: "tty" });
+      await settle(box.dir);
+    }
+    const after = threadView(box.dir, "demo", "coord");
+    assert.notEqual(after.casmId, before.casmId);
+    assert.match(recordLookup(box.dir)(after.casmId!)!.prompt, /^> 質問: 外部の資料の案で/m);
+    const asked = events().findLast((e) => e.kind === "thread.requested")!;
+    assert.equal(asked.casmId, after.casmId);
+    if (path === "outside-free") {
+      assert.equal(asked.externalContext, undefined);
+      return;
+    }
+    assert.equal(asked.externalContext, true);
+    box.setResult("ok");
+    await sweep();
+    const gate = events().findLast((e) => e.kind === "ask")!;
+    assert.equal(gate.origin, "hub");
+    assert.equal(gate.about, asked.seq);
+    assert.ok(!events().some((e) => e.kind === "thread.created" && e.requestSeq === asked.seq));
+  });
+
+test("an answer its failed thread never took wakes a paused coordinator once, and lets it close the thread", async (t) => {
+  const box = projectBox(IDENTITY);
+  t.after(box.cleanup);
+  const events = () => readEvents(box.dir, "demo");
+  const sweep = async () => {
+    const { woke } = await runHub(box.dir, box.env, hubOnce);
+    await settle(box.dir);
+    return woke;
+  };
+  box.setResult("ok");
+  say(box.dir, "demo", "開始", {}, human, false);
+  await sweep();
+  const ask = {
+    kind: "ask",
+    question: "消しますか",
+    options: [
+      { label: "A", consequence: "a" },
+      { label: "B", consequence: "b" },
+    ],
+    recommended: 0,
+    irreversible: true,
+  };
+  box.setResult(`@casm ${JSON.stringify(ask)}`);
+  const { thread } = await newThread(box.dir, box.env, {
+    project: "demo",
+    agent: "codex",
+    brief: "調べて",
+    origin: "human",
+    mode: "read-only",
+  });
+  await settle(box.dir);
+  box.setResult("ok");
+  await sweep();
+  appendEvent(box.dir, "demo", { kind: "coordinator.paused", origin: "hub", thread: "coord" });
+  const { card } = threadView(box.dir, "demo", thread).cards[0]!;
+  answer(box.dir, "demo", card, "2", {}, human);
+  appendEvent(box.dir, "demo", { kind: "thread.failed", origin: "hub", thread, reason: "boom" });
+  const closing = { kind: "thread.close", thread, reason: "答えを受け取って引き継ぐ" };
+  box.setResult(`@casm ${JSON.stringify(closing)}`);
+  assert.equal(await sweep(), 1);
+  const prompt = recordLookup(box.dir)(threadView(box.dir, "demo", "coord").casmId!)!.prompt;
+  assert.equal(prompt.match(/^> 答え: 2\. B — b$/gm)?.length, 1);
+  assert.match(prompt, /失敗していて答えを受け取っていない/);
+  const closed = events().find((e) => e.kind === "thread.closed")!;
+  assert.deepEqual([closed.thread, closed.from], [thread, "coord"]);
+  box.setResult("ok");
+  for (let i = 0; i < 3; i++) await sweep();
+  const told = events().filter((e) => e.kind === "card.relayed" && e.direct === true);
+  assert.equal(told.length, 1);
+  assert.equal(
+    events().filter((e) => e.kind === "delivered" && (e.seqs as number[]).includes(told[0]!.seq))
+      .length,
+    1,
+  );
+  assert.equal(threadView(box.dir, "demo", "coord").state, "idle");
+});
+
+test("the hub restores a notice cut off after the answer, once, through the ledger file", async (t) => {
+  const box = projectBox(IDENTITY);
+  t.after(box.cleanup);
+  box.setResult("ok");
+  say(box.dir, "demo", "開始", {}, human, false);
+  await runHub(box.dir, box.env, hubOnce);
+  await settle(box.dir);
+  const thread = "t-0000000a";
+  appendEvent(box.dir, "demo", { kind: "thread.created", origin: "human", thread, title: "t" });
+  const asked = appendEvent(box.dir, "demo", {
+    kind: "ask",
+    origin: "agent",
+    thread,
+    question: "どちら",
+    options: [
+      { label: "A", consequence: "a" },
+      { label: "B", consequence: "b" },
+    ],
+    recommended: 0,
+    irreversible: false,
+  });
+  close(box.dir, "demo", thread, "discarded", {}, human);
+  while ((await runHub(box.dir, box.env, hubOnce)).woke) await settle(box.dir);
+  const card = `c-${asked.seq}`;
+  answer(box.dir, "demo", card, "2", {}, human);
+  const [answered, notice] = readEvents(box.dir, "demo").slice(-2);
+  assert.deepEqual(
+    [answered!.kind, answered!.origin, answered!.assurance, answered!.option, answered!.label],
+    ["card.answered", "human", "tty", 2, "B"],
+  );
+  assert.match(answered!.cardSha256 as string, /^[0-9a-f]{64}$/);
+  assert.deepEqual(
+    [notice!.kind, notice!.thread, notice!.about, notice!.card, notice!.direct],
+    ["card.relayed", "coord", thread, card, true],
+  );
+  assert.throws(() => answer(box.dir, "demo", card, "1", {}, human), { exitCode: 2 });
+  // As a stop in the middle of the write leaves it: the answer whole, the notice half written.
+  const file = join(projectPath(box.dir, "demo"), "events.jsonl");
+  const lines = readFileSync(file, "utf8").trimEnd().split("\n");
+  assert.match(lines.at(-1)!, /card\.relayed/);
+  writeFileSync(file, [...lines.slice(0, -1), lines.at(-1)!.slice(0, 40)].join("\n"));
+  assert.equal(readEvents(box.dir, "demo").at(-1)!.kind, "card.answered");
+  assert.equal((await runHub(box.dir, box.env, hubOnce)).woke, 1);
+  await settle(box.dir);
+  assert.match(box.logs().at(-1)!.args.at(-1)!, /^> 答え: 2\. B — b$/m);
+  assert.equal((await runHub(box.dir, box.env, hubOnce)).woke, 0);
+  const relays = readEvents(box.dir, "demo").filter((e) => e.kind === "card.relayed");
+  assert.deepEqual(
+    relays.map((e) => [e.card, e.direct]),
+    [[card, true]],
+  );
+});
 
 test("a tainted review with a fake image queues only one return across sweeps", async () => {
   const box = projectBox(IDENTITY);

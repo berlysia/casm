@@ -12,6 +12,7 @@ import { failure } from "../state.ts";
 import { cardsOf, deriveThread, visible } from "./derive.ts";
 import type { Card } from "./derive.ts";
 import { textProblem } from "./protocol.ts";
+import { relayEvent } from "./relay.ts";
 import { appendEvents, checkCard, checkThread, COORD, requireActiveProject } from "./store.ts";
 import type { Event, NewEvent, Origin } from "./store.ts";
 import { branchRef, failedTurnProblem, recordLookup, threadView } from "./thread.ts";
@@ -109,9 +110,9 @@ export function recordAnswer(
   });
   return { card: cardId, option, label };
 }
-// The answer, and for a thread's card the coordinator's own notice of it. Both go in one append,
-// so neither a hub restart nor the thread's end can lose or repeat the notice. `ended`: the
-// thread cannot take the answer, so the notice wakes the coordinator by itself (`direct`).
+// The answer, and for a thread's card the coordinator's own notice of it. `relay` on the answer
+// records which notice is due, so the hub can restore one that was cut off (missingRelays).
+// `ended`: the thread cannot take the answer.
 export function answerEvents(card: Card, option: number, proof: Proof, ended: boolean): NewEvent[] {
   return [
     {
@@ -123,19 +124,9 @@ export function answerEvents(card: Card, option: number, proof: Proof, ended: bo
       option,
       label: card.options[option - 1]!.label,
       cardSha256: card.cardSha256,
+      ...(card.thread !== COORD && { relay: ended ? "direct" : "along" }),
     },
-    ...(card.thread === COORD
-      ? []
-      : [
-          {
-            kind: "card.relayed",
-            origin: "hub" as const,
-            thread: COORD,
-            about: card.thread,
-            card: card.card,
-            ...(ended && { direct: true }),
-          },
-        ]),
+    ...(card.thread === COORD ? [] : [relayEvent(card, ended)]),
   ];
 }
 // An open card, or a refusal (exit 2). A card outlives its thread: the coordinator takes the

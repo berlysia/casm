@@ -79,6 +79,7 @@ import { isSshLocked, observeCheckout, resumeLocationProblem } from "./git.ts";
 import { observedDelivery, resumeDeliveries } from "./delivery.ts";
 import { reviewEvents, reviewHook, returned } from "./review-hook.ts";
 import { coordinationCheck } from "./coordination.ts";
+import { missingRelays } from "./relay.ts";
 import { startVerifies, verifyConfig, verifyOf } from "./verify.ts";
 import { collectClaims, retractStale, steerRunning } from "./steer.ts";
 
@@ -430,6 +431,16 @@ async function wake(
           .flatMap((e) => e.seqs as number[]),
       )
     : null;
+  const summary = recovering
+    ? digest(dir, project, "failed")
+    : switching
+      ? digest(dir, project, "調整役の切り替え")
+      : null;
+  // A replayed prompt keeps the floor its interrupted turn had.
+  const replayedTaint =
+    renewing &&
+    events.findLast((e) => e.kind === "turn.finished" && e.casmId === coordPrevious!.casmId)
+      ?.tainted === true;
   const body = wakeBody(
     project,
     view.thread,
@@ -438,7 +449,7 @@ async function wake(
     byThread,
     events,
     recovering
-      ? digest(dir, project, "failed")
+      ? summary!.text
       : view.thread === COORD
         ? [deliverySummary(dir, project), head].filter(Boolean).join("\n\n")
         : head,
@@ -446,7 +457,7 @@ async function wake(
     interrupted,
   );
   const workerEnv =
-    body.tainted || (view.thread !== COORD && view.tainted)
+    body.tainted || summary?.tainted || replayedTaint || (view.thread !== COORD && view.tainted)
       ? { ...env, CASM_PROJECT_TAINTED: "1" }
       : env;
   const fresh = recovering || renewing || switching || view.casmId === null;
@@ -454,7 +465,7 @@ async function wake(
   const prompt = renewing
     ? coordPrevious!.prompt + "\n\n" + body.text
     : switching
-      ? digest(dir, project, "調整役の切り替え") + "\n\n" + body.text
+      ? summary!.text + "\n\n" + body.text
       : body.text;
   const claim = claimDelivery(dir, project, view, pending, {
     casmId,
@@ -698,6 +709,7 @@ async function prepare(
       await steerRunning(dir, env, project, running.list, running.events, recordLookup(dir));
     }
     recordClosed(dir, env, project, config);
+    appendEvents(dir, project, (events) => missingRelays(events, recordLookup(dir)));
     let latest = views(dir, project);
     const check = coordinationCheck(latest.events, latest.list);
     if (check) {

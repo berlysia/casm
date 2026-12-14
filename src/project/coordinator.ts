@@ -8,6 +8,7 @@ import { start } from "../run.ts";
 import { errorMessage, failure } from "../state.ts";
 import type { SessionRecord } from "../state.ts";
 import { answerLines, clip, mergedLine, quote } from "./body.ts";
+import type { Rendered } from "./body.ts";
 import { queueIndex } from "./queue-state.ts";
 import {
   isThreadRequest,
@@ -16,6 +17,7 @@ import {
   isPersonMessage,
   deriveAll,
   deriveThread,
+  relaysOf,
   visible,
 } from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
@@ -123,12 +125,14 @@ export function deliverySummary(dir: string, project: string): string {
   ].join("\n");
 }
 const DIGEST_LIMIT = 24 * 1024;
+// `tainted`: an answer still in the text came from a card or thread that read outside content, so
+// whoever starts a session on it must keep the taint floor.
 export function digest(
   dir: string,
   project: string,
   reason: string,
   extra: string | null = null,
-): string {
+): Rendered {
   const events = readEvents(dir, project);
   const views = deriveAll(events, recordLookup(dir)).filter((view) => view.thread !== COORD);
   const visibleEvents = visible(events);
@@ -161,16 +165,25 @@ export function digest(
     .map((e) => quote(clip(e.text as string, 300)));
   // An answer still on its way to the coordinator arrives as its own notice, not here as well.
   const { delivered } = queueIndex(visibleEvents);
+  const relays = relaysOf(visibleEvents);
   const coming = new Set(
     visibleEvents
-      .filter((e) => e.kind === "card.relayed" && !delivered.has(e.seq))
+      .filter((e) => {
+        if (e.kind !== "card.answered") return false;
+        const relay = relays.get(e.card);
+        return relay === undefined ? e.relay !== undefined : !delivered.has(relay.seq);
+      })
       .map((e) => e.card),
   );
+  const outside = new Set(views.filter((view) => view.tainted).map((view) => view.thread));
   let answers = allCards
     .filter((card) => card.answered !== null && card.thread !== COORD && !coming.has(card.card))
     .toSorted((a, b) => a.answered!.seq - b.answered!.seq)
     .slice(-10)
-    .map((card) => `- ${card.card}（${card.thread}）\n${answerLines(card, visibleEvents, 300)}`);
+    .map((card) => ({
+      text: `- ${card.card}（${card.thread}）\n${answerLines(card, visibleEvents, 300)}`,
+      tainted: card.tainted || outside.has(card.thread),
+    }));
   const memory = memoryHead(dir, project);
   const extras = memory === null ? [] : [memory];
   const build = (kept: string[]): string =>
@@ -183,7 +196,7 @@ export function digest(
       `## 答えの無いカード（${cardLines.length} 件）`,
       cardLines.join("\n") || "（なし）",
       `## 人が答えたカード（最近の ${answers.length} 件、古い順。同じことを聞き直さない）`,
-      answers.join("\n") || "（なし）",
+      answers.map((answer) => answer.text).join("\n") || "（なし）",
       ...extras,
       ...(extra === null ? [] : [extra]),
       `## 最近の返信（${kept.length} 件、古い順）`,
@@ -201,7 +214,7 @@ export function digest(
   }
   if (Buffer.byteLength(text, "utf8") > DIGEST_LIMIT)
     text = Buffer.from(text, "utf8").subarray(0, DIGEST_LIMIT).toString("utf8");
-  return text;
+  return { text, tainted: answers.some((answer) => answer.tainted) };
 }
 
 // Whether a coordinator session runs on the agent, model and effort project.json now names.
@@ -305,12 +318,13 @@ export async function recordRenew(
   proof: Proof,
   failedSession?: string,
 ): Promise<{ casmId: string }> {
+  const body = digest(dir, project, "human");
   const casmId = await renewCoordinator(
     dir,
-    env,
+    body.tainted ? { ...env, CASM_PROJECT_TAINTED: "1" } : env,
     project,
     "human",
-    digest(dir, project, "human"),
+    body.text,
     "human",
     proof,
     failedSession,

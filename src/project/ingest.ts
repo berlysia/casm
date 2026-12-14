@@ -116,8 +116,8 @@ function closeFailed(
   const record = view.casmId ? lookup(view.casmId) : null;
   if (record?.status === "running" || view.state !== "failed")
     return "失敗したスレッドだけを閉じられます。現在の状態は " + view.state;
-  // Closing invalidates the grant, so its notice no longer needs delivery. An answer given after
-  // the failure goes to the coordinator instead.
+  // Closing invalidates the grant, so its notice no longer needs delivery. An answer the
+  // thread never took goes to the coordinator instead (missingRelays).
   const pending = view.undelivered.filter(
     (e) =>
       !(
@@ -126,11 +126,7 @@ function closeFailed(
         e.from === COORD &&
         e.readAction === "grant" &&
         e.readThread === thread
-      ) &&
-      !(
-        e.kind === "card.answered" &&
-        events.some((r) => r.kind === "card.relayed" && r.direct === true && r.card === e.card)
-      ),
+      ) && !(e.kind === "card.answered" && e.relay !== undefined),
   );
   if (pending.length) {
     const seqs = pending
