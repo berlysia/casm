@@ -326,15 +326,13 @@ export async function answerCard(
   option: number,
   signal?: AbortSignal,
 ) {
-  if (card.irreversible === false)
-    return api<{ card: string; option: number; label: string }>(
-      `${base}/answer`,
-      { option, cardSha256: card.cardSha256 },
-      signal,
-    );
-  const credential = await sign(`${base}/challenge`, { option }, signal);
+  const body =
+    card.irreversible === false
+      ? { option, cardSha256: card.cardSha256 }
+      : { credential: await sign(`${base}/challenge`, { option }, signal) };
+  // Navigation can cancel signing, but once submitted we need the result even off-screen.
   signal?.throwIfAborted();
-  return api<{ card: string; option: number; label: string }>(`${base}/answer`, { credential });
+  return api<{ card: string; option: number; label: string }>(`${base}/answer`, body);
 }
 export async function sign(challengePath: string, body: unknown, signal?: AbortSignal) {
   const options = await api<ChallengeResponse>(challengePath, body, signal);
