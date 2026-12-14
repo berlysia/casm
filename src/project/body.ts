@@ -266,6 +266,7 @@ export function eventBody(
     const lines = [
       `${head} [casm hub] ${name} の確認（${command}）: ${event.ok === true ? "通過" : `失敗（exit ${String(event.exitCode)}${event.reason ? `、${String(event.reason)}` : ""}）`}`,
     ];
+    if (typeof event.screenshot === "string") lines.push("棚の画像: " + event.screenshot);
     if (event.ok !== true && typeof event.tail === "string" && event.tail !== "")
       lines.push(quote(`出力の末尾:\n${clip(event.tail.slice(-1500), 1500)}`));
     // The output is the thread's code running, so it is data like the thread's own words.
