@@ -1,3 +1,4 @@
+import { externalSender } from "../../../message-source.ts";
 import {
   coordinatorRejection,
   rejectionNotice,
@@ -36,6 +37,7 @@ const INTERNAL_EVENTS = new Set([
   "state",
   "card.answered",
   "compact.started",
+  "coordination.check",
   "thread.linked",
   "thread.routed",
   "recorder.done",
@@ -222,10 +224,8 @@ function messageItem(event: Event, pending: ReadonlySet<number>): ConversationIt
     ? event.deliveryState === "queued"
     : pending.has(event.seq);
   if (event.origin === "human") return message(event, "あなた", "right", null, undelivered);
-  if (event.vouched === true) {
-    const agent = String(event.from ?? "").split(":")[0] || "手元";
-    return message(event, `代理送信（${agent} のセッション）`, "right", "proxy", undelivered);
-  }
+  if (event.origin === "agent" && event.vouched === true)
+    return message(event, externalSender(event.from), "right", "proxy", undelivered);
   return message(event, `${event.from || "エージェント"} からの伝言`, "left", "relay", undelivered);
 }
 

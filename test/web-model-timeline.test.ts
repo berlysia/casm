@@ -213,9 +213,9 @@ test("both conversations identify human, vouched proxy and relayed messages", ()
       }),
       [
         ["right", "あなた", null, false, false, "人の発言"],
-        ["right", "代理送信（codex のセッション）", "proxy", true, false, "代理"],
+        ["right", "外部エージェント（Codex）", "proxy", true, false, "代理"],
         ["left", "worker からの伝言", "relay", false, true, "伝言"],
-        ["right", "代理送信（手元 のセッション）", "proxy", false, false, "代理"],
+        ["right", "外部エージェント", "proxy", false, false, "代理"],
       ],
     );
   }

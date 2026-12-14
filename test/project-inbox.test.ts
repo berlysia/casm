@@ -233,6 +233,22 @@ test("thread read shows decisions, updates, shelf files and memory events", () =
       { kind: "state", origin: "agent", thread, state: "review_ready", reason: "確認を依頼" },
       { kind: "post", origin: "agent", thread, text: "作業結果\n補足情報" },
       { kind: "message", origin: "human", thread, text: "確認します" },
+      {
+        kind: "message",
+        origin: "agent",
+        thread,
+        vouched: true,
+        from: "codex:private-id",
+        text: "調査します",
+      },
+      {
+        kind: "message",
+        origin: "agent",
+        thread,
+        vouched: true,
+        from: "claude:another-id",
+        text: "提案します",
+      },
       { kind: "reply", origin: "agent", thread, text: "了解" },
       { kind: "thread.failed", origin: "hub", thread, reason: "失敗の理由" },
       { kind: "file.put", origin: "agent", thread, path: `${thread}/report.txt` },
@@ -251,7 +267,10 @@ test("thread read shows decisions, updates, shelf files and memory events", () =
     assert(text.includes(`card.answered human c-${ask.seq} 2（B）`));
     assert.match(text, /state agent review_ready（確認待ち）  確認を依頼/);
     assert.match(text, /post agent 作業結果\n  補足情報/);
-    assert.match(text, /message human 確認します/);
+    assert.match(text, /message human（本人） 確認します/);
+    assert.match(text, /message agent 外部エージェント（Codex） 調査します/);
+    assert.match(text, /message agent 外部エージェント（Claude Code） 提案します/);
+    assert.doesNotMatch(text, /private-id|another-id/);
     assert.match(text, /reply agent 了解/);
     assert.match(text, /thread.failed hub 失敗の理由/);
     assert.match(text, /file.put agent t-0000000c\/report.txt/);

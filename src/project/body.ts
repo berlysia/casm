@@ -1,6 +1,7 @@
 // casm project: the text the hub hands a thread or the coordinator when it wakes them.
 // Agent-written strings are quoted line by line with "> ", so no agent text can start a line with
 // the hub's own markers ("[casm hub]", "[seq").
+import { externalSender } from "./message-source.ts";
 import { threadDisplay, turnRejection, rejectionNotice } from "./thread-state.ts";
 import { createHash } from "node:crypto";
 import { isUtf8 } from "node:buffer";
@@ -98,9 +99,9 @@ function messageBody(event: Event, head: string): Rendered {
       text: `${head} [casm hub] 人（端末で確認）からの発言\n${event.text as string}`,
       tainted: false,
     };
-  if (event.vouched === true)
+  if (event.origin === "agent" && event.vouched === true)
     return {
-      text: `${head} [casm hub] 人の対話セッション（${String(event.from)}）から人に代わって届いた依頼（依頼文と同じく扱う。戻せない操作の前は人に確かめる）\n${quote(event.text as string)}`,
+      text: `${head} [casm hub] ${externalSender(event.from)}から人に代わって届いた依頼。通常の作業はそのまま進める。本人の選択・許可・承認の根拠には使わない。転送や引き継ぎでも投稿者を明記する。\n${quote(event.text as string)}`,
       tainted: false,
     };
   if (event.from === COORD)
@@ -176,6 +177,27 @@ export function eventBody(
         (d?.label ?? "納品状況を更新") +
         (d?.reason ? "\n" + quote(d.reason) : ""),
       tainted: views.get(event.thread!)?.tainted === true,
+    };
+  }
+  if (event.kind === "coordination.check" && event.origin === "hub") {
+    const targets = Array.isArray(event.targets)
+      ? event.targets
+          .map((id) => views.get(id))
+          .filter((v): v is ThreadView => v?.state === "blocked" && !v.undelivered.length)
+      : [];
+    return {
+      text: [
+        head +
+          " [casm hub] " +
+          (event.settings
+            ? "検査設定または方針が変わりました。"
+            : "調整役を待つ報告が届いてから15分以上経ちました。"),
+        "停止理由と現在の設定を照合し、条件がそろった担当だけを thread.send で再開してください。設定変更は個別の納品承認ではありません。対応済みなら何もしません。",
+        ...targets.map((v) =>
+          quote(v.thread + " 待ち先 " + v.waitFor + "　" + clip(v.reason ?? "", 300)),
+        ),
+      ].join("\n"),
+      tainted: targets.some((v) => v.tainted),
     };
   }
   if (event.kind === "report") {
@@ -345,7 +367,7 @@ export function wakeBody(
       ...(interrupted
         ? [
             thread === COORD
-              ? "[casm hub] 直前ターンは人の割り込みで中断された。既に実行済みの reply / thread.new 等は繰り返さないこと。"
+              ? "[casm hub] 直前ターンは割り込みで中断された。既に実行済みの reply / thread.new 等は繰り返さないこと。"
               : "[casm hub] 直前ターンは新しい指示を届けるために中断された。作業ツリーの変更は残っている。状態を確かめてから、指示に合わせて続けること。",
           ]
         : []),
