@@ -18,7 +18,7 @@ export type DeliveryDiagnostic = Pick<
 
 export const queueLabels = {
   human: "あなたの発言",
-  proxy: "代理送信",
+  proxy: "外部エージェント",
   report: "スレッド報告",
   cardAnswer: "質問回答",
   verify: "確認結果",

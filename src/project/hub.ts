@@ -78,6 +78,7 @@ import type { SshGate } from "./ssh-watch.ts";
 import { isSshLocked, observeCheckout, resumeLocationProblem } from "./git.ts";
 import { observedDelivery, resumeDeliveries } from "./delivery.ts";
 import { reviewEvents, reviewHook, returned } from "./review-hook.ts";
+import { coordinationCheck } from "./coordination.ts";
 import { startVerifies, verifyConfig, verifyOf } from "./verify.ts";
 import { collectClaims, retractStale, steerRunning } from "./steer.ts";
 
@@ -697,7 +698,15 @@ async function prepare(
       await steerRunning(dir, env, project, running.list, running.events, recordLookup(dir));
     }
     recordClosed(dir, env, project, config);
-    const latest = views(dir, project);
+    let latest = views(dir, project);
+    const check = coordinationCheck(latest.events, latest.list);
+    if (check) {
+      // If anything advanced while acquiring the lock, reconsider on the next sweep.
+      appendEvents(dir, project, (events) =>
+        events.at(-1)?.seq === latest.events.at(-1)?.seq ? [check] : [],
+      );
+      latest = views(dir, project);
+    }
     const interrupted =
       latest.events.findLast((e) => e.kind === "turn.finished" && e.thread === COORD)?.status ===
       "interrupted";

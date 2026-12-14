@@ -228,7 +228,7 @@ test("the conversation distinguishes a withdrawn question, an earlier answer and
     "2. 白",
   );
   await expect(main.locator(".msg").filter({ hasText: "手元で確認しました" })).toContainText(
-    "代理送信（codex のセッション）",
+    "外部エージェント（Codex）",
   );
 });
 

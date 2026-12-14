@@ -89,6 +89,7 @@ export const KNOWN = new Set([
   "coordinator.paused",
   "coordinator.renewed",
   "coordinator.configured",
+  "coordination.check",
   "wake.failed",
   // Stage 2.
   "thread.linked",
@@ -252,8 +253,7 @@ export function threadIds(events: Event[]): string[] {
     if (event.kind === "thread.created" && !ids.includes(event.thread!)) ids.push(event.thread!);
   return ids;
 }
-// A message the person typed, or one their own interactive session sent on their behalf
-// (`vouched`: not a casm worker, and agent-board shows it had not read outside content).
+// Both kinds restart the wake budget. A proxy request is never proof of a human decision.
 export function isPersonMessage(event: Event): boolean {
   return (
     event.kind === "message" &&
@@ -283,6 +283,8 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
     (event.action === "thread.close" || event.feedback === true)
   )
     return thread === COORD && event.thread === COORD;
+  if (event.kind === "coordination.check")
+    return thread === COORD && event.thread === COORD && event.origin === "hub";
   if (event.kind === "message" || event.kind === "report") return event.thread === thread;
   // A refused request is news for the coordinator (daily limit, router wait, the person's no).
   if (event.kind === "thread.refused") return thread === COORD && event.thread === COORD;

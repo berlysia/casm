@@ -41,7 +41,8 @@ import { allThreads, newThread, recordLookup } from "./thread.ts";
 export function deliverySummary(dir: string, project: string): string {
   const events = readEvents(dir, project);
   const views = allThreads(dir, project, events);
-  const policy = policyOf(readConfig(dir, project));
+  const config = readConfig(dir, project);
+  const policy = policyOf(config);
   const automatic = policy.delivery.mode === "auto";
   const pending = unhandledRequests(visible(events)).length
     ? projectDiagnostics(dir, project, events, views).coordinator.pendingRequests
@@ -66,6 +67,10 @@ export function deliverySummary(dir: string, project: string): string {
   });
   return [
     "[casm hub] 未納品の残作業（案件・次の一手・担当）",
+    `[casm hub] 現在の納品方針は ${automatic ? "auto" : "manual"}。ホスト検査は${!config.verify ? "未設定" : config.verify.screenshot ? "撮影あり" : "撮影なし"}。この Hub は verify --screenshot に対応しています。`,
+    ...views
+      .filter((v) => v.role === "thread" && v.state === "blocked")
+      .map((v) => quote(v.thread + " 待ち先 " + (v.waitFor ?? "unknown"))),
     ...(automatic
       ? [
           "このプロジェクトでは条件を満たした納品を hub が進める。人の判断が必要な案件は判断集中キューに載る。",

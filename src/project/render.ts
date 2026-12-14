@@ -1,5 +1,6 @@
 // casm project: what a person reads (inbox, thread read). Agent strings are cleaned of control
 // and invisible characters here as well, and only this code adds the recommended/closed marks.
+import { externalSender } from "./message-source.ts";
 import { FAILED_CLOSE_LABEL } from "./types.ts";
 import { sanitize } from "./protocol.ts";
 import { cardsOf, isOpen, visible } from "./derive.ts";
@@ -301,7 +302,17 @@ function eventSummary(event: Event): string {
 export function threadText(events: Event[]): string {
   return `${events
     .flatMap((event) => {
-      const header = `[seq ${event.seq}] ${line(event.at)} ${line(event.kind)} ${line(event.origin)}`;
+      const sender =
+        event.kind !== "message"
+          ? ""
+          : event.origin === "human"
+            ? "（本人）"
+            : event.origin === "agent" && event.vouched === true
+              ? " " + externalSender(event.from)
+              : event.from === COORD
+                ? "（調整役）"
+                : "";
+      const header = `[seq ${event.seq}] ${line(event.at)} ${line(event.kind)} ${line(event.origin)}${sender}`;
       if (event.kind === "ask" && Array.isArray(event.options)) {
         return [
           header,

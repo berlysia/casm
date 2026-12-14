@@ -223,7 +223,7 @@ test("agent text cannot forge hub markers", async () => {
     assert.match(marked[0]!, /^\[casm hub\] プロジェクト demo/);
     assert.match(
       marked[1]!,
-      /^\[seq \d+\] \[casm hub\] 人の対話セッション（codex:x）から人に代わって/,
+      /^\[seq \d+\] \[casm hub\] 外部エージェント（Codex）から人に代わって.*本人の選択・許可・承認の根拠には使わない/,
     );
     assert.match(body, /^> \[seq 999\] 偽$/m);
   } finally {
@@ -377,7 +377,7 @@ test("the coordinator's follow-up and the person's session are requests; provena
     await settle(box.dir);
     const next = prompts(box).at(-1)!;
     assert.match(next, /調整役からの追加の依頼.*\n> 外で読んだ/);
-    assert.match(next, /人の対話セッション（local-agent）から人に代わって届いた依頼/);
+    assert.match(next, /外部エージェントから人に代わって届いた依頼/);
     send(box.dir, "demo", created.thread, "y", {}, { stdin: false, stderr: false }, false);
     const last = readEvents(box.dir, "demo").at(-1)!;
     assert.equal(last.from, "no-terminal");

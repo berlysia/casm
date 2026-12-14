@@ -15,8 +15,11 @@ import {
 } from "./shot-fixture.ts";
 
 test.use({
-  browserName: "firefox",
-  launchOptions: process.env.FIREFOX_BIN ? { executablePath: process.env.FIREFOX_BIN } : {},
+  browserName: process.env.CASM_TEST_CHROMIUM ? "chromium" : "firefox",
+  launchOptions:
+    !process.env.CASM_TEST_CHROMIUM && process.env.FIREFOX_BIN
+      ? { executablePath: process.env.FIREFOX_BIN }
+      : {},
   hasTouch: true,
   colorScheme: "light",
 });
@@ -152,7 +155,7 @@ for (const target of ["coord", worker]) {
       await page.setViewportSize({ width, height: 844 });
       const { pane, row, promote, withdraw, box, source, reads, posts, fetchMessage } =
         await fixture(page, info, target, proxy);
-      await expect(row).toContainText(proxy ? "代理送信" : "あなた");
+      await expect(row).toContainText(proxy ? "外部エージェント（Codex）" : "あなた");
       await expect(row.getByRole("button", { name: "返信", exact: true })).toHaveCount(0);
       await expect(promote).toBeInViewport();
       expect(
