@@ -1,0 +1,62 @@
+# casm の画面をホストで検査し、撮影する
+
+casm の画面を変える枝を、`casm project verify --screenshot` で検査して撮影するための設定です。枝ごとに設定を変える必要はありません。`--screenshot` の仕様は [project.md](project.md) の「確かめてから渡す（verify）」にあります。
+
+## 設定する
+
+本人の端末で、次の全文をそのまま貼ります。プロジェクト名が `casm-ui` でなければ読み替えます。
+
+```sh
+casm project verify casm-ui --timeout 1800 --screenshot -- /bin/sh -ec '
+  test -f test/web-ui/verify-shot.ts || { echo "test/web-ui/verify-shot.ts がありません。main を取り込んでください" >&2; exit 1; }
+  export CASM_TEST_CHROMIUM=1
+  TMPDIR=$(cd "${TMPDIR:-/tmp}" && pwd -P)
+  export TMPDIR
+  pnpm install --frozen-lockfile >&2
+  pnpm exec playwright install --only-shell chromium >&2
+  pnpm run build:web >&2
+  pnpm run typecheck >&2
+  pnpm run lint >&2
+  node --test --test-timeout=60000 test/project-auto-policy.test.ts test/web-decisions-api.test.ts test/project-cli-help.test.ts test/project-verify.test.ts test/project-diagnostics.test.ts test/web-model-content.test.ts test/web-model-status.test.ts test/web-model-timeline.test.ts test/web-server.test.ts >&2
+  specs=$(grep -l CASM_TEST_CHROMIUM test/web-ui/*.spec.ts)
+  pnpm run test:web $specs >&2
+  node test/web-ui/verify-shot.ts
+'
+```
+
+撮影を始める前の設定に戻すときは、次を貼ります。
+
+```sh
+casm project verify casm-ui -- /bin/sh -ec 'pnpm install --frozen-lockfile && node --test --test-timeout=60000 test/project-verify.test.ts && pnpm run typecheck && pnpm run lint'
+```
+
+途中の段階が 1 つでも失敗すると、撮影に進まず検査全体が失敗します。各段階のログは標準エラーに流し、標準出力には PNG だけを出します。
+
+## ブラウザと対象の画面テスト
+
+- 指定がなければ Firefox を使います。`CASM_TEST_CHROMIUM=1` を付けると、切り替えに対応した画面テストと撮影が Chromium で動きます。上のコマンドは Chromium を使います。
+- コマンドは、`CASM_TEST_CHROMIUM` を参照する `test/web-ui/*.spec.ts` をすべて実行します。枝にないテストは対象になりません。該当が 1 つもなければ失敗します。
+- 画面テストを検査に加えるときは、`test/web-ui/decisions.spec.ts` の `test.use` にある `browserName` と `launchOptions` の書き方に合わせます。設定の変更は要りません。
+
+## 撮る画面を足す
+
+- 入口は `test/web-ui/verify-shot.ts` です。同じフォルダーの `*-scenes.ts` を名前順にすべて撮り、複数あれば縮小せず縦に並べます。
+- 画面を足すときは、`sceneSheet(browser)` を公開する `*-scenes.ts` を追加します。Playwright の Browser を受け取り、PNG の Buffer を返す関数です。試験用のデータだけを使います。
+- 並行する枝の衝突を避けるため、入口はどの枝でも同じ内容に保ちます。
+- 場面が 1 つもなければ失敗します。`--screenshot` は画像がないと検査に通らないためです。
+
+## ホストへの影響
+
+- **権限**: 設定したプロジェクトの全作業枝に効きます。枝のコードが worker の sandbox の外で、hub の権限で動きます。入口のファイルがない枝は検査に失敗します。
+- **通信先**: npm のレジストリ、Playwright の配布元、手元の pnpm を包む検査ツールがあればその一覧の取得先です。
+- **導入されるもの**: 画面を表示しない Chromium（約 206 MB）と ffmpeg（約 3 MB）が、macOS では `~/Library/Caches/ms-playwright/` に入ります。同じ版があれば取得しません。使われなくなった古い Playwright のブラウザは消えることがあります。
+- **worktree の外への書き込み**: 上のブラウザに加えて、pnpm の保管庫とキャッシュ、一時フォルダーに書き込みます。
+- **worktree の中への書き込み**: `node_modules`、`.web-dist`、`.tmp` に書き込みます。どれも Git の対象外です。
+- **納品時**: hub が casm の状態フォルダーに一時的な複製を作り、依存の導入からやり直します。複製は検査後に消えます。
+- **ポート**: `web-server.test.ts` が 127.0.0.1 のポートを一時的に開きます。
+
+## 最初の実行で確かめること
+
+- 1800 秒に収まるか。所要時間は測っていません。
+- PNG が上限の 8 MiB に収まり、文字を読めるか。
+- 対象の画面テストが Chromium で通るか。
