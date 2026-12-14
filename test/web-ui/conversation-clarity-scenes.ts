@@ -1,6 +1,6 @@
 // Test data and pictures for the conversation, header and tabs. This module only describes the
 // scenes; whoever runs it owns the browser and decides where the PNG goes.
-import { expect, type Browser, type Page } from "@playwright/test";
+import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 import { diagnoseProject } from "../../src/project/diagnostics.ts";
 import type { Card } from "../../src/project/types.ts";
 import { at, event, origin, response, serveWorkspace, staticHash, thread } from "./shot-fixture.ts";
@@ -135,30 +135,18 @@ export const scenes: Scene[] = [
   {
     label: "1440px　作業中と開始待ちの行、調整役とスレッドのカード",
     width: 1440,
-    height: 1240,
+    height: 900,
     take: async (page) => {
-      await showCards(page);
-      // The pane is tall enough to hold the rows and the cards together.
-      for (const row of await mainPane(page).locator(".thread-start").all())
-        await expect(row).toBeInViewport(whole);
+      await showConversation(page);
       return mainPane(page).screenshot();
     },
   },
   {
-    label: "390px　作業中と開始待ちの行、ID",
+    label: "390px　作業中と開始待ちの行、ID、調整役とスレッドのカード",
     width: 390,
-    height: 1100,
+    height: 844,
     take: async (page) => {
-      await showRows(page);
-      return page.screenshot();
-    },
-  },
-  {
-    label: "390px　調整役とスレッドのカード",
-    width: 390,
-    height: 1100,
-    take: async (page) => {
-      await showCards(page);
+      await showConversation(page);
       return page.screenshot();
     },
   },
@@ -196,21 +184,31 @@ export const scenes: Scene[] = [
   },
 ];
 
-async function showRows(page: Page) {
-  const rows = mainPane(page).locator(".thread-start");
-  await expect(rows).toHaveCount(2);
-  await rows.first().evaluate((row) => row.scrollIntoView({ block: "center" }));
-  for (const row of await rows.all()) await expect(row).toBeInViewport(whole);
+// Makes the window tall enough for the whole conversation, so nothing depends on scrolling.
+async function unroll(page: Page, pane: Locator) {
+  const scroll = pane.locator(".chat-scroll");
+  await expect(async () => {
+    const hidden = await scroll.evaluate((el) => el.scrollHeight - el.clientHeight);
+    const { width, height } = page.viewportSize()!;
+    if (hidden > 0) await page.setViewportSize({ width, height: height + hidden });
+    expect(hidden).toBe(0);
+  }).toPass({ timeout: 10_000 });
 }
 
-async function showCards(page: Page) {
+async function showConversation(page: Page) {
+  const rows = mainPane(page).locator(".thread-start");
   const cards = mainPane(page).locator(".msg-card");
+  // The states arrive after the rows.
+  await expect(rows.locator(".badge")).toHaveCount(2);
   await expect(cards).toHaveCount(2);
-  await cards.last().evaluate((card) => card.scrollIntoView({ block: "end" }));
-  for (const card of await cards.all()) await expect(card).toBeInViewport(whole);
+  await unroll(page, mainPane(page));
+  for (const part of [...(await rows.all()), ...(await cards.all())])
+    await expect(part).toBeInViewport(whole);
 }
 
 async function showEvents(page: Page) {
+  await expect(subPane(page).getByText("作業を開始しました", { exact: true })).toBeVisible();
+  await unroll(page, subPane(page));
   for (const text of ["作業の起点を決めました: main", "作業を開始しました"])
     await expect(subPane(page).getByText(text, { exact: true })).toBeInViewport(whole);
 }
