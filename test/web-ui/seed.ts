@@ -4,6 +4,7 @@ import { findRecord, saveRecord } from "../../src/state.ts";
 import { createWorktree, snapshot } from "../../src/worktree.ts";
 import { shelfRoot } from "../../src/project/files.ts";
 import { recordAnswer } from "../../src/project/human.ts";
+import { verifyKey } from "../../src/project/verify.ts";
 import { append, initProject, setVerify } from "../../src/project/store.ts";
 import { initGitRepo, parentRecord } from "../helpers.ts";
 
@@ -14,7 +15,8 @@ export function seed(dir: string, repo: string) {
   mkdirSync(repo);
   initGitRepo(repo, process.env);
   initProject(dir, { name: "demo", repo });
-  setVerify(dir, "demo", { command: ["pnpm", "test"] });
+  const verify = { command: ["pnpm", "test"] };
+  setVerify(dir, "demo", verify);
 
   function thread(id: string, title: string) {
     const handle = parentRecord(dir, null, "codex");
@@ -103,7 +105,8 @@ export function seed(dir: string, repo: string) {
     ...check,
     kind: "verify.started",
     commit: palette.head,
-    command: "pnpm test",
+    command: verify.command.join(" "),
+    commandKey: verifyKey(verify),
   });
   append(dir, "demo", {
     ...check,
