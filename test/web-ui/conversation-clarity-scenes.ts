@@ -127,6 +127,22 @@ type Scene = {
 // Crops keep the sheet at one image pixel per CSS pixel, so breaks and overlaps stay readable.
 export const scenes: Scene[] = [
   ...[1440, 390].map((width): Scene => ({
+    label: width + "px　スレッド一覧の納品前確認",
+    width,
+    height: 844,
+    take: async (page) => {
+      if (width === 390) await page.getByRole("tab", { name: /スレッド一覧/ }).click();
+      const list = page.getByRole("region", { name: "スレッド一覧" });
+      const held = list.getByRole("link", { name: runningTitle });
+      await expect(held.getByText("納品前確認", { exact: true })).toBeInViewport(whole);
+      const waiting = list.getByRole("link", { name: waitingTitle });
+      await expect(waiting).toBeVisible();
+      await expect(waiting).not.toContainText("納品前確認");
+      expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      return page.screenshot();
+    },
+  })),
+  ...[1440, 390].map((width): Scene => ({
     label: width + "px　納品前確認の指定と解除",
     width,
     height: 844,
