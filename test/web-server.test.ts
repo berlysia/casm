@@ -615,7 +615,7 @@ test("the React client defines unified Japanese state labels, verdicts, and pass
     ["failed", "失敗"],
     ["paused", "一時停止"],
     ["working", "作業中"],
-    ["waiting", "依存待ち"],
+    ["waiting", "開始待ち"],
     ["idle", "待機中"],
     ["done", "完了"],
   ] as const) {

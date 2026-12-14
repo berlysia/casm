@@ -8,7 +8,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { Button, Icon, PendingContent } from "./ui/index.tsx";
+import { Button, Icon, IdText, PendingContent } from "./ui/index.tsx";
 import { Composer } from "./Composer.tsx";
 import { Suspense, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -182,7 +182,11 @@ function Guide({ data }: { data: ThreadResponse }) {
     <div className="sub-guide">
       <div className={`guide-box guide-${view.state}`}>
         <p className="guide-title">{title}</p>
-        {body && <p className="guide-body small">{body}</p>}
+        {body && (
+          <p className="guide-body small">
+            <IdText text={body} />
+          </p>
+        )}
         {view.state === "review_ready" && <Verify data={data} />}
         {actions && <div className="guide-actions">{actions}</div>}
       </div>
@@ -320,7 +324,10 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
               {[id, view.branch, view.turns > 0 && view.turns + " ターン"].map(
                 (v, i) =>
                   v && (
-                    <span key={i} className="badge badge-subtle">
+                    <span
+                      key={i}
+                      className={v === id ? "badge badge-subtle id-text" : "badge badge-subtle"}
+                    >
                       {v}
                     </span>
                   ),

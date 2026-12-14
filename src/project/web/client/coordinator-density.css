@@ -167,6 +167,11 @@
     min-width: 0;
   }
 
+  .thread-start-row > .badge {
+    flex: none;
+    padding: 0.08rem 0.4rem;
+  }
+
   .thread-start-request .thread-start-row:has(.thread-start-wait) {
     flex-wrap: wrap;
     padding-block: 0.5rem;

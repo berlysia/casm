@@ -17,7 +17,20 @@ import {
   clip,
   formatTime,
   isMarkdownLinkAllowed,
+  splitIds,
 } from "../src/project/web/client/model/text.ts";
+
+test("thread and card ids are separated from the text around them", () => {
+  assert.deepEqual(splitIds("「比較」（t-0123abcd）は c-12 を待つ"), [
+    "「比較」（",
+    "t-0123abcd",
+    "）は ",
+    "c-12",
+    " を待つ",
+  ]);
+  for (const text of ["", "at-0123abcd", "t-0123abcdef", "pnpm-12", "t-short"])
+    assert.deepEqual(splitIds(text), [text]);
+});
 
 test("home, project and thread hashes encode their segments", () => {
   const project = "調査 / café#";

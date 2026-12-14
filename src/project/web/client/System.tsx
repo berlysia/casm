@@ -233,7 +233,13 @@ export function SystemMenu() {
         trigger={
           <>
             <Server className="size-3.5 text-[var(--muted)] shrink-0" aria-hidden="true" />
-            <span className="system-trigger-label">{upgrade.busy ? "更新中…" : "システム"}</span>
+            <span
+              className={
+                upgrade.busy ? "system-trigger-label" : "system-trigger-label max-[440px]:sr-only"
+              }
+            >
+              {upgrade.busy ? "更新中…" : "システム"}
+            </span>
             {hasUpdate && (
               <>
                 <span className="system-dot" aria-hidden="true" />

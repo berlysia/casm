@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Card, ThreadView } from "../src/project/derive.ts";
+import { KNOWN, type Card, type ThreadView } from "../src/project/derive.ts";
 import type { Event } from "../src/project/store.ts";
 import {
   coordinatorTimeline,
@@ -385,10 +385,68 @@ test("the detail log summarizes delivery, reports and progress; unknown events r
         at,
         tone: null,
         action: null,
-        text: "new.event: #11  hub  detail",
+        text: "この画面が対応していない記録　detail",
       },
     ],
   );
+});
+
+test("no conversation shows a ledger event by its internal name", () => {
+  const coord = view({ thread: "coord", role: "coordinator" });
+  // The ledger records these for one side only: a worker's lifecycle, and the coordinator's
+  // own lifecycle, requests and checks of branches.
+  const workerOnly = /^thread\.(reviewed|failed|closed|paused)$/;
+  const coordinatorOnly = /^(coordinator\.|verify\.|thread\.(requested|refused)$)/;
+  for (const kind of KNOWN)
+    for (const result of [
+      !coordinatorOnly.test(kind) &&
+        threadTimeline({ view: view(), events: [event(5, kind, { thread: "worker" })] }),
+      !workerOnly.test(kind) &&
+        coordinatorTimeline(
+          { threads: [] },
+          { view: coord, events: [event(5, kind, { thread: "coord" })] },
+        ),
+    ])
+      for (const item of result ? result.items : []) {
+        if (item.kind !== "divider") continue;
+        assert.ok(!item.text.includes(kind), item.text);
+        assert.doesNotMatch(item.text, /#5|hub|対応していない/, kind);
+      }
+});
+
+test("events that had no wording now say what happened", () => {
+  const text = (kind: string, fields: Partial<Event> = {}) => {
+    const [item] = threadTimeline({
+      view: view(),
+      events: [event(5, kind, { thread: "worker", ...fields })],
+    }).items;
+    assert.ok(item?.kind === "divider");
+    return item.text;
+  };
+  assert.equal(text("thread.started"), "作業を開始しました");
+  assert.equal(
+    text("thread.base", { targetRef: "refs/heads/main" }),
+    "作業の起点を決めました: main",
+  );
+  assert.equal(
+    text("delivery.progress", { stage: "checks", reason: "検査中です" }),
+    "納品の状況　チェック待ち: 検査中です",
+  );
+  assert.equal(text("delivery.progress", { stage: "later" }), "納品の状況　状況を更新");
+  assert.equal(text("delivery.approved", { auto: true }), "納品を自動で承認しました");
+});
+
+test("a thread's birth appears once in the coordinator pane, as its own row", () => {
+  const coord = view({ thread: "coord", role: "coordinator" });
+  const created = event(5, "thread.created", { thread: "t-0123abcd", title: "比較" });
+  const rows = (threads: ThreadView[]) =>
+    coordinatorTimeline({ threads }, { view: coord, events: [created] }).items.map((item) =>
+      item.kind === "divider" ? item.text : item.kind,
+    );
+  assert.deepEqual(rows([view({ thread: "t-0123abcd", title: "比較", createdSeq: 5 })]), [
+    "スレッド作成　比較（codex）",
+  ]);
+  assert.deepEqual(rows([]), ["スレッドを作成しました　比較"]);
 });
 
 test("a thread waiting for delivery approval shows in the coordinator pane after its report", () => {

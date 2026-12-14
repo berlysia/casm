@@ -75,6 +75,7 @@ for (const width of [1440, 390])
     await expect(notice).toBeVisible();
     await expect(notice).toContainText(recipient.title);
     await expect(notice).toContainText("調整役が依頼先を確認");
+    await expect(page.locator(".pane-main .chat")).not.toContainText("thread.created");
     const rows = page.locator(".pane-main .thread-start-request");
     await expect(rows.filter({ hasText: running.title })).not.toContainText("起票待ち");
     const wait = rows.filter({ hasText: "資料の再確認" }).locator("summary");

@@ -135,7 +135,7 @@ export function findCard(events: Event[], cardId: string, seq = checkCard(cardId
   if (card.withdrawn !== null)
     throw failure(
       2,
-      `Card withdrawn: ${cardId} — スレッドが答えを待たずに先へ進んだので答えなくてよい`,
+      `Card withdrawn: ${cardId} — ${card.thread === COORD ? "調整役" : "スレッド"}が答えを待たずに先へ進んだので答えなくてよい`,
     );
   if (closedOrFailed(events, card.thread))
     throw failure(

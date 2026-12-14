@@ -17,7 +17,7 @@ import {
 } from "./model/diagnostics.ts";
 import { projectBase } from "./model/routes.ts";
 import { workerThreads } from "./model/status.ts";
-import { AsyncButton, Badge, Button, CopyCommandButton, Icon } from "./ui/index.tsx";
+import { AsyncButton, Badge, Button, CopyCommandButton, Icon, IdText } from "./ui/index.tsx";
 import { useThreadOperation, useWorkspace } from "./workspace-context.ts";
 
 function Recover({
@@ -350,7 +350,9 @@ export function DeliveryStatusBanner({
         noQuestion ||
         display.answer === "pending") && (
         <div className="delivery-reason">
-          <p>{display.summary}</p>
+          <p>
+            <IdText text={display.summary ?? ""} />
+          </p>
         </div>
       )}
       {blockReason}
