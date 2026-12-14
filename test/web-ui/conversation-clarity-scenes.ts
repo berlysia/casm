@@ -109,6 +109,8 @@ export async function openScene(page: Page, path = "") {
   await page.goto(workspace + path);
 }
 
+// A browser may report slightly less than 1 for a box that starts between two pixels.
+const whole = { ratio: 0.98 };
 const mainPane = (page: Page) => page.locator(".pane-main");
 const subPane = (page: Page) => page.locator(".pane-sub");
 
@@ -138,7 +140,7 @@ export const scenes: Scene[] = [
       await showCards(page);
       // The pane is tall enough to hold the rows and the cards together.
       for (const row of await mainPane(page).locator(".thread-start").all())
-        await expect(row).toBeInViewport({ ratio: 1 });
+        await expect(row).toBeInViewport(whole);
       return mainPane(page).screenshot();
     },
   },
@@ -186,10 +188,9 @@ export const scenes: Scene[] = [
     height: 844,
     take: async (page) => {
       await page.getByRole("tab", { name: /スレッド一覧/ }).click();
+      const list = page.locator(".pane-list");
       for (const id of [runningId, waitingId])
-        await expect(page.locator(".pane-list").getByText(id, { exact: true })).toBeInViewport({
-          ratio: 1,
-        });
+        await expect(list.getByText(id, { exact: true })).toBeInViewport(whole);
       return page.screenshot();
     },
   },
@@ -199,19 +200,19 @@ async function showRows(page: Page) {
   const rows = mainPane(page).locator(".thread-start");
   await expect(rows).toHaveCount(2);
   await rows.first().evaluate((row) => row.scrollIntoView({ block: "center" }));
-  for (const row of await rows.all()) await expect(row).toBeInViewport({ ratio: 1 });
+  for (const row of await rows.all()) await expect(row).toBeInViewport(whole);
 }
 
 async function showCards(page: Page) {
   const cards = mainPane(page).locator(".msg-card");
   await expect(cards).toHaveCount(2);
   await cards.last().evaluate((card) => card.scrollIntoView({ block: "end" }));
-  for (const card of await cards.all()) await expect(card).toBeInViewport({ ratio: 1 });
+  for (const card of await cards.all()) await expect(card).toBeInViewport(whole);
 }
 
 async function showEvents(page: Page) {
   for (const text of ["作業の起点を決めました: main", "作業を開始しました"])
-    await expect(subPane(page).getByText(text, { exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(subPane(page).getByText(text, { exact: true })).toBeInViewport(whole);
 }
 
 // One PNG holding every scene, for a check that can keep only one picture.

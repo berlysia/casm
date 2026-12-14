@@ -15,8 +15,11 @@ import {
 } from "./shot-fixture.ts";
 
 test.use({
-  browserName: "firefox",
-  launchOptions: process.env.FIREFOX_BIN ? { executablePath: process.env.FIREFOX_BIN } : {},
+  browserName: process.env.CASM_TEST_CHROMIUM ? "chromium" : "firefox",
+  launchOptions:
+    !process.env.CASM_TEST_CHROMIUM && process.env.FIREFOX_BIN
+      ? { executablePath: process.env.FIREFOX_BIN }
+      : {},
 });
 
 const history = (id: string): Event[] =>
@@ -81,7 +84,7 @@ async function serve(page: Page) {
   });
 }
 
-// Headless Firefox does not draw scrollbars, so measure what would make them appear.
+// Headless browsers do not draw scrollbars, so measure what would make them appear.
 async function expectNoPageScroll(page: Page, state: string) {
   const metrics = await page.evaluate(() => {
     const root = document.documentElement;

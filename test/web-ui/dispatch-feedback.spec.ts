@@ -13,8 +13,11 @@ import {
   thread,
 } from "./shot-fixture.ts";
 test.use({
-  browserName: "firefox",
-  launchOptions: process.env.FIREFOX_BIN ? { executablePath: process.env.FIREFOX_BIN } : {},
+  browserName: process.env.CASM_TEST_CHROMIUM ? "chromium" : "firefox",
+  launchOptions:
+    !process.env.CASM_TEST_CHROMIUM && process.env.FIREFOX_BIN
+      ? { executablePath: process.env.FIREFOX_BIN }
+      : {},
 });
 
 for (const width of [1440, 390])
