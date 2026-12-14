@@ -236,7 +236,10 @@ export function reviewReport(events: Event[], view: ThreadView) {
 // Events delivered to a thread on waking: messages, card answers and (for coord) reports.
 function deliverable(event: Event, thread: string, cards: Map<string, Card>): boolean {
   if (event.kind === "thread.closed" && event.from === COORD) return thread === COORD;
-  if (event.kind === "protocol.rejected" && event.action === "thread.close")
+  if (
+    event.kind === "protocol.rejected" &&
+    (event.action === "thread.close" || event.feedback === true)
+  )
     return thread === COORD && event.thread === COORD;
   if (event.kind === "message" || event.kind === "report") return event.thread === thread;
   // A refused request is news for the coordinator (daily limit, router wait, the person's no).

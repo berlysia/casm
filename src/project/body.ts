@@ -9,6 +9,7 @@ import { basename, join } from "node:path";
 import { atomicWrite, ensurePrivateSubdir, failure, type SessionRecord } from "../state.ts";
 import { filesOf, rasterMime, shelfBytes } from "./files.ts";
 import { pendingProposals } from "./memory.ts";
+import { coordinatorRejection } from "./thread-state.ts";
 import { splitLines } from "./protocol.ts";
 import { isHumanInput, isOpen } from "./derive.ts";
 import type { Card, ThreadView } from "./derive.ts";
@@ -273,6 +274,14 @@ export function eventBody(
   if (event.kind === "protocol.rejected" && event.action === "thread.close")
     return {
       text: head + " [casm hub] 閉じられませんでした。\n" + quote(String(event.reason)),
+      tainted: false,
+    };
+  if (event.kind === "protocol.rejected" && event.feedback === true)
+    return {
+      text:
+        head +
+        " [casm hub] 前の指示を確認し、人への説明を訂正する。受理済みの操作は繰り返さず、必要な分だけ書式や宛先を直す。再開できない場合は別スレッドを検討する。\n" +
+        quote(coordinatorRejection(event)),
       tainted: false,
     };
   if (event.kind === "thread.closed" && event.from === COORD)

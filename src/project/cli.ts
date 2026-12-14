@@ -3,6 +3,7 @@ import { feedbackCommand } from "./feedback.ts";
 import { controlQueue, queueAction } from "./reroute.ts";
 import { createInterface } from "node:readline/promises";
 import { describePlan } from "./types.ts";
+import { projectDiagnostics } from "./diagnostics.ts";
 import { prepareDelivery } from "./delivery.ts";
 import { resolve as resolvePath } from "node:path";
 import { localAgentName } from "../envelope.ts";
@@ -899,9 +900,14 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     checkName(project!);
     const dir = ensureState();
     const events = readEvents(dir, project!);
-    const list = allThreads(dir, project!);
+    const list = allThreads(dir, project!, events);
     if (parsed.flags.has("--json")) json(inboxJson(list, events));
-    else process.stdout.write(inboxText(project!, list, events, readConfig(dir, project!)));
+    else
+      process.stdout.write(
+        inboxText(project!, list, events, readConfig(dir, project!), {
+          diagnostics: projectDiagnostics(dir, project!, events, list),
+        }),
+      );
     return 0;
   },
   web: async (args) => {

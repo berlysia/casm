@@ -12,8 +12,9 @@ import { pickForCaller } from "../src/project/follow.ts";
 import { pick } from "../src/project/web/notify.ts";
 import { deriveAll, decisionsOf } from "../src/project/derive.ts";
 import { diagnoseProject, projectDiagnostics } from "../src/project/diagnostics.ts";
+import { deliverySummary } from "../src/project/coordinator.ts";
 import { sweep } from "../src/project/hub.ts";
-import { inboxJson } from "../src/project/render.ts";
+import { inboxJson, inboxText } from "../src/project/render.ts";
 import { hubRuntime, registerRuntime, setHubSsh } from "../src/project/runtime.ts";
 import {
   append,
@@ -281,6 +282,37 @@ test("requests stay pending through approval until created or refused", (t) => {
   add("thread.refused", { about: refused.seq });
   create(T, { requestSeq: request.seq });
   assert.deepEqual(diagnose().coordinator.pendingRequests, []);
+});
+
+test("inbox shows the diagnosed wait until the request starts", (t) => {
+  const { create, add, diagnose, events } = fixture(t);
+  create();
+  const request = add("thread.requested", { title: "比較作業", agent: "codex" });
+  const render = () =>
+    inboxText("demo", [], events, {}, { diagnostics: diagnose({ activeCount: 1 }) });
+  assert.match(render(), /比較作業.*同時実行枠待ち/);
+  create(T, { requestSeq: request.seq });
+  assert.doesNotMatch(render(), /同時実行枠待ち/);
+});
+
+test("coordinator sees pending dispatches without duplicating created requests", (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const request = append(box.dir, "demo", {
+    kind: "thread.requested",
+    thread: "coord",
+    origin: "agent",
+    agent: "codex",
+    title: "調査依頼",
+  });
+  assert.match(deliverySummary(box.dir, "demo"), /調査依頼.*Hub 起動待ち/);
+  append(box.dir, "demo", {
+    kind: "thread.created",
+    thread: T,
+    origin: "hub",
+    requestSeq: request.seq,
+  });
+  assert.doesNotMatch(deliverySummary(box.dir, "demo"), /調査依頼/);
 });
 
 test("the Hub sweep applies the diagnosed dependency failure and opens the request's approval card once", async (t) => {

@@ -308,13 +308,25 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
   }
 }
 function rejection(context: Context, reason: string, bytes: number): NewEvent {
-  return { kind: "protocol.rejected", origin: "agent", ...base(context), reason, bytes };
+  return {
+    kind: "protocol.rejected",
+    origin: "agent",
+    ...base(context),
+    reason,
+    bytes,
+    ...(context.record.project!.role === "coordinator" &&
+      reason !== "stale session" && { feedback: true }),
+  };
 }
 function rejectOperation(context: Context, proto: Proto, reason: string): NewEvent {
   const event = rejection(context, reason, Buffer.byteLength(PREFIX + JSON.stringify(proto)));
   return proto.kind === "thread.close"
     ? { ...event, action: proto.kind, reason: proto.thread + "　" + reason }
-    : event;
+    : {
+        ...event,
+        action: proto.kind,
+        ...(proto.kind === "thread.send" && { target: proto.thread }),
+      };
 }
 function stale(events: Event[], record: SessionRecord): boolean {
   const session = currentSession(events, record.project!.thread);
@@ -473,7 +485,7 @@ function eventsFor(
   for (const rejected of parsed.rejected)
     out.push({
       ...rejection(context, rejected.reason, rejected.bytes),
-      ...(rejected.reason.startsWith("thread.close: ") && { action: "thread.close" }),
+      ...(rejected.action && { action: rejected.action }),
     });
   if (parsed.feedback) {
     const { casmId, project } = context.record;

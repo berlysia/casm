@@ -167,6 +167,18 @@
     min-width: 0;
   }
 
+  .thread-start-request .thread-start-row:has(.thread-start-wait) {
+    flex-wrap: wrap;
+    padding-block: 0.5rem;
+  }
+  .thread-start-wait {
+    flex-basis: 100%;
+    color: var(--fg);
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   .thread-start-request > p {
     margin: 0.25rem 0.55rem 0;
     overflow-wrap: anywhere;

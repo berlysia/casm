@@ -434,3 +434,76 @@ test("a thread waiting for delivery approval shows in the coordinator pane after
   assert.deepEqual(order.slice(-2), ["delivery:later", "delivery:pushing"]);
   assert.deepEqual(result.waitingDeliveries, ["ready", "later"]);
 });
+
+test("dispatch notice identifies the recipient and the next actor", () => {
+  const coord = view({ thread: "coord", role: "coordinator" });
+  const target = view({ thread: "t-0123abcd", title: "資料の受け渡し" });
+  const denied = event(2, "protocol.rejected", {
+    feedback: true,
+    action: "thread.send",
+    target: target.thread,
+    reason: "起動またはスレッド自体が失敗したため再開できません",
+  });
+  const summary = (workers: ThreadView[], state: ThreadView["state"]) => {
+    const current = { ...coord, state, undelivered: [denied] };
+    const item = coordinatorTimeline(
+      { threads: [current, ...workers] },
+      { view: current, events: [denied] },
+    ).items.find((i) => i.seq === 2);
+    assert.ok(item?.kind === "divider");
+    return item.text;
+  };
+  assert.match(summary([target], "idle"), /資料の受け渡し.*再開できません.*調整役が.*出し直/);
+  assert.match(summary([], "idle"), /t-0123abcd/);
+  assert.match(summary([], "paused"), /調整役.*再開してください/);
+});
+
+test("dispatch wait follows the diagnosed request, even for identical titles", () => {
+  const coord = view({ thread: "coord", role: "coordinator" });
+  const events = [1, 2].map((seq) =>
+    event(seq, "thread.requested", { title: "比較", agent: "codex" }),
+  );
+  const pending = {
+    seq: 2,
+    title: "比較",
+    agent: "codex",
+    cardId: null,
+    reason: "concurrency_full" as const,
+  };
+  const timeline = (threads: ThreadView[]) =>
+    coordinatorTimeline({ threads }, { view: coord, events }, false, {
+      pendingRequests: [pending],
+      block: null,
+    }).items;
+  const rows = timeline([coord]);
+  assert.doesNotMatch(JSON.stringify(rows[0]), /自動/);
+  assert.match(JSON.stringify(rows[1]), /枠が空.*自動/);
+  assert.doesNotMatch(JSON.stringify(timeline([coord, view({ requestSeq: 2 })])), /枠が空/);
+});
+
+test("an undelivered rejection uses the coordinator's diagnosed recovery action", () => {
+  const denied = event(2, "protocol.rejected", {
+    feedback: true,
+    action: "thread.new",
+    reason: "bad title",
+  });
+  const coord = view({ thread: "coord", role: "coordinator", undelivered: [denied] });
+  const diagnostic = {
+    pendingRequests: [],
+    block: {
+      kind: "hub_stopped",
+      action: "start_hub",
+      command: "casm hub run",
+      needsHuman: true,
+      summary: "Hub が停止しています",
+      resolution: "Hub を起動してください。",
+    },
+  } as const;
+  const row = coordinatorTimeline({ threads: [coord] }, { view: coord, events: [denied] }, false, {
+    block: diagnostic.block,
+    pendingRequests: [],
+  }).items[0];
+  assert.ok(row?.kind === "divider");
+  assert.match(row.text, /Hub を起動してください/);
+  assert.doesNotMatch(row.text, /出し直します/);
+});

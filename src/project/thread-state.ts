@@ -21,6 +21,72 @@ const askErrors = new Map([
   ["label carries a hub mark", "選択肢にシステム専用の印が含まれています。"],
 ]);
 
+export const requestLabels = {
+  ssh_locked: "SSH 鍵の解錠待ち",
+  approval_card: "承認待ち",
+  concurrency_full: "同時実行枠待ち",
+  hub_stopped: "Hub 起動待ち",
+  pending_sweep: "次の巡回待ち",
+};
+
+export const requestNext = {
+  concurrency_full: "枠が空き次第、Hub が順番に自動で起動します。",
+  approval_card: "承認カードで判断してください。",
+  hub_stopped: "Hub を起動してください。",
+  ssh_locked: "端末で鍵を解錠すると自動で進みます。",
+  pending_sweep: "次の巡回で Hub が起動条件を確認します。",
+} satisfies Record<keyof typeof requestLabels, string>;
+
+export function coordinatorRejection(
+  event: Event,
+  title?: string,
+  coord?: Pick<ThreadView, "state" | "undelivered">,
+  block?: DiagnosticBlock | null,
+) {
+  const reason = String(event.reason);
+  const target =
+    title && title !== event.target
+      ? "「" + title + "」への"
+      : event.target
+        ? String(event.target) + " への"
+        : "";
+  const operation =
+    event.action === "thread.send"
+      ? target + "追加の依頼"
+      : event.action === "thread.new"
+        ? "スレッドの作成"
+        : "調整役の指示";
+  const hints: Record<string, string> = {
+    "not JSON": "JSON を読み取れません。引用符や改行を確認し、1 行に収めてください。",
+    "misplaced prefix": "行頭に @casm と半角空白を置いてください。",
+    "bad title": "題は 1〜80 文字にしてください。",
+    "bad brief": "依頼文は 1〜16000 文字にしてください。",
+    "thread is done or failed": "終了または失敗した宛先です。別の依頼先を選んでください。",
+    "unknown thread": "宛先が見つかりません。スレッドの識別子を確認してください。",
+    "bad thread": "宛先には t- で始まるスレッドの識別子を指定してください。",
+    "auto needs work and size": "自動選択には作業の種類と規模を指定してください。",
+    "agent not allowed": "プロジェクトで使える担当を指定してください。",
+  };
+  const detail = reason.startsWith("unknown key ")
+    ? "未対応の項目を取り除いてください。"
+    : Object.hasOwn(hints, reason)
+      ? hints[reason]!
+      : reason.slice(0, 500);
+  const pending = coord?.undelivered.some((item) => item.seq === event.seq);
+  const next =
+    pending && block?.needsHuman
+      ? block.resolution
+      : pending && coord?.state === "paused"
+        ? "調整役にメッセージを送って再開してください。"
+        : undefined;
+  const followup =
+    next ??
+    (event.action === "thread.send"
+      ? "調整役が依頼先を確認し、必要なら出し直します。"
+      : "調整役が内容を確認し、必要なら修正して出し直します。");
+  return operation + "は受理されませんでした。" + detail.replace(/。?$/, "。") + followup;
+}
+
 export function rejectionNotice(reason: string) {
   const code = reason.replace(/^ask: /, "");
   const length = /^question length (\d+) \((\d+)-(\d+)\)$/.exec(code);

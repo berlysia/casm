@@ -1,4 +1,9 @@
-import { rejectionNotice } from "../../../thread-state.ts";
+import {
+  coordinatorRejection,
+  rejectionNotice,
+  requestLabels,
+  requestNext,
+} from "../../../thread-state.ts";
 import type {
   Attachment,
   Card,
@@ -7,7 +12,13 @@ import type {
   QueueMessageState,
   ThreadView,
 } from "../../../types.ts";
-import type { InboxResponse, ThreadResponse } from "../../types.ts";
+import type {
+  InboxResponse,
+  ThreadResponse,
+  PendingRequestItem,
+  DiagnosticsResponse,
+  DiagnosticBlock,
+} from "../../types.ts";
 import { awaitsDeliveryApproval, isCardAnswerable, isCardOpen } from "./cards.ts";
 import { displayLabel, stateLabel, verdictLabel } from "./status.ts";
 import { clip } from "./text.ts";
@@ -39,7 +50,7 @@ type CardOwner = Pick<ThreadView, "thread" | "role" | "title" | "state">;
 export type DeliveryOwner = CardOwner & Pick<ThreadView, "branch" | "targetRef" | "delivery">;
 export type DividerAction =
   | { kind: "thread"; thread: string; label: string }
-  | { kind: "thread-request"; title: string; agent: string | null }
+  | { kind: "thread-request"; title: string; agent: string | null; wait?: string }
   | { kind: "diff" }
   | { kind: "file"; path: string };
 export type ThreadMention = { thread: string; title: string };
@@ -246,6 +257,9 @@ function coordinatorEvent(
   event: Event,
   owners: ReadonlyMap<string, CardOwner>,
   pending: ReadonlySet<number>,
+  request: PendingRequestItem | undefined,
+  coord: ThreadView,
+  block?: DiagnosticBlock | null,
 ): ConversationItem | null {
   switch (event.kind) {
     case "message":
@@ -274,10 +288,20 @@ function coordinatorEvent(
       const title = String(event.title || agent || "");
       return divider(event, "調整役がスレッドを手配　" + title, null, {
         kind: "thread-request",
+        ...(request && {
+          wait: requestLabels[request.reason] + "。" + requestNext[request.reason],
+        }),
         title,
         agent,
       });
     }
+    case "protocol.rejected":
+      if (event.feedback !== true) return logItem(event);
+      return divider(
+        event,
+        coordinatorRejection(event, owners.get(String(event.target))?.title, coord, block),
+        "failed",
+      );
     case "thread.refused":
       return divider(event, `スレッドの手配が見送られました${reasonSuffix(event)}`, "failed");
     case "coordinator.failed":
@@ -336,6 +360,7 @@ export function coordinatorTimeline(
   inbox: Pick<InboxResponse, "threads">,
   { view, events }: Pick<ThreadResponse, "view" | "events">,
   showDetail = false,
+  diagnostic?: Pick<DiagnosticsResponse["coordinator"], "pendingRequests" | "block">,
 ): Conversation & { waitingCards: Card[]; waitingDeliveries: string[] } {
   const owners = new Map(inbox.threads.map((t) => [t.thread, t]));
   const pending = new Set((view.undelivered ?? []).map((e) => e.seq));
@@ -343,8 +368,22 @@ export function coordinatorTimeline(
   const waitingCards: Card[] = [];
   const waitingDeliveries: string[] = [];
   const list = Array.isArray(events) ? events : [];
+  const waiting = new Map(diagnostic?.pendingRequests.map((r) => [r.seq, r]));
+  // The conversation can refresh before the diagnostics response.
+  if (waiting.size) {
+    for (const owner of inbox.threads)
+      if (owner.requestSeq != null) waiting.delete(owner.requestSeq);
+    for (const item of list) if (item.kind === "thread.refused") waiting.delete(Number(item.about));
+  }
   for (const event of list) {
-    const item = coordinatorEvent(event, owners, pending);
+    const item = coordinatorEvent(
+      event,
+      owners,
+      pending,
+      waiting.get(event.seq),
+      view,
+      diagnostic?.block,
+    );
     if (item) items.push(item);
   }
 

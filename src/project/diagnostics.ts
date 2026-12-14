@@ -506,11 +506,15 @@ export function diagnoseProject(
   };
 }
 
-export function projectDiagnostics(dir: string, project: string): DiagnosticsResponse {
+export function projectDiagnostics(
+  dir: string,
+  project: string,
+  events = readEvents(dir, project),
+  views?: ThreadView[],
+): DiagnosticsResponse {
   const config = readConfig(dir, project);
-  const events = readEvents(dir, project);
   const lookup = recordLookup(dir);
-  const list = deriveAll(events, lookup);
+  const list = views ?? deriveAll(events, lookup);
   const runtime = hubRuntime(dir);
   const titles = new Map([[project, new Map(list.map((v) => [v.thread, v.title]))]]);
   const { slots, workers } = activeSlots(
