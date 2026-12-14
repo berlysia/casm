@@ -299,6 +299,8 @@ for (const scenario of ["ui", "conflict", "rejected", "budget"] as const) {
               : /ラスタ画像/,
         );
       }
+      // Only the worker can emit READY. A coordinator emitting it generates a new rejection.
+      box.setResult("ok");
       assert.equal(await sweep(), 1);
       assert.equal(threadView(box.dir, "demo", "coord").turns, 2);
       const prompt = box.logs().at(-1)!.args.at(-1)!;
