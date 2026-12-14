@@ -205,6 +205,9 @@ export function putFromBranch(
   const target = shelfPath(path);
   const source = shelfPath(from);
   if (target === null || source === null) return "bad path";
+  // Reserve the thread-root entry even before capture, including directory creation
+  // and case variants on case-insensitive filesystems.
+  if (/^verify-[0-9]+\.png(?:\/|$)/i.test(target)) return "reserved verify screenshot path";
   const { repo, branch } = record.worktree;
   const tree = git(repo, ["ls-tree", branch, "--", source]);
   const entry = tree.stdout.toString().trim();

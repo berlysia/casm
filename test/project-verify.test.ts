@@ -10,7 +10,8 @@ import { runHub } from "../src/project/hub.ts";
 import { projectPath, readConfig, readEvents, setVerify, validVerify } from "../src/project/store.ts";
 import type { Event } from "../src/project/store.ts";
 import { newThread, recordLookup, threadView } from "../src/project/thread.ts";
-import { putVerifyScreenshot, shelfBytes } from "../src/project/files.ts";
+import { putFromBranch, putVerifyScreenshot, shelfBytes } from "../src/project/files.ts";
+import type { SessionRecord } from "../src/state.ts";
 import {
   runVerifyCommand,
   verifiedFor,
@@ -376,6 +377,56 @@ test("capture mode stores a hub receipt and the exact bytes under the thread", (
     assert.equal(image.commit, started.commit);
     assert.deepEqual(shelfBytes(dir, "demo", String(image.path)), data);
     assert.throws(() => putVerifyScreenshot(dir, "demo", { ...started, about: "../" }, data));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("capture mode reserves the screenshot before and after the hub writes it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "casm-shelf-"));
+  try {
+    mkdirSync(join(dir, "projects", "demo"), { mode: 0o700, recursive: true });
+    const thread = "t-12345678";
+    const record = {
+      mode: "worktree",
+      project: { name: "demo", thread },
+      worktree: { repo: process.cwd(), branch: "HEAD" },
+    } as SessionRecord;
+    const put = (path: string) => putFromBranch(dir, record, path, "package.json", false);
+    const reject = () => {
+      for (const path of [
+        "verify-42.png",
+        "VeRiFy-42.PnG",
+        "VERIFY-42.PNG/child",
+        "verify-00042.png",
+      ])
+        assert.equal(put(path), "reserved verify screenshot path", path);
+      for (const path of [
+        "./verify-42.png",
+        "tmp/../verify-42.png",
+        "/verify-42.png",
+        "tmp\\..\\verify-42.png",
+        "verify-42.png//child",
+      ])
+        assert.equal(put(path), "bad path", path);
+    };
+    reject();
+    assert.equal(shelfBytes(dir, "demo", thread + "/verify-42.png"), null);
+    const data = Buffer.from(png, "base64");
+    putVerifyScreenshot(
+      dir,
+      "demo",
+      { v: 1, seq: 42, at: "", kind: "verify.started", origin: "hub", about: thread },
+      data,
+    );
+    reject();
+    const expected = git(".", "show", "HEAD:package.json");
+    for (const path of ["summary.json", "verify-result.png", "archive/verify-42.png"]) {
+      const result = put(path);
+      assert.equal(typeof result, "object", String(result));
+      assert.equal(shelfBytes(dir, "demo", thread + "/" + path)?.toString().trim(), expected);
+    }
+    assert.deepEqual(shelfBytes(dir, "demo", thread + "/verify-42.png"), data);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
