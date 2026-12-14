@@ -17,8 +17,8 @@ casm project verify casm-ui --timeout 1800 --screenshot -- /bin/sh -ec '
   pnpm run build:web >&2
   pnpm run typecheck >&2
   pnpm run lint >&2
-  node --test --test-timeout=60000 test/project-auto-policy.test.ts test/web-decisions-api.test.ts test/project-cli-help.test.ts test/project-verify.test.ts test/project-diagnostics.test.ts test/web-model-content.test.ts test/web-model-status.test.ts test/web-model-timeline.test.ts test/web-server.test.ts >&2
-  specs=$(grep -l CASM_TEST_CHROMIUM test/web-ui/*.spec.ts)
+  node --test --test-timeout=60000 test/project-auto-policy.test.ts test/web-decisions-api.test.ts test/project-cli-help.test.ts test/project-verify.test.ts test/project-diagnostics.test.ts test/web-model-content.test.ts test/web-model-status.test.ts test/web-model-timeline.test.ts test/web-server.test.ts test/web-css.test.ts test/project-state.test.ts >&2
+  specs="test/web-ui/layout.spec.ts test/web-ui/rendering.spec.ts $(grep -l CASM_TEST_CHROMIUM test/web-ui/*.spec.ts)"
   pnpm run test:web $specs >&2
   node test/web-ui/verify-shot.ts
 '
@@ -35,7 +35,7 @@ casm project verify casm-ui -- /bin/sh -ec 'pnpm install --frozen-lockfile && no
 ## ブラウザと対象の画面テスト
 
 - 指定がなければ Firefox を使います。`CASM_TEST_CHROMIUM=1` を付けると、切り替えに対応した画面テストと撮影が Chromium で動きます。上のコマンドは Chromium を使います。
-- コマンドは、`CASM_TEST_CHROMIUM` を参照する `test/web-ui/*.spec.ts` をすべて実行します。枝にないテストは対象になりません。該当が 1 つもなければ失敗します。
+- コマンドは、`CASM_TEST_CHROMIUM` を参照する `test/web-ui/*.spec.ts` をすべて実行します。切り替えがなくても Chromium で動く `layout.spec.ts` と `rendering.spec.ts` も加えます。切り替えに対応したテストが 1 つもなければ失敗します。
 - 画面テストを検査に加えるときは、`test/web-ui/decisions.spec.ts` の `test.use` にある `browserName` と `launchOptions` の書き方に合わせます。設定の変更は要りません。
 
 ## 撮る画面を足す
@@ -53,7 +53,7 @@ casm project verify casm-ui -- /bin/sh -ec 'pnpm install --frozen-lockfile && no
 - **worktree の外への書き込み**: 上のブラウザに加えて、pnpm の保管庫とキャッシュ、一時フォルダーに書き込みます。
 - **worktree の中への書き込み**: `node_modules`、`.web-dist`、`.tmp` に書き込みます。どれも Git の対象外です。
 - **納品時**: hub が casm の状態フォルダーに一時的な複製を作り、依存の導入からやり直します。複製は検査後に消えます。
-- **ポート**: `web-server.test.ts` が 127.0.0.1 のポートを一時的に開きます。
+- **ポート**: `web-server.test.ts` と一部の画面テストが 127.0.0.1 のポートを一時的に開きます。
 
 ## 最初の実行で確かめること
 
