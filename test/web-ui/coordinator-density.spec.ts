@@ -128,7 +128,15 @@ for (const width of [360, 390]) {
     expect(statusHeight).toBeLessThanOrEqual(44);
     expect(closedHeight).toBeGreaterThanOrEqual(390);
     expect(rowHeight).toBeLessThanOrEqual(34);
-    expect((await requested.boundingBox())!.height).toBeLessThanOrEqual(30);
+    // The reason for the wait has its own lines below; the request itself stays on one.
+    await expect(requested.locator(".thread-start-wait")).toBeVisible();
+    const line = await requested
+      .locator("summary > :not(.thread-start-wait)")
+      .evaluateAll((parts) => {
+        const boxes = parts.map((part) => part.getBoundingClientRect());
+        return Math.max(...boxes.map((b) => b.bottom)) - Math.min(...boxes.map((b) => b.top));
+      });
+    expect(line).toBeLessThanOrEqual(30);
     await expect(summary).toHaveCSS("display", "flex");
     await expect(requested.locator("summary")).toHaveCSS("display", "flex");
     await expect(row).toContainText("codex");
