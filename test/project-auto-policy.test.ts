@@ -17,7 +17,7 @@ import { resumeDeliveries } from "../src/project/delivery.ts";
 import { startVerifies, verifyOf } from "../src/project/verify.ts";
 import { snapshot } from "../src/worktree.ts";
 import { readRecord, saveRecord } from "../src/state.ts";
-import { git, until } from "./helpers.ts";
+import { cli, git, until } from "./helpers.ts";
 import { putFromBranch } from "../src/project/files.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -561,11 +561,32 @@ test("hold survives policy changes and fresh reads, prepares before preview and 
   assert.equal(w.view().state, "done");
 });
 
+test("hold survives separate hub processes and release resumes automatic delivery", async (t) => {
+  const w = await fixture(t);
+  const { recordHold } = await import("../src/project/hold.ts");
+  enableAuto(w);
+  const held = recordHold(w.dir, "demo", w.thread, true, "画像を確認", { assurance: "tty" });
+  const sweep = async () => {
+    const result = await cli(w.env, ["hub", "run", "--project", "demo", "--once"]);
+    assert.equal(result.code, 0, result.stderr);
+    await settle(w.dir);
+  };
+  await sweep();
+  await sweep();
+  assert.equal(w.view().deliveryHold?.seq, held.seq);
+  assert.equal(w.events().some((e) => e.kind === "delivery.approved"), false);
+  assert.equal(git(w.repo, "--git-dir=" + w.bare, "rev-parse", "trunk"), w.initial);
+  recordHold(w.dir, "demo", w.thread, false, undefined, { assurance: "tty" });
+  await sweep();
+  assert.equal(w.view().state, "done");
+});
+
 test("hold revokes pending automatic approval until released", async (t) => {
   const w = await fixture(t);
   enableAuto(w);
   w.run({ WAIT_CHECKS: "1" });
   assert.equal(w.view().delivery?.stage, "checks");
+  assert.equal(w.events().some((e) => e.kind === "delivery.publishing"), false);
   const { recordHold } = await import("../src/project/hold.ts");
   recordHold(w.dir, "demo", w.thread, true, "確認", { assurance: "tty" });
   w.run();
@@ -574,6 +595,13 @@ test("hold revokes pending automatic approval until released", async (t) => {
   recordHold(w.dir, "demo", w.thread, false, undefined, { assurance: "tty" });
   w.run();
   assert.equal(w.view().state, "done");
+  const events = w.events();
+  const approval = events.findLast((e) => e.kind === "delivery.approved")!;
+  const publishing = events.find((e) => e.kind === "delivery.publishing")!;
+  const merged = events.find((e) => e.kind === "delivery.progress" && e.stage === "merged")!;
+  assert.equal(publishing.thread, w.thread);
+  assert.equal(publishing.approval, approval.seq);
+  assert.ok(approval.seq < publishing.seq && publishing.seq < merged.seq);
 });
 
 test("hold refuses an old live hub at creation and for existing threads", async (t) => {

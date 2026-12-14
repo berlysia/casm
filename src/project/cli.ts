@@ -271,6 +271,8 @@ ${START}
   casm thread new <project> <agent> [--hold [--hold-reason <t>]] [--title <t>] [--after <thread>]... [--read-only|--in-place]
                   [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
       --hold はこの案件だけ納品前に本人が確認。検査・撮影は通常どおり進む
+      --hold では本人確認のため標準入力と標準エラーに端末が必要です。
+      パイプやリダイレクトを使わず、自分の端末で --hold -- "依頼文" のように引数で渡します。
   casm thread target <project> <thread> <ref>
   casm thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--plan <id>]   （本人のみ）
       adopted は納品案を表示。--plan <id> で承認すると hub が既定の枝へ納品し、枝と worktree を削除する
@@ -745,7 +747,15 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       const after = parsed.values["--after"] ?? [];
       for (const id of after) checkThread(id, false);
       const hold = parsed.flags.has("--hold");
-      if (hold) requireHuman(process.env, tty(), "thread new --hold");
+      if (hold) {
+        const terminal = tty();
+        if (parsed.stdinBody && !terminal.stdin)
+          throw failure(
+            13,
+            'thread new --hold は本人確認のため標準入力と標準エラーに端末が必要です。パイプやリダイレクトを使わず、自分の端末で --hold -- "依頼文" のように引数で渡してください。',
+          );
+        requireHuman(process.env, terminal, "thread new --hold");
+      }
       if (!hold && value(parsed, "--hold-reason") !== undefined)
         throw failure(2, "--hold-reason needs --hold");
       const created = await newThread(dir, process.env, {

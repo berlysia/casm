@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { append, readEvents, readConfig } from "../src/project/store.ts";
 import { controlQueue } from "../src/project/reroute.ts";
+import { recordHold } from "../src/project/hold.ts";
 import { deliveryGate } from "../src/project/derive.ts";
 import { threadDisplay } from "../src/project/thread-state.ts";
 import { approvedDelivery, pendingInputReason } from "../src/project/delivery-state.ts";
@@ -221,6 +222,22 @@ test("CLI refuses non-terminal queue operations", async (t) => {
   const seq = b.send().seq;
   for (const action of ["withdraw", "reroute"])
     assert.equal((await cli(b.env, ["thread", action, "demo", thread, String(seq)])).code, 13);
+});
+
+test("reroute carries the hold and its reason into the new waiting thread", async (t) => {
+  const b = setup();
+  t.after(b.cleanup);
+  recordHold(b.dir, "demo", thread, true, "画像を確認", tty);
+  const moved = b.move(b.send().seq);
+  assert.equal(await processRequests(b.dir, b.env, "demo", readConfig(b.dir, "demo")), 1);
+  const created = b.events().find(
+    (e) => e.kind === "thread.created" && e.requestSeq === moved.requestSeq,
+  );
+  assert.ok(created?.thread);
+  assert.notEqual(created.thread, thread);
+  const next = threadView(b.dir, "demo", created.thread);
+  assert.equal(next.state, "waiting");
+  assert.equal(next.deliveryHold?.reason, "画像を確認");
 });
 
 test("immediate reroute launches even while source is waiting; old prompt cannot claim it", async (t) => {

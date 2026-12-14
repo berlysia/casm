@@ -86,6 +86,11 @@ function ThreadRow({ t }: { t: ThreadView }) {
         <div className="thread-row-meta">
           <span className="id-text">{t.thread}</span>
           <AgentModel agent={t.agent} model={t.model} effort={t.effort} className="" />
+          {t.deliveryHold && t.state !== "done" && (
+            <Badge tone="amber" className="whitespace-nowrap">
+              納品前確認
+            </Badge>
+          )}
           {label ? (
             <ThreadProcessingBadge id={t.thread} />
           ) : (

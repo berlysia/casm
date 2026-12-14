@@ -70,6 +70,12 @@ for (const mode of ["manual", "auto"] as const)
       }
       w.run();
       assert.equal(w.view().state, "done", JSON.stringify(w.events().at(-1)));
+      const publishing = w.events().filter((e) => e.kind === "delivery.publishing");
+      assert.equal(publishing.length, mode === "auto" ? 1 : 0);
+      if (mode === "auto") {
+        const approval = w.events().find((e) => e.kind === "delivery.approved")!;
+        assert.equal(publishing[0]?.approval, approval.seq);
+      }
       assert.equal(
         git(w.repo, "--git-dir=" + w.bare, "show", "-s", "--format=%P", "trunk"),
         w.initial + " " + p.head,
