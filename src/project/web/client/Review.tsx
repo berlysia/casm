@@ -14,7 +14,7 @@ import { describePlan, planGroups, type DeliveryPlan, type PlanRow } from "../..
 import type { ThreadResponse } from "../types.ts";
 import { SanitizedDiff } from "./SanitizedContent.tsx";
 import { useStatus } from "./Shell.tsx";
-import { actionError, api, projectKey, threadBase } from "./data.ts";
+import { actionError, api, projectKey, sign, threadBase } from "./data.ts";
 import { diffCounts, diffFiles, patchFiles } from "./model/diff.ts";
 import { Shots } from "./ShelfSlides.tsx";
 import { VERDICTS } from "./model/status.ts";
@@ -191,6 +191,75 @@ function Patch({
 }
 
 const LONG_PATCH_LINES = 80;
+
+function DeliveryHold({ data }: { data: ThreadResponse }) {
+  const { archived, project, signing, setSigning, passkey, runThreadAction, threadSwitching } =
+    useWorkspace();
+  const { thread, deliveryHold: held, state } = data.view;
+  const { action } = useThreadOperation(thread);
+  const cache = useQueryClient();
+  const say = useStatus();
+  if (state === "done") return null;
+  // A hub waiting for PR checks can still relinquish automatic approval.
+  const disabled = archived || signing || threadSwitching || !!action;
+  return (
+    <form
+      key={thread}
+      className="panel space-y-2 small"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (disabled || passkey.current) return;
+        const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
+        await runThreadAction(thread, "hold", async () => {
+          const url = threadBase(project, thread) + "/hold";
+          const controller = new AbortController();
+          try {
+            if (held) {
+              passkey.current = controller;
+              setSigning(true);
+              const credential = await sign(url + "-challenge", { seq: held.seq }, controller.signal);
+              controller.signal.throwIfAborted();
+              await api(url, { hold: false, credential });
+            } else {
+              await api(url, { hold: true, reason: reason || undefined });
+            }
+            say(held ? "納品前確認を解除しました" : "納品前確認を指定しました", "ok");
+          } catch (error) {
+            say(actionError("納品前確認を変更できませんでした　", error), "error");
+          } finally {
+            if (held) {
+              passkey.current = null;
+              setSigning(false);
+            }
+            await cache.invalidateQueries({ queryKey: projectKey(project) });
+          }
+        });
+      }}
+    >
+      {held ? (
+        <>
+          <strong>納品前確認を指定中</strong>
+          {held.reason && <p className="[overflow-wrap:anywhere]">{held.reason}</p>}
+          <p>このまま納品案を承認できます。解除すると、auto の場合は自動納品が再開します。</p>
+        </>
+      ) : (
+        <label>
+          納品前に本人が確認する理由（任意）
+          <input className="mt-1" name="reason" maxLength={500} disabled={disabled} />
+        </label>
+      )}
+      <Button
+        type="submit"
+        variant="secondary"
+        size="sm"
+        disabled={disabled}
+        pending={action === "hold" ? "変更中…" : undefined}
+      >
+        {held ? "passkey で納品前確認を解除" : "この案件だけ納品前に確認する"}
+      </Button>
+    </form>
+  );
+}
 
 function TargetRef({ data, disabled }: { data: ThreadResponse; disabled: boolean }) {
   const { project, runThreadAction } = useWorkspace();
@@ -377,6 +446,7 @@ function PlanView({ plan }: { plan: DeliveryPlan }) {
 export function DiffSection({ data }: { data: ThreadResponse }) {
   return (
     <>
+      <DeliveryHold data={data} />
       <Shots data={data} imagesOnly />
       {data.diff ? (
         <Patch diff={data.diff} data={data} />
@@ -405,6 +475,7 @@ export function CloseSection({ data }: { data: ThreadResponse }) {
   const { disabled, close, action } = useThreadClose(data.view.thread, threadSwitching);
   return (
     <>
+      <DeliveryHold data={data} />
       <MergeBox data={data} />
       <div className="panel space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">

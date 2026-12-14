@@ -107,6 +107,7 @@ export function versions(root = source) {
 
 type Runtime = Partial<Limits> & {
   target: Target;
+  deliveryHold?: boolean;
   sshWait?: SshRuntime;
   pid: number;
   processStart: string;
@@ -154,6 +155,12 @@ function live(dir: string, target: Target) {
 
 export function hubRuntime(dir: string) {
   return live(dir, "hub");
+}
+
+export function requireHoldSupport(dir: string) {
+  const hub = hubRuntime(dir);
+  if (hub ? !hub.deliveryHold : keyedLockHeld(dir, "casm-hub"))
+    throw failure(4, "納品前確認に対応する hub を確認できません。hub を更新して再起動してください");
 }
 
 export function systemStatus(dir: string, root = source) {
@@ -241,6 +248,7 @@ export function registerRuntime(
   const record: Runtime = {
     target,
     ...extra,
+    ...(target === "hub" && { deliveryHold: true }),
     pid: process.pid,
     processStart: start,
     generation: randomUUID(),

@@ -48,7 +48,12 @@ export function deliverySummary(dir: string, project: string): string {
     ? projectDiagnostics(dir, project, events, views).coordinator.pendingRequests
     : [];
   const outstanding = views.map((view) => {
-    if (!automatic || view.delivery?.stage !== "review" || view.state !== "review_ready")
+    if (
+      view.deliveryHold ||
+      !automatic ||
+      view.delivery?.stage !== "review" ||
+      view.state !== "review_ready"
+    )
       return view;
     const decision = deliveryGate(events, view.thread, view.undelivered.length > 0);
     if (view.delivery.reason) return view;
@@ -68,6 +73,11 @@ export function deliverySummary(dir: string, project: string): string {
   return [
     "[casm hub] 未納品の残作業（案件・次の一手・担当）",
     `[casm hub] 現在の納品方針は ${automatic ? "auto" : "manual"}。ホスト検査は${!config.verify ? "未設定" : config.verify.screenshot ? "撮影あり" : "撮影なし"}。この Hub は verify --screenshot に対応しています。`,
+    ...views.flatMap((v) =>
+      v.deliveryHold && v.state !== "done"
+        ? [quote(v.thread + " 納品前に本人が確認　" + (v.deliveryHold.reason ?? ""))]
+        : [],
+    ),
     ...views
       .filter((v) => v.role === "thread" && v.state === "blocked")
       .map((v) => quote(v.thread + " 待ち先 " + (v.waitFor ?? "unknown"))),
@@ -439,6 +449,7 @@ export async function processRequests(
           origin: "hub",
           from: COORD,
           requestSeq: request.seq,
+          ...(request.hold === true && { hold: true, holdReason: request.holdReason }),
           ...(request.waitDelivery === true && { waitDelivery: true }),
           ...(card?.answered ? { spawnApproval: card.answered.seq } : {}),
           ...(Array.isArray(request.after) ? { after: request.after as string[] } : {}),

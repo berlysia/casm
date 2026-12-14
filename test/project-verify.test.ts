@@ -554,3 +554,38 @@ test("a tainted review with a fake image queues only one return across sweeps", 
     box.cleanup();
   }
 });
+
+test("hold prepares the new base before inherited checks and screenshot, including another sweep", async (t) => {
+  const { fixture } = await import("./project-delivery-fixture.ts");
+  const { append, policyOf, setPolicy } = await import("../src/project/store.ts");
+  const { recordHold } = await import("../src/project/hold.ts");
+  const w = await fixture(t);
+  const config = readConfig(w.dir, "demo");
+  setPolicy(
+    w.dir,
+    "demo",
+    { ...policyOf(config), delivery: { mode: "auto" } },
+    { assurance: "tty" },
+    { ...config, policyRevision: config.policyRevision ?? 0 },
+  );
+  recordHold(w.dir, "demo", w.thread, true, "画面の確認", { assurance: "tty" });
+  append(w.dir, "demo", {
+    kind: "post", thread: w.thread, origin: "agent", tainted: true, taintSource: "inherited",
+  });
+  const base = w.advance("updated");
+  const current = setVerify(w.dir, "demo", {
+    command: node(`process.stdout.write(Buffer.from('${png}', 'base64'))`),
+    screenshot: true,
+  });
+  const sweep = () => runHub(w.dir, w.env, { ...hubOnce, maxConcurrent: 0 });
+  await sweep();
+  const result = await finished(w, w.thread);
+  const head = w.view().delivery!.head!;
+  assert.equal(git(w.tree.path, "rev-parse", head + "^2"), base);
+  assert.ok(verifiedFor(w.events(), w.thread, head, current));
+  assert.ok(result.screenshot);
+  await sweep();
+  assert.equal(w.plan().head, head);
+  assert.equal(w.events().filter((e) => e.kind === "verify.started").length, 1);
+  assert.equal(w.events().some((e) => e.kind === "delivery.approved"), false);
+});

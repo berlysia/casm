@@ -85,6 +85,21 @@ test("decision rows, summary, signed policy scope and replay", async (t) => {
   const token = createEnrollToken(box.dir);
   const enrollment = await webJson(server, "/api/enroll/options", { token });
   await webJson(server, "/api/enroll", { token, credential: auth.register(enrollment.challenge) });
+  const thread = "t-12345678";
+  append(box.dir, "demo", { kind: "thread.created", origin: "human", thread, mode: "worktree" });
+  const path = base + "threads/" + thread + "/hold";
+  const held = await webJson(server, path, { hold: true, reason: "画像" });
+  await assert.rejects(webJson(server, path, { hold: false }), /credential|passkey|challenge/i);
+  const release = await webJson(server, path + "-challenge", { seq: held.seq });
+  await webJson(server, path, { hold: true, reason: "再確認" });
+  await assert.rejects(
+    webJson(server, path, { hold: false, credential: auth.assert(release.challenge) }),
+    /指定が変わりました/,
+  );
+  const seq = readEvents(box.dir, "demo").at(-1)!.seq;
+  const fresh = await webJson(server, path + "-challenge", { seq });
+  await webJson(server, path, { hold: false, credential: auth.assert(fresh.challenge) });
+  assert.equal(readEvents(box.dir, "demo").at(-1)?.hold, false);
   const stale = await webJson(server, base + "policy-challenge", initial);
   const { challenge } = await webJson(server, base + "policy-challenge", policy);
   const body = {
@@ -252,4 +267,34 @@ test("manual delivery is visible from coordinator review until the signed plan i
   w.approve(plan.id);
   assert.deepEqual(await automation(), { state: "approved" });
   assert.equal((await webJson(server, path)).counts.total, 0);
+});
+
+test("coordinator can request hold at creation and later, but cannot release it", async (t) => {
+  const { processRequests } = await import("../src/project/coordinator.ts");
+  const { threadView } = await import("../src/project/thread.ts");
+  const box = projectBox({}, { agents: ["codex"] });
+  t.after(box.cleanup);
+  const coord = findRecord(box.dir, parentRecord(box.dir, null))!;
+  coord.project = { name: "demo", role: "coordinator", thread: "coord" };
+  const add = (fields: object) =>
+    append(box.dir, "demo", { kind: "thread.created", origin: "hub", ...fields });
+  add({ thread: "coord", casmId: coord.casmId });
+  const thread = "t-12345678";
+  add({ thread, awaitingBase: true });
+  const send = (fields: object) =>
+    ingestLive(box.dir, coord, "@casm " + JSON.stringify(fields), false, { bytes: 0, lines: 0 }, new Map());
+  assert.ok(send({ kind: "thread.hold", thread, reason: "既存" }));
+  assert.equal(threadView(box.dir, "demo", thread).deliveryHold?.reason, "既存");
+  assert.ok(send({ kind: "thread.hold", thread, hold: false }));
+  assert.equal(readEvents(box.dir, "demo").at(-1)?.kind, "protocol.rejected");
+  assert.equal(threadView(box.dir, "demo", thread).deliveryHold?.reason, "既存");
+  assert.ok(send({
+    kind: "thread.new", title: "新規", brief: "作業", agent: "codex",
+    mode: "read-only", after: [thread], hold: true, holdReason: "起票時",
+  }));
+  assert.equal(await processRequests(box.dir, box.env, "demo", readConfig(box.dir, "demo")), 1);
+  const events = readEvents(box.dir, "demo");
+  const created = events.findLast((e) => e.kind === "thread.created")!;
+  assert.equal(events.find((e) => e.seq === created.seq + 1)?.kind, "delivery.hold");
+  assert.equal(threadView(box.dir, "demo", created.thread!).deliveryHold?.reason, "起票時");
 });

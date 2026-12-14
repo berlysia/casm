@@ -99,6 +99,7 @@ export function queueOperation(
   const request: NewEvent = {
     ...common,
     kind: "message.rerouted",
+    ...(view.deliveryHold && { hold: true, holdReason: view.deliveryHold.reason ?? undefined }),
     agent,
     mode: source?.mode === "read-only" ? "read-only" : "worktree",
     title: ("続き｜" + view.title).slice(0, 80),

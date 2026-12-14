@@ -146,6 +146,7 @@ export function inboxText(
       const marks = [
         block && (view.state === "waiting" || view.undelivered.length) ? line(block.summary) : null,
         view.closedFailed ? FAILED_CLOSE_LABEL : null,
+        view.deliveryHold ? line("納品前に本人が確認　" + (view.deliveryHold.reason ?? "")) : null,
         view.delivery
           ? line(view.delivery.label + (view.delivery.reason ? " " + view.delivery.reason : ""))
           : null,
@@ -193,6 +194,7 @@ export function threadListText(list: ThreadView[], project = "<プロジェク�
       const openCards = view.cards.filter(isOpen);
       const marks = [
         view.closedFailed ? FAILED_CLOSE_LABEL : null,
+        view.deliveryHold ? line("納品前に本人が確認　" + (view.deliveryHold.reason ?? "")) : null,
         view.delivery
           ? line(view.delivery.label + (view.delivery.reason ? " " + view.delivery.reason : ""))
           : null,
@@ -220,6 +222,7 @@ export function threadListJson(list: ThreadView[]): object[] {
       model: view.model,
       effort: view.effort,
       title: view.title,
+      ...(view.deliveryHold && { deliveryHold: view.deliveryHold }),
       ...(view.delivery && { delivery: view.delivery }),
       createdAt: view.createdAt,
       tainted: view.tainted,
@@ -271,6 +274,10 @@ function eventSummary(event: Event): string {
       return [field("title"), field("agent"), field("mode")].filter(Boolean).join("  ");
     case "card.answered":
       return `${field("card")} ${field("option")}（${field("label")}）`;
+    case "delivery.hold":
+      return (event.hold ? "納品前に本人が確認" : "納品前確認を解除") + "　" + field("reason");
+    case "delivery.publishing":
+      return "既定の枝への取り込みを開始";
     case "thread.reviewed":
       return ["調整役確認済み", field("head"), field("checks")].join("  ");
     case "thread.closed":

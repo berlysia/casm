@@ -5,6 +5,7 @@ export type HubDelivery = DeliveryStatus & { pending?: string };
 
 export function canQueueAutomaticDelivery(view: ThreadView): boolean {
   return (
+    !view.deliveryHold &&
     !view.delivery?.automation &&
     view.role === "thread" &&
     !!view.branch &&

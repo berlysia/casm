@@ -1,0 +1,101 @@
+import { failure } from "../state.ts";
+import { approvedDelivery } from "./delivery-state.ts";
+import type { Proof } from "./human.ts";
+import { textProblem } from "./protocol.ts";
+import { requireHoldSupport } from "./runtime.ts";
+import { appendEvents, checkThread, COORD, readConfig, type Event, type NewEvent } from "./store.ts";
+
+export function holdReason(reason: unknown) {
+  if (reason === undefined) return;
+  if (
+    typeof reason !== "string" ||
+    !reason.trim() ||
+    reason.length > 500 ||
+    textProblem(reason, false)
+  )
+    throw failure(2, "納品前確認の理由は 1〜500 字の 1 行で指定してください");
+  return reason;
+}
+
+// Called under the project lock, also used by coordinator ingestion.
+export function holdEvents(
+  events: Event[],
+  thread: string,
+  reason: unknown,
+  actor: { origin: "agent"; casmId: string; turn: number } | { origin: "human"; proof: Proof },
+): NewEvent[] {
+  checkOpen(events, thread);
+  const approval = approvedDelivery(events, thread);
+  if (
+    approval &&
+    events.some(
+      (e) =>
+        e.thread === thread &&
+        e.seq > approval.seq &&
+        (e.kind === "delivery.publishing" ||
+          (e.kind === "delivery.progress" &&
+            ["merging", "merged", "cleanup"].includes(String(e.stage)))),
+    )
+  )
+    throw failure(4, "取り込みを開始したため納品前確認を指定できません");
+  const out: NewEvent[] = [
+    {
+      ...(actor.origin === "agent"
+        ? { ...actor, from: COORD }
+        : { ...actor.proof, origin: actor.origin }),
+      kind: "delivery.hold",
+      thread,
+      hold: true,
+      reason: holdReason(reason),
+    },
+  ];
+  if (approval?.auto)
+    out.push({
+      kind: "delivery.progress",
+      origin: "hub",
+      thread,
+      stage: "review",
+      invalidated: true,
+      held: true,
+    });
+  return out;
+}
+
+function checkOpen(events: Event[], thread: string) {
+  checkThread(thread, false);
+  if (
+    !events.some((e) => e.thread === thread && e.kind === "thread.created") ||
+    events.some((e) => e.thread === thread && e.kind === "thread.closed")
+  )
+    throw failure(2, "Expected an open thread");
+}
+
+export function recordHold(
+  dir: string,
+  project: string,
+  thread: string,
+  hold: boolean,
+  reason: unknown,
+  proof: Proof,
+  signed?: { seq: number; projectId: string },
+) {
+  return appendEvents(dir, project, (events) => {
+    if (hold) {
+      requireHoldSupport(dir);
+      return holdEvents(events, thread, reason, { origin: "human", proof });
+    }
+    checkOpen(events, thread);
+    const last = events.findLast((e) => e.thread === thread && e.kind === "delivery.hold");
+    if (proof.assurance !== "tty" && !(proof.assurance === "passkey" && signed))
+      throw failure(2, "解除には本人の端末または passkey が必要です");
+    if (
+      last?.hold !== true ||
+      (signed &&
+        (last.seq !== signed.seq || readConfig(dir, project).projectId !== signed.projectId))
+    )
+      throw failure(4, "納品前確認の指定が変わりました");
+    return [
+      { ...proof, origin: "human", kind: "delivery.hold", thread, hold, reason: holdReason(reason) },
+    ];
+  })[0]!;
+}

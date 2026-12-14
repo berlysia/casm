@@ -424,6 +424,8 @@ test("events that had no wording now say what happened", () => {
     assert.ok(item?.kind === "divider");
     return item.text;
   };
+  assert.match(text("delivery.hold", { hold: true, reason: "画像を確認" }), /画像を確認/);
+  assert.match(text("delivery.hold", { hold: false }), /解除/);
   assert.equal(text("thread.started"), "作業を開始しました");
   assert.equal(
     text("thread.base", { targetRef: "refs/heads/main" }),

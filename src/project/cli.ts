@@ -67,6 +67,7 @@ import {
   readEvents,
 } from "./store.ts";
 import { checkSource, commonSources } from "./project-instructions.ts";
+import { recordHold } from "./hold.ts";
 import { allThreads, newThread, threadView } from "./thread.ts";
 
 type Parsed = {
@@ -157,7 +158,8 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--delivery auto|manual] [--route pr|direct]
   project verify <name> [--off | [--timeout <sec>] [--screenshot] -- <command> [args...]]   (person only; the hub runs it on each review_ready branch)
   project instructions <name> [--off | -- <https-url|absolute-path>...]   (person only; read again on every turn)
-  thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
+  thread hold <project> <thread> [--off] [--reason <t>]
+  thread new <project> <agent> [--hold [--hold-reason <t>]] [--title <t>] [--after <thread>]... [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
   thread reroute <project> <thread> <seq[,seq...]> [--now]
   thread withdraw <project> <thread> <seq[,seq...]>
   thread send <project> <thread> [--reply-to <seq>] -- <message|->
@@ -265,8 +267,10 @@ ${START}
   casm thread reroute <project> <thread> <seq[,seq...]> [--now]   （本人のみ。既定は元枝の取り込みを待つ）
   casm thread withdraw <project> <thread> <seq[,seq...]>   （本人のみ。未配達の発言を取り下げる）
   casm thread send <project> <thread> [--reply-to <seq>] -- <message|->
-  casm thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place]
+  casm thread hold <project> <thread> [--off] [--reason <t>]   （本人のみ。--off で解除し、auto なら自動納品を再開）
+  casm thread new <project> <agent> [--hold [--hold-reason <t>]] [--title <t>] [--after <thread>]... [--read-only|--in-place]
                   [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
+      --hold はこの案件だけ納品前に本人が確認。検査・撮影は通常どおり進む
   casm thread target <project> <thread> <ref>
   casm thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--plan <id>]   （本人のみ）
       adopted は納品案を表示。--plan <id> で承認すると hub が既定の枝へ納品し、枝と worktree を削除する
@@ -720,8 +724,8 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     if (sub === "new") {
       const parsed = parse(
         rest,
-        ["--title", "--cwd", "--model", "--effort", "--after"],
-        ["--read-only", "--in-place"],
+        ["--title", "--cwd", "--model", "--effort", "--after", "--hold-reason"],
+        ["--read-only", "--in-place", "--hold"],
         true,
         'casm thread new my-app codex -- "README の誤字を直す"',
       );
@@ -740,10 +744,16 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
           : "worktree";
       const after = parsed.values["--after"] ?? [];
       for (const id of after) checkThread(id, false);
+      const hold = parsed.flags.has("--hold");
+      if (hold) requireHuman(process.env, tty(), "thread new --hold");
+      if (!hold && value(parsed, "--hold-reason") !== undefined)
+        throw failure(2, "--hold-reason needs --hold");
       const created = await newThread(dir, process.env, {
         project: project!,
         agent: agent!,
         brief: parsed.text!,
+        hold,
+        holdReason: value(parsed, "--hold-reason"),
         mode,
         origin: originOf(process.env, tty(), parsed.stdinBody),
         ...(value(parsed, "--title") === undefined ? {} : { title: value(parsed, "--title")! }),
@@ -753,6 +763,17 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         ...(after.length === 0 ? {} : { after }),
       });
       json({ thread: created.thread, handle: created.handle, state: created.state });
+      return 0;
+    }
+    if (sub === "hold") {
+      const parsed = parse(rest, ["--reason"], ["--off"]);
+      const [project, thread] = positionals(parsed, 2, "casm thread hold <project> <thread>");
+      requireHuman(process.env, tty(), "thread hold");
+      const event = recordHold(
+        dir, project!, thread!, !parsed.flags.has("--off"), value(parsed, "--reason"),
+        { assurance: "tty" },
+      );
+      json({ seq: event.seq, hold: event.hold });
       return 0;
     }
     if (sub === "target") {
@@ -871,7 +892,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     }
     throw failure(
       2,
-      `usage: casm thread new|send|reroute|withdraw|list|read|target|close ... (unknown subcommand: ${sub})`,
+      `usage: casm thread new|send|reroute|withdraw|list|read|hold|target|close ... (unknown subcommand: ${sub})`,
     );
   },
   say: async (args) => {

@@ -18,6 +18,8 @@ import { currentSession, deriveThread, isBlocking, visible } from "./derive.ts";
 import { putFromBranch, snapshotAttachments } from "./files.ts";
 import { PREFIX, read, splitLines } from "./protocol.ts";
 import type { Budget, Proto } from "./protocol.ts";
+import { holdEvents, holdReason } from "./hold.ts";
+import { requireHoldSupport } from "./runtime.ts";
 import { appendEvents, COORD, LEDGER_VERSION, readConfig } from "./store.ts";
 import type { Event, NewEvent } from "./store.ts";
 
@@ -212,6 +214,7 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         }),
         thread: COORD,
         agent,
+        ...(fields.hold === true && { hold: true, holdReason: fields.holdReason }),
         title: fields.title,
         brief: fields.brief,
         mode: fields.mode ?? "worktree",
@@ -394,6 +397,41 @@ function eventsFor(
         seq: firstSeq + out.length - 1,
         at: new Date().toISOString(),
       });
+    if (proto.kind === "thread.new" && (proto.hold === true || proto.holdReason !== undefined)) {
+      try {
+        if (proto.hold !== true) throw new Error("holdReason needs hold");
+        requireHoldSupport(context.dir);
+        holdReason(proto.holdReason);
+      } catch (error) {
+        out.push(rejectOperation(context, proto, errorMessage(error as Error)));
+        continue;
+      }
+    }
+    if (proto.kind === "thread.hold") {
+      const binding = context.record.project!;
+      try {
+        if (binding.thread !== COORD || binding.role !== "coordinator")
+          throw new Error("調整役専用です");
+        requireHoldSupport(context.dir);
+        const changes = holdEvents(events, String(proto.thread), proto.reason, {
+          origin: "agent",
+          casmId: context.record.casmId,
+          turn: context.turn,
+        });
+        for (const change of changes) {
+          events = events.concat({
+            ...change,
+            v: LEDGER_VERSION,
+            seq: firstSeq + out.length,
+            at: new Date().toISOString(),
+          });
+          out.push(change);
+        }
+      } catch (error) {
+        out.push(rejectOperation(context, proto, errorMessage(error as Error)));
+      }
+      continue;
+    }
     if (proto.kind.startsWith("read.")) {
       const binding = context.record.project!;
       const result = readOperation(context.dir, binding.name, binding.thread, proto, events);

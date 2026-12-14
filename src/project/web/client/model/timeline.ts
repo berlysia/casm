@@ -285,6 +285,15 @@ function notice(event: Event): ConversationItem {
       return divider(event, "届いた投稿を渡すため、作業中のターンに割り込みました");
     case "message.rerouted":
       return divider(event, `届け待ちの投稿を新しいスレッドへ移します　${event.title ?? ""}`);
+    case "delivery.hold":
+      return divider(
+        event,
+        event.hold
+          ? `納品前に本人が確認するよう指定しました${reason}`
+          : `納品前確認を解除しました${reason}`,
+      );
+    case "delivery.publishing":
+      return divider(event, "既定の枝への取り込みを開始しました");
     case "delivery.approved":
       return divider(
         event,
