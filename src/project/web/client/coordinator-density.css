@@ -172,6 +172,14 @@
     padding: 0.08rem 0.4rem;
   }
 
+  /* Beside the state, agent and time, a phone leaves little width for the name. */
+  @media (max-width: 420px) {
+    .thread-start .thread-start-row,
+    .thread-start .sys-text {
+      gap: 0.25rem;
+    }
+  }
+
   .thread-start-request .thread-start-row:has(.thread-start-wait) {
     flex-wrap: wrap;
     padding-block: 0.5rem;

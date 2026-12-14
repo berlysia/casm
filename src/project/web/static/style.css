@@ -367,7 +367,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 10rem;
+    /* Holds a project name of 40 characters, the longest allowed. */
+    max-width: 24rem;
   }
 
   .crumb-link:hover {

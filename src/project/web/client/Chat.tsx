@@ -131,7 +131,7 @@ function ThreadCreated({
 }) {
   const { diagnosticByThread } = useWorkspace();
   const { label: processing } = useThreadOperation(action.thread);
-  const agent = item.text.slice(THREAD_CREATED_PREFIX.length + action.label.length);
+  const agent = item.text.slice(THREAD_CREATED_PREFIX.length + action.label.length).slice(1, -1);
   // The ledger only says the thread was created. Whether it runs comes from the shared state.
   const state = diagnosticByThread.get(action.thread)?.display.state;
   return (
@@ -144,7 +144,15 @@ function ThreadCreated({
           </span>
           <ThreadLink id={action.thread} label={action.label} className="thread-start-title" />
           <span className="thread-start-agent" title={action.thread}>
-            {agent || action.thread}
+            {agent ? (
+              <>
+                <span className="max-[420px]:sr-only">（</span>
+                {agent}
+                <span className="max-[420px]:sr-only">）</span>
+              </>
+            ) : (
+              action.thread
+            )}
           </span>
           <ThreadProcessingBadge id={action.thread} />
         </span>
