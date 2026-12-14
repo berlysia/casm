@@ -2,6 +2,7 @@
 // while the turn runs (stage 2) and again from the final result; a line already taken live is
 // skipped at the end. The final read happens before the record is saved as finished, so the
 // ledger never lags a finished turn even without a hub.
+import { feedbackReceipt } from "./feedback.ts";
 import { readOperation } from "./shared-read.ts";
 import { queueOperation, queueAction } from "./reroute.ts";
 import { approvedDelivery } from "./delivery-state.ts";
@@ -486,6 +487,21 @@ function eventsFor(
       ...rejection(context, rejected.reason, rejected.bytes),
       ...(rejected.action && { action: rejected.action }),
     });
+  if (parsed.feedback) {
+    const { casmId, project } = context.record;
+    out.push(
+      ...feedbackReceipt(
+        context.dir,
+        events,
+        {
+          casmId,
+          turn: context.turn,
+          sourceThread: project!.thread,
+        },
+        parsed.feedback,
+      ),
+    );
+  }
   return out;
 }
 function contextOf(

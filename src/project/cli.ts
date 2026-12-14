@@ -1,4 +1,5 @@
 // casm project: CLI commands (project init, thread, answer, say, inbox, hub, coordinator).
+import { feedbackCommand } from "./feedback.ts";
 import { controlQueue, queueAction } from "./reroute.ts";
 import { createInterface } from "node:readline/promises";
 import { describePlan } from "./types.ts";
@@ -165,6 +166,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--plan <id>]   (person only; review the delivery plan, then approve its ID)
   say <project> [--interrupt] [--reply-to <seq>] -- <message|->
   answer <project> <card> <number>   (person only)
+  feedback list | show <id> | set <id> <state> <reason> [duplicate-id]   (person only)
   inbox <project> [--json]
   watch <project>   (keeps the inbox on screen; the person answers cards there)
   follow <project> [--after <seq>] [--once] [--timeout <s>]   (one JSON line per reply, card or thread report, for the agent that asked)
@@ -296,6 +298,21 @@ ${START}
 例:
   casm inbox my-app
   casm answer my-app c-12 1
+`,
+  feedback: `casm feedback — 手元に記録した casm 自体の問題を端末で確認する（人専用）
+
+使い方:
+  casm feedback list
+  casm feedback show <id>
+  casm feedback set <id> started|declined|resolved <理由>
+  casm feedback set <id> duplicate <理由> <重複先のid>
+
+例:
+  casm feedback set 0123456789ab started "再現条件を調査中"
+
+調整役とスレッドは @casm {"kind":"feedback","target":"ask","attempt":"質問した","actual":"届かなかった","expected":"拒否理由を知りたい"} で記録します。
+作業対象の不具合や秘密・個人情報・パスは書きません。1ターン1件、送り手ごとに1日5件までです。
+一覧の ID で着手・見送り・解決・重複を記録します。理由は1〜300字。自動で作業を始めたり外部送信したりしません。
 `,
   inbox: `casm inbox — 受信箱を一度表示する
 
@@ -868,6 +885,12 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     const [project, card, option] = positionals(parsed, 3, "casm answer <project> <card> <number>");
     checkName(project!);
     json(answer(ensureState(), project!, card!, option!, process.env, tty()));
+    return 0;
+  },
+  feedback: async (args) => {
+    if (wantsHelp(args)) return help("feedback");
+    requireHuman(process.env, tty(), "feedback");
+    process.stdout.write(feedbackCommand(ensureState(), args) + "\n");
     return 0;
   },
   inbox: async (args) => {
