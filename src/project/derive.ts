@@ -42,6 +42,7 @@ export type RecordLookup = (casmId: string) => SessionRecord | null;
 
 export const KNOWN = new Set([
   "policy.changed",
+  "verify.changed",
   "delivery.gate",
   "project.archived",
   "project.unarchived",

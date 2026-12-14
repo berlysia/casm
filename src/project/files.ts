@@ -27,7 +27,7 @@ import {
 } from "../state.ts";
 import type { SessionRecord } from "../state.ts";
 import { MAX_ATTACHMENTS, type Attachment } from "./types.ts";
-import { projectPath, requireActiveProject } from "./store.ts";
+import { checkThread, projectPath, requireActiveProject } from "./store.ts";
 import type { Event, NewEvent } from "./store.ts";
 
 export const FILE_BYTES = 8 * 1024 * 1024;
@@ -170,6 +170,28 @@ function git(
     stderr: result.stderr?.toString() ?? "",
   };
 }
+// The host supplies the bytes directly. Never open an output path from the worktree.
+export function putVerifyScreenshot(
+  dir: string,
+  project: string,
+  started: Event,
+  data: Buffer,
+): NewEvent {
+  const thread = checkThread(String(started.about), false);
+  const name = `verify-${started.seq}.png`;
+  if (data.length > FILE_BYTES || !rasterMime(name, data))
+    throw failure(2, "verify の標準出力に 8 MiB 以下の PNG が必要です");
+  return {
+    kind: "file.put",
+    origin: "hub",
+    thread,
+    path: `${thread}/${name}`,
+    started: started.seq,
+    commit: started.commit,
+    ...store(dir, project, thread, name, data),
+  };
+}
+
 // Returns the file.put event, or a rejection reason.
 export function putFromBranch(
   dir: string,

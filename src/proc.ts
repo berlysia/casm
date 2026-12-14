@@ -57,7 +57,7 @@ import type { LiveLines } from "./project/ingest.ts";
 import { sharedInput } from "./project/shared-read.ts";
 import { prepareAttachmentInput, quote } from "./project/body.ts";
 import { ensureShelfRoot } from "./project/files.ts";
-import { projectReadable } from "./project/store.ts";
+import { projectReadable, readConfig, validVerify } from "./project/store.ts";
 import { COMMIT_INSTRUCTIONS, projectAppendix, withAppendix } from "./project/instructions.ts";
 import {
   loadProjectInstructions,
@@ -330,6 +330,12 @@ export async function worker(dir: string, id: string): Promise<void> {
   const boardActive = board !== null && board.access !== "none" && board.id !== null;
   const projectInstructions = await readProjectInstructions(dir, record);
   let prompt = composePrompt(record, process.env);
+  if (record.project?.role === "thread" && record.write && record.worktree) {
+    const verify = readConfig(dir, record.project.name).verify;
+    if (verify?.screenshot && validVerify(verify))
+      prompt +=
+        "\n\n[casm hub] このプロジェクトでは review_ready の後に本人指定の verify で検査と撮影を行い、成功時に hub が画像を棚に置く。隔離でできない検査・撮影は理由を報告し、撮影や file.put を待たずに review_ready へ進む。外部資料を参照した場合は承認が必要になる。";
+  }
   if (
     projectInstructions !== null &&
     adapter.instructionsOnFirstTurnOnly === true &&

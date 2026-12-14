@@ -1,15 +1,23 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { say } from "../src/project/human.ts";
+import { requireHuman, say } from "../src/project/human.ts";
 import { eventBody } from "../src/project/body.ts";
 import { cardsOf, deriveAll, visible } from "../src/project/derive.ts";
 import { runHub } from "../src/project/hub.ts";
-import { projectPath, readConfig, readEvents, setVerify } from "../src/project/store.ts";
+import { projectPath, readConfig, readEvents, setVerify, validVerify } from "../src/project/store.ts";
 import type { Event } from "../src/project/store.ts";
 import { newThread, recordLookup, threadView } from "../src/project/thread.ts";
-import { verifyOf } from "../src/project/verify.ts";
+import { putVerifyScreenshot, shelfBytes } from "../src/project/files.ts";
+import {
+  runVerifyCommand,
+  verifiedFor,
+  verifyConfig,
+  verifyKey,
+  verifyOf,
+} from "../src/project/verify.ts";
 import { git } from "./helpers.ts";
 import { human, hubOnce, projectBox, settle } from "./project-helpers.ts";
 
@@ -152,7 +160,16 @@ test("project verify is the person's to set; setVerify writes and clears it", as
     process.env.XDG_STATE_HOME = dirname(box.dir);
     // No terminal here, so setting is refused (exit 13); reading is open.
     assert.equal(await main(["project", "verify", "demo", "--", "pnpm", "test"]), 13);
+    const args = ["project", "verify", "demo", "--screenshot"];
+    assert.equal(await main([...args, "--", "node", "capture.ts"]), 13);
+    assert.equal(await main([...args, "--off"]), 2);
+    assert.equal(await main(args), 2);
     assert.equal(await main(["project", "verify", "demo"]), 0);
+    assert.equal(readConfig(box.dir, "demo").verify, undefined);
+    assert.throws(() =>
+      setVerify(box.dir, "demo", { command: ["node"], screenshot: "yes" as unknown as boolean }),
+    );
+    assert.equal(readEvents(box.dir, "demo").some((e) => e.kind === "verify.changed"), false);
     setVerify(box.dir, "demo", { command: ["pnpm", "test"], timeoutSec: 60 });
     assert.deepEqual(readConfig(box.dir, "demo").verify, {
       command: ["pnpm", "test"],
@@ -160,6 +177,12 @@ test("project verify is the person's to set; setVerify writes and clears it", as
     });
     setVerify(box.dir, "demo", undefined);
     assert.equal(readConfig(box.dir, "demo").verify, undefined);
+    const changes = readEvents(box.dir, "demo").filter((e) => e.kind === "verify.changed");
+    assert.deepEqual(
+      changes.map((e) => e.verify),
+      [{ command: ["pnpm", "test"], timeoutSec: 60 }, null],
+    );
+    assert.ok(changes.every((e) => e.origin === "human" && e.assurance === "tty"));
   } finally {
     if (saved === undefined) delete process.env.XDG_STATE_HOME;
     else process.env.XDG_STATE_HOME = saved;
@@ -288,6 +311,127 @@ for (const scenario of ["ui", "conflict", "rejected", "budget"] as const) {
   });
 }
 
+const png =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+test("capture mode rejects invalid settings and agent sessions even on a terminal", () => {
+  const command = ["node", "shot.ts"];
+  assert.ok(validVerify({ command, screenshot: true }));
+  assert.ok(!validVerify({ command, screenshot: 1 as unknown as boolean }));
+  assert.ok(!validVerify({ command: [] }));
+  assert.ok(!validVerify({ command: ["bad\0arg"] }));
+  assert.ok(!validVerify({ command, timeoutSec: -1 }));
+  assert.equal(verifyKey({ command }), JSON.stringify(command));
+  assert.notEqual(verifyKey({ command, screenshot: true }), verifyKey({ command }));
+  for (const env of [{ CASM_DEPTH: "1" }, { CASM_SELF: "coord" }])
+    assert.throws(() => requireHuman(env, human, "project verify"), /terminal/);
+});
+
+test("capture mode keeps PNG separate from logs and preserves argv", async () => {
+  const command = [
+    ...node(`console.error(process.argv[1]); process.stdout.write(Buffer.from('${png}', 'base64'))`),
+    "spaces and $literal",
+  ];
+  const result = await runVerifyCommand({ command, screenshot: true }, process.cwd());
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.reason, null);
+  assert.equal(result.out, "spaces and $literal\n");
+  assert.deepEqual(result.image, Buffer.from(png, "base64"));
+  const plain = await runVerifyCommand({ command: node("console.log('log')") }, process.cwd());
+  assert.equal(plain.out, "log\n");
+  assert.equal(plain.image, undefined);
+});
+
+test("capture mode rejects invalid, oversized and unsuccessful output", async () => {
+  for (const code of [
+    "console.log('not a png')",
+    `process.stdout.write(Buffer.from('${png}', 'base64')); console.log('extra')`,
+    `process.stdout.write(Buffer.from('${png}', 'base64').subarray(0, 8))`,
+    "process.stdout.write(Buffer.alloc(8 * 1024 * 1024 + 1))",
+    `process.stdout.write(Buffer.from('${png}', 'base64')); process.exitCode = 1`,
+  ]) {
+    const result = await runVerifyCommand({ command: node(code), screenshot: true }, process.cwd());
+    assert.equal(result.image, undefined);
+    assert.ok(result.reason || result.exitCode === 1);
+  }
+});
+
+test("capture mode stores a hub receipt and the exact bytes under the thread", () => {
+  const dir = mkdtempSync(join(tmpdir(), "casm-shelf-"));
+  try {
+    mkdirSync(join(dir, "projects", "demo"), { mode: 0o700, recursive: true });
+    const started: Event = {
+      v: 1,
+      seq: 42,
+      at: new Date().toISOString(),
+      kind: "verify.started",
+      origin: "hub",
+      about: "t-12345678",
+      commit: "fixture",
+    };
+    const data = Buffer.from(png, "base64");
+    const image = putVerifyScreenshot(dir, "demo", started, data);
+    assert.equal(image.path, "t-12345678/verify-42.png");
+    assert.equal(image.origin, "hub");
+    assert.equal(image.commit, started.commit);
+    assert.deepEqual(shelfBytes(dir, "demo", String(image.path)), data);
+    assert.throws(() => putVerifyScreenshot(dir, "demo", { ...started, about: "../" }, data));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("verify can supply the UI image without adding it to the worker branch", async () => {
+  const box = projectBox(IDENTITY);
+  try {
+    const command = [
+      ...node(`console.error(process.argv[1]); process.stdout.write(Buffer.from('${png}', 'base64'))`),
+      "one argument",
+    ];
+    const config = setVerify(box.dir, "demo", { command, screenshot: true });
+    const thread = await readyThread(box, { FAKE_WRITE: "app.tsx" });
+    await runHub(box.dir, box.env, hubOnce);
+    const done = await finished(box, thread);
+    assert.equal(done.ok, true, String(done.reason));
+    assert.equal(done.tail, "one argument\n");
+    const path = thread + "/verify-" + done.started + ".png";
+    assert.equal(done.screenshot, path);
+    assert.deepEqual(shelfBytes(box.dir, "demo", path), Buffer.from(png, "base64"));
+    await runHub(box.dir, box.env, { ...hubOnce, maxConcurrent: 0 });
+    const events = readEvents(box.dir, "demo");
+    const image = events.find((e) => e.kind === "file.put" && e.path === path)!;
+    assert.equal(image.origin, "hub");
+    assert.ok(image.seq < done.seq);
+    assert.ok(verifiedFor(events, thread, String(image.commit), config));
+    assert.ok(!verifiedFor(events, thread, String(image.commit), { ...config, verify: { command } }));
+    assert.ok(events.some((e) => e.kind === "report" && e.about === thread && !e.reviewIssue));
+    assert.ok(!events.some((e) => e.reviewReturn));
+  } finally {
+    box.cleanup();
+  }
+});
+
+for (const code of [
+  "console.log('not a screenshot')",
+  "process.stdout.write(Buffer.alloc(8 * 1024 * 1024 + 1))",
+  `process.stdout.write(Buffer.from('${png}', 'base64')); process.exitCode = 1`,
+]) {
+  test("failed or invalid capture never reaches the shelf: " + code.slice(0, 36), async () => {
+    const box = projectBox();
+    try {
+      configure(box, { command: node(code), screenshot: "true" });
+      assert.equal(verifyConfig(readConfig(box.dir, "demo")), null);
+      setVerify(box.dir, "demo", { command: node(code), screenshot: true });
+      const thread = await readyThread(box);
+      await runHub(box.dir, box.env, hubOnce);
+      assert.equal((await finished(box, thread)).ok, false);
+      assert.ok(!readEvents(box.dir, "demo").some((e) => e.kind === "file.put"));
+    } finally {
+      box.cleanup();
+    }
+  });
+}
+
 test("a UI change with a raster image put in the same turn passes review", async () => {
   const box = projectBox(IDENTITY);
   try {
@@ -311,6 +455,22 @@ test("a UI change with a raster image put in the same turn passes review", async
     assert.equal(report?.state, "review_ready");
     assert.equal(report.reviewIssue, undefined);
     assert.ok(!events.some((e) => e.reviewReturn));
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("a deferred capture asks for approval without asking the worker to shoot again", async () => {
+  const box = projectBox(IDENTITY);
+  try {
+    setVerify(box.dir, "demo", { command: node("process.exit(1)"), screenshot: true });
+    const thread = await readyThread(box, { FAKE_WRITE: "app.css", CASM_PROJECT_TAINTED: "1" });
+    await runHub(box.dir, box.env, { ...hubOnce, maxConcurrent: 0 });
+    const events = readEvents(box.dir, "demo");
+    assert.equal(verifyOf(events, thread)?.state, "skipped");
+    assert.ok(!events.some((e) => e.reviewReturn || e.kind === "verify.started"));
+    const report = events.find((e) => e.kind === "report" && e.about === thread);
+    assert.match(String(report?.reviewIssue), /承認/);
   } finally {
     box.cleanup();
   }

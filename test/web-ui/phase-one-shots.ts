@@ -96,6 +96,11 @@ async function serve(page: Page) {
   await serveWorkspace(page, responses);
 }
 
+// In verify mode keep the worktree clean and write one screenshot only after all checks pass.
+const stdout = process.argv.indexOf("--stdout");
+const selected = stdout === -1 ? undefined : process.argv[stdout + 1];
+if (stdout !== -1 && !selected) throw new Error("--stdout requires a screenshot name");
+let capture: Buffer | undefined;
 const browser = process.argv.includes("--firefox")
   ? await firefox.launch({
       ...(process.env.FIREFOX_BIN && { executablePath: process.env.FIREFOX_BIN }),
@@ -114,11 +119,12 @@ try {
       errors.push(msg.text());
   });
   await serve(page);
-  await mkdir(shots, { recursive: true });
+  if (!selected) await mkdir(shots, { recursive: true });
   async function shot(name: string) {
     await expect(page.locator("style, [style]")).toHaveCount(0);
     expect(errors).toEqual([]);
-    await page.screenshot({ path: join(shots.pathname, name + ".png") });
+    if (!selected) await page.screenshot({ path: join(shots.pathname, name + ".png") });
+    else if (selected === name) capture = await page.screenshot();
   }
   await page.goto(workspace + "/t/" + review.thread);
   const chat = page.locator(".pane-main .chat");
@@ -172,4 +178,8 @@ try {
   await shot("mobile-workspace");
 } finally {
   await browser.close();
+}
+if (selected) {
+  if (!capture) throw new Error("Unknown screenshot: " + selected);
+  process.stdout.write(capture);
 }

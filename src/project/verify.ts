@@ -6,28 +6,38 @@ import { spawn, spawnSync } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { approvedDelivery } from "./delivery-state.ts";
+import { FILE_BYTES, putVerifyScreenshot, rasterMime } from "./files.ts";
 import { git } from "./git.ts";
 import { threadView } from "./thread.ts";
 import { cliPath } from "../proc.ts";
 import { errorMessage, processMatches, processStart, readRecord } from "../state.ts";
 import { reviewReport, type ThreadView } from "./derive.ts";
-import { autoAuthorized, appendEvents, COORD, readConfig, readEvents } from "./store.ts";
-import type { Event, ProjectConfig } from "./store.ts";
+import { autoAuthorized, appendEvents, COORD, readConfig, readEvents, validVerify } from "./store.ts";
+import type { Event, NewEvent, ProjectConfig, VerifyConfig } from "./store.ts";
 import type { DeliveryPlan, VerifyView } from "./types.ts";
 
 export type { VerifyView } from "./types.ts";
 
-export type VerifyConfig = { command: string[]; timeoutSec?: number };
+export type { VerifyConfig } from "./store.ts";
+
+// Keep old receipts valid only for commands whose stdout is still a log.
+export function verifyKey(verify: VerifyConfig): string {
+  return JSON.stringify(
+    verify.screenshot ? { command: verify.command, screenshot: true } : verify.command,
+  );
+}
+
+function approvedKey(plan: DeliveryPlan): string | undefined {
+  if (!plan.hostVerify) return undefined;
+  return verifyKey({ command: plan.hostVerify, screenshot: plan.hostScreenshot === true });
+}
 
 const TAIL = 4000;
 const DEFAULT_TIMEOUT_SEC = 900;
 
 export function verifyConfig(config: ProjectConfig): VerifyConfig | null {
   const verify = config.verify;
-  if (verify === undefined || !Array.isArray(verify.command) || verify.command.length === 0)
-    return null;
-  if (!verify.command.every((part) => typeof part === "string" && part !== "")) return null;
-  return verify;
+  return verify && validVerify(verify) ? verify : null;
 }
 
 // Bind the check to the argument vector, including whitespace inside individual arguments.
@@ -45,7 +55,7 @@ export function verifiedFor(
     verify !== null &&
     result?.state === "passed" &&
     result.commit === head &&
-    started?.commandKey === JSON.stringify(verify.command)
+    started?.commandKey === verifyKey(verify)
   );
 }
 
@@ -122,7 +132,7 @@ function startVerify(
       about: thread,
       commit,
       command: verify.command.join(" "),
-      commandKey: JSON.stringify(verify.command),
+      commandKey: verifyKey(verify),
       ...context,
       pid,
       pidStart: pid === null ? null : processStart(pid),
@@ -145,12 +155,12 @@ export function approvedHeadVerify(
   env: NodeJS.ProcessEnv,
 ): string {
   const verify = verifyConfig(readConfig(dir, project));
-  const key = JSON.stringify(plan.hostVerify);
+  const key = approvedKey(plan);
   if (
     !verify ||
     approval.origin !== "human" ||
     approval.auto ||
-    key !== JSON.stringify(verify.command)
+    key !== verifyKey(verify)
   )
     return "ホスト検査の設定が変わりました。納品案を再確認してください";
   const events = readEvents(dir, project);
@@ -196,7 +206,7 @@ export function integrationVerify(
     needsVerifyApproval(view, config, events) &&
     (approval.origin !== "human" ||
       approval.auto ||
-      JSON.stringify(plan.hostVerify) !== JSON.stringify(verify.command))
+      approvedKey(plan) !== verifyKey(verify))
   )
     return "外の内容を読んだスレッドのため、統合結果をホストで検査できません";
   const started = events.findLast(
@@ -206,7 +216,7 @@ export function integrationVerify(
       e.approval === approval.seq &&
       e.base === base &&
       e.tree === tree &&
-      e.commandKey === JSON.stringify(verify.command),
+      e.commandKey === verifyKey(verify),
   );
   if (started) {
     const finished = events.find((e) => e.kind === "verify.finished" && e.started === started.seq);
@@ -283,7 +293,7 @@ export function startVerifies(
       (e) =>
         (e.kind === "verify.started" || e.kind === "verify.skipped") && e.about === view.thread,
     );
-    const commandKey = JSON.stringify(verify.command);
+    const commandKey = verifyKey(verify);
     if (
       last?.commit === commit &&
       last.commandKey === commandKey &&
@@ -362,7 +372,7 @@ async function checkCommit(dir: string, project: string, started: Event, cwd: st
   const verify = verifyConfig(readConfig(dir, project));
   if (
     verify === null ||
-    started.commandKey !== JSON.stringify(verify.command) ||
+    started.commandKey !== verifyKey(verify) ||
     headOf(cwd) !== started.commit
   ) {
     appendEvents(dir, project, () => [
@@ -374,7 +384,32 @@ async function checkCommit(dir: string, project: string, started: Event, cwd: st
     ]);
     return;
   }
+  const result = await runVerifyCommand(verify, cwd);
+  const passed = result.exitCode === 0 && !result.reason && headOf(cwd) === started.commit;
+  appendEvents(dir, project, (events) => {
+    if (events.some((e) => e.kind === "verify.finished" && e.started === started.seq)) return [];
+    const current = verifyConfig(readConfig(dir, project));
+    let reason = result.reason;
+    const additions: NewEvent[] = [];
+    if (passed && (!current || verifyKey(current) !== started.commandKey))
+      reason = "verify の設定が変わりました";
+    else if (passed && result.image)
+      additions.push(putVerifyScreenshot(dir, project, started, result.image));
+    const finished = finishedEvent(started, {
+      ok: passed && reason === null,
+      exitCode: result.exitCode,
+      reason,
+      tail: result.out.slice(-TAIL),
+    });
+    if (!additions.length) return [finished];
+    return [...additions, { ...finished, screenshot: additions[0]!.path }];
+  });
+}
+
+export async function runVerifyCommand(verify: VerifyConfig, cwd: string) {
   const timeoutMs = Math.min(Math.max(verify.timeoutSec ?? DEFAULT_TIMEOUT_SEC, 1), 7200) * 1000;
+  const chunks: Buffer[] = [];
+  let bytes = 0;
   const result = await new Promise<{ exitCode: number | null; reason: string | null; out: string }>(
     (resolve) => {
       let out = "";
@@ -390,7 +425,12 @@ async function checkCommit(dir: string, project: string, started: Event, cwd: st
       const keep = (chunk: Buffer): void => {
         out = (out + chunk.toString("utf8")).slice(-TAIL * 2);
       };
-      child.stdout?.on("data", keep);
+      if (verify.screenshot) {
+        child.stdout?.on("data", (chunk: Buffer) => {
+          bytes += chunk.length;
+          if (bytes <= FILE_BYTES) chunks.push(chunk);
+        });
+      } else child.stdout?.on("data", keep);
       child.stderr?.on("data", keep);
       const timer = setTimeout(() => {
         try {
@@ -410,12 +450,29 @@ async function checkCommit(dir: string, project: string, started: Event, cwd: st
       });
     },
   );
-  appendEvents(dir, project, () => [
-    finishedEvent(started, {
-      ok: result.exitCode === 0 && headOf(cwd) === started.commit,
-      exitCode: result.exitCode,
-      reason: result.reason,
-      tail: result.out.slice(-TAIL),
-    }),
-  ]);
+  let image: Buffer | undefined;
+  if (verify.screenshot && result.exitCode === 0) {
+    if (bytes > FILE_BYTES) result.reason = "verify の PNG が 8 MiB を超えています";
+    else {
+      const data = Buffer.concat(chunks);
+      if (singlePng(data)) image = data;
+      else result.reason = "verify の標準出力に PNG が必要です";
+    }
+  }
+  return { ...result, image };
+}
+
+// Check framing without decompressing untrusted pixels. Reject extra stdout after IEND.
+function singlePng(data: Buffer): boolean {
+  if (data.length < 57 || !rasterMime("verify.png", data)) return false;
+  let pixels = false;
+  for (let offset = 8; offset + 12 <= data.length; ) {
+    const size = data.readUInt32BE(offset);
+    const type = data.toString("latin1", offset + 4, offset + 8);
+    if (offset === 8 && (type !== "IHDR" || size !== 13)) return false;
+    offset += 12 + size;
+    if (type === "IDAT" && size > 0) pixels = true;
+    if (type === "IEND") return pixels && size === 0 && offset === data.length;
+  }
+  return false;
 }

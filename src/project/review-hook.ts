@@ -6,7 +6,7 @@ import { git, isSshLocked, latestBase } from "./git.ts";
 import type { SshGate } from "./ssh-watch.ts";
 import type { Event, NewEvent, ProjectConfig } from "./store.ts";
 import type { ThreadView } from "./types.ts";
-import { verifyConfig, verifyOf } from "./verify.ts";
+import { verifyConfig, verifyKey, verifyOf } from "./verify.ts";
 
 export type ReviewDecision =
   | { kind: "wait" }
@@ -41,6 +41,7 @@ export function reviewHook(
     return { kind: "pass" };
   const problems: string[] = [];
   const verify = verifyConfig(config);
+  let captureDeferred = false;
   if (tree && verify && !tree.removed) {
     const check = verifyOf(events, thread);
     const run = events.findLast(
@@ -50,10 +51,11 @@ export function reviewHook(
     if (
       !check ||
       check.commit !== tree.head ||
-      run?.commandKey !== JSON.stringify(verify.command) ||
+      run?.commandKey !== verifyKey(verify) ||
       run.approval !== undefined
     )
       return { kind: "escalate", reason: "最新の作業枝に対応する検証結果を確認できません" };
+    captureDeferred = verify.screenshot === true && check.state === "skipped";
     if (check.state === "failed")
       problems.push(
         `verify 失敗（exit ${check.exitCode}） ${check.reason ?? ""}\n${check.tail?.slice(-1500) ?? ""}`,
@@ -85,7 +87,7 @@ export function reviewHook(
           ? latestBase(tree.repo, String(branch), env)
           : git(tree.repo, ["rev-parse", "--verify", target], env);
       const { paths, fork } = candidateDiff(tree.repo, tree.base, base, tree.head, env);
-      if (missingUiImage(dir, project, thread, events, paths))
+      if (!captureDeferred && missingUiImage(dir, project, thread, events, paths))
         problems.push(
           "UI 変更のラスタ画像が棚にありません。画面を撮り file.put で棚に置いてください。",
         );
@@ -101,6 +103,8 @@ export function reviewHook(
     }
   }
   if (problems.length) return { kind: "return", reason: problems.join("\n") };
+  if (captureDeferred)
+    return { kind: "escalate", reason: "外部資料を参照したため、検査と撮影には納品案の承認が必要です" };
   // A future prereview can return the same decision here, before the locked append.
   return { kind: "pass" };
 }
