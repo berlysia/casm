@@ -100,6 +100,7 @@ for (const width of [1440, 390]) {
 }
 
 test("one picture holds every scene", async ({ browser }) => {
+  test.slow(); // Opens a page for each scene.
   const sheet = await sceneSheet(browser);
   // The hub keeps one PNG of at most 8 MiB per check.
   expect(sheet.length).toBeLessThan(8 * 1024 * 1024);
