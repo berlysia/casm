@@ -8,6 +8,7 @@ import type {
   ThreadDisplay,
 } from "../src/project/web/types.ts";
 import {
+  cardNote,
   cardOptions,
   isCardAnswerable,
   openCardsOf,
@@ -34,7 +35,7 @@ test("thread states have Japanese labels and attention ranks, with an unknown-st
     ["failed", "失敗"],
     ["paused", "一時停止"],
     ["working", "作業中"],
-    ["waiting", "依存待ち"],
+    ["waiting", "開始待ち"],
     ["idle", "待機中"],
     ["done", "完了"],
   ] as const;
@@ -126,6 +127,33 @@ test("answered and withdrawn cards stay closed, as do cards on done or failed ow
   assert.deepEqual(openCardsOf({ state: "done", cards }), []);
   assert.deepEqual(openCardsOf({ state: "failed", cards }), []);
   assert.equal(isCardAnswerable(question, { state: "paused" }), true);
+});
+
+test("a card's note names whoever asked the question", () => {
+  const owners = [
+    ["調整役", { thread: "coord", role: "coordinator" }],
+    ["スレッド", { thread: "t-0123abcd", role: "thread" }],
+  ] as const;
+  for (const [asker, owner] of owners) {
+    const idle = { ...owner, state: "idle" } as const;
+    assert.equal(
+      cardNote({ ...question, proceeding: true }, idle),
+      `推奨で進めています。別の選択肢を選ぶと、${asker}がその答えに合わせてやり直します`,
+    );
+    assert.equal(cardNote({ ...question, proceeding: false }, idle), null);
+    assert.equal(
+      cardNote({ ...question, withdrawn: 7 }, idle),
+      `${asker}が先に進んだため取り下げ`,
+    );
+    assert.equal(
+      cardNote(question, { ...owner, state: "failed" }),
+      `${asker}が終了したため回答できません`,
+    );
+    assert.equal(
+      cardNote({ ...question, answered: answer }, idle),
+      `回答済み　${answer.option}. ${answer.label}`,
+    );
+  }
 });
 
 test("the verification line uses the current result, short commit and optional output", () => {

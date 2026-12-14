@@ -367,7 +367,8 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 10rem;
+    /* Holds a project name of 40 characters, the longest allowed. */
+    max-width: 24rem;
   }
 
   .crumb-link:hover {
@@ -630,6 +631,13 @@
     white-space: nowrap;
   }
 
+  /* Keeps a thread or card id such as t-0123abcd from breaking after its hyphen. */
+  .id-text,
+  .marks > .id-text {
+    white-space: nowrap;
+    overflow-wrap: normal;
+  }
+
   .badge-alert {
     border-color: var(--amber-border);
     background-color: var(--amber-bg);
@@ -743,6 +751,8 @@
   }
 
   .card-note {
+    /* Even out the lines so no wording leaves a lone character on the last one. */
+    text-wrap: balance;
     font-size: 0.8rem;
     color: var(--muted);
     margin: 0 0 0.65rem;
@@ -3188,8 +3198,27 @@ button[aria-busy="true"]:disabled {
     margin-inline-start: auto;
   }
 
-  .crumb-link {
-    max-width: 6rem;
+  /* The thread goes below its project, so neither name takes the other's width. */
+  .where {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 0.3rem;
+    font-size: 0.72rem;
+    line-height: 1.2;
+  }
+
+  .where > :is(.crumb-link, .crumb-current) {
+    max-width: none;
+  }
+
+  /* Project names have no spaces and reach 40 characters; show them whole over two lines. */
+  .where > :nth-child(2) {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    /* Breaking only at hyphens leaves gaps that push a long name onto a third line. */
+    word-break: break-all;
   }
 
   .ws-grid {
@@ -3247,12 +3276,27 @@ button[aria-busy="true"]:disabled {
   }
 }
 @media (max-width: 440px) {
-  .ws-tab-list {
-    flex-grow: 1.55;
-  }
-  .ws-tab {
+  /* The fixed names keep their full width; the thread's name wraps in the rest. */
+  .ws-tabs .ws-tab {
+    position: relative;
     gap: 0.2rem;
-    padding-inline: 0.25rem;
+    padding-inline: 0.45rem;
+  }
+  .ws-tab-coord,
+  .ws-tab-list {
+    flex: none;
+  }
+  .ws-tab > svg {
+    display: none;
+  }
+  .ws-tab-thread > span:first-of-type {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: 0.74rem;
+    line-height: 1.2;
   }
   .system-actions {
     top: 3.25rem;

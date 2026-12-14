@@ -8,10 +8,32 @@ export const STATE_LABELS: Record<ThreadState, string> = {
   failed: "失敗",
   paused: "一時停止",
   working: "作業中",
-  waiting: "依存待ち",
+  // The hub has not started this thread yet, whether for a dependency, a key or a free slot.
+  waiting: "開始待ち",
   idle: "待機中",
   done: "完了",
 };
+
+// Label, next step and who takes it.
+export const DELIVERY_STAGES = {
+  work: ["レビュー前", "作業と検査を終える", "スレッド"],
+  review: ["承認待ち", "納品案を確認する", "人"],
+  pushed: ["PR 待ち", "PR を作成または再利用する", "hub"],
+  pr: ["チェック待ち", "必須チェックとレビューを確認する", "hub"],
+  checks: ["チェック待ち", "必須チェックとレビューを待つ", "hub"],
+  updating: ["既定の枝を取り込み中", "取り込み後に再検査する", "hub"],
+  conflict: ["衝突解消中", "衝突を解消してテストする", "スレッド"],
+  merging: ["マージ待ち", "既定の枝への到達を確認する", "hub"],
+  merged: ["削除待ち", "到達を確認して枝と worktree を削除する", "hub"],
+  worktreeRemoved: ["削除待ち", "残った枝を削除する", "hub"],
+  localRemoved: ["削除待ち", "リモート枝を削除する", "hub"],
+  remoteRemoved: ["削除待ち", "納品完了を記録する", "hub"],
+  cleanup: ["削除待ち", "変更された枝と残った worktree を確認する", "人"],
+  integrated: ["中間統合済み", "既定の枝への納品案を確認する", "人"],
+  stopped: ["要確認", "停止理由を確認して納品案を見直す", "人"],
+  retained: ["失敗後の変更を保留", "残った変更の扱いを確認する", "調整役"],
+  legacy: ["要確認", "過去の採用結果と既定の枝への到達・後始末を確認する", "調整役"],
+} as const;
 
 const askErrors = new Map([
   ["bad question", "質問文は1〜300文字で入力する必要があります。"],

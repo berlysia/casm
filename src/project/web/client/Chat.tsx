@@ -30,7 +30,7 @@ import {
   answerCard,
   threadQuery,
 } from "./data.ts";
-import { cardOptions, isCardAnswerable } from "./model/cards.ts";
+import { cardNote, cardOptions, isCardAnswerable, isCoordinator } from "./model/cards.ts";
 import { needsAction, shortReason, type DeliveryDiagnostic } from "./model/diagnostics.ts";
 import { projectBase } from "./model/routes.ts";
 import { chatTime, clip, formatTime } from "./model/text.ts";
@@ -41,7 +41,16 @@ import {
   type DividerAction,
   type ThreadMention,
 } from "./model/timeline.ts";
-import { AsyncButton, Badge, Button, Card, Icon, PendingContent } from "./ui/index.tsx";
+import {
+  AsyncButton,
+  Badge,
+  Button,
+  Card,
+  Icon,
+  IdText,
+  PendingContent,
+  StateBadge,
+} from "./ui/index.tsx";
 import { useLibrary } from "./Library.tsx";
 import { useThreadOperation, useWorkspace } from "./workspace-context.ts";
 
@@ -139,7 +148,11 @@ function ThreadCreated({
   item: Extract<ConversationItem, { kind: "divider" }>;
   action: Extract<DividerAction, { kind: "thread" }>;
 }) {
-  const agent = item.text.slice(THREAD_CREATED_PREFIX.length + action.label.length);
+  const { diagnosticByThread } = useWorkspace();
+  const { label: processing } = useThreadOperation(action.thread);
+  const agent = item.text.slice(THREAD_CREATED_PREFIX.length + action.label.length).slice(1, -1);
+  // The ledger only says the thread was created. Whether it runs comes from the shared state.
+  const state = diagnosticByThread.get(action.thread)?.display.state;
   return (
     <div role="separator" className="sys-divider thread-start">
       <div className="sys-body thread-start-row">
@@ -150,10 +163,19 @@ function ThreadCreated({
           </span>
           <ThreadLink id={action.thread} label={action.label} className="thread-start-title" />
           <span className="thread-start-agent" title={action.thread}>
-            {agent || action.thread}
+            {agent ? (
+              <>
+                <span className="max-[420px]:sr-only">（</span>
+                {agent}
+                <span className="max-[420px]:sr-only">）</span>
+              </>
+            ) : (
+              action.thread
+            )}
           </span>
           <ThreadProcessingBadge id={action.thread} />
         </span>
+        {state && !processing && <StateBadge state={state} />}
         <Time at={item.at} />
       </div>
     </div>
@@ -185,7 +207,12 @@ function ThreadRequested({
 // Puts the thread's name inside the notice as the link, so the notice needs no separate button.
 function DividerText({ text, action }: { text: string; action: DividerAction | null }) {
   const at = action?.kind === "thread" && action.label ? text.indexOf(action.label) : -1;
-  if (action?.kind !== "thread" || at < 0) return <span className="sys-text">{text}</span>;
+  if (action?.kind !== "thread" || at < 0)
+    return (
+      <span className="sys-text">
+        <IdText text={text} />
+      </span>
+    );
   return (
     <span className="sys-text">
       {at > 0 && <span>{text.slice(0, at)}</span>}
@@ -259,7 +286,8 @@ function Question({
       setAnswering(undefined);
     }
   };
-  const coordinator = owner.thread === "coord" || owner.role === "coordinator";
+  const coordinator = isCoordinator(owner);
+  const note = cardNote(card, owner);
   return (
     <div className="msg msg-left msg-card" data-card={card.card}>
       <Card
@@ -278,34 +306,24 @@ function Question({
                 <>
                   <strong className="card-owner">{owner.title || owner.thread}</strong>
                   {owner.title && owner.title !== owner.thread && (
-                    <Badge tone="subtle">{owner.thread}</Badge>
+                    <Badge tone="subtle" className="id-text">
+                      {owner.thread}
+                    </Badge>
                   )}
                   <ThreadStateBadge thread={owner} />
                 </>
               ))}
-            <Badge tone="subtle">{card.card}</Badge>
+            <Badge tone="subtle" className="id-text">
+              {card.card}
+            </Badge>
             {main && <ThreadProcessingBadge id={owner.thread} />}
           </div>
           {main && !coordinator && <OpenThread id={owner.thread} />}
         </div>
         <SanitizedContent className="card-question" text={card.question} />
-        {answerable && card.proceeding && (
-          <p className="card-note">
-            推奨で進めています。別の選択肢を選ぶと、スレッドがその答えに合わせてやり直します
-          </p>
+        {note && (
+          <p className={card.answered ? "card-note card-note-answered" : "card-note"}>{note}</p>
         )}
-        {!answerable &&
-          (card.answered ? (
-            <p className="card-note card-note-answered">
-              回答済み　{card.answered.option}. {card.answered.label}
-            </p>
-          ) : (
-            <p className="card-note">
-              {card.withdrawn
-                ? "スレッドが先に進んだため取り下げ"
-                : "スレッドが終了したため回答できません"}
-            </p>
-          ))}
         <div className="option-list">
           {cardOptions(card).map((option) => {
             const label = `${option.number}. ${option.label}${option.recommended ? "（推奨）" : ""}`;

@@ -14,6 +14,26 @@ export function isCardAnswerable(
   return isCardOpen(card) && owner.state !== "done" && owner.state !== "failed";
 }
 
+export function isCoordinator(owner: Pick<ThreadView, "thread" | "role">): boolean {
+  return owner.thread === "coord" || owner.role === "coordinator";
+}
+
+// What became of a card, or of its thread while the card waits. Names whoever asked the question.
+export function cardNote(
+  card: Pick<Card, "answered" | "withdrawn" | "proceeding">,
+  owner: Pick<ThreadView, "thread" | "role" | "state">,
+): string | null {
+  const asker = isCoordinator(owner) ? "調整役" : "スレッド";
+  if (isCardAnswerable(card, owner))
+    return card.proceeding
+      ? `推奨で進めています。別の選択肢を選ぶと、${asker}がその答えに合わせてやり直します`
+      : null;
+  if (card.answered) return `回答済み　${card.answered.option}. ${card.answered.label}`;
+  return card.withdrawn
+    ? `${asker}が先に進んだため取り下げ`
+    : `${asker}が終了したため回答できません`;
+}
+
 export function openCardsOf(owner: Pick<ThreadView, "state" | "cards">): Card[] {
   return owner.cards.filter((card) => isCardAnswerable(card, owner));
 }

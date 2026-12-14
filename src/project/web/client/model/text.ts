@@ -12,6 +12,12 @@ export function clip(text: unknown, max: number): string {
   return value.length > max ? `${value.slice(0, max)}…` : value;
 }
 
+// Browsers may break a line after the hyphen of a thread or card id (`t-0123abcd`, `c-12`).
+// Odd entries are the ids, so the caller can keep each one on a single line.
+export function splitIds(text: string): string[] {
+  return text.split(/(?<![\w-])(t-[0-9a-f]{8}|c-\d+)(?![\w-])/);
+}
+
 export function formatTime(iso: string | null | undefined): string {
   if (!iso) return "";
   const date = new Date(iso);

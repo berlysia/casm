@@ -1,5 +1,6 @@
 import {
   coordinatorRejection,
+  DELIVERY_STAGES,
   rejectionNotice,
   requestLabels,
   requestNext,
@@ -263,9 +264,104 @@ function settingOf(event: Event): string {
   });
 }
 
+// Dividers for events that either conversation can carry. They say what happened; the ledger's
+// event names stay in the detail log.
+function notice(event: Event): ConversationItem {
+  const reason = reasonSuffix(event);
+  const path = `「${String(event.readPath ?? "資料")}」`;
+  switch (event.kind) {
+    case "thread.created":
+      return divider(event, `スレッドを作成しました${event.title ? `　${event.title}` : ""}`);
+    case "thread.started":
+      return divider(event, "作業を開始しました");
+    case "thread.deferred":
+      return divider(event, "SSH 鍵の解錠を待つため、開始を見合わせました");
+    case "thread.base":
+      return divider(event, `作業の起点を決めました${branchSuffix(event)}`);
+    case "thread.target":
+      return divider(event, `取り込み先を変更しました${branchSuffix(event)}`);
+    case "thread.interrupt":
+    case "coord.interrupt":
+      return divider(event, "届いた投稿を渡すため、作業中のターンに割り込みました");
+    case "message.rerouted":
+      return divider(event, `届け待ちの投稿を新しいスレッドへ移します　${event.title ?? ""}`);
+    case "delivery.approved":
+      return divider(
+        event,
+        event.auto === true ? "納品を自動で承認しました" : "納品が承認されました",
+      );
+    case "delivery.prepare":
+      return event.waiting === true
+        ? divider(event, `納品案を準備できず、待っています${reason}`, "pending")
+        : divider(event, "納品案を準備できました");
+    case "delivery.progress": {
+      const stage = String(event.stage);
+      const label = Object.hasOwn(DELIVERY_STAGES, stage)
+        ? DELIVERY_STAGES[stage as keyof typeof DELIVERY_STAGES][0]
+        : "状況を更新";
+      return divider(event, `納品の状況　${label}${reason}`);
+    }
+    case "delivery.gate":
+      return divider(event, `自動納品を見送りました${reason}`, "pending");
+    case "delivery.rechecked":
+      return divider(event, "承認済みの納品案に変わりがないことを確かめました");
+    case "delivery.audit":
+      return event.complete === true
+        ? divider(event, "納品と後始末の完了を確かめました", "ok")
+        : divider(event, `納品か後始末が残っています${reason}`, "pending");
+    case "read.refused":
+      return divider(event, `資料${path}を渡せませんでした${reason}`, "failed");
+    case "read.revoked":
+      return divider(event, `資料${path}の読み取り許可を取り消しました`);
+    case "file.put": {
+      // The shelf path carries the owner directory; older events may leave it out.
+      const file = String(event.path ?? "");
+      const shelf = file.startsWith(`${event.thread}/`) ? file : `${event.thread}/${file}`;
+      return divider(
+        event,
+        `棚へ保存　${file}${event.bytes ? `（${event.bytes} bytes）` : ""}`,
+        null,
+        file ? { kind: "file", path: shelf } : null,
+      );
+    }
+    case "memory.proposed":
+      return divider(
+        event,
+        `記憶の提案　${event.topic ?? ""}（${event.op === "append" ? "追記" : "置き換え"}）`,
+      );
+    case "memory.accepted":
+    case "memory.applied":
+    case "memory.rejected":
+    case "memory.deleted": {
+      const label = {
+        "memory.accepted": "記憶の承認",
+        "memory.applied": "記憶へ反映",
+        "memory.rejected": "記憶の却下",
+        "memory.deleted": "記憶の削除",
+      }[event.kind];
+      return divider(event, `${label}${event.topic ? `: ${event.topic}` : ""}`);
+    }
+    case "policy.changed":
+      return divider(event, "プロジェクトの設定が変わりました");
+    case "verify.changed":
+      return divider(event, "検査の設定が変わりました");
+    case "project.archived":
+      return divider(event, "プロジェクトをアーカイブしました");
+    case "project.unarchived":
+      return divider(event, "プロジェクトのアーカイブを解除しました");
+  }
+  // A newer hub can record events this page does not know yet.
+  const body = event.text ?? event.question ?? event.title ?? event.reason;
+  return divider(event, `この画面が対応していない記録${body ? `　${clip(body, 200)}` : ""}`);
+}
+
+function branchSuffix(event: Event): string {
+  return event.targetRef ? `: ${String(event.targetRef).replace(/^refs\/heads\//, "")}` : "";
+}
+
 function coordinatorEvent(
   event: Event,
-  owners: ReadonlyMap<string, CardOwner>,
+  owners: ReadonlyMap<string, CardOwner & Pick<ThreadView, "createdSeq">>,
   pending: ReadonlySet<number>,
   request: PendingRequestItem | undefined,
   coord: ThreadView,
@@ -329,6 +425,8 @@ function coordinatorEvent(
       return divider(event, `調整役を ${settingOf(event)} に切り替えます（次に動くときから）`);
     case "thread.created":
       if (event.thread === "coord") return divider(event, "調整役が起動しました");
+      // The inbox supplies this thread's own row, with its name and current state.
+      if (owners.get(String(event.thread))?.createdSeq === event.seq) return null;
       break;
     case "wake.failed":
       return divider(event, `調整役を起こせませんでした${reasonSuffix(event)}`, "failed");
@@ -349,8 +447,7 @@ function coordinatorEvent(
     case "verify.started":
       return logItem(event);
   }
-  if (INTERNAL_EVENTS.has(event.kind)) return logItem(event);
-  return divider(event, `${event.kind}: ${eventSummary(event)}`);
+  return INTERNAL_EVENTS.has(event.kind) ? logItem(event) : notice(event);
 }
 
 function conversation(
@@ -467,6 +564,7 @@ function threadEvent(
     case "message":
       return [messageItem(event, pending)];
     case "post":
+    case "reply":
       return [message(event, agentName)];
     case "handoff":
       return [message(event, `${agentName}・引き継ぎ`, "left", "relay")];
@@ -521,42 +619,8 @@ function threadEvent(
       return [divider(event, `一時停止しました${reasonSuffix(event)}`, "paused")];
     case "wake.failed":
       return [divider(event, `起動できませんでした${reasonSuffix(event)}`, "failed")];
-    case "file.put": {
-      // The shelf path carries the owner directory; older events may leave it out.
-      const path = String(event.path ?? "");
-      const shelf = path.startsWith(`${event.thread}/`) ? path : `${event.thread}/${path}`;
-      return [
-        divider(
-          event,
-          `棚へ保存　${path}${event.bytes ? `（${event.bytes} bytes）` : ""}`,
-          null,
-          path ? { kind: "file", path: shelf } : null,
-        ),
-      ];
-    }
-    case "memory.proposed":
-      return [
-        divider(
-          event,
-          `記憶の提案　${event.topic ?? ""}（${event.op === "append" ? "追記" : "置き換え"}）`,
-        ),
-      ];
-    case "memory.accepted":
-    case "memory.applied":
-    case "memory.rejected": {
-      const label = {
-        "memory.accepted": "記憶の承認",
-        "memory.applied": "記憶へ反映",
-        "memory.rejected": "記憶の却下",
-      }[event.kind];
-      return [divider(event, `${label}${event.topic ? `: ${event.topic}` : ""}`)];
-    }
   }
-  return [
-    INTERNAL_EVENTS.has(event.kind)
-      ? logItem(event)
-      : divider(event, `${event.kind}: ${eventSummary(event)}`),
-  ];
+  return [INTERNAL_EVENTS.has(event.kind) ? logItem(event) : notice(event)];
 }
 
 export function threadTimeline(

@@ -9,6 +9,7 @@ import {
   type HTMLAttributes,
 } from "react";
 import { displayLabel } from "../model/status.ts";
+import { splitIds } from "../model/text.ts";
 
 export function cn(...inputs: ClassValue[]): string {
   return clsx(inputs);
@@ -167,6 +168,18 @@ const STATE_TONE: Record<string, NonNullable<BadgeProps["tone"]>> = {
   idle: "subtle",
   done: "green",
 };
+
+export function IdText({ text }: { text: string }) {
+  return splitIds(text).map((part, i) =>
+    i % 2 ? (
+      <span key={i} className="id-text">
+        {part}
+      </span>
+    ) : (
+      part
+    ),
+  );
+}
 
 export function StateBadge({ state, className }: { state: string; className?: string }) {
   const tone = STATE_TONE[state] ?? "default";

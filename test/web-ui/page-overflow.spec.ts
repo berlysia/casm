@@ -15,8 +15,11 @@ import {
 } from "./shot-fixture.ts";
 
 test.use({
-  browserName: "firefox",
-  launchOptions: process.env.FIREFOX_BIN ? { executablePath: process.env.FIREFOX_BIN } : {},
+  browserName: process.env.CASM_TEST_CHROMIUM ? "chromium" : "firefox",
+  launchOptions:
+    !process.env.CASM_TEST_CHROMIUM && process.env.FIREFOX_BIN
+      ? { executablePath: process.env.FIREFOX_BIN }
+      : {},
 });
 
 const history = (id: string): Event[] =>
@@ -81,7 +84,7 @@ async function serve(page: Page) {
   });
 }
 
-// Headless Firefox does not draw scrollbars, so measure what would make them appear.
+// Headless browsers do not draw scrollbars, so measure what would make them appear.
 async function expectNoPageScroll(page: Page, state: string) {
   const metrics = await page.evaluate(() => {
     const root = document.documentElement;
@@ -104,7 +107,18 @@ async function expectPaneScroll(scroll: Locator) {
   await expect.poll(() => distanceFromEnd(scroll)).toBeLessThanOrEqual(1);
   expect(await scroll.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
   const latest = scroll.locator("xpath=..").getByRole("button", { name: "最新へ" });
-  await scroll.evaluate((el) => (el.scrollTop = 0));
+  // A pane that has just appeared restores its position in the next frame and ignores scrolling
+  // until then. Let that finish, then check that the new position holds.
+  const top = await scroll.evaluate(async (el) => {
+    const frames = async () => {
+      for (let i = 0; i < 2; i++) await new Promise((done) => requestAnimationFrame(done));
+    };
+    await frames();
+    el.scrollTop = 0;
+    await frames();
+    return el.scrollTop;
+  });
+  expect(top).toBeLessThanOrEqual(1);
   await expect(latest).toBeVisible();
   await latest.click();
   await expect.poll(() => distanceFromEnd(scroll)).toBeLessThanOrEqual(1);

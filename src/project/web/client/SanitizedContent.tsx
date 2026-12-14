@@ -3,7 +3,7 @@ import { Marked, Renderer, type Tokens } from "marked";
 import { renderMermaid } from "./mermaid.ts";
 import cjk from "marked-cjk-friendly";
 import { lazy, useLayoutEffect, useRef } from "react";
-import { isMarkdownLinkAllowed } from "./model/text.ts";
+import { isMarkdownLinkAllowed, splitIds } from "./model/text.ts";
 
 const marked = new Marked({ gfm: true, breaks: true }, cjk());
 const tags =
@@ -29,6 +29,25 @@ class MarkdownRenderer extends Renderer {
     this.sources.set(id, token.text);
     return html.replace("<pre>", `<pre title="${id}">`);
   }
+}
+
+function keepIdsWhole(fragment: DocumentFragment) {
+  const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
+  const found: Text[] = [];
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    if (splitIds(node.data).length > 1 && !node.parentElement?.closest("pre")) found.push(node);
+  }
+  for (const node of found)
+    node.replaceWith(
+      ...splitIds(node.data).map((part, i) => {
+        if (i % 2 === 0) return part;
+        const id = document.createElement("span");
+        id.className = "id-text";
+        id.textContent = part;
+        return id;
+      }),
+    );
 }
 
 function markdownFragment(
@@ -77,6 +96,7 @@ function markdownFragment(
     pre.removeAttribute("title");
     renderMermaid(pre, source, signal);
   }
+  keepIdsWhole(fragment);
   return fragment;
 }
 

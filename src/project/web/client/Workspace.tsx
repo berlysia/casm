@@ -24,7 +24,6 @@ import {
   type HubDelivery,
 } from "./model/delivery.ts";
 import { awaitsPerson, displayRank, workerThreads } from "./model/status.ts";
-import { clip } from "./model/text.ts";
 import { coordinatorTimeline } from "./model/timeline.ts";
 import { CoordinatorModel } from "./Models.tsx";
 import { Shell } from "./Shell.tsx";
@@ -238,7 +237,9 @@ export function Workspace({
     {
       id: "thread",
       glyph: MessageSquare,
-      label: title ? "スレッド　" + clip(title, 14) : "スレッド",
+      // Narrow tabs hide the prefix, so the width goes to the name that tells threads apart.
+      prefix: title && "スレッド　",
+      label: title || "スレッド",
     },
   ] as const;
   const view = coord.view;
@@ -307,7 +308,12 @@ export function Workspace({
                   onClick={() => startPaneTransition(() => setTab(t.id))}
                 >
                   <Icon glyph={t.glyph} />
-                  <span>{t.label}</span>
+                  <span title={t.label}>
+                    {"prefix" in t && t.prefix && (
+                      <span className="max-[440px]:sr-only">{t.prefix}</span>
+                    )}
+                    {t.label}
+                  </span>
                   {"count" in t && (
                     <span className="tab-badge" hidden={!t.count}>
                       {t.count}
@@ -436,7 +442,7 @@ export function Workspace({
                               >
                                 <ThreadStateBadge thread={t} />
                                 <span className="quick-title-text">{t.title || t.thread}</span>
-                                <span className="muted small">{t.thread}</span>
+                                <span className="muted small id-text">{t.thread}</span>
                               </AsyncButton>
                             ))}
                           </div>

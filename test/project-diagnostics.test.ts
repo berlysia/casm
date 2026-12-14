@@ -759,7 +759,7 @@ test("a wait can cycle through an unstarted dependency and never suppresses a ca
   const fields = { thread: T, casmId: record.casmId, turn: 1 };
   add("state", { ...fields, state: "blocked", waitFor: DEP });
   add("turn.finished", { ...fields, status: "done" });
-  assert.match(diagnose().threads[T]!.display!.summary!, /依存待ち.*循環/);
+  assert.match(diagnose().threads[T]!.display!.summary!, /開始待ち.*循環/);
   add("ask", { ...fields, origin: "agent", question: "進めますか", options });
   assert.equal(diagnose().threads[T]!.display!.state, "awaiting_answer");
 });

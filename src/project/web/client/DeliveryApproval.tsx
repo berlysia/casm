@@ -53,7 +53,9 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
           <div className="marks">
             <strong className="card-owner">{name}</strong>
             {owner.title && owner.title !== owner.thread && (
-              <Badge tone="subtle">{owner.thread}</Badge>
+              <Badge tone="subtle" className="id-text">
+                {owner.thread}
+              </Badge>
             )}
             {label ? (
               <ThreadProcessingBadge id={owner.thread} />

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { needsAction, shortReason } from "./model/diagnostics.ts";
 import { BookOpen, FolderOpen, ListTree } from "lucide-react";
-import { AsyncButton, Badge, StateBadge } from "./ui/index.tsx";
+import { AsyncButton, Badge, IdText, StateBadge } from "./ui/index.tsx";
 import type { ThreadView } from "../../types.ts";
 import { AgentModel } from "./Models.tsx";
 import { useLibrary, useLibraryCounts } from "./Library.tsx";
@@ -41,7 +41,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
   const { block, display, verifyState, undelivered } = diagnosticByThread.get(t.thread)!;
   const hint =
     block?.kind === "waiting_after"
-      ? "依存待ち　" +
+      ? "先行スレッド待ち　" +
         block.dependencies
           .map((d) => {
             const state = diagnosticByThread.get(d.thread)?.display.state ?? d.state;
@@ -84,7 +84,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
           {cards > 0 && <span className="badge badge-alert">質問 {cards}</span>}
         </div>
         <div className="thread-row-meta">
-          <span>{t.thread}</span>
+          <span className="id-text">{t.thread}</span>
           <AgentModel agent={t.agent} model={t.model} effort={t.effort} className="" />
           {label ? (
             <ThreadProcessingBadge id={t.thread} />
@@ -114,13 +114,15 @@ function ThreadRow({ t }: { t: ThreadView }) {
               !!needsAction(block, diagnostics)
             }
           >
-            {[
-              undelivered.total > 0 && `届け待ち ${undelivered.total} 件`,
-              hint,
-              verifyState === "running" && block?.kind !== "verify_running" && "verify 実行中",
-            ]
-              .filter(Boolean)
-              .join(" · ")}
+            <IdText
+              text={[
+                undelivered.total > 0 && `届け待ち ${undelivered.total} 件`,
+                hint,
+                verifyState === "running" && block?.kind !== "verify_running" && "verify 実行中",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            />
           </div>
         )}
         {t.lastPost && (
