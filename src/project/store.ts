@@ -225,7 +225,7 @@ export function initProject(
       ...settings,
       ...(options.coordinatorModel && { coordinatorModel: options.coordinatorModel }),
       ...(options.coordinatorEffort && { coordinatorEffort: options.coordinatorEffort }),
-      autonomy: { coordinatorTurns: 10, threadSendsPerDay: 20 },
+      autonomy: DEFAULT_AUTONOMY,
     };
     const staging = mkdtempSync(join(root, ".create-"));
     try {
@@ -298,15 +298,20 @@ export type AutonomyPolicy = {
   spawnPolicy: "auto" | "gate-tainted" | "manual";
   autonomousSpawnLimit: number;
   delivery: { mode: "auto" | "manual"; route?: "pr" | "direct" };
+  // Stored as autonomy.coordinatorTurns in project.json.
+  coordinatorTurns: number;
 };
-const DEFAULT_POLICY: AutonomyPolicy = {
+// Without coordinatorTurns the saved value stays as it is.
+export type PolicyInput = Omit<AutonomyPolicy, "coordinatorTurns"> & { coordinatorTurns?: number };
+const DEFAULT_AUTONOMY: ProjectConfig["autonomy"] = { coordinatorTurns: 10, threadSendsPerDay: 20 };
+const DEFAULT_POLICY: PolicyInput = {
   spawnPolicy: "auto",
   autonomousSpawnLimit: 12,
   delivery: { mode: "manual" },
 };
 
-export function checkPolicy(input: unknown): AutonomyPolicy {
-  const p = input as Partial<AutonomyPolicy> | null;
+export function checkPolicy(input: unknown): PolicyInput {
+  const p = input as Partial<PolicyInput> | null;
   if (
     !p ||
     !(p.spawnPolicy === "auto" || p.spawnPolicy === "gate-tainted" || p.spawnPolicy === "manual")
@@ -319,15 +324,24 @@ export function checkPolicy(input: unknown): AutonomyPolicy {
   const route = p.delivery.route;
   if (route !== undefined && route !== "pr" && route !== "direct")
     throw failure(2, "delivery.route は pr または direct です");
+  const turns = p.coordinatorTurns;
+  if (turns !== undefined && (!Number.isSafeInteger(turns) || turns < 1))
+    throw failure(2, "coordinatorTurns は 1 以上の整数です");
   return {
     spawnPolicy: p.spawnPolicy,
     autonomousSpawnLimit: p.autonomousSpawnLimit!,
     delivery: { mode: p.delivery.mode, ...(route && { route }) },
+    ...(turns !== undefined && { coordinatorTurns: turns }),
   };
 }
 
 export function policyOf(config: ProjectConfig): AutonomyPolicy {
-  return checkPolicy({ ...DEFAULT_POLICY, ...config });
+  const { spawnPolicy, autonomousSpawnLimit, delivery } = { ...DEFAULT_POLICY, ...config };
+  return {
+    ...checkPolicy({ spawnPolicy, autonomousSpawnLimit, delivery }),
+    // Shown as stored: a value edited by hand before it was checked must stay readable.
+    coordinatorTurns: config.autonomy?.coordinatorTurns ?? DEFAULT_AUTONOMY.coordinatorTurns,
+  };
 }
 
 export function autoAuthorized(config: ProjectConfig, events: Event[]): boolean {
@@ -345,13 +359,13 @@ export function autoAuthorized(config: ProjectConfig, events: Event[]): boolean 
 export function setPolicy(
   dir: string,
   name: string,
-  input: AutonomyPolicy,
+  input: PolicyInput,
   proof: Proof,
   expected: { projectId: string; revision: number; policyRevision: number },
 ): AutonomyPolicy {
   if (proof.assurance !== "tty" && proof.assurance !== "passkey")
     throw failure(13, "端末または passkey で本人確認してください");
-  const policy = checkPolicy(input);
+  const { coordinatorTurns, ...rest } = checkPolicy(input);
   const release = acquireKeyedLock(dir, `project:${checkName(name)}`);
   try {
     const config = requireActiveProject(dir, name);
@@ -363,10 +377,12 @@ export function setPolicy(
       throw failure(4, "設定が変わりました。再取得してください");
     const root = projectPath(dir, name);
     // Older clients only edit automation. Preserve the separately selected delivery route.
-    if (!policy.delivery.route && config.delivery?.route)
-      policy.delivery.route = config.delivery.route;
+    if (!rest.delivery.route && config.delivery?.route) rest.delivery.route = config.delivery.route;
     const policyRevision = expected.policyRevision + 1;
-    const next = { ...config, ...policy, policyRevision };
+    const next: ProjectConfig = { ...config, ...rest, policyRevision };
+    if (coordinatorTurns !== undefined)
+      next.autonomy = { ...DEFAULT_AUTONOMY, ...config.autonomy, coordinatorTurns };
+    const policy = policyOf(next);
     appendLocked(
       root,
       () => [{ ...proof, kind: "policy.changed", origin: "human", policy, policyRevision }],
