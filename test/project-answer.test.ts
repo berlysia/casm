@@ -41,8 +41,7 @@ test("a person at a terminal answers a card", () => {
     const card = seedCard(box);
     const result = answer(box.dir, "demo", card, "2", {}, human);
     assert.deepEqual(result, { card, option: 2, label: "いいえ" });
-    const event = readEvents(box.dir, "demo").at(-1)!;
-    assert.equal(event.kind, "card.answered");
+    const event = readEvents(box.dir, "demo").findLast((e) => e.kind === "card.answered")!;
     assert.equal(event.origin, "human");
     assert.equal(event.assurance, "tty");
     assert.match(event.cardSha256 as string, /^[0-9a-f]{64}$/);
@@ -118,11 +117,17 @@ test("two answers at once: only one wins", async () => {
   }
 });
 
-test("a closed thread's card cannot be answered", () => {
+test("a closed thread's card is answered to the coordinator", () => {
   const box = projectBox();
   try {
     const card = seedCard(box);
     close(box.dir, "demo", T, undefined, {}, human);
+    answer(box.dir, "demo", card, "1", {}, human);
+    const relay = readEvents(box.dir, "demo").at(-1)!;
+    assert.deepEqual(
+      [relay.kind, relay.thread, relay.about, relay.card, relay.direct],
+      ["card.relayed", "coord", T, card, true],
+    );
     assert.throws(() => answer(box.dir, "demo", card, "1", {}, human), { exitCode: 2 });
   } finally {
     box.cleanup();

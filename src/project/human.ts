@@ -104,22 +104,42 @@ export function recordAnswer(
       );
     check?.(card);
     label = card.options[option - 1]!.label;
-    return [
-      {
-        ...proof,
-        kind: "card.answered",
-        origin: "human",
-        thread: card.thread,
-        card: cardId,
-        option,
-        label,
-        cardSha256: card.cardSha256,
-      },
-    ];
+    const { state } = deriveThread(events, card.thread, recordLookup(dir));
+    return answerEvents(card, option, proof, state === "done" || state === "failed");
   });
   return { card: cardId, option, label };
 }
-// An open card on a thread that is still open, or a refusal (exit 2).
+// The answer, and for a thread's card the coordinator's own notice of it. Both go in one append,
+// so neither a hub restart nor the thread's end can lose or repeat the notice. `ended`: the
+// thread cannot take the answer, so the notice wakes the coordinator by itself (`direct`).
+export function answerEvents(card: Card, option: number, proof: Proof, ended: boolean): NewEvent[] {
+  return [
+    {
+      ...proof,
+      kind: "card.answered",
+      origin: "human",
+      thread: card.thread,
+      card: card.card,
+      option,
+      label: card.options[option - 1]!.label,
+      cardSha256: card.cardSha256,
+    },
+    ...(card.thread === COORD
+      ? []
+      : [
+          {
+            kind: "card.relayed",
+            origin: "hub" as const,
+            thread: COORD,
+            about: card.thread,
+            card: card.card,
+            ...(ended && { direct: true }),
+          },
+        ]),
+  ];
+}
+// An open card, or a refusal (exit 2). A card outlives its thread: the coordinator takes the
+// answer. The hub's own gates do not, since nothing is left to start.
 export function findCard(events: Event[], cardId: string, seq = checkCard(cardId)): Card {
   const card = cardsOf(visible(events)).get(cardId);
   if (card === undefined || card.seq !== seq)
@@ -137,7 +157,7 @@ export function findCard(events: Event[], cardId: string, seq = checkCard(cardId
       2,
       `Card withdrawn: ${cardId} — ${card.thread === COORD ? "調整役" : "スレッド"}が答えを待たずに先へ進んだので答えなくてよい`,
     );
-  if (closedOrFailed(events, card.thread))
+  if (card.origin === "hub" && closedOrFailed(events, card.thread))
     throw failure(
       2,
       `The card's thread is closed: ${cardId} — スレッド ${card.thread} は閉じているか失敗したので答えられない`,

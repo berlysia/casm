@@ -79,6 +79,7 @@ export const KNOWN = new Set([
   "queue.claimed",
   "queue.released",
   "card.answered",
+  "card.relayed",
   "delivered",
   "verify.started",
   "verify.finished",
@@ -263,7 +264,11 @@ export function isPersonMessage(event: Event): boolean {
   );
 }
 export function isHumanInput(event: Event): boolean {
-  return isPersonMessage(event) || event.kind === "card.answered";
+  return (
+    isPersonMessage(event) ||
+    event.kind === "card.answered" ||
+    (event.kind === "card.relayed" && event.direct === true)
+  );
 }
 export function reviewReport(events: Event[], view: ThreadView) {
   return events.findLast(
@@ -302,7 +307,21 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
     const card = cards.get(event.card as string);
     return card?.thread === thread && !confirmsProceeding(card, event.option);
   }
+  if (event.kind === "card.relayed") return event.thread === thread;
   return false;
+}
+
+// An answer its thread can act on only rides along with the coordinator's next wake. Once the
+// thread has ended, nobody else can act on it, so it wakes the coordinator.
+function withoutIdleRelays(pending: Event[], events: Event[]): Event[] {
+  const idle = (relay: Event) =>
+    relay.kind === "card.relayed" &&
+    relay.direct !== true &&
+    !events.some(
+      (e) =>
+        e.thread === relay.about && (e.kind === "thread.closed" || e.kind === "thread.failed"),
+    );
+  return pending.every(idle) ? [] : pending;
 }
 
 export function deriveThread(
@@ -379,7 +398,7 @@ function baseView(
       if (event.kind === "verify.finished") checking.delete(event.started as number);
     }
   const awaitingCheck = new Set(checking.values());
-  const undelivered = closed
+  const pending = closed
     ? []
     : events
         .filter(
@@ -391,6 +410,7 @@ function baseView(
             !(e.kind === "message" && refused.has(e.seq)),
         )
         .map((e) => (queue.promoted.has(e.seq) ? { ...e, interrupt: true } : e));
+  const undelivered = thread === COORD ? withoutIdleRelays(pending, events) : pending;
   let waitFor: string | undefined;
   let state: ThreadState;
   let reason: string | null = null;

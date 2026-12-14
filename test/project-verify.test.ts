@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { requireHuman, say } from "../src/project/human.ts";
+import { digest } from "../src/project/coordinator.ts";
+import { answer, close, requireHuman, say } from "../src/project/human.ts";
 import { eventBody } from "../src/project/body.ts";
 import { cardsOf, deriveAll, visible } from "../src/project/derive.ts";
 import { runHub } from "../src/project/hub.ts";
@@ -528,6 +529,58 @@ test("a deferred capture asks for approval without asking the worker to shoot ag
     box.cleanup();
   }
 });
+
+for (const late of [false, true])
+  test(`the coordinator reads a card answer given ${late ? "after" : "before"} the thread ends`, async (t) => {
+    const box = projectBox(IDENTITY);
+    t.after(box.cleanup);
+    const sweep = async () => {
+      const { woke } = await runHub(box.dir, box.env, hubOnce);
+      await settle(box.dir);
+      return woke;
+    };
+    const prompt = () => box.logs().at(-1)!.args.at(-1)!;
+    box.setResult("ok");
+    say(box.dir, "demo", "開始", {}, human, false);
+    await sweep();
+    const ask = {
+      kind: "ask",
+      question: "どちらで進めますか",
+      options: [
+        { label: "A", consequence: "a" },
+        { label: "B", consequence: "b" },
+      ],
+      recommended: 0,
+    };
+    box.setResult(`@casm ${JSON.stringify(ask)}\n${READY}`);
+    const { thread } = await newThread(box.dir, box.env, {
+      project: "demo",
+      agent: "codex",
+      brief: "調べて",
+      origin: "human",
+      mode: "read-only",
+    });
+    await settle(box.dir);
+    box.setResult("ok");
+    assert.equal(await sweep(), 1);
+    assert.match(prompt(), /が review_ready になった/);
+    const { card } = threadView(box.dir, "demo", thread).cards[0]!;
+    if (late) {
+      close(box.dir, "demo", thread, "discarded", {}, human);
+      assert.equal(await sweep(), 1);
+      assert.match(prompt(), /次のカードは未回答のまま完了した/);
+    }
+    answer(box.dir, "demo", card, late ? "2" : "1", {}, human);
+    // Not in the digest while its own notice is still on the way.
+    assert.doesNotMatch(digest(box.dir, "demo", "test"), /^> 答え:/m);
+    // Every sweep here is a new hub, as after a restart.
+    assert.equal(await sweep(), 1);
+    assert.equal(threadView(box.dir, "demo", thread).state, "done");
+    assert.match(prompt(), /^> 質問: どちらで進めますか$/m);
+    assert.match(prompt(), late ? /^> 答え: 2\. B — b$/m : /^> 答え: 1\. A — a$/m);
+    assert.equal(await sweep(), 0);
+    assert.match(digest(box.dir, "demo", "test"), late ? /^> 答え: 2\. B/m : /^> 答え: 1\. A/m);
+  });
 
 test("a tainted review with a fake image queues only one return across sweeps", async () => {
   const box = projectBox(IDENTITY);
