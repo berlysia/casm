@@ -119,6 +119,7 @@ test("the coordinator interleaves ledger events, thread births, cards and answer
     result.items.find((item) => item.seq === 8),
     {
       kind: "answer",
+      owner: worker,
       seq: 8,
       at,
       question: `${"問".repeat(80)}…`,
