@@ -49,6 +49,18 @@ test("thread help covers hold at creation and release", async (t) => {
   const sub = await cli(box.env, ["thread", "--help"]);
   assert.match(sub.stdout, /--hold-reason/);
   assert.match(sub.stdout, /thread hold .*--off/);
+  assert.match(sub.stdout, /標準入力と標準エラーに端末/);
+  assert.match(sub.stdout, /--hold -- "依頼文"/);
+});
+
+test("thread new --hold explains how to submit a piped brief from a terminal", async (t) => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  const args = ["thread", "new", "demo", "codex", "--hold", "--", "-"];
+  const result = await cli(box.env, args, "作業");
+  assert.equal(result.code, 13);
+  assert.match(result.stderr, /標準入力と標準エラーに端末/);
+  assert.match(result.stderr, /--hold -- "依頼文"/);
 });
 
 test("--help after a subcommand also shows the help, but not inside the text after --", async () => {
