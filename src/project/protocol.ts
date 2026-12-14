@@ -70,6 +70,15 @@ const copyFields = {
   why: { type: "text", min: 1, max: 2000, newline: true, optional: true },
 } as const;
 const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> = {
+  feedback: {
+    roles: ["thread", "coordinator"],
+    fields: {
+      target: { type: "text", min: 1, max: 60 },
+      attempt: { type: "text", min: 1, max: 300 },
+      actual: { type: "text", min: 1, max: 300 },
+      expected: { type: "text", min: 1, max: 300 },
+    },
+  },
   commit: {
     roles: ["thread"],
     fields: { ...copyFields, paths: { type: "paths", optional: true } },
@@ -181,6 +190,14 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
   },
 };
 const extras: Record<string, (value: Record<string, unknown>) => string | null> = {
+  state: ({ state, waitFor }) => {
+    if (waitFor === undefined) return null;
+    return state === "blocked" &&
+      typeof waitFor === "string" &&
+      /^(?:human|coordinator|hub|external|unknown|t-[0-9a-f]{8})$/.test(waitFor)
+      ? null
+      : "bad waitFor";
+  },
   "thread.reviewed": ({ head, checks }) => {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(head))) return "bad head";
     return String(checks).trim() ? null : "bad checks";
@@ -223,6 +240,7 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
   },
 };
 const fieldsWithExtra: Record<string, string[]> = {
+  state: ["waitFor"],
   progress: ["items"],
   ask: ["options", "recommended"],
 };
@@ -315,17 +333,52 @@ function checkFields(record: Record<string, unknown>, kind: string, role: Role):
   return record as Proto;
 }
 
-export type Read = { events: Proto[]; rejected: Rejection[]; rest: string; seen: string[] };
+// Keep feedback outside the action budget. Only a leading kind identifies
+// broken JSON reliably. Never interpret a second kind as an executable action.
+function feedbackLine(line: string, role: Role): Proto | string | null {
+  if (!line.includes("feedback") && !line.includes("\\u")) return null;
+  const payload = line.slice(PREFIX.length);
+  const marker = /^\s*\{\s*"kind"\s*:\s*"feedback"/.test(payload);
+  if (Buffer.byteLength(line) > BYTE_LIMIT) return marker ? "行が長すぎます" : null;
+  let value: unknown;
+  try {
+    value = JSON.parse(payload);
+  } catch {
+    return marker ? "JSON の書式が不正です" : null;
+  }
+  if (!value || typeof value !== "object" || !("kind" in value) || value.kind !== "feedback")
+    return marker ? "kind が重複しています" : null;
+  const result = check(value, role);
+  // An unknown key may itself contain private text or terminal controls.
+  if (typeof result === "string" && result.startsWith("unknown key")) return "未定義の項目です";
+  return result;
+}
+
+export type FeedbackInput = { first: Proto | string; extra: boolean };
+export type Read = {
+  feedback?: FeedbackInput;
+  events: Proto[];
+  rejected: Rejection[];
+  rest: string;
+  seen: string[];
+};
 // Reads the candidates in text. budget is shared across calls in one turn (live and final reads).
 export function read(text: string, role: Role, budget: Budget = { lines: 0, bytes: 0 }): Read {
   const events: Proto[] = [];
   const rejected: Rejection[] = [];
   const kept: string[] = [];
   const seen: string[] = [];
+  let feedback: FeedbackInput | undefined;
   for (const raw of splitLines(text)) {
     const line = raw.trim();
     if (!line.startsWith(PREFIX)) {
       kept.push(raw);
+      continue;
+    }
+    const candidate = feedbackLine(line, role);
+    if (candidate !== null) {
+      if (feedback) feedback.extra = true;
+      else feedback = { first: candidate, extra: false };
       continue;
     }
     seen.push(line);
@@ -354,5 +407,11 @@ export function read(text: string, role: Role, budget: Budget = { lines: 0, byte
       rejected.push({ reason: ask ? "ask: " + checked : checked, bytes });
     } else events.push(checked);
   }
-  return { events, rejected, rest: kept.join("\n").replace(/^\n+|\n+$/g, ""), seen };
+  return {
+    ...(feedback && { feedback }),
+    events,
+    rejected,
+    rest: kept.join("\n").replace(/^\n+|\n+$/g, ""),
+    seen,
+  };
 }

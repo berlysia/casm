@@ -261,6 +261,7 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
     diagnosticFor(project, inbox, view, diagnostics, data);
   // The banner above the composer explains these states and carries their only actions.
   const bannerOnly =
+    !!diagnostic.display.passiveWait ||
     !!diagnostic.display.read ||
     ["awaiting_answer", "resume_pending", "no_question"].includes(diagnostic.display.state);
   const canSend = canSendToThread(view, diagnostic.block);

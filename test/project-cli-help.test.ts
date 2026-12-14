@@ -11,6 +11,7 @@ const COMMANDS = [
   "say",
   "answer",
   "inbox",
+  "feedback",
   "watch",
   "follow",
   "hub",
