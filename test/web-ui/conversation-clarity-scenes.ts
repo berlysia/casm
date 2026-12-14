@@ -162,7 +162,12 @@ export const scenes: Scene[] = [
     width: 1440,
     height: 600,
     path: "/t/" + runningId,
-    take: (page) => page.locator(".topbar").screenshot(),
+    take: async (page) => {
+      // The loading shell also has a topbar, which is replaced when the workspace mounts.
+      const header = page.locator(".topbar").filter({ hasText: runningTitle });
+      await expect(header.getByText(runningTitle, { exact: true })).toBeVisible();
+      return header.screenshot();
+    },
   },
   {
     label: "1440px　作業中と開始待ちの行、調整役とスレッドのカード",
