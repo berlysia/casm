@@ -570,7 +570,7 @@ test("hold revokes pending automatic approval until released", async (t) => {
   recordHold(w.dir, "demo", w.thread, true, "確認", { assurance: "tty" });
   w.run();
   assert.equal(w.view().delivery?.stage, "review");
-  assert.equal(git(w.bare, "rev-parse", "trunk"), w.initial);
+  assert.equal(git(w.repo, "--git-dir=" + w.bare, "rev-parse", "trunk"), w.initial);
   recordHold(w.dir, "demo", w.thread, false, undefined, { assurance: "tty" });
   w.run();
   assert.equal(w.view().state, "done");
@@ -628,6 +628,6 @@ test("hold blocks direct delivery after a human-approved head changes", async (t
   w.run();
   assert.equal(w.view().delivery?.stage, "review");
   assert.ok(w.view().deliveryHold);
-  assert.equal(git(w.bare, "rev-parse", "trunk"), w.initial);
+  assert.equal(git(w.repo, "--git-dir=" + w.bare, "rev-parse", "trunk"), w.initial);
   assert.equal(w.events().filter((e) => e.kind === "delivery.approved").length, 1);
 });
