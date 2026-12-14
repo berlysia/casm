@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { digest, recordRenew } from "../src/project/coordinator.ts";
 import { answer, close, requireHuman, say } from "../src/project/human.ts";
 import { eventBody } from "../src/project/body.ts";
@@ -20,7 +20,12 @@ import {
 } from "../src/project/store.ts";
 import type { Event } from "../src/project/store.ts";
 import { newThread, recordLookup, threadView } from "../src/project/thread.ts";
-import { putFromBranch, putVerifyScreenshot, shelfBytes } from "../src/project/files.ts";
+import {
+  putFromBranch,
+  putVerifyScreenshot,
+  shelfBytes,
+  stageAttachment,
+} from "../src/project/files.ts";
 import type { SessionRecord } from "../src/state.ts";
 import {
   runVerifyCommand,
@@ -749,82 +754,196 @@ test("an answer its failed thread never took wakes a paused coordinator once, an
 });
 
 // A coordinator stopped before its native id gets its whole prompt again, and by then the notice in
-// that prompt may be out of date.
+// that prompt may be out of date. This leaves an answered card waiting for a switched coordinator.
+async function answeredBeforeSwitch(
+  t: TestContext,
+  early?: (box: ReturnType<typeof projectBox>) => void,
+) {
+  const box = projectBox(IDENTITY, { coordinator: "claude" });
+  t.after(box.cleanup);
+  const events = () => readEvents(box.dir, "demo");
+  const coord = () => threadView(box.dir, "demo", "coord");
+  const talk = (text: string, interrupt = false, attachments: string[] = []) =>
+    say(box.dir, "demo", text, {}, human, false, { interrupt, attachments });
+  const untilReplaced = async (env: NodeJS.ProcessEnv, settled: boolean) => {
+    const before = coord().casmId;
+    for (let n = 0; n < 5 && coord().casmId === before; n++) {
+      await runHub(box.dir, env, hubOnce);
+      if (settled) await settle(box.dir);
+    }
+    assert.notEqual(coord().casmId, before);
+  };
+  box.setResult("ok");
+  talk("開始");
+  await runHub(box.dir, box.env, hubOnce);
+  await settle(box.dir);
+  early?.(box);
+  // No session record: the thread counts as starting, so the hub does not wake it here.
+  const thread = "t-0000000b";
+  appendEvent(box.dir, "demo", {
+    kind: "thread.created",
+    origin: "human",
+    thread,
+    title: "調査",
+    casmId: "00000000-0000-4000-8000-00000000000b",
+  });
+  const asked = appendEvent(box.dir, "demo", {
+    kind: "ask",
+    origin: "agent",
+    thread,
+    question: "どちら",
+    options: [
+      { label: "A", consequence: "a" },
+      { label: "B", consequence: "b" },
+    ],
+    recommended: 0,
+    tainted: true,
+  });
+  const card = `c-${asked.seq}`;
+  answer(box.dir, "demo", card, "2", {}, human);
+  appendEvent(box.dir, "demo", {
+    kind: "message",
+    origin: "human",
+    from: "human",
+    thread,
+    replyTo: asked.seq,
+    text: "添え書き",
+  });
+  setCoordinator(box.dir, "demo", { agent: "codex" }, "human");
+  return {
+    box,
+    events,
+    coord,
+    talk,
+    thread,
+    card,
+    relays: () => events().filter((e) => e.kind === "card.relayed"),
+    prompt: () => recordLookup(box.dir)(coord().casmId!)!.prompt,
+    // Starts the next session and leaves it hanging before its native id.
+    hang: async () => {
+      await untilReplaced({ ...box.env, FAKE_MODE: "hang" }, false);
+      assert.equal(recordLookup(box.dir)(coord().casmId!)!.nativeId, null);
+    },
+    resume: () => untilReplaced(box.env, true),
+    end: () => appendEvent(box.dir, "demo", { kind: "thread.closed", origin: "human", thread }),
+  };
+}
+const ANSWER = /^> 答え: 2\. B — b$/gm;
+const NOTE = /^> 添えられた発言（seq \d+）: 添え書き$/gm;
+const LIVE = "スレッドにも hub が届ける";
+const ENDED = "完了していて答えを受け取っていない";
+
 for (const [name, ends, times] of [
   ["its thread goes on", false, 1],
   ["its thread ended meanwhile", true, 1],
   ["its thread ended and the coordinator stopped twice", true, 2],
+  ["its thread ended after a compaction", true, 1],
 ] as const)
   test(`a replayed prompt tells an answer once, as it now stands: ${name}`, async (t) => {
-    const box = projectBox(IDENTITY, { coordinator: "claude" });
-    t.after(box.cleanup);
-    const events = () => readEvents(box.dir, "demo");
-    const coord = () => threadView(box.dir, "demo", "coord");
-    const talk = (text: string, interrupt = false) =>
-      say(box.dir, "demo", text, {}, human, false, { interrupt });
-    box.setResult("ok");
-    talk("開始");
-    await runHub(box.dir, box.env, hubOnce);
-    await settle(box.dir);
-    // No session record: the thread counts as starting, so the hub does not wake it here.
-    const thread = "t-0000000b";
-    appendEvent(box.dir, "demo", {
-      kind: "thread.created",
-      origin: "human",
-      thread,
-      title: "調査",
-      casmId: "00000000-0000-4000-8000-00000000000b",
-    });
-    const asked = appendEvent(box.dir, "demo", {
-      kind: "ask",
-      origin: "agent",
-      thread,
-      question: "どちら",
-      options: [
-        { label: "A", consequence: "a" },
-        { label: "B", consequence: "b" },
-      ],
-      recommended: 0,
-      tainted: true,
-    });
-    answer(box.dir, "demo", `c-${asked.seq}`, "2", {}, human);
-    const relays = () => events().filter((e) => e.kind === "card.relayed");
-    const first = relays()[0]!.seq;
-    setCoordinator(box.dir, "demo", { agent: "codex" }, "human");
-    talk("切り替え後の相談");
+    const w = await answeredBeforeSwitch(t);
+    const first = w.relays()[0]!.seq;
+    const compacts = name.endsWith("compaction");
+    const file = join(projectPath(w.box.dir, "demo"), "project.json");
+    const config = readFileSync(file, "utf8");
+    if (compacts) {
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(config), compact: { turns: 1 } }));
+      await runHub(w.box.dir, w.box.env, hubOnce);
+      await settle(w.box.dir);
+    }
+    w.talk("切り替え後の相談");
     for (let i = 0; i < times; i++) {
-      const before = coord().casmId;
-      for (let n = 0; n < 5 && coord().casmId === before; n++)
-        await runHub(box.dir, { ...box.env, FAKE_MODE: "hang" }, hubOnce);
-      assert.notEqual(coord().casmId, before);
-      assert.equal(recordLookup(box.dir)(coord().casmId!)!.nativeId, null);
-      if (ends && i === 0)
-        appendEvent(box.dir, "demo", { kind: "thread.closed", origin: "human", thread });
-      talk(`割り込み ${i}`, true);
+      await w.hang();
+      if (compacts) writeFileSync(file, config);
+      if (ends && i === 0) w.end();
+      w.talk(`割り込み ${i}`, true);
     }
-    const told = events().findLast((e) => e.kind === "delivered")!;
-    assert.ok((told.seqs as number[]).includes(relays().at(times === 1 ? 0 : -1)!.seq));
-    const before = coord().casmId;
-    for (let n = 0; n < 5 && coord().casmId === before; n++) {
-      await runHub(box.dir, box.env, hubOnce);
-      await settle(box.dir);
-    }
-    const { prompt } = recordLookup(box.dir)(coord().casmId!)!;
-    assert.equal(prompt.match(/^> 答え: 2\. B — b$/gm)?.length, 1);
-    assert.equal(/スレッドにも hub が届ける/.test(prompt), !ends);
-    assert.equal(/完了していて答えを受け取っていない/.test(prompt), ends);
+    const told = w.events().findLast((e) => e.kind === "delivered")!;
+    assert.ok((told.seqs as number[]).includes(w.relays().at(times === 1 ? 0 : -1)!.seq));
+    await w.resume();
+    const prompt = w.prompt();
+    assert.equal(prompt.match(ANSWER)?.length, 1);
+    assert.equal(prompt.match(NOTE)?.length, 1);
+    assert.equal(prompt.includes(LIVE), !ends);
+    assert.equal(prompt.includes(ENDED), ends);
     // Nothing else in the replayed prompt is lost, nor is the card's taint.
     for (const text of ["切り替え後の相談", "割り込み 0", `割り込み ${times - 1}`])
       assert.equal(prompt.split(text).length, 2, text);
-    assert.match(prompt, /調整役の切り替え/);
-    const turn = events().findLast((e) => e.kind === "turn.finished" && e.thread === "coord")!;
+    assert.match(prompt, compacts ? /理由: compact/ : /理由: 調整役の切り替え/);
+    const turn = w.events().findLast((e) => e.kind === "turn.finished" && e.thread === "coord")!;
     assert.deepEqual([turn.status, turn.tainted], ["done", true]);
-    assert.equal(relays().length, ends ? 2 : 1);
-    assert.equal(relays()[0]!.seq, first);
-    const last = events().findLast((e) => e.kind === "delivered" && e.thread === "coord")!;
-    assert.ok((last.seqs as number[]).includes(relays().at(-1)!.seq));
-    assert.deepEqual(coord().undelivered, []);
-    assert.equal((await runHub(box.dir, box.env, hubOnce)).woke, 0);
+    assert.equal(w.relays().length, ends ? 2 : 1);
+    assert.equal(w.relays()[0]!.seq, first);
+    const last = w.events().findLast((e) => e.kind === "delivered" && e.thread === "coord")!;
+    assert.ok((last.seqs as number[]).includes(w.relays().at(-1)!.seq));
+    assert.deepEqual(w.coord().undelivered, []);
+    assert.equal((await runHub(w.box.dir, w.box.env, hubOnce)).woke, 0);
+  });
+
+for (const [name, marked, times] of [
+  ["", true, 1],
+  [", stopped twice", true, 2],
+  [", in a prompt from before notices were marked", false, 1],
+] as const)
+  test(`a person's message that looks like a notice survives a replay${name}`, async (t) => {
+    const w = await answeredBeforeSwitch(t);
+    const { seq } = w.relays()[0]!;
+    const pasted = [
+      "前の知らせについて",
+      "",
+      `[seq ${seq}] [casm hub] スレッド ${w.thread}（調査）のカード ${w.card} に人が答えた`,
+      "> 本人保持",
+    ].join("\n");
+    w.talk(pasted);
+    for (let i = 0; i < times; i++) {
+      await w.hang();
+      if (i === 0) w.end();
+      w.talk(`割り込み ${i}`, true);
+    }
+    if (!marked) {
+      const file = join(projectPath(w.box.dir, "demo"), "events.jsonl");
+      const strip = (key: string, value: unknown) => (key === "relays" ? undefined : value);
+      const lines = readFileSync(file, "utf8").trimEnd().split("\n");
+      writeFileSync(file, lines.map((l) => JSON.stringify(JSON.parse(l), strip) + "\n").join(""));
+    }
+    await w.resume();
+    const prompt = w.prompt();
+    assert.equal(prompt.split(pasted).length, 2);
+    assert.equal(prompt.match(ANSWER)?.length, marked ? 1 : 2);
+    assert.equal(prompt.match(NOTE)?.length, marked ? 1 : 2);
+    // Where the old text has to stay, the current state is the last word.
+    assert.equal(prompt.includes(LIVE), !marked);
+    assert.ok(prompt.lastIndexOf(ENDED) > prompt.lastIndexOf(LIVE));
+    assert.deepEqual(w.coord().undelivered, []);
+    assert.equal((await runHub(w.box.dir, w.box.env, hubOnce)).woke, 0);
+  });
+
+for (const ends of [false, true])
+  test(`a notice the attachment limit leaves out of a replay comes once, later (${ends ? "ended" : "live"} thread)`, async (t) => {
+    const attach = (box: ReturnType<typeof projectBox>, count: number) =>
+      Array.from(
+        { length: count },
+        (_, i) =>
+          stageAttachment(box.dir, "demo", `${count}-${i}.txt`, Buffer.from(`${count}${i}`)).id,
+      );
+    const w = await answeredBeforeSwitch(t, (box) => {
+      say(box.dir, "demo", "先の資料", {}, human, false, { attachments: attach(box, 1) });
+    });
+    await w.hang();
+    assert.equal(w.prompt().match(ANSWER)?.length, 1);
+    if (ends) w.end();
+    w.talk("割り込みの資料", true, attach(w.box, 4));
+    await w.resume();
+    // Only the interrupting message fits this turn. The old notice goes, and no new one is claimed.
+    assert.equal(w.prompt().match(ANSWER), null);
+    assert.match(w.prompt(), /割り込みの資料/);
+    const relay = w.relays().at(-1)!.seq;
+    assert.ok(w.coord().undelivered.some((e) => e.seq === relay));
+    assert.equal((await runHub(w.box.dir, w.box.env, hubOnce)).woke, 1);
+    await settle(w.box.dir);
+    assert.equal(w.prompt().match(ANSWER)?.length, 1);
+    assert.equal(w.prompt().includes(ENDED), ends);
+    assert.deepEqual(w.coord().undelivered, []);
+    assert.equal((await runHub(w.box.dir, w.box.env, hubOnce)).woke, 0);
   });
 
 test("the hub restores a notice cut off after the answer, once, through the ledger file", async (t) => {

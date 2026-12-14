@@ -6,7 +6,7 @@ import { claimDelivery, finishClaim, reconcileLaunches } from "./queue-control.t
 // only marks them as long.
 import { resume } from "../run.ts";
 import type { Failure } from "../state.ts";
-import { quote, wakeBody } from "./body.ts";
+import { bodyAfter, quote, wakeBody } from "./body.ts";
 import { digest, renewCoordinator } from "./coordinator.ts";
 import { cardsOf, currentSession, visible } from "./derive.ts";
 import type { ThreadView } from "./derive.ts";
@@ -131,9 +131,15 @@ export async function compactStep(
   const reason = handoff === undefined ? "compact-no-handoff" : "compact";
   const summary = digest(dir, project, reason, note);
   const tainted = handoff?.tainted === true || rest?.tainted === true || summary.tainted;
-  const body = [summary.text, ...(rest === null ? [] : [rest.text])].join("\n\n");
+  const { text: body, relays } =
+    rest === null ? { text: summary.text, relays: [] } : bodyAfter(summary.text, rest);
   const casmId = randomUUID();
-  const claim = claimDelivery(dir, project, coord, pending, { casmId, turn: 1, prompt: body });
+  const claim = claimDelivery(dir, project, coord, pending, {
+    casmId,
+    turn: 1,
+    prompt: body,
+    relays,
+  });
   if (!claim) return false;
   try {
     await renewCoordinator(

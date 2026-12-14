@@ -82,22 +82,35 @@ function answerRoute(card: Card, about: ThreadView | undefined, all: Event[]): s
     return `スレッドは${about.state === "done" ? "完了" : "失敗"}していて答えを受け取っていない。続きが要るかを調整役が判断する${overturn(card) || "。"}`;
   return "スレッドにも hub が届けるので、伝え直さない。";
 }
-// A prompt sent again to a fresh session, with each of these notices reduced to a pointer: the body
-// added after it tells the answer once, as it now stands. Matches what eventBody writes below.
-export function withoutRelays(prompt: string, relays: Event[]): string {
-  return relays.reduce(
-    (text, { seq, about, card }) =>
-      text.replace(
-        new RegExp(
-          `(?<=\\n\\n)\\[seq ${seq}\\] \\[casm hub\\] スレッド ${String(about)}（.*）のカード ${String(card)} に人が答えた.*(?:\\n> .*)*`,
-        ),
-        `[seq ${seq}] [casm hub] カード ${String(card)} への答えは、最新の状況とあわせて改めて知らせる。`,
-      ),
-    prompt,
-  );
-}
 const human = isHumanInput;
 export type Rendered = { text: string; tainted: boolean };
+// Where a card notice sits in a prompt. The claim of the prompt keeps it (queue.claimed), because
+// the text alone cannot tell a notice from a person's message that quotes one.
+export type RelaySpan = { seq: number; start: number; end: number };
+export type WakeBody = Rendered & { relays: RelaySpan[] };
+export function bodyAfter(before: string, body: WakeBody): WakeBody {
+  const shift = before.length + 2;
+  return {
+    ...body,
+    text: before + "\n\n" + body.text,
+    relays: body.relays.map(({ seq, start, end }) => ({
+      seq,
+      start: start + shift,
+      end: end + shift,
+    })),
+  };
+}
+// A prompt sent again to a fresh session, with its notices reduced to a pointer: the body added
+// after it tells each answer once, as it now stands.
+export function withoutRelays(prompt: string, relays: RelaySpan[]): string {
+  return relays
+    .toSorted((a, b) => b.start - a.start)
+    .reduce(
+      (text, { seq, start, end }) =>
+        `${text.slice(0, start)}[seq ${seq}] [casm hub] カードへの答えは、最新の状況とあわせて改めて知らせる。${text.slice(end)}`,
+      prompt,
+    );
+}
 function messageBody(event: Event, head: string): Rendered {
   if (event.readAction === "request" && event.thread === COORD) {
     const decision = (kind: string) =>
@@ -402,7 +415,7 @@ export function wakeBody(
   head: string | null = null,
   verify: string | null = null,
   interrupted = false,
-): Rendered {
+): WakeBody {
   const ordered = [...events.filter(human), ...events.filter((e) => !human(e))].toSorted(
     (a, b) => Number(b.interrupt === true) - Number(a.interrupt === true),
   );
@@ -427,7 +440,7 @@ export function wakeBody(
       ));
   const rejection = current?.turnRejection && rejectionNotice(current.turnRejection);
   const tainted = parts.some((part) => part.tainted);
-  return {
+  const body = {
     text: [
       `[casm hub] プロジェクト ${project} の ${thread} への出来事（${events.length} 件）`,
       ...(interrupted
@@ -454,6 +467,16 @@ export function wakeBody(
     ].join("\n\n"),
     tainted,
   };
+  const relays: RelaySpan[] = [];
+  // The parts end the text, so their places count back from its end.
+  let end = body.text.length;
+  for (const [index, part] of [...parts.entries()].toReversed()) {
+    const start = end - part.text.length;
+    const { kind, seq } = ordered[index]!;
+    if (kind === "card.relayed") relays.push({ seq, start, end });
+    end = start - 2;
+  }
+  return { ...body, relays };
 }
 
 // Resolve only the references reserved for this turn. File tools get disposable copies

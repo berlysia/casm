@@ -7,6 +7,7 @@ import {
   claimDelivery,
   finishClaim,
   reconcileLaunches,
+  sentRelays,
 } from "./queue-control.ts";
 import { approvedDelivery, preparationWait } from "./delivery-state.ts";
 // casm project: the hub. A deterministic loop, not an agent: it opens requested threads, reports
@@ -34,7 +35,7 @@ import { milliseconds } from "../proc.ts";
 import { cancel, resume } from "../run.ts";
 import { acquireKeyedLock, keyedLockHeld, failure, errorMessage } from "../state.ts";
 import type { Failure, SessionRecord } from "../state.ts";
-import { wakeBody, withoutRelays } from "./body.ts";
+import { bodyAfter, wakeBody, withoutRelays } from "./body.ts";
 import { compactStep, compacting, overThreshold } from "./compact.ts";
 import {
   deliverySummary,
@@ -431,9 +432,6 @@ async function wake(
           .flatMap((e) => e.seqs as number[]),
       )
     : null;
-  // Where an answer stands can change while the turn was stopped, under the same notice or a newer
-  // one, so the replayed prompt leaves every notice still due to the new body.
-  const due = new Set(view.undelivered.filter((e) => e.kind === "card.relayed").map((e) => e.card));
   const summary = recovering
     ? digest(dir, project, "failed")
     : switching
@@ -447,6 +445,8 @@ async function wake(
   const body = wakeBody(
     project,
     view.thread,
+    // Where an answer stands can change while the turn was stopped, under the same notice or a newer
+    // one, so the replayed prompt leaves its notices to this body or, past its limit, a later one.
     replayed ? pending.filter((e) => e.kind === "card.relayed" || !replayed.has(e.seq)) : pending,
     cards,
     byThread,
@@ -465,20 +465,22 @@ async function wake(
       : env;
   const fresh = recovering || renewing || switching || view.casmId === null;
   const casmId = fresh ? randomUUID() : view.casmId!;
-  const prompt = renewing
-    ? withoutRelays(
-        coordPrevious!.prompt,
-        events.filter((e) => e.kind === "card.relayed" && due.has(e.card)),
-      ) +
-      "\n\n" +
-      body.text
+  const { text: prompt, relays } = renewing
+    ? bodyAfter(
+        withoutRelays(
+          coordPrevious!.prompt,
+          sentRelays(events, coordPrevious!.casmId, coordPrevious!.prompt),
+        ),
+        body,
+      )
     : switching
-      ? summary!.text + "\n\n" + body.text
-      : body.text;
+      ? bodyAfter(summary!.text, body)
+      : body;
   const claim = claimDelivery(dir, project, view, pending, {
     casmId,
     turn: fresh ? 1 : (previous?.turns.length ?? view.turns) + 1,
     prompt,
+    relays,
     ...(slot === "human" && { slot }),
   });
   if (!claim) return null;
