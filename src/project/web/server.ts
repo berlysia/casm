@@ -1,3 +1,4 @@
+import { recordHold } from "../hold.ts";
 import { webUpgrade } from "./upgrade.ts";
 import { controlQueue, queueAction } from "../reroute.ts";
 import { changeMessage } from "../queue-control.ts";
@@ -929,6 +930,42 @@ export async function createWebHandler(
           messageOptions(body),
         );
         return { seq: event.seq };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/threads\/([^/]+)\/hold-challenge$/,
+      run: ([name, thread], { body }) => {
+        const p = project(name!);
+        const id = checkThread(thread!, false);
+        const held = threadView(dir, p, id).deliveryHold;
+        if (!held || body.seq !== held.seq) throw failure(4, "納品前確認の指定が変わりました");
+        return issue({
+          kind: "hold.release", project: p, projectId: readConfig(dir, p).projectId,
+          thread: id, seq: held.seq,
+        });
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/threads\/([^/]+)\/hold$/,
+      run: ([name, thread], { login, body }) => {
+        const p = project(name!);
+        if (body.hold === true) {
+          const event = recordHold(dir, p, thread!, true, body.reason, {
+            assurance: "tailnet", by: login,
+          });
+          return { seq: event.seq, hold: true };
+        }
+        if (body.hold !== false) throw failure(2, "Expected a boolean hold");
+        const { bound, challenge, proof } = approve(body, "hold.release", (candidate) => {
+          if (candidate.project !== p || candidate.thread !== thread)
+            throw new WebAuthnError("challenge was issued for another thread");
+        });
+        consume(challenge);
+        const event = recordHold(dir, p, bound.thread, false, undefined,
+          { ...proof, assurance: "passkey", by: login }, bound);
+        return { seq: event.seq, hold: false };
       },
     },
     {

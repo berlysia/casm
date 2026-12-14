@@ -831,10 +831,24 @@ function advance(
       progress("review", { reason: "取り込み先が前進したため、案件を再検査します" });
       return false;
     };
+    // Serialize the final check with hold requests. A remote merge can complete
+    // even if the hub loses its connection before recording the receipt.
+    const beginPublication = () => {
+      if (!approval.auto) return true;
+      return appendEvents(dir, project, (events) => {
+        if (approvedDelivery(events, thread)?.seq !== approval.seq) return [];
+        autoReady(deriveThread(events, thread, recordLookup(dir)), record);
+        return [{ kind: "delivery.publishing", origin: "hub", thread, approval: approval.seq }];
+      }).length > 0;
+    };
     const pushRef: typeof pushWithLease = (...args) => {
       // Recheck the receipt after creating the merge commit, before publishing it.
       const [, destination] = args;
-      if (plan.route === "direct" && destination === "refs/heads/" + plan.target && !canMerge(base))
+      if (
+        plan.route === "direct" &&
+        destination === "refs/heads/" + plan.target &&
+        (!canMerge(base) || !beginPublication())
+      )
         throw new DeliveryDeferred();
       if (approvedDelivery(readEvents(dir, project), thread)?.seq !== approval.seq)
         throw new DeliveryDeferred();
@@ -930,7 +944,7 @@ function advance(
               }
               checkTree(plan, env);
               const currentBase = latestBase(repo, plan.target, env);
-              return canMerge(currentBase);
+              return canMerge(currentBase) && beginPublication();
             },
             approval.auto ? "checks" : "review",
           )
@@ -1269,18 +1283,20 @@ export function resumeDeliveries(
     const unfinishedUpdate = last?.stage === "updating" ? last : undefined;
     const evaluate =
       automatic &&
+      !view.deliveryHold &&
       !busy &&
       view.state === "review_ready" &&
       (view.delivery?.stage === "review" ||
         view.delivery?.stage === "conflict" ||
         view.delivery?.stage === "stopped");
     if (!approval && !unfinishedUpdate && !evaluate) {
-      if (automatic) continue;
+      if (automatic && !view.deliveryHold) continue;
       // Leave a rejected snapshot clean until someone requests another preview or
       // the worker returns a new turn. An explicit preview waiting for SSH may retry.
       const waiting = preparationWait(events, view.thread);
       if (
         last?.invalidated &&
+        !last.held &&
         !waiting &&
         !events.some(
           (e) => e.thread === view.thread && e.kind === "turn.finished" && e.seq > last.seq,
@@ -1292,7 +1308,8 @@ export function resumeDeliveries(
         view.delivery?.stage === "review" &&
         verifyOf(events, view.thread)?.state !== "running"
       ) {
-        const key = dir + "/" + project + "/" + view.thread + "/prepare";
+        const key = dir + "/" + project + "/" + view.thread + "/prepare" +
+          (view.deliveryHold ? "/" + view.deliveryHold.seq + "/" + view.turns : "");
         if (waiting || (auditedAt.get(key) ?? 0) + 60_000 < Date.now()) {
           auditedAt.set(key, Date.now());
           try {

@@ -510,3 +510,124 @@ test("an undelivered message during automatic checks returns to review and rerou
   w.run();
   assert.equal(w.view().state, "done");
 });
+
+test("hold is coordinator-only in the protocol and cannot be removed by an agent", async () => {
+  const { check } = await import("../src/project/protocol.ts");
+  const request = { kind: "thread.hold", thread: "t-12345678", reason: "画像を確認" };
+  assert.deepEqual(check(request, "coordinator"), request);
+  assert.equal(typeof check(request, "thread"), "string");
+  assert.equal(typeof check({ ...request, hold: false }, "coordinator"), "string");
+  assert.equal(typeof check({ ...request, off: true }, "coordinator"), "string");
+  const create = { kind: "thread.new", agent: "codex", title: "件", brief: "作業", hold: true };
+  assert.deepEqual(check(create, "coordinator"), create);
+  assert.equal(typeof check(create, "thread"), "string");
+});
+
+test("hold survives policy changes and fresh reads, prepares before preview and allows signed delivery", async (t) => {
+  const w = await fixture(t);
+  const { recordHold } = await import("../src/project/hold.ts");
+  enableAuto(w);
+  recordHold(w.dir, "demo", w.thread, true, "画像を確認", { assurance: "tty" });
+  const config = readConfig(w.dir, "demo");
+  setPolicy(
+    w.dir,
+    "demo",
+    { ...policyOf(config), delivery: { mode: "manual" } },
+    { assurance: "tty" },
+    { ...config, policyRevision: config.policyRevision ?? 0 },
+  );
+  assert.ok(w.view().deliveryHold);
+  const policy = enableAuto(w);
+  w.advance("new-base");
+  w.run();
+  const head = readRecord(w.dir, w.casmId).worktree!.head;
+  assert.notEqual(head, w.tree.head);
+  assert.equal(w.view().deliveryHold?.reason, "画像を確認");
+  append(w.dir, "demo", {
+    kind: "thread.reviewed",
+    thread: w.thread,
+    origin: "agent",
+    from: "coord",
+    head,
+    checks: "確認済み",
+  });
+  w.run();
+  assert.equal(w.events().some((e) => e.kind === "delivery.approved"), false);
+  assert.equal(decisionsOf(w.events(), [w.view()], policy).counts.delivery, 1);
+  const plan = w.plan();
+  assert.equal(plan.head, head);
+  w.approve(plan.id);
+  w.run();
+  assert.equal(w.view().state, "done");
+});
+
+test("hold revokes pending automatic approval until released", async (t) => {
+  const w = await fixture(t);
+  enableAuto(w);
+  w.run({ WAIT_CHECKS: "1" });
+  assert.equal(w.view().delivery?.stage, "checks");
+  const { recordHold } = await import("../src/project/hold.ts");
+  recordHold(w.dir, "demo", w.thread, true, "確認", { assurance: "tty" });
+  w.run();
+  assert.equal(w.view().delivery?.stage, "review");
+  assert.equal(git(w.repo, "--git-dir=" + w.bare, "rev-parse", "trunk"), w.initial);
+  recordHold(w.dir, "demo", w.thread, false, undefined, { assurance: "tty" });
+  w.run();
+  assert.equal(w.view().state, "done");
+});
+
+test("hold refuses an old live hub at creation and for existing threads", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const { registerRuntime } = await import("../src/project/runtime.ts");
+  const { recordHold } = await import("../src/project/hold.ts");
+  const thread = "t-12345678";
+  append(box.dir, "demo", { kind: "thread.created", origin: "human", thread });
+  const stop = registerRuntime(box.dir, "hub", {});
+  try {
+    const path = join(box.dir, "runtime", "hub.json");
+    const runtime = JSON.parse(readFileSync(path, "utf8"));
+    assert.equal(runtime.deliveryHold, true);
+    delete runtime.deliveryHold;
+    writeFileSync(path, JSON.stringify(runtime));
+    assert.throws(
+      () => recordHold(box.dir, "demo", thread, true, undefined, { assurance: "tty" }),
+      /再起動/,
+    );
+    await assert.rejects(newThread(box.dir, box.env, {
+      project: "demo", agent: "codex", brief: "作業", origin: "human", hold: true, mode: "read-only",
+    }), /再起動/);
+    assert.equal(readEvents(box.dir, "demo").at(-1)?.thread, thread);
+  } finally {
+    stop();
+  }
+  recordHold(box.dir, "demo", thread, true, undefined, { assurance: "tty" });
+  assert.equal(readEvents(box.dir, "demo").at(-1)?.hold, true);
+});
+
+test("hold blocks direct delivery after a human-approved head changes", async (t) => {
+  const w = await fixture(t);
+  const { recordHold } = await import("../src/project/hold.ts");
+  const config = readConfig(w.dir, "demo");
+  setPolicy(
+    w.dir,
+    "demo",
+    { ...policyOf(config), delivery: { mode: "auto", route: "direct" } },
+    { assurance: "tty" },
+    { ...config, policyRevision: config.policyRevision ?? 0 },
+  );
+  recordHold(w.dir, "demo", w.thread, true, undefined, { assurance: "tty" });
+  w.run();
+  w.approve(w.plan().id);
+  const record = readRecord(w.dir, w.casmId);
+  writeFileSync(join(w.tree.path, "change.txt"), "changed");
+  snapshot(record, w.env);
+  saveRecord(w.dir, record);
+  assert.notEqual(record.worktree!.head, w.tree.head);
+  w.run();
+  w.run();
+  assert.equal(w.view().delivery?.stage, "review");
+  assert.ok(w.view().deliveryHold);
+  assert.equal(git(w.repo, "--git-dir=" + w.bare, "rev-parse", "trunk"), w.initial);
+  assert.equal(w.events().filter((e) => e.kind === "delivery.approved").length, 1);
+});

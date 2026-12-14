@@ -1,3 +1,5 @@
+import { holdReason } from "./hold.ts";
+import { requireHoldSupport } from "./runtime.ts";
 import type { Attachment } from "./types.ts";
 import { projectMessages } from "./queue-view.ts";
 import type { SshGate } from "./ssh-watch.ts";
@@ -118,6 +120,8 @@ export function allThreads(
 }
 
 export type NewThreadOptions = {
+  hold?: boolean;
+  holdReason?: unknown;
   casmId?: string;
   project: string;
   agent: string;
@@ -224,8 +228,22 @@ export async function newThread(
               ...(options.effort === undefined ? {} : { effort: options.effort }),
             }),
       };
+      const holds: NewEvent[] = [];
+      if (options.hold) {
+        const coord = options.origin === "hub" && options.from === COORD;
+        if (!coord && options.origin !== "human") throw failure(2, "本人と調整役だけが指定できます");
+        if (!coord) requireHoldSupport(dir);
+        holds.push({
+          kind: "delivery.hold",
+          thread,
+          hold: true,
+          reason: holdReason(options.holdReason),
+          ...(coord ? { origin: "agent", from: COORD } : { origin: "human", assurance: "tty" }),
+        });
+      }
       return [
         created,
+        ...holds,
         ...after.map((from): NewEvent => ({
           kind: "thread.linked",
           origin: options.origin,

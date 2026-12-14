@@ -488,3 +488,43 @@ test("a withdrawn question cancels a pending passkey before any answer is posted
   await expect(page.getByRole("button", { name: /要確認の停止/ })).toBeFocused();
   expect(writes).toBe(0);
 });
+
+test("hold during automatic checks and release with a signed challenge", async ({ page }) => {
+  const { responses } = await fixture(page);
+  const inbox = responses[base + "/inbox"] as InboxResponse;
+  const view = inbox.threads.find((entry) => entry.thread === worker)!;
+  const url = base + "/threads/" + worker;
+  view.branch = "casm/00000001";
+  view.delivery = {
+    stage: "checks", owner: "hub", label: "検査待ち", next: "検査を待つ",
+    reason: null, automation: { state: "running" },
+  };
+  responses[url] = response(view, []);
+  const reason = "画面を本人が確認";
+  const requests: unknown[] = [];
+  await page.route("**" + url + "/hold-challenge", (route) => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ json: options });
+  });
+  await page.route("**" + url + "/hold", (route) => {
+    const body = route.request().postDataJSON();
+    requests.push(body);
+    view.deliveryHold = body.hold ? { seq: 7, at, reason, origin: "human" } : null;
+    view.delivery = {
+      stage: "review", owner: "人", label: "承認待ち", next: "納品案を確認する",
+      reason: null, automation: body.hold ? { state: "excluded", reason } : { state: "waiting" },
+    };
+    return route.fulfill({ json: { seq: body.hold ? 7 : 8, hold: body.hold } });
+  });
+  await page.goto(home + "/t/" + worker);
+  const pane = page.locator(".pane-sub");
+  await pane.getByRole("tab", { name: /^差分/ }).click();
+  const input = pane.getByLabel("納品前に本人が確認する理由（任意）");
+  await input.fill(reason);
+  await pane.getByRole("button", { name: "この案件だけ納品前に確認する" }).click();
+  await expect(pane.getByText("納品前確認を指定中")).toBeVisible();
+  await expect(pane.getByText(/自動納品が再開/)).toBeVisible();
+  await pane.getByRole("button", { name: "passkey で納品前確認を解除" }).click();
+  await expect(input).toBeVisible();
+  expect(requests).toEqual([{ hold: true, reason }, { seq: 7 }, { hold: false, credential }]);
+});

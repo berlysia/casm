@@ -133,7 +133,12 @@ export function Workspace({
     return active;
   }, [auto, checkingDelivery, decisions.data, diagnostics, inbox, selectedView]);
   async function runThreadAction(id: string, action: ThreadAction, run: () => Promise<void>) {
-    if (inbox.archived || hubDeliveryByThread.has(id) || activeActions.current.has(id)) return;
+    if (
+      inbox.archived ||
+      (action !== "hold" && hubDeliveryByThread.has(id)) ||
+      activeActions.current.has(id)
+    )
+      return;
     activeActions.current.set(id, action);
     const inFlight = new Map(activeActions.current);
     if (action === "preview" || action === "refresh-plan") {

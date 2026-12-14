@@ -43,6 +43,7 @@ export async function openScene(page: Page, path = "") {
   };
   const running = {
     ...thread(runningId, runningTitle, "working"),
+    deliveryHold: { seq: 12, at, origin: "agent" as const, reason: "画面を本人が確認してから納品" },
     createdSeq: 3,
     requestSeq: 2,
     cards: [card(9, runningId, "比較の軸はどうしますか")],
@@ -125,6 +126,21 @@ type Scene = {
 
 // Crops keep the sheet at one image pixel per CSS pixel, so breaks and overlaps stay readable.
 export const scenes: Scene[] = [
+  ...[1440, 390].map((width): Scene => ({
+    label: width + "px　納品前確認の指定と解除",
+    width,
+    height: 844,
+    path: "/t/" + runningId,
+    take: async (page) => {
+      const pane = subPane(page);
+      await pane.getByRole("tab", { name: /^差分/ }).click();
+      await expect(pane.getByText("納品前確認を指定中")).toBeInViewport(whole);
+      await expect(pane.getByText("画面を本人が確認してから納品")).toBeInViewport(whole);
+      await expect(pane.getByRole("button", { name: /passkey で納品前確認を解除/ }))
+        .toBeInViewport(whole);
+      return page.screenshot();
+    },
+  })),
   {
     label: "1440px　ヘッダー",
     width: 1440,

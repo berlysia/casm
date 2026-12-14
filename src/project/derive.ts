@@ -43,6 +43,8 @@ export type RecordLookup = (casmId: string) => SessionRecord | null;
 export const KNOWN = new Set([
   "policy.changed",
   "verify.changed",
+  "delivery.hold",
+  "delivery.publishing",
   "delivery.gate",
   "project.archived",
   "project.unarchived",
@@ -327,6 +329,7 @@ function baseView(
   const casmId = (session?.casmId as string | undefined) ?? null;
   const record = casmId === null ? null : recordOf(casmId);
   const mine = events.filter((e) => e.thread === thread);
+  const hold = mine.findLast((e) => e.kind === "delivery.hold");
   const turnsFinished = mine.filter((e) => e.kind === "turn.finished" && e.casmId === casmId);
   const lastTurn = turnsFinished.at(-1) ?? null;
   const { delivered, refused } = queue;
@@ -499,6 +502,14 @@ function baseView(
         e.inherited === true ||
         (e.tainted === true && ["message", "thread.created", "thread.deferred"].includes(e.kind)),
     ),
+    deliveryHold: hold?.hold === true
+      ? {
+          seq: hold.seq,
+          at: hold.at,
+          origin: hold.origin,
+          reason: typeof hold.reason === "string" ? hold.reason : null,
+        }
+      : null,
     directTainted: provenance.some(
       (e) =>
         e.taintSource === "direct" ||
@@ -540,7 +551,7 @@ export function deliveryGate(
   const last = events.findLast(
     (e) =>
       e.thread === thread &&
-      ["delivery.gate", "delivery.progress", "delivery.approved", "thread.closed"].includes(e.kind),
+      ["delivery.hold", "delivery.gate", "delivery.progress", "delivery.approved", "thread.closed"].includes(e.kind),
   );
   return last?.kind === "delivery.gate" && !clearedDeliveryBlock(events, last, pending)
     ? last
@@ -548,6 +559,8 @@ export function deliveryGate(
 }
 
 export function automaticBlock(view: ThreadView) {
+  if (view.deliveryHold)
+    return "納品前に本人が確認" + (view.deliveryHold.reason ? "　" + view.deliveryHold.reason : "");
   if (view.cards.some(isBlocking)) return "未回答のカードがあります";
   if (view.cards.some(isOpen)) return "推奨で進めたカードが未確認です";
   if (view.undelivered.length) return pendingInputReason;
@@ -627,10 +640,11 @@ export function decisionsOf(
           (delivery.stage === "integrated" ||
             (delivery.stage === "review" &&
               view.state === "review_ready" &&
-              (policy.delivery.mode === "manual" || gate)))))
+              (policy.delivery.mode === "manual" || view.deliveryHold || gate)))))
     ) {
       const reason =
         delivery.reason ??
+        (view.deliveryHold && automaticBlock(view)) ??
         (policy.delivery.mode === "auto" && gate ? String(gate.reason) : delivery.next);
       items.push({
         kind: "delivery",

@@ -43,6 +43,14 @@ test("every project command answers -h, --help and help on stdout with exit 0", 
   }
 });
 
+test("thread help covers hold at creation and release", async (t) => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  const sub = await cli(box.env, ["thread", "--help"]);
+  assert.match(sub.stdout, /--hold-reason/);
+  assert.match(sub.stdout, /thread hold .*--off/);
+});
+
 test("--help after a subcommand also shows the help, but not inside the text after --", async () => {
   const box = sandbox();
   try {
@@ -226,5 +234,18 @@ test("a missing or open web.json tells how to fix it with chmod 600 and tailscal
     assert.match(open.stderr, /Unsafe web\.json permissions.*chmod 600/);
   } finally {
     box.cleanup();
+  }
+});
+
+test("a worker cannot set or release hold from the CLI", async (t) => {
+  const box = sandbox({ CASM_SELF: "worker" });
+  t.after(box.cleanup);
+  for (const args of [
+    ["new", "demo", "codex", "--hold", "--", "作業"],
+    ["hold", "demo", "t-12345678"],
+    ["hold", "demo", "t-12345678", "--off"],
+  ]) {
+    const result = await cli(box.env, ["thread", ...args]);
+    assert.equal(result.code, 13, result.stderr);
   }
 });
