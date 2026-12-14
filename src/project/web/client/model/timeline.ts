@@ -72,7 +72,12 @@ type Item =
   | { kind: "divider"; text: string; tone: string | null; action: DividerAction | null }
   | { kind: "card"; card: Card; owner: CardOwner }
   | { kind: "delivery"; owner: DeliveryOwner }
-  | { kind: "answer"; question: string; text: string }
+  | {
+      kind: "answer";
+      question: string;
+      text: string;
+      owner?: CardOwner & Pick<ThreadView, "undelivered">;
+    }
   | { kind: "log"; eventKind: string; text: string; attachments?: Attachment[] }
   | { kind: "brief"; text: string };
 
@@ -228,9 +233,14 @@ function cardItem(card: Card, owner: CardOwner): ConversationItem {
   return { kind: "card", seq: card.seq, at: null, card, owner };
 }
 
-function answerItem(card: Card, answer: NonNullable<Card["answered"]>): ConversationItem {
+function answerItem(
+  card: Card,
+  answer: NonNullable<Card["answered"]>,
+  owner?: ThreadView,
+): ConversationItem {
   return {
     kind: "answer",
+    ...(owner?.role === "thread" && { owner }),
     seq: answer.seq,
     at: answer.at,
     question: clip(card.question, 80),
@@ -406,7 +416,7 @@ export function coordinatorTimeline(
     }
     for (const card of owner.cards) {
       items.push(cardItem(card, owner));
-      if (card.answered) items.push(answerItem(card, card.answered));
+      if (card.answered) items.push(answerItem(card, card.answered, owner));
       if (isCardAnswerable(card, owner)) waitingCards.push(card);
     }
   }

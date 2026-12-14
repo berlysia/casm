@@ -166,7 +166,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--plan <id>]   (person only; review the delivery plan, then approve its ID)
   say <project> [--interrupt] [--reply-to <seq>] -- <message|->
   answer <project> <card> <number>   (person only)
-  feedback list | show <id> | set <id> <state> <reason> [duplicate-id]   (person only)
+  feedback list | feedback show <id> | feedback set <id> <state> <reason> [duplicate-id]   (person only)
   inbox <project> [--json]
   watch <project>   (keeps the inbox on screen; the person answers cards there)
   follow <project> [--after <seq>] [--once] [--timeout <s>]   (one JSON line per reply, card or thread report, for the agent that asked)
