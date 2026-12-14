@@ -82,6 +82,20 @@ function answerRoute(card: Card, about: ThreadView | undefined, all: Event[]): s
     return `スレッドは${about.state === "done" ? "完了" : "失敗"}していて答えを受け取っていない。続きが要るかを調整役が判断する${overturn(card) || "。"}`;
   return "スレッドにも hub が届けるので、伝え直さない。";
 }
+// A prompt sent again to a fresh session, with each of these notices reduced to a pointer: the body
+// added after it tells the answer once, as it now stands. Matches what eventBody writes below.
+export function withoutRelays(prompt: string, relays: Event[]): string {
+  return relays.reduce(
+    (text, { seq, about, card }) =>
+      text.replace(
+        new RegExp(
+          `(?<=\\n\\n)\\[seq ${seq}\\] \\[casm hub\\] スレッド ${String(about)}（.*）のカード ${String(card)} に人が答えた.*(?:\\n> .*)*`,
+        ),
+        `[seq ${seq}] [casm hub] カード ${String(card)} への答えは、最新の状況とあわせて改めて知らせる。`,
+      ),
+    prompt,
+  );
+}
 const human = isHumanInput;
 export type Rendered = { text: string; tainted: boolean };
 function messageBody(event: Event, head: string): Rendered {

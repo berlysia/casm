@@ -34,7 +34,7 @@ import { milliseconds } from "../proc.ts";
 import { cancel, resume } from "../run.ts";
 import { acquireKeyedLock, keyedLockHeld, failure, errorMessage } from "../state.ts";
 import type { Failure, SessionRecord } from "../state.ts";
-import { wakeBody } from "./body.ts";
+import { wakeBody, withoutRelays } from "./body.ts";
 import { compactStep, compacting, overThreshold } from "./compact.ts";
 import {
   deliverySummary,
@@ -431,6 +431,9 @@ async function wake(
           .flatMap((e) => e.seqs as number[]),
       )
     : null;
+  // Where an answer stands can change while the turn was stopped, under the same notice or a newer
+  // one, so the replayed prompt leaves every notice still due to the new body.
+  const due = new Set(view.undelivered.filter((e) => e.kind === "card.relayed").map((e) => e.card));
   const summary = recovering
     ? digest(dir, project, "failed")
     : switching
@@ -444,7 +447,7 @@ async function wake(
   const body = wakeBody(
     project,
     view.thread,
-    replayed ? pending.filter((e) => !replayed.has(e.seq)) : pending,
+    replayed ? pending.filter((e) => e.kind === "card.relayed" || !replayed.has(e.seq)) : pending,
     cards,
     byThread,
     events,
@@ -463,7 +466,12 @@ async function wake(
   const fresh = recovering || renewing || switching || view.casmId === null;
   const casmId = fresh ? randomUUID() : view.casmId!;
   const prompt = renewing
-    ? coordPrevious!.prompt + "\n\n" + body.text
+    ? withoutRelays(
+        coordPrevious!.prompt,
+        events.filter((e) => e.kind === "card.relayed" && due.has(e.card)),
+      ) +
+      "\n\n" +
+      body.text
     : switching
       ? summary!.text + "\n\n" + body.text
       : body.text;
