@@ -322,7 +322,7 @@ export function eventBody(
             String(event.reason ?? ""),
         ) +
         (event.handedTo ? waiters(views, event.thread) : ""),
-      tainted: event.tainted === true,
+      tainted: event.noticeTaintSource != null || event.tainted === true,
     };
   if (event.kind === "thread.closed" && event.from === COORD)
     return {

@@ -5,6 +5,21 @@ import { findCard } from "../src/project/human.ts";
 import type { Event } from "../src/project/store.ts";
 import type { SessionRecord } from "../src/state.ts";
 
+import type { TestContext } from "node:test";
+import { writeFileSync } from "node:fs";
+import { eventBody } from "../src/project/body.ts";
+import { deliverySummary } from "../src/project/coordinator.ts";
+import { handoffProblem } from "../src/project/handoff.ts";
+import { sweep } from "../src/project/hub.ts";
+import { ingestTurn } from "../src/project/ingest.ts";
+import { append, readConfig, readEvents, type NewEvent } from "../src/project/store.ts";
+import { recordLookup } from "../src/project/thread.ts";
+import { requireRecord } from "../src/run.ts";
+import { acquireKeyedLock, acquireLock, processStart, saveRecord } from "../src/state.ts";
+import { createWorktree } from "../src/worktree.ts";
+import { parentRecord, repo, sandbox } from "./helpers.ts";
+import { hubOnce, projectBox } from "./project-helpers.ts";
+
 const T = "t-0123abcd";
 let seq = 0;
 function ev(kind: string, fields: Record<string, unknown> = {}, origin = "agent"): Event {
@@ -93,6 +108,279 @@ test("derived thread states follow the table", () => {
   assert.equal(state([c], record("done", ["done"])), "failed");
   assert.equal(state([c], record("failed", ["failed"])), "failed");
   assert.equal(state([c, finished(1, "failed")], record("failed", ["failed"])), "failed");
+});
+
+const source = "t-00983d40";
+const successor = "t-fade1e85";
+const handoff = { kind: "thread.handoff", thread: source, to: successor };
+const finish = {
+  kind: "thread.close",
+  thread: source,
+  handedTo: successor,
+  reason: "比較結果を受領",
+};
+
+function handoffBox(t: TestContext) {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const { dir } = box;
+  const events = () => readEvents(dir, "demo");
+  const add = (event: NewEvent) => append(dir, "demo", event);
+  function turn(worker: SessionRecord) {
+    const thread = worker.project!.thread;
+    const base = { thread, casmId: worker.casmId, turn: worker.turns.length + 1 };
+    add({
+      kind: "state",
+      origin: "agent",
+      ...base,
+      ...(thread === source
+        ? { state: "blocked", waitFor: "coordinator" }
+        : { state: "review_ready" }),
+    });
+    add({ kind: "turn.finished", origin: "hub", ...base, status: "done" });
+    worker.turns.push({
+      status: "done",
+      reason: null,
+      result: null,
+      startedAt: null,
+      finishedAt: null,
+      promptFirstLine: null,
+      promptSha256: null,
+    });
+    saveRecord(dir, worker);
+  }
+  function create(thread: string) {
+    const handle = parentRecord(dir, null);
+    const worker = requireRecord(dir, handle);
+    const role = thread === "coord" ? "coordinator" : "thread";
+    worker.project = { name: "demo", thread, role };
+    add({
+      kind: "thread.created",
+      origin: "hub",
+      thread,
+      casmId: worker.casmId,
+      role,
+      handle,
+      mode: worker.mode,
+    });
+    if (thread === "coord") saveRecord(dir, worker);
+    else turn(worker);
+    return worker;
+  }
+  const coord = create("coord");
+  function run(ops: object[], external = false) {
+    const start = events().length;
+    const lines = ops.map((op) => "@casm " + JSON.stringify(op)).join("\n");
+    assert.ok(ingestTurn(dir, coord, lines, "done", null, external).ok);
+    return events().slice(start, -1);
+  }
+  const view = (thread: string) => deriveThread(events(), thread, recordLookup(dir));
+  return { ...box, events, add, turn, create, coord, run, view };
+}
+
+test("handoff keeps external context on the coordinator notice and repeats only after a new turn", async (t) => {
+  const { automaticBlock } = await import("../src/project/derive.ts");
+  const { needsVerifyApproval } = await import("../src/project/verify.ts");
+  const f = handoffBox(t);
+  const original = f.create(source);
+  f.create(successor);
+  f.add({ kind: "thread.closed", origin: "hub", thread: successor, auto: true });
+  const gate = () => {
+    const view = f.view(source);
+    return [
+      view.directTainted,
+      view.tainted,
+      automaticBlock(view),
+      needsVerifyApproval(view, readConfig(f.dir, "demo"), f.events()),
+    ];
+  };
+  assert.deepEqual(gate(), [false, false, undefined, false]);
+  const [notice] = f.run([handoff], true);
+  assert.equal(notice?.kind, "thread.handoff");
+  assert.deepEqual(gate(), [false, false, undefined, false]);
+  assert.equal(eventBody(notice!, new Map(), new Map()).tainted, true);
+  assert.equal(notice!.noticeTaintSource, "direct");
+  assert.equal(notice!.tainted, undefined);
+  assert.equal(notice!.taintSource, undefined);
+  assert.deepEqual(
+    f.view("coord").undelivered.map((e) => e.seq),
+    [notice!.seq],
+  );
+  f.add({ kind: "delivered", thread: "coord", origin: "hub", seqs: [notice!.seq] });
+  assert.deepEqual(f.run([handoff]), []);
+  assert.equal(f.view("coord").undelivered.length, 0);
+  f.turn(original);
+  assert.deepEqual(gate(), [false, false, undefined, false]);
+  assert.match(String(f.run([finish])[0]?.reason), /再開/);
+  assert.deepEqual(
+    f.run([handoff, handoff]).map((e) => e.kind),
+    ["thread.handoff"],
+  );
+  const [closed] = f.run([finish], true);
+  assert.equal(closed?.handedTo, successor);
+  assert.equal(eventBody(closed!, new Map(), new Map()).tainted, true);
+  assert.deepEqual(gate(), [false, false, undefined, false]);
+});
+
+test("legacy coordinator handoff context stays on its notice without masking a worker's own external use", () => {
+  const worker = { casmId: "A", turn: 1, taintSource: "direct", tainted: true };
+  const notice = ev("thread.handoff", {
+    from: "coord",
+    to: successor,
+    tainted: true,
+    taintSource: "direct",
+  });
+  const history = [created(), finished(1), notice];
+  const view = () => deriveThread(history, T, () => record("done", ["done"]));
+  assert.equal(view().directTainted, false);
+  assert.equal(view().tainted, false);
+  assert.equal(eventBody(notice, new Map(), new Map()).tainted, true);
+  history.push(ev("post", worker));
+  assert.equal(view().directTainted, true);
+  assert.equal(view().tainted, true);
+});
+
+test("handoff rejects a successor already closed before the source was created, including legacy links", (t) => {
+  const f = handoffBox(t);
+  f.create(successor);
+  f.add({ kind: "thread.closed", origin: "hub", thread: successor, auto: true });
+  f.create(source);
+  const [refusal] = f.run([handoff]);
+  assert.equal(refusal?.kind, "protocol.rejected");
+  assert.match(String(refusal?.reason), /起票/);
+  f.add({ ...handoff, origin: "agent", from: "coord" });
+  const [end] = f.run([finish]);
+  assert.equal(end?.kind, "protocol.rejected");
+  assert.match(String(end?.reason), /起票/);
+  assert.equal(f.view(source).state, "blocked");
+});
+
+test("handoff rejects cycles and a successor resumed after its closure", (t) => {
+  const f = handoffBox(t);
+  f.create(source);
+  const target = f.create(successor);
+  assert.equal(f.run([handoff])[0]?.kind, "thread.handoff");
+  const [reverse] = f.run([{ ...handoff, thread: successor, to: source }]);
+  assert.equal(reverse?.kind, "protocol.rejected");
+  assert.match(String(reverse?.reason), /循環/);
+  f.add({ kind: "thread.closed", origin: "hub", thread: successor, auto: true });
+  assert.match(deliverySummary(f.dir, "demo"), /終了できます/);
+  f.turn(target);
+  assert.equal(f.run([finish])[0]?.kind, "protocol.rejected");
+  assert.equal(f.view(source).state, "blocked");
+});
+
+test("handoff needs a verifiable Git worktree even with unchanged recorded hashes", (t) => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  const tree = createWorktree(box.dir, repo(box.root), "12345678", box.env);
+  const history: Event[] = [];
+  const records = new Map<string, SessionRecord>();
+  for (const thread of [source, successor]) {
+    const writable = thread === source;
+    const mode = writable ? "worktree" : "read-only";
+    const common = { thread, casmId: thread };
+    records.set(thread, {
+      ...record("done", ["done"]),
+      ...common,
+      mode,
+      aliases: [thread],
+      cloud: null,
+      write: writable,
+      cwd: tree.path,
+      worktree: writable ? tree : null,
+      project: { name: "demo", thread, role: "thread" },
+    });
+    history.push(
+      ev("thread.created", { ...common, role: "thread", handle: thread, mode }, "hub"),
+      ev("state", {
+        ...common,
+        turn: 1,
+        ...(writable ? { state: "blocked", waitFor: "coordinator" } : { state: "review_ready" }),
+      }),
+      ev("turn.finished", { ...common, turn: 1, status: "done" }, "hub"),
+    );
+  }
+  history.push(
+    ev("thread.closed", { thread: successor, auto: true }, "hub"),
+    ev("thread.handoff", { ...handoff, from: "coord" }),
+  );
+  const check = (deadline?: number) =>
+    handoffProblem(history, "demo", source, successor, (id) => records.get(id) ?? null, deadline);
+  assert.equal(check(), undefined);
+  assert.match(check(0)!, /時間切れ/);
+  const home = tree.repo;
+  tree.repo += "/missing";
+  assert.match(check()!, /作業場所/);
+  tree.repo = home;
+  const previous = process.env.GIT_INDEX_FILE;
+  try {
+    // A zero-byte file cannot be parsed as a Git index. Ref and worktree lookups still work.
+    process.env.GIT_INDEX_FILE = home + "/.gitkeep";
+    writeFileSync(process.env.GIT_INDEX_FILE, "");
+    assert.match(check()!, /起点の一致/);
+  } finally {
+    if (previous === undefined) delete process.env.GIT_INDEX_FILE;
+    else process.env.GIT_INDEX_FILE = previous;
+  }
+});
+
+test("manual handoff respects session and launch locks, preceding input, and suppresses success reports", async (t) => {
+  const f = handoffBox(t);
+  const original = f.create(source);
+  const target = f.create(successor);
+  f.add({ kind: "thread.closed", origin: "hub", thread: successor, auto: true });
+  assert.equal(f.run([finish])[0]?.kind, "protocol.rejected");
+  const [requested] = f.run([
+    { kind: "thread.new", agent: "codex", title: "比較", brief: "比較", handoffFrom: source },
+  ]);
+  assert.equal(requested?.kind, "thread.requested");
+  assert.equal(requested?.handoffFrom, source);
+  assert.equal(f.run([handoff])[0]?.kind, "protocol.rejected");
+  f.add({ kind: "thread.refused", origin: "hub", thread: "coord", about: requested!.seq });
+  assert.equal(f.run([handoff])[0]?.kind, "thread.handoff");
+  assert.match(deliverySummary(f.dir, "demo"), /manual.*引き継ぎ済みとして終了できます/s);
+  for (const worker of [original, target]) {
+    const release = acquireLock(f.dir, worker.aliases[0]!);
+    try {
+      assert.equal(f.run([finish])[0]?.kind, "protocol.rejected");
+    } finally {
+      release();
+    }
+    const launched = acquireKeyedLock(f.dir, "launch:" + worker.casmId);
+    try {
+      const [refusal] = f.run([finish]);
+      assert.equal(refusal?.kind, "protocol.rejected");
+      assert.match(String(refusal?.reason), /起動中/);
+    } finally {
+      launched();
+    }
+  }
+  const [input, rejected] = f.run([{ kind: "thread.send", thread: source, text: "追加" }, finish]);
+  assert.equal(input?.kind, "message");
+  assert.equal(rejected?.kind, "protocol.rejected");
+  assert.match(deliverySummary(f.dir, "demo"), /未配達/);
+  const [, end] = f.run([{ kind: "message.withdraw", thread: source, seqs: [input!.seq] }, finish]);
+  assert.equal(end?.kind, "thread.closed");
+  assert.equal(end?.handedTo, successor);
+  assert.equal(end?.verdict, undefined);
+  assert.match(deliverySummary(f.dir, "demo"), /manual/);
+  assert.equal(
+    f.run([
+      { kind: "thread.new", agent: "codex", title: "後続", brief: "後続", after: [source] },
+    ])[0]?.kind,
+    "protocol.rejected",
+  );
+  f.coord.status = "running";
+  f.coord.pid = process.pid;
+  f.coord.processStart = processStart(process.pid);
+  saveRecord(f.dir, f.coord);
+  await sweep(f.dir, f.env, "demo", hubOnce);
+  const successes = f
+    .events()
+    .filter((e) => e.kind === "report" && e.state === "done")
+    .map((e) => e.about);
+  assert.deepEqual(successes, [successor]);
 });
 
 test("a renewed session ignores the old session's turns", () => {

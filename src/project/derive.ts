@@ -460,7 +460,16 @@ function baseView(
   const notice = readNotice(events, thread, casmId, turn, state, undelivered, delivered);
   const rejection = state === "blocked" && lastTurn && turnRejection(mine, thread, casmId, turn);
   // Coordinator provenance belongs to individual inputs and outputs, never to the session.
-  const provenance = thread === COORD ? [] : mine.filter((e) => e.kind !== "message.rerouted");
+  // Older handoff notices carried the coordinator's context on the source thread.
+  const provenance =
+    thread === COORD
+      ? []
+      : mine.filter(
+          (e) =>
+            e.kind !== "message.rerouted" &&
+            e.kind !== "thread.handoff" &&
+            !(e.kind === "thread.closed" && e.from === COORD && e.handedTo),
+        );
   const posts = mine.filter((e) => e.kind === "post");
   const progress = mine.findLast((e) => e.kind === "progress");
   const selection = mine.findLast(

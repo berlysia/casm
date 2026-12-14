@@ -39,7 +39,12 @@ export function handoffs(events: Event[]) {
   return links;
 }
 
-export function linkProblem(events: Event[], thread: string, to?: string) {
+export function linkProblem(
+  events: Event[],
+  thread: string,
+  to?: string,
+  links = handoffs(events),
+) {
   const source = currentSession(events, thread);
   if (
     source?.role !== "thread" ||
@@ -48,7 +53,11 @@ export function linkProblem(events: Event[], thread: string, to?: string) {
     return "引き継ぎ元が存在しないか終了しています";
   if (to && (to === thread || currentSession(events, to)?.role !== "thread"))
     return "同じプロジェクトの別の担当を指定してください";
-  const links = handoffs(events);
+  if (
+    to &&
+    events.some((e) => e.thread === to && e.kind === "thread.closed" && e.seq <= source.seq)
+  )
+    return "引き継ぎ先は元の起票より前に終了しています";
   if (links.get(thread)?.to === null) return "引き継ぎ先を起票中です";
   const seen = new Set([thread]);
   for (let id = to; id; id = links.get(id)?.to ?? undefined) {
@@ -57,7 +66,12 @@ export function linkProblem(events: Event[], thread: string, to?: string) {
   }
 }
 
-function cleanSource(record: SessionRecord) {
+// All handoff checks in one append share a budget below the project lock retry window.
+export function handoffDeadline() {
+  return performance.now() + 1500;
+}
+
+function cleanSource(record: SessionRecord, deadline: number) {
   if (record.cloud !== null) return "クラウドの変更を確認できません";
   if (record.mode === "read-only" && record.worktree === null && record.write === false) return;
   const tree = record.worktree;
@@ -69,10 +83,23 @@ function cleanSource(record: SessionRecord) {
     tree.cloudConflict
   )
     return "作業ツリーを確認できません";
-  if (resumeLocationProblem(record)) return "作業枝と作業場所の対応を確認できません";
+  const timeout = "作業枝の確認が時間切れになりました";
+  if (performance.now() >= deadline) return timeout;
+  const reason = checkWorktree(record, tree, deadline);
+  return performance.now() >= deadline ? timeout : reason;
+}
+
+function checkWorktree(
+  record: SessionRecord,
+  tree: NonNullable<SessionRecord["worktree"]>,
+  deadline: number,
+) {
+  const run = (repo: string, args: string[]) =>
+    repoGit(repo, args, process.env, Math.max(1, Math.ceil(deadline - performance.now())));
+  if (resumeLocationProblem(record, run)) return "作業枝と作業場所の対応を確認できません";
   if (!tree.base || tree.head !== tree.base || tree.commits !== 0)
     return "作業枝に変更が残っています";
-  const status = repoGit(tree.path, [
+  const status = run(tree.path, [
     "--no-optional-locks",
     "status",
     "--porcelain=v2",
@@ -89,11 +116,11 @@ function cleanSource(record: SessionRecord) {
     return "作業枝と起点の一致を確認できません";
   if (status.stdout.split("\n").some((line) => line && !line.startsWith("# ")))
     return "作業ツリーに変更が残っています";
-  const branch = repoGit(tree.repo, ["rev-parse", "--verify", "refs/heads/" + tree.branch]);
+  const branch = run(tree.repo, ["rev-parse", "--verify", "refs/heads/" + tree.branch]);
   if (
     branch.status !== 0 ||
     branch.stdout.trim() !== tree.base ||
-    repoGit(tree.path, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).status !== 1
+    run(tree.path, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).status !== 1
   )
     return "作業枝の状態を確認できません";
 }
@@ -137,9 +164,13 @@ export function handoffProblem(
   thread: string,
   to: string,
   lookup: RecordLookup,
+  deadline = handoffDeadline(),
 ) {
-  const link = handoffs(events).get(thread);
+  const links = handoffs(events);
+  const link = links.get(thread);
   if (link?.to !== to || thread === to) return "引き継ぎ元と先の対応が記録されていません";
+  const problem = linkProblem(events, thread, to, links);
+  if (problem) return problem;
   const pair = events.filter((e) => e.thread === thread || e.thread === to);
   if (visible(pair).length !== pair.length) return "未対応の帳簿記録があります";
   if (waitingAfter(events, thread)) return "元を after で待つ依頼があります";
@@ -220,7 +251,7 @@ export function handoffProblem(
         (view.delivery && view.delivery.stage !== "work")
       )
         return "元は納品前確認または納品処理中です";
-      return cleanSource(record);
+      return cleanSource(record, deadline);
     }
   }
   return "引き継ぎ元を確認できません";
@@ -233,6 +264,7 @@ export function checkHandoff(
   thread: string,
   to: string,
   releases?: Map<string, () => void>,
+  deadline = handoffDeadline(),
 ) {
   try {
     for (const id of [thread, to]) {
@@ -247,7 +279,7 @@ export function checkHandoff(
       if (releases && !releases.has(session.handle))
         releases.set(session.handle, acquireLock(dir, session.handle, true));
     }
-    return handoffProblem(events, project, thread, to, recordLookup(dir));
+    return handoffProblem(events, project, thread, to, recordLookup(dir), deadline);
   } catch {
     return "実行中またはセッション・作業枝を確認できません";
   }
