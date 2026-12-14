@@ -155,7 +155,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   project propose <name> --cwd <repo> [--coordinator <agent>] [--agents <a,b,...>] [--why <text>]
   project policy <name> --turns N   (person only; wakes without the person; combines with the options below)
   project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--delivery auto|manual] [--route pr|direct]
-  project verify <name> [--off | [--timeout <sec>] -- <command> [args...]]   (person only; the hub runs it on each review_ready branch)
+  project verify <name> [--off | [--timeout <sec>] [--screenshot] -- <command> [args...]]   (person only; the hub runs it on each review_ready branch)
   project instructions <name> [--off | -- <https-url|absolute-path>...]   (person only; read again on every turn)
   thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
   thread reroute <project> <thread> <seq[,seq...]> [--now]
@@ -167,7 +167,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--plan <id>]   (person only; review the delivery plan, then approve its ID)
   say <project> [--interrupt] [--reply-to <seq>] -- <message|->
   answer <project> <card> <number>   (person only)
-  feedback list | show <id> | set <id> <state> <reason> [duplicate-id]   (person only)
+  feedback list | feedback show <id> | feedback set <id> <state> <reason> [duplicate-id]   (person only)
   inbox <project> [--json]
   watch <project>   (keeps the inbox on screen; the person answers cards there)
   follow <project> [--after <seq>] [--once] [--timeout <s>]   (one JSON line per reply, card or thread report, for the agent that asked)
@@ -210,7 +210,7 @@ ${START}
   casm project propose <name> --cwd <repo> [--coordinator <agent>] [--agents <a,b,...>] [--why <text>]
   casm project policy <name> --turns N   （本人のみ。次の行のオプションと併用できる）
   casm project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--delivery auto|manual] [--route pr|direct] （変更は本人のみ）
-  casm project verify <name> [--off | [--timeout <sec>] -- <command> [args...]]   （本人のみ）
+  casm project verify <name> [--off | [--timeout <sec>] [--screenshot] -- <command> [args...]]   （本人のみ）
   casm project instructions <name> [--off | -- <https の URL|絶対パス>...]   （本人のみ）
 
   <name> は小文字英数字とハイフンで 1〜40 文字（先頭は英数字）。
@@ -225,6 +225,7 @@ ${START}
   スレッドどうし）を起こせる回数の上限（どちらも 1 以上の整数。既定は 12 と 10）。
 
   verify は、スレッドが review_ready になったとき hub がそのブランチで走らせる確認のコマンド。
+  --screenshot で標準出力の PNG 1 枚を棚に保存する。ログは標準エラーに出す。
   結果は調整役に届き、調整役は通過したものだけを人に渡す。
 
   instructions は、このプロジェクトの調整役とスレッドが毎ターン読み直す指示の読み元。
@@ -597,13 +598,18 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       const dash = rest.indexOf("--");
       const head = dash === -1 ? rest : rest.slice(0, dash);
       const command = dash === -1 ? [] : rest.slice(dash + 1);
-      const parsed = parse(head, ["--timeout"], ["--off"]);
+      const parsed = parse(head, ["--timeout"], ["--off", "--screenshot"]);
       const [name] = positionals(
         parsed,
         1,
-        "casm project verify <name> [--off | [--timeout <sec>] -- <command> [args...]]",
+        "casm project verify <name> [--off | [--timeout <sec>] [--screenshot] -- <command> [args...]]",
       );
       const dir = ensureState();
+      const screenshot = parsed.flags.has("--screenshot");
+      if (parsed.flags.has("--off") && (dash !== -1 || screenshot || value(parsed, "--timeout")))
+        throw failure(2, "--off cannot be combined with verify options or a command");
+      if (!command.length && (dash !== -1 || screenshot || value(parsed, "--timeout")))
+        throw failure(2, "Specify a verify command after --");
       if (command.length === 0 && !parsed.flags.has("--off")) {
         json({ project: name, verify: readConfig(dir, name!).verify ?? null });
         return 0;
@@ -620,6 +626,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         throw failure(2, "--timeout takes whole seconds, e.g. --timeout 900");
       const next = setVerify(dir, name!, {
         command,
+        ...(screenshot && { screenshot }),
         ...(timeoutSec === undefined ? {} : { timeoutSec }),
       });
       json({ project: name, verify: next.verify });

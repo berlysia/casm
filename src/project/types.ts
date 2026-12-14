@@ -150,6 +150,7 @@ export type InboxJson = {
 export type DeliveryPlan = {
   message?: { subject: string; body: string; description: string };
   hostVerify?: string[];
+  hostScreenshot?: boolean;
   id: string;
   repo: string;
   remote: string | null;
@@ -201,7 +202,8 @@ export function planGroups(plan: DeliveryPlan): PlanGroup[] {
   if (plan.hostVerify)
     subject.push({
       label: "ホスト検査",
-      value: JSON.stringify(plan.hostVerify),
+      value:
+        JSON.stringify(plan.hostVerify) + (plan.hostScreenshot ? "（標準出力の PNG を棚に保存）" : ""),
       kind: "text",
       note: "外部資料を参照したため、承認後に作業枝と必要な統合結果をホストで検査します。失敗時は納品しません",
     });
