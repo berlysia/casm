@@ -34,25 +34,30 @@ function PolicyForm({
   const say = useStatus();
   const [spawn, setSpawn] = useState(saved.spawnPolicy);
   const [limit, setLimit] = useState(String(saved.autonomousSpawnLimit));
+  const [turns, setTurns] = useState(String(saved.coordinatorTurns));
   const savedRoute = saved.delivery.route ?? "pr";
   const [route, setRoute] = useState(savedRoute);
   const [autoDelivery, setAutoDelivery] = useState(saved.delivery.mode === "auto");
   const { pending, error, run } = useDecisionAction(project, String(readOnly));
-  const policy: PolicySettings = {
+  const turnsChanged = Number(turns) !== saved.coordinatorTurns;
+  const policy = {
     spawnPolicy: spawn,
     autonomousSpawnLimit: Number(limit),
     delivery: { mode: autoDelivery ? "auto" : "manual", route },
+    ...(turnsChanged && { coordinatorTurns: Number(turns) }),
   };
   const changed =
     spawn !== saved.spawnPolicy ||
     policy.autonomousSpawnLimit !== saved.autonomousSpawnLimit ||
+    turnsChanged ||
     route !== savedRoute ||
     policy.delivery.mode !== saved.delivery.mode;
-  const valid =
-    Number.isSafeInteger(policy.autonomousSpawnLimit) && policy.autonomousSpawnLimit >= 1;
+  const positive = (value: number) => Number.isSafeInteger(value) && value >= 1;
+  const valid = positive(policy.autonomousSpawnLimit) && (!turnsChanged || positive(Number(turns)));
   return (
     <form
       className="decision-sheet policy-form"
+      noValidate
       onSubmit={(event) => {
         event.preventDefault();
         if (readOnly || !changed || !valid) return;
@@ -90,6 +95,23 @@ function PolicyForm({
             onChange={(event) => setLimit(event.target.value)}
           />
         </label>
+      </fieldset>
+      <fieldset disabled={readOnly || !!pending}>
+        <legend>調整役の自動継続</legend>
+        <label>
+          人の発言なしに起こせる回数の上限
+          <input
+            type="number"
+            min="1"
+            step="1"
+            required
+            value={turns}
+            onChange={(event) => setTurns(event.target.value)}
+          />
+        </label>
+        <p>
+          上限に達した調整役は止まり、話しかけると再開します。依存でつながるスレッドどうしの伝言にも同じ上限を使います。
+        </p>
       </fieldset>
       <fieldset disabled={readOnly || !!pending}>
         <legend>納品</legend>

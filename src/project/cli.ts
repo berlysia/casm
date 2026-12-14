@@ -153,7 +153,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   project archive|unarchive <name>
   project delete <name> --yes
   project propose <name> --cwd <repo> [--coordinator <agent>] [--agents <a,b,...>] [--why <text>]
-  project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--delivery auto|manual] [--route pr|direct]
+  project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--turns N] [--delivery auto|manual] [--route pr|direct]
   project verify <name> [--off | [--timeout <sec>] -- <command> [args...]]   (person only; the hub runs it on each review_ready branch)
   project instructions <name> [--off | -- <https-url|absolute-path>...]   (person only; read again on every turn)
   thread new <project> <agent> [--title <t>] [--after <thread>]... [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
@@ -207,7 +207,7 @@ ${START}
   casm project archive|unarchive <name>   （本人のみ）
   casm project delete <name> --yes       （本人のみ）
   casm project propose <name> --cwd <repo> [--coordinator <agent>] [--agents <a,b,...>] [--why <text>]
-  casm project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--delivery auto|manual] [--route pr|direct] （変更は本人のみ）
+  casm project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--turns N] [--delivery auto|manual] [--route pr|direct] （変更は本人のみ）
   casm project verify <name> [--off | [--timeout <sec>] -- <command> [args...]]   （本人のみ）
   casm project instructions <name> [--off | -- <https の URL|絶対パス>...]   （本人のみ）
 
@@ -218,6 +218,10 @@ ${START}
   --coordinator-model・--coordinator-effort は調整役の CLI に渡すモデルと effort（既定は各 CLI の既定）。
   作った後で変えるときは Web の調整役の欄か casm coordinator set を使う。
 
+  policy は自律ポリシーの表示と変更。オプションなしなら現在の値を表示し、付けたものだけを変える。
+  --limit は調整役が連続で自動起票できる上限、--turns は人の発言なしに調整役（と、依存でつながる
+  スレッドどうし）を起こせる回数の上限（どちらも 1 以上の整数。既定は 12 と 10）。
+
   verify は、スレッドが review_ready になったとき hub がそのブランチで走らせる確認のコマンド。
   結果は調整役に届き、調整役は通過したものだけを人に渡す。
 
@@ -226,6 +230,7 @@ ${START}
 
 例:
   casm project init my-app --cwd ~/src/my-app
+  casm project policy my-app --turns 20
   casm project verify my-app -- pnpm run test
   casm project instructions my-app -- https://example.com/team-rules.md
   casm project init my-app --cwd ~/src/my-app --coordinator agy --coordinator-model gemini-4-carbon-high
@@ -551,11 +556,11 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       return 0;
     }
     if (sub === "policy") {
-      const parsed = parse(rest, ["--spawn", "--limit", "--delivery", "--route"], []);
+      const parsed = parse(rest, ["--spawn", "--limit", "--turns", "--delivery", "--route"], []);
       const [name] = positionals(
         parsed,
         1,
-        "casm project policy <name> [--spawn ...] [--limit N] [--delivery ...] [--route pr|direct]",
+        "casm project policy <name> [--spawn ...] [--limit N] [--turns N] [--delivery ...] [--route pr|direct]",
       );
       const dir = ensureState();
       const config = readConfig(dir, name!);
@@ -563,13 +568,15 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       if (!Object.keys(parsed.values).length) json(policy);
       else {
         requireHuman(process.env, tty(), "project policy");
+        const turns = value(parsed, "--turns");
         const next = checkPolicy({
           spawnPolicy: value(parsed, "--spawn") ?? policy.spawnPolicy,
           autonomousSpawnLimit: Number(value(parsed, "--limit") ?? policy.autonomousSpawnLimit),
           delivery: {
             mode: value(parsed, "--delivery") ?? policy.delivery.mode,
-            route: value(parsed, "--route") ?? policy.delivery.route ?? "pr",
+            route: value(parsed, "--route") ?? policy.delivery.route,
           },
+          ...(turns !== undefined && { coordinatorTurns: Number(turns) }),
         });
         json(
           setPolicy(

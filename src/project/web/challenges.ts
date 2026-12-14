@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 
 import type { DeliveryPlan } from "../types.ts";
 
-import type { AutonomyPolicy } from "../store.ts";
+import type { PolicyInput } from "../store.ts";
 
 export type Bound =
   | {
@@ -13,7 +13,7 @@ export type Bound =
       projectId: string;
       revision: number;
       policyRevision: number;
-      policy: AutonomyPolicy;
+      policy: PolicyInput;
     }
   | { kind: "memory.delete"; project: string; topic: string; version: string }
   | {

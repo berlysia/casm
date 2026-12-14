@@ -64,12 +64,22 @@ test("decision rows, summary, signed policy scope and replay", async (t) => {
   assert.equal((await webJson(server, base + "decisions")).counts.total, 0);
 
   const initial = await webJson(server, base + "policy");
-  const policy = { ...initial, delivery: { mode: "auto", route: "direct" } };
+  assert.equal(initial.coordinatorTurns, 10);
+  const policy = {
+    ...initial,
+    delivery: { mode: "auto", route: "direct" },
+    coordinatorTurns: 25,
+  };
   await assert.rejects(webJson(server, base + "policy", policy), /passkey/);
   await assert.rejects(
     webJson(server, base + "policy-challenge", { ...policy, autonomousSpawnLimit: 0 }),
     /autonomousSpawnLimit/,
   );
+  for (const coordinatorTurns of [0, -1, 1.5, "25", null, 2 ** 53])
+    await assert.rejects(
+      webJson(server, base + "policy-challenge", { ...policy, coordinatorTurns }),
+      /coordinatorTurns/,
+    );
   assert.deepEqual(await webJson(server, base + "policy"), initial);
   const auth = new SoftAuthenticator("hub.test", "https://hub.test");
   const token = createEnrollToken(box.dir);
@@ -81,6 +91,7 @@ test("decision rows, summary, signed policy scope and replay", async (t) => {
     credential: auth.assert(challenge),
     spawnPolicy: "manual",
     delivery: { mode: "manual", route: "pr" },
+    coordinatorTurns: 99,
   };
   await assert.rejects(webJson(server, "/api/p/another/policy", body), /another project/);
   assert.deepEqual(await webJson(server, base + "policy", body), policy);
@@ -89,8 +100,27 @@ test("decision rows, summary, signed policy scope and replay", async (t) => {
     webJson(server, base + "policy", { credential: auth.assert(stale.challenge) }),
     /設定が変わりました/,
   );
-  assert.equal(readEvents(box.dir, "demo").filter((e) => e.kind === "policy.changed").length, 1);
+  const changes = () => readEvents(box.dir, "demo").filter((e) => e.kind === "policy.changed");
+  assert.equal(changes().length, 1);
+  assert.equal(changes()[0]!.assurance, "passkey");
+  assert.equal(changes()[0]!.by, "owner");
+  assert.deepEqual(changes()[0]!.policy, policy);
   assert.deepEqual(await webJson(server, base + "policy"), policy);
+  assert.deepEqual(readConfig(box.dir, "demo").autonomy, {
+    coordinatorTurns: 25,
+    threadSendsPerDay: 20,
+  });
+
+  // A client that does not know or did not touch the limit keeps it.
+  const { coordinatorTurns: _, ...older } = policy;
+  const kept = await webJson(server, base + "policy-challenge", {
+    ...older,
+    autonomousSpawnLimit: 3,
+  });
+  assert.deepEqual(
+    await webJson(server, base + "policy", { credential: auth.assert(kept.challenge) }),
+    { ...policy, autonomousSpawnLimit: 3 },
+  );
 });
 
 test("project SSE invalidates the decision and policy reads", async (t) => {

@@ -19,7 +19,7 @@ import { snapshot } from "../src/worktree.ts";
 import { readRecord, saveRecord } from "../src/state.ts";
 import { git, until } from "./helpers.ts";
 import { putFromBranch } from "../src/project/files.ts";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { allThreads, newThread } from "../src/project/thread.ts";
 import { projectBox, settle } from "./project-helpers.ts";
@@ -85,6 +85,7 @@ test("tainted routed cloud, manual requests and the autonomous launch limit crea
     spawnPolicy: "auto",
     autonomousSpawnLimit: 12,
     delivery: { mode: "manual" },
+    coordinatorTurns: 10,
   });
   const configure = (spawnPolicy: typeof policy.spawnPolicy) => {
     const c = readConfig(box.dir, "demo");
@@ -361,11 +362,77 @@ test("the policy CLI requires the person's terminal to change settings", async (
     assert.equal(await main(["project", "policy", "demo"]), 0);
     assert.equal(await main(["project", "policy", "demo", "--delivery", "auto"]), 13);
     assert.equal(await main(["project", "policy", "demo", "--route", "direct"]), 13);
+    assert.equal(await main(["project", "policy", "demo", "--turns", "3"]), 13);
     assert.equal(readEvents(box.dir, "demo").length, 0);
   } finally {
     if (saved === undefined) delete process.env.XDG_STATE_HOME;
     else process.env.XDG_STATE_HOME = saved;
   }
+});
+
+test("policy --turns changes only the wake limit, records it and refuses bad values", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const { main } = await import("../src/cli.ts");
+  const out = t.mock.method(process.stdout, "write", () => true);
+  t.mock.method(process.stderr, "write", () => true);
+  const file = join(box.dir, "projects", "demo", "project.json");
+  const raw = () => JSON.parse(readFileSync(file, "utf8"));
+  const changes = () => readEvents(box.dir, "demo").filter((e) => e.kind === "policy.changed");
+  const run = (...args: string[]) => main(["project", "policy", "demo", ...args]);
+  // The suite may itself run inside an agent session or without a terminal.
+  const env = { ...process.env };
+  const ttys = [process.stdin, process.stderr].map((stream) => ({
+    stream,
+    own: Object.getOwnPropertyDescriptor(stream, "isTTY"),
+  }));
+  t.after(() => {
+    process.env = env;
+    for (const { stream, own } of ttys)
+      if (own) Object.defineProperty(stream, "isTTY", own);
+      else Reflect.deleteProperty(stream, "isTTY");
+  });
+  process.env = { PATH: env.PATH, XDG_STATE_HOME: dirname(box.dir) };
+  for (const { stream } of ttys)
+    Object.defineProperty(stream, "isTTY", { configurable: true, value: true });
+
+  const before = raw();
+  for (const bad of ["0", "-1", "1.5", "many", "", "9007199254740992"])
+    assert.equal(await run("--turns", bad), 2, bad);
+  assert.deepEqual(raw(), before);
+  assert.equal(changes().length, 0);
+
+  assert.equal(await run("--turns", "25"), 0);
+  const policy = {
+    spawnPolicy: "auto",
+    autonomousSpawnLimit: 12,
+    delivery: { mode: "manual" },
+    coordinatorTurns: 25,
+  };
+  assert.deepEqual(raw(), {
+    ...before,
+    autonomy: { coordinatorTurns: 25, threadSendsPerDay: 20 },
+    policyRevision: 1,
+  });
+  assert.equal(changes().length, 1);
+  const { origin, assurance, policyRevision, policy: recorded } = changes()[0]!;
+  assert.deepEqual(
+    { origin, assurance, policyRevision, recorded },
+    { origin: "human", assurance: "tty", policyRevision: 1, recorded: policy },
+  );
+  assert.deepEqual(JSON.parse(String(out.mock.calls.at(-1)!.arguments[0])), policy);
+
+  // A value edited by hand before this option existed stays readable and is left alone.
+  const autonomy = { coordinatorTurns: 0, threadSendsPerDay: 7 };
+  writeFileSync(file, JSON.stringify({ ...raw(), autonomy }));
+  assert.equal(policyOf(readConfig(box.dir, "demo")).coordinatorTurns, 0);
+  assert.equal(await run("--limit", "3"), 0);
+  assert.deepEqual(raw().autonomy, autonomy);
+
+  process.env.CASM_SELF = "agent-session";
+  assert.equal(await run("--turns", "30"), 13);
+  assert.deepEqual(raw().autonomy, autonomy);
+  assert.equal(changes().length, 2);
 });
 
 for (const outcome of ["pass", "fail", "changed"]) {

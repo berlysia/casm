@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import type { AutonomyPolicy } from "../../src/project/store.ts";
+import type { AutonomyPolicy, PolicyInput } from "../../src/project/store.ts";
 import type {
   Card,
   Decision,
@@ -105,7 +105,11 @@ const initial: AutonomyPolicy = {
   spawnPolicy: "gate-tainted",
   autonomousSpawnLimit: 8,
   delivery: { mode: "manual" },
+  coordinatorTurns: 10,
 };
+
+const spawnLimit = "連続で自動起票できる上限";
+const turnLimit = "人の発言なしに起こせる回数の上限";
 
 async function fixture(page: Page) {
   const coord = thread("coord", "調整役", "idle");
@@ -229,7 +233,8 @@ for (const width of [360, 390]) {
     await expect(page.getByRole("button", { name: "納品案を確認" })).toHaveCount(0);
     await page.getByRole("link", { name: "自律ポリシー" }).click();
     await expect(page.getByRole("combobox", { name: "起票時の承認" })).toHaveValue("gate-tainted");
-    await expect(page.getByRole("spinbutton")).toHaveValue("8");
+    await expect(page.getByRole("spinbutton", { name: spawnLimit })).toHaveValue("8");
+    await expect(page.getByRole("spinbutton", { name: turnLimit })).toHaveValue("10");
     for (const control of await page.locator("form input, form select").all())
       expect(
         await control.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
@@ -358,8 +363,9 @@ test("policy changes are bound to a passkey challenge and failure keeps the save
     spawnPolicy: "auto",
     autonomousSpawnLimit: 6,
     delivery: { mode: "auto", route: "direct" },
+    coordinatorTurns: 25,
   };
-  const challenges: AutonomyPolicy[] = [];
+  const challenges: PolicyInput[] = [];
   await page.route("**" + base + "/policy-challenge", async (route) => {
     challenges.push(route.request().postDataJSON());
     await route.fulfill({ json: options });
@@ -376,7 +382,7 @@ test("policy changes are bound to a passkey challenge and failure keeps the save
         status: 409,
         json: { error: "設定が変わりました。再取得してください" },
       });
-    responses[base + "/policy"] = challenges.at(-1);
+    responses[base + "/policy"] = { coordinatorTurns: 25, ...challenges.at(-1) };
     return route.fulfill({ json: responses[base + "/policy"] });
   });
   await page.goto(home + "/decisions/policy");
@@ -388,7 +394,13 @@ test("policy changes are bound to a passkey challenge and failure keeps the save
   await expect(save).toBeEnabled();
   await expect(page.getByText(/verify が未設定/)).toBeVisible();
   await page.getByRole("combobox", { name: "起票時の承認" }).selectOption("auto");
-  await page.getByRole("spinbutton").fill("6");
+  await page.getByRole("spinbutton", { name: spawnLimit }).fill("6");
+  const turns = page.getByRole("spinbutton", { name: turnLimit });
+  for (const bad of ["0", "1.5", ""]) {
+    await turns.fill(bad);
+    await expect(save).toBeDisabled();
+  }
+  await turns.fill("25");
   await page.getByRole("checkbox").check();
   await save.click();
   try {
@@ -409,6 +421,8 @@ test("policy changes are bound to a passkey challenge and failure keeps the save
   await expect(page.getByRole("checkbox")).toBeChecked();
   await expect(page.getByRole("combobox", { name: "起票時の承認" })).toHaveValue("auto");
   await expect(route).toHaveValue("direct");
+  await expect(turns).toHaveValue("25");
+  await capture(page, "policy-1440");
   if (process.env.CASM_CAPTURE_ROUTE_SHOTS)
     await page
       .locator(".policy-form")
@@ -422,10 +436,12 @@ test("policy changes are bound to a passkey challenge and failure keeps the save
   await page.reload();
   await expect(page.getByRole("checkbox")).not.toBeChecked();
   await expect(page.getByRole("combobox", { name: "起票時の承認" })).toHaveValue("manual");
+  // An untouched limit is left out, so the saved value stays.
+  const { coordinatorTurns: _, ...untouched } = next;
   expect(challenges).toEqual([
     next,
     next,
-    { ...next, spawnPolicy: "manual", delivery: { mode: "manual", route: "pr" } },
+    { ...untouched, spawnPolicy: "manual", delivery: { mode: "manual", route: "pr" } },
   ]);
 });
 
