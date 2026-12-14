@@ -397,7 +397,7 @@ test("no conversation shows a ledger event by its internal name", () => {
   // own lifecycle, requests and checks of branches.
   const workerOnly = /^thread\.(reviewed|failed|closed|paused)$/;
   const coordinatorOnly = /^(coordinator\.|verify\.|thread\.(requested|refused)$)/;
-  for (const kind of KNOWN)
+  for (const kind of new Set([...KNOWN, "verify.changed"]))
     for (const result of [
       !coordinatorOnly.test(kind) &&
         threadTimeline({ view: view(), events: [event(5, kind, { thread: "worker" })] }),

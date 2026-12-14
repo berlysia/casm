@@ -333,6 +333,8 @@ function notice(event: Event): ConversationItem {
     }
     case "policy.changed":
       return divider(event, "プロジェクトの設定が変わりました");
+    case "verify.changed":
+      return divider(event, "検査の設定が変わりました");
     case "project.archived":
       return divider(event, "プロジェクトをアーカイブしました");
     case "project.unarchived":
