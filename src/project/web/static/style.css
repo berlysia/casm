@@ -3202,7 +3202,7 @@ button[aria-busy="true"]:disabled {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     column-gap: 0.3rem;
-    font-size: 0.78rem;
+    font-size: 0.72rem;
     line-height: 1.2;
   }
 
@@ -3216,7 +3216,8 @@ button[aria-busy="true"]:disabled {
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     white-space: normal;
-    overflow-wrap: anywhere;
+    /* Breaking only at hyphens leaves gaps that push a long name onto a third line. */
+    word-break: break-all;
   }
 
   .ws-grid {
