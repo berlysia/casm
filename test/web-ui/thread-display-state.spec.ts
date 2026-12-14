@@ -38,7 +38,7 @@ type Name = keyof typeof cases;
 const names = Object.keys(cases) as Name[];
 const delivering = { id: "t-00000010", title: "承認済みで納品中の作業" };
 
-async function fixture(page: Page) {
+async function fixture(page: Page, working = false) {
   const options = [
     { label: "青", consequence: "海の色を使う" },
     { label: "白", consequence: "白地にする" },
@@ -74,6 +74,8 @@ async function fixture(page: Page) {
       state: "blocked",
     }),
   ];
+  if (working)
+    events.push(event(25, "delivered", { ...of("answered"), origin: "hub", turn: 2, seqs: [20] }));
   const cards = [...cardsOf(events).values()];
   const worker = (
     { id, title }: { id: string; title: string },
@@ -112,7 +114,9 @@ async function fixture(page: Page) {
       },
     },
     worker(cases.ready, "review_ready"),
-    worker(cases.answered, "blocked", [20]),
+    working
+      ? { ...worker(cases.answered, "working"), receivedAnswer: true }
+      : worker(cases.answered, "blocked", [20]),
     worker(cases.followUp, "review_ready", [21]),
     {
       ...worker(delivering, "review_ready", [23]),
@@ -187,6 +191,30 @@ for (const [width, height] of [
   [1440, 900],
   [390, 844],
 ] as const) {
+  test.describe(`coordinator answer at ${width}px`, () => {
+    for (const working of [false, true])
+      test(working ? "working" : "pending", async ({ page }) => {
+        await page.setViewportSize({ width, height });
+        await fixture(page, working);
+        await page.goto(workspace);
+        const answer = page.getByRole("region", { name: "調整役との会話" }).locator(".msg-answer");
+        if (working) {
+          await expect(answer).toContainText("作業中");
+          await expect(answer).toContainText("配達済み");
+        } else {
+          await expect(answer).toContainText("配達待ち");
+          await expect(answer).toContainText(cases.answered.label);
+        }
+        const link = answer.getByRole("button", { name: cases.answered.title });
+        await expect(link).toBeVisible();
+        expect(await answer.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await link.click();
+        await expect(page.getByRole("region", { name: "スレッドの会話" })).toContainText(
+          cases.answered.title,
+        );
+      });
+  });
+
   // The last pass drops `display`, as a server from before the shared contract would.
   for (const legacy of [false, true]) {
     test(`list, detail and banner agree at ${width}px${legacy ? " with an older server" : ""}`, async ({

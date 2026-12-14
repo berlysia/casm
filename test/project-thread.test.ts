@@ -40,7 +40,12 @@ test("thread new spawns a background worker and records the thread", async () =>
     const casmId = created.casmId as string;
     await wait(result.handle, 10, box.dir);
     const record = readRecord(box.dir, casmId);
-    assert.deepEqual(record.project, { name: "demo", thread: result.thread, role: "thread" });
+    assert.deepEqual(record.project, {
+      name: "demo",
+      thread: result.thread,
+      role: "thread",
+      title: "t",
+    });
     assert.equal(record.mode, "worktree");
   } finally {
     box.cleanup();

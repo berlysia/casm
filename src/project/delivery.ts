@@ -155,7 +155,10 @@ export function deliveryPlan(
     },
     ...(tree &&
       verify &&
-      needsVerifyApproval(view, config, events) && { hostVerify: verify.command }),
+      needsVerifyApproval(view, config, events) && {
+        hostVerify: verify.command,
+        ...(verify.screenshot && { hostScreenshot: true }),
+      }),
     repo,
     ...endpoint(repo, env),
     branch,
@@ -221,11 +224,12 @@ export function approveDelivery(
     if (plan.id !== (typeof signed === "string" ? signed : signed.id))
       throw failure(4, "納品案が変わりました。改めて確認してください");
     if (approvedDelivery(events, thread)) throw failure(4, "承認済みの納品が進行中です");
-    if (verifyConfig(readConfig(dir, project)) && plan.worktree && !plan.hostVerify) {
-      const check = verifyOf(events, thread);
-      if (check?.commit !== plan.head || check.state !== "passed")
-        throw failure(4, "この head の verify 通過を待っています");
-    }
+    if (
+      plan.worktree &&
+      !plan.hostVerify &&
+      !verifiedFor(events, thread, plan.head, readConfig(dir, project))
+    )
+      throw failure(4, "この head の verify 通過を待っています");
     // The tracking ref was fetched when the plan was prepared. An unlocked retry
     // must still distinguish a fast-forward from a rewritten destination.
     const base =

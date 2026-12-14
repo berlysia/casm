@@ -70,7 +70,7 @@ export type ProjectConfig = {
   defaultBranch?: string;
   compact?: { contextTokens?: number; turns?: number };
   // The person's check command, run by the hub in a review_ready thread's worktree (verify.ts).
-  verify?: { command: string[]; timeoutSec?: number };
+  verify?: VerifyConfig;
   // Instruction sources for this project (https URL or absolute path), read again on every turn
   // after the common list (project-instructions.ts).
   instructions?: string[];
@@ -378,19 +378,38 @@ export function setPolicy(
   }
 }
 
+export type VerifyConfig = { command: string[]; timeoutSec?: number; screenshot?: boolean };
+
+export function validVerify(verify: VerifyConfig): boolean {
+  return (
+    Array.isArray(verify?.command) &&
+    verify.command.length > 0 &&
+    verify.command.every((arg) => typeof arg === "string" && arg !== "" && !arg.includes("\0")) &&
+    (verify.timeoutSec === undefined ||
+      (Number.isSafeInteger(verify.timeoutSec) && verify.timeoutSec > 0)) &&
+    (verify.screenshot === undefined || typeof verify.screenshot === "boolean")
+  );
+}
+
 // The person's check command (verify.ts); undefined removes it.
 export function setVerify(
   dir: string,
   name: string,
-  verify: { command: string[]; timeoutSec?: number } | undefined,
+  verify: VerifyConfig | undefined,
 ): ProjectConfig {
   const release = acquireKeyedLock(dir, `project:${checkName(name)}`);
   try {
     const config = requireActiveProject(dir, name);
     const next: ProjectConfig = { ...config };
     if (verify === undefined) delete next.verify;
-    else next.verify = verify;
-    atomicWrite(join(projectPath(dir, name), "project.json"), `${JSON.stringify(next, null, 2)}\n`);
+    else if (validVerify(verify)) next.verify = verify;
+    else throw failure(2, "Invalid verify configuration");
+    const root = projectPath(dir, name);
+    appendLocked(
+      root,
+      () => [{ kind: "verify.changed", origin: "human", assurance: "tty", verify: verify ?? null }],
+      () => atomicWrite(join(root, "project.json"), JSON.stringify(next, null, 2) + "\n"),
+    );
     return next;
   } finally {
     release();

@@ -42,6 +42,7 @@ export type RecordLookup = (casmId: string) => SessionRecord | null;
 
 export const KNOWN = new Set([
   "policy.changed",
+  "verify.changed",
   "delivery.gate",
   "project.archived",
   "project.unarchived",
@@ -120,13 +121,24 @@ export function cardSha256(
 }
 export function cardsOf(events: Event[]): Map<string, Card> {
   const cards = new Map<string, Card>();
+  const finished = new Map<string, Event>();
+  const declared = new Map<string, Event>();
+  const delivered = new Set<number>();
+  const blocking = new Map<string, Event>();
   const askedIn = new Map<string, { casmId: unknown; turn: number }>();
   for (const event of events) {
+    if (event.kind === "delivered" && Array.isArray(event.seqs))
+      for (const seq of event.seqs) delivered.add(seq);
+    if (event.thread && event.kind === "turn.finished") finished.set(event.thread, event);
+    if (event.thread && event.kind === "state" && event.origin === "agent")
+      declared.set(event.thread, event);
     if (event.kind === "ask") {
       const options = event.options as Option[];
       const question = event.question as string;
       const recommended = typeof event.recommended === "number" ? event.recommended : null;
       const irreversible = event.irreversible !== false;
+      if (event.thread && event.origin === "agent" && (irreversible || recommended === null))
+        blocking.set(event.thread, event);
       cards.set(`c-${event.seq}`, {
         card: `c-${event.seq}`,
         seq: event.seq,
@@ -186,6 +198,36 @@ export function cardsOf(events: Event[]): Map<string, Card> {
         if (typeof event.turn === "number" && event.turn > asked.turn) card.withdrawn ??= event.seq;
       }
     }
+  }
+  // A reversible recommendation normally proceeds without a wake. A worker can instead
+  // explicitly stop for an answer. Only the latest completed turn can still be waiting:
+  // never replay an old confirmation when upgrading a project that has already moved on.
+  for (const card of cards.values()) {
+    if (!card.proceeding) continue;
+    // A delivered confirmation stays human input even after the next turn finishes.
+    if (
+      card.answered &&
+      delivered.has(card.answered.seq) &&
+      confirmsProceeding(card, card.answered.option)
+    ) {
+      card.proceeding = false;
+      continue;
+    }
+    const ask = askedIn.get(card.card)!;
+    const required = blocking.get(card.thread);
+    if (required && required.casmId === ask.casmId && required.turn === ask.turn) continue;
+    const turn = finished.get(card.thread);
+    const state = declared.get(card.thread);
+    if (
+      turn?.status === "done" &&
+      turn.casmId === ask.casmId &&
+      turn.turn === ask.turn &&
+      state?.state === "blocked" &&
+      state.waitFor === "human" &&
+      state.casmId === ask.casmId &&
+      state.turn === ask.turn
+    )
+      card.proceeding = false;
   }
   return cards;
 }
