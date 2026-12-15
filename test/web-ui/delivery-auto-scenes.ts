@@ -70,7 +70,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       const card = main.locator(`[data-card="delivery:${held.thread}"]`);
       await expect(slim).toContainText("自動統合中");
       await expect(slim.getByRole("button", { name: /統合中…|納品案/ })).toHaveCount(0);
-      await expect(card.getByRole("button", { name: "納品案を確認" })).toBeVisible();
+      await expect(card.getByRole("button", { name: "納品案を確認", exact: true })).toBeVisible();
       const height = (await slim.boundingBox())!.height;
       if (height > 48) throw new Error(`自動で取り込む納品の行が ${height}px あります`);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
@@ -84,7 +84,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       pictures.push((await page.screenshot()).toString("base64"));
       await card.getByRole("button", { name: "詳細" }).click();
       await expect(card.getByText(/納品前確認を指定中/).first()).toBeVisible();
-      await expect(card.getByRole("button", { name: "納品案を確認" })).toBeVisible();
+      await expect(card.getByRole("button", { name: "納品案を確認", exact: true })).toBeVisible();
       pictures.push((await page.screenshot()).toString("base64"));
     } finally {
       await page.close();

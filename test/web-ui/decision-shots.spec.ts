@@ -113,7 +113,7 @@ for (const [width, height] of [
       approved.resolve(route.request().postDataJSON());
       await route.fulfill({ json: { planId: plan.id } });
     });
-    await page.getByRole("button", { name: "納品案を確認" }).click();
+    await page.getByRole("button", { name: "納品案を確認", exact: true }).click();
     await expect(page.locator(".decision-plan")).toContainText(plan.head);
     await page.getByRole("button", { name: "main に納品して枝を消す" }).last().click();
     expect(await approved.promise).toEqual({ credential });
