@@ -118,7 +118,7 @@ for (const width of [1440, 390])
     await expect(card).toContainText(checks);
     if (width === 1440) await expect(row).toHaveClass(/needs-you/);
     await expect(card).toContainText("f12a0d39");
-    await card.getByRole("button", { name: "納品案を確認" }).scrollIntoViewIfNeeded();
+    await card.getByRole("button", { name: "納品案を確認", exact: true }).scrollIntoViewIfNeeded();
     await capture("after");
     await card.getByRole("button", { name: "スレッドを開く" }).click();
     await expect(pane.getByRole("separator").filter({ hasText: "調整役確認済み" })).toContainText(

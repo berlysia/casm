@@ -444,7 +444,7 @@ for (const [width, height] of [
       await preview.promise;
       await route.fulfill({ json: { plan } });
     });
-    await sub.getByRole("button", { name: "納品案を確認" }).click();
+    await sub.getByRole("button", { name: "納品案を確認", exact: true }).click();
     try {
       const pending = sub.getByRole("button", { name: "確認中…" });
       await expect(pending).toHaveAttribute("aria-busy", "true");
