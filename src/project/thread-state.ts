@@ -101,6 +101,8 @@ export function explainRejection(reason: string): string | null {
       "positive integers": `${field} には重複のない 1 以上の整数（seq 番号）を 1 件以上並べてください。`,
       "relative paths": `${field} にはリポジトリ相対のファイル名を 1〜100 件並べてください。各 500 文字までで、空の区切り・「.」「..」・改行は使えません。`,
       "full commit hash": `${field} には英小文字 16 進数で 40 桁か 64 桁の、省略しないコミットハッシュを書いてください。`,
+      "at most 20": `${field} は 20 件までにしてください。`,
+      "thread id or coord": `${field} にはスレッドの識別子（例 t-0123abcd）か、調整役の会話なら coord を書いてください。`,
     };
     if (rules[rule!]) return rules[rule!]!;
     const files = /^shelf paths \(max (\d+)\)$/.exec(rule!);
@@ -144,6 +146,8 @@ export function explainRejection(reason: string): string | null {
     "no link to that thread":
       "依存でつながっていないスレッドには送れません。必要なら調整役への報告（post）に書いてください。",
     "unknown proposal": "その seq 番号の記憶の提案が見つかりません。",
+    "missing seqs, query or thread":
+      'ledger.read には "seqs"（番号の並び）・"query"（語）・"thread"（対象の会話）のどれかを書いてください。',
     "named agent needs routeReason":
       '担当を名指しするときは、名指しした理由を "routeReason" に 1 行（1〜200 文字）で書いてください。理由がなければ "agent":"auto" と "work"・"size" で頼んでください。',
   };

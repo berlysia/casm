@@ -97,6 +97,7 @@ export const KNOWN = new Set([
   "coordinator.renewed",
   "coordinator.configured",
   "coordination.check",
+  "ledger.lookup",
   "wake.failed",
   // Stage 2.
   "thread.linked",
@@ -297,6 +298,9 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
     return thread === COORD && event.thread === COORD;
   if (event.kind === "coordination.check")
     return thread === COORD && event.thread === COORD && event.origin === "hub";
+  // The coordinator's own look back at the ledger; the answer rides on its next wake.
+  if (event.kind === "ledger.lookup")
+    return thread === COORD && event.thread === COORD && event.origin === "agent";
   if (event.kind === "message" || event.kind === "report") return event.thread === thread;
   // A refused request is news for the coordinator (daily limit, router wait, the person's no).
   if (event.kind === "thread.refused") return thread === COORD && event.thread === COORD;

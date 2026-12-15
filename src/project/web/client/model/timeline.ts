@@ -41,6 +41,7 @@ const INTERNAL_EVENTS = new Set([
   "card.relayed",
   "compact.started",
   "coordination.check",
+  "ledger.lookup",
   "thread.linked",
   "thread.routed",
   "recorder.done",

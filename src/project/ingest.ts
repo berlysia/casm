@@ -10,6 +10,7 @@ import {
   linkProblem,
 } from "./handoff.ts";
 import { feedbackReceipt } from "./feedback.ts";
+import { LOOKUP_KIND } from "./ledger-lookup.ts";
 import { readOperation } from "./shared-read.ts";
 import { queueOperation, queueAction } from "./reroute.ts";
 import { approvedDelivery } from "./delivery-state.ts";
@@ -365,6 +366,18 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
       if (proposal === undefined) return "unknown proposal";
       return { kind: "memory.accepted", ...common, proposal: fields.proposal };
     }
+    case "ledger.read":
+      if (self !== COORD || context.record.project!.role !== "coordinator") return "調整役専用です";
+      // The answer is read at the next wake from the records before this one (ledger-lookup.ts).
+      return {
+        kind: LOOKUP_KIND,
+        origin: "agent",
+        ...base(context),
+        // Not "seqs": other records use that name for deliveries and queue controls.
+        ...(fields.seqs !== undefined && { lookupSeqs: fields.seqs }),
+        ...(fields.query !== undefined && { query: fields.query }),
+        ...(fields.thread !== undefined && { about: fields.thread }),
+      };
     case "file.put":
       return putFromBranch(
         context.dir,
