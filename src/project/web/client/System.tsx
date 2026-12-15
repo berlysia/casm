@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ChallengeResponse } from "../types.ts";
+import { PushSettings } from "./PushSettings.tsx";
 import { useStatus } from "./Shell.tsx";
 import { api, errorText, signOptions } from "./data.ts";
 import { useTheme, type ThemeMode } from "./theme.ts";
@@ -419,6 +420,8 @@ export function SystemMenu() {
               })}
             </div>
           </div>
+
+          <PushSettings />
         </div>
       </Popover>
     </>
