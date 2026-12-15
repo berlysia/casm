@@ -499,7 +499,8 @@ function coordinatorEvent(
     case "verify.retry": {
       const thread = String(event.about);
       const name = owners.get(thread)?.title || thread;
-      const commit = typeof event.commit === "string" ? `（${event.commit.slice(0, 8)}）` : "";
+      const id = event.commit;
+      const commit = typeof id === "string" ? `（${id.slice(0, 8)}）` : "";
       // The failure it repeats is the result just above; the reason says why it may be a fluke.
       return divider(
         event,

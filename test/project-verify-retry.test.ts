@@ -310,7 +310,7 @@ test("a passing retry of the failure a report rests on lets delivery preparation
     verifySeq: 2,
     reviewIssue: "同じ検査結果",
     verifyOnly: true,
-  } as Event;
+  } as unknown as Event;
   const after = (ok: boolean, failed = 2) =>
     [
       ...failedCheck(),
