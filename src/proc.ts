@@ -380,11 +380,11 @@ export async function worker(dir: string, id: string): Promise<void> {
         instructions,
         steerHook: steerHookFor(dir, record, env),
       });
-  // Linux limits a single argv string to 128 KiB. Multiple inline attachments
-  // can exceed it even when each file is small. Use the CLI's print-mode stdin.
+  // Linux limits a single argv string to 128 KiB. Inline attachments, several long post notices
+  // in one wake, or a resent role text can exceed it. Use the CLI's print-mode stdin.
   let attachmentStdin: string | null = null;
   const lastArg = argv.at(-1);
-  if (lastArg && (shared.length || (input.text && Buffer.byteLength(lastArg) >= 120 * 1024))) {
+  if (lastArg && (shared.length || Buffer.byteLength(lastArg) >= 120 * 1024)) {
     argv.pop();
     attachmentStdin = lastArg;
     if (record.agent === "agy") {
