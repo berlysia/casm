@@ -70,6 +70,10 @@ function failedCheck(extra: Record<string, unknown> = {}): Event[] {
     },
   ] as unknown as Event[];
 }
+// A complete ledger record, as the hub writes it.
+function ev(seq: number, kind: string, fields: Partial<Event> = {}): Event {
+  return { v: 1, seq, at: "2026-12-16T00:00:00Z", kind, origin: "hub", ...fields };
+}
 const retried = (seq: number, commit = HEAD) =>
   ({
     seq,
@@ -119,7 +123,7 @@ test("only the latest failed check of the current head may be retried, once per 
   );
   // A pass, a run still going and an approval-bound check are not retried.
   const passed = [...events];
-  passed[1] = { ...passed[1]!, ok: true } as Event;
+  passed[1] = { ...passed[1]!, ok: true };
   assert.equal(retryProblem(passed, view(), HEAD, HEAD, CONFIG), "no failed verify for head");
   assert.equal(retryProblem(events.slice(0, 1), view(), HEAD, HEAD, CONFIG), "verify running");
   assert.equal(
@@ -304,13 +308,7 @@ test("a passing retry settles only a report whose sole issue was the check", () 
 
 test("a passing retry of the failure a report rests on lets delivery preparation go on", () => {
   // The report escalated the failed check (seq 2); the coordinator then asked for a retry.
-  const report = {
-    seq: 3,
-    kind: "report",
-    verifySeq: 2,
-    reviewIssue: "同じ検査結果",
-    verifyOnly: true,
-  } as unknown as Event;
+  const report = ev(3, "report", { verifySeq: 2, reviewIssue: "同じ検査結果", verifyOnly: true });
   const after = (ok: boolean, failed = 2) =>
     [
       ...failedCheck(),
@@ -343,7 +341,7 @@ test("a passing retry of the failure a report rests on lets delivery preparation
   assert.equal(retryCleared(plain, ready, report), false);
   // A report whose issue held more than the check is never released by a retry.
   const { verifyOnly: _, ...mixed } = report;
-  assert.equal(retryCleared(after(true), ready, mixed as Event), false);
+  assert.equal(retryCleared(after(true), ready, mixed), false);
   // A retry asked before the report answered an earlier review, not this one.
   const early = [
     ...failedCheck(),
@@ -352,7 +350,7 @@ test("a passing retry of the failure a report rests on lets delivery preparation
     { seq: 5, kind: "verify.started", about: "t-00000001", commit: HEAD, commandKey: KEY, retry: 3 },
     { seq: 6, kind: "verify.finished", about: "t-00000001", started: 5, retry: 3, ok: true },
   ] as unknown as Event[];
-  assert.equal(retryCleared(early, ready, { ...report, seq: 4 } as Event), false);
+  assert.equal(retryCleared(early, ready, { ...report, seq: 4 }), false);
 });
 
 function configure(box: ReturnType<typeof projectBox>, verify: unknown): void {
