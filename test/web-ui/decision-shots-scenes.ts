@@ -178,7 +178,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
       await openDecisionShots(page, shelf);
-      const button = page.getByRole("button", { name: "納品案を確認" });
+      const button = page.getByRole("button", { name: "納品案を確認", exact: true });
       await expect(button).toBeInViewport({ ratio: 1 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
       add(
