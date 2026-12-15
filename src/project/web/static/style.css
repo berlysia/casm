@@ -4133,8 +4133,17 @@ button[aria-busy="true"]:disabled {
 /* On a phone the coordinator's conversation gets the height. The selected tab already names the
    pane, so its head keeps the state, the model and the log switch on one line; the title stays
    for screen readers, and the model opens its full name and form on a tap. The pane also drops
-   its own frame and reaches the page edges. Unlayered so that it outranks the utilities. */
+   its own frame and reaches the page edges: the page drops its inset and gives it back to the
+   other panes, since a negative margin would make the grid wider than the page. Unlayered so
+   that it outranks the utilities. */
 @media (max-width: 759px) {
+  .workspace-mode #main {
+    padding-inline: 0;
+  }
+  .workspace > .ws-tabs,
+  .ws-grid > :not(.pane-main) {
+    margin-inline: var(--page-inset);
+  }
   .ws-tabs {
     margin-bottom: 0.3rem;
   }
@@ -4142,7 +4151,6 @@ button[aria-busy="true"]:disabled {
     padding-top: 0;
   }
   .pane-main {
-    margin-inline: calc(-1 * var(--page-inset));
     border-inline: 0;
     border-radius: 0;
     box-shadow: none;
