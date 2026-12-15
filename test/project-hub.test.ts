@@ -38,16 +38,24 @@ const prompts = (box: ReturnType<typeof projectBox>): string[] =>
 test("coordinator notices ride the next wake without starting one", async (t) => {
   const box = projectBox();
   t.after(box.cleanup);
-  box.setResult("ok");
+  box.setResult(
+    line({ kind: "state", state: "blocked", waitFor: "coordinator", reason: "連絡待ち" }),
+  );
   const worker = await thread(box);
   const view = () => threadView(box.dir, "demo", worker.thread);
   const notice = append(box.dir, "demo", {
-    kind: "message", origin: "agent", from: "coord", thread: worker.thread, notice: true, text: "関連の変更",
+    kind: "message",
+    origin: "agent",
+    from: "coord",
+    thread: worker.thread,
+    notice: true,
+    text: "関連の変更",
   });
   assert.equal(view().notices?.[0]?.seq, notice.seq);
   assert.equal(view().undelivered.length, 0);
   assert.deepEqual(await runHub(box.dir, box.env, hubOnce), { woke: 0 });
-  recordMessage(box.dir, "demo", worker.thread, "追加の作業", human);
+  box.setResult("ok");
+  recordMessage(box.dir, "demo", worker.thread, "追加の作業", { assurance: "tty" });
   assert.equal(view().undelivered.length, 1);
   assert.deepEqual(await runHub(box.dir, box.env, hubOnce), { woke: 1 });
   await settle(box.dir);

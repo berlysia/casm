@@ -659,3 +659,22 @@ test("a withdrawn card is named in its asker's conversation, the thread's or the
     /調査が質問 c-6 を取り下げました/,
   );
 });
+
+test("reference notices explain deferred delivery and unread closure outside the pending count", () => {
+  const notice = event(2, "message", {
+    origin: "agent",
+    from: "coord",
+    notice: true,
+    text: "参考",
+    deliveryState: "queued",
+    canWithdraw: true,
+  });
+  for (const state of ["review_ready", "done"] as const) {
+    const conversation = threadTimeline({ view: view({ state }), events: [notice] });
+    const item = conversation.items[0];
+    assert.ok(item?.kind === "message");
+    assert.match(item.who, state === "done" ? /未読のまま終了/ : /次の再開時に配達/);
+    assert.equal(item.undelivered, false);
+    assert.equal(conversation.undeliveredCount, 0);
+  }
+});

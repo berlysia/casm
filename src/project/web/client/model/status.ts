@@ -1,5 +1,10 @@
 import type { ThreadState, ThreadView } from "../../../types.ts";
-import { WAIT_LABELS, READ_LABELS, STATE_LABELS } from "../../../thread-state.ts";
+import {
+  WAIT_LABELS,
+  READ_LABELS,
+  STATE_LABELS,
+  othersHoldDelivery,
+} from "../../../thread-state.ts";
 import type { ThreadDisplay } from "../../types.ts";
 
 const STATE_ORDER = Object.keys(STATE_LABELS);
@@ -61,6 +66,17 @@ export function awaitsPerson(display: Pick<ThreadDisplay, "state" | "action">): 
     ATTENTION_STATES.has(display.state) ||
     // Input is queued, but the autonomy limit still needs a message from the person.
     (display.state === "resume_pending" && display.action === "send_to_resume")
+  );
+}
+
+// A finished worktree waits on the person only once the coordinator has checked its plan.
+export function awaitsPersonOn(
+  view: Pick<ThreadView, "delivery">,
+  display: Pick<ThreadDisplay, "state" | "action">,
+): boolean {
+  return (
+    awaitsPerson(display) &&
+    !(display.state === "review_ready" && othersHoldDelivery(view.delivery))
   );
 }
 

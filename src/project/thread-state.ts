@@ -1,6 +1,6 @@
-import type { Event, ThreadState, ThreadView } from "./types.ts";
+import type { DeliveryStatus, Event, ThreadState, ThreadView } from "./types.ts";
 import type { DiagnosticBlock, ThreadDisplay } from "./web/types.ts";
-import { externalSender } from "./message-source.ts";
+import { pendingAnswerNotice, pendingPreview } from "./message-source.ts";
 
 export function holdSource(hold: { origin: Event["origin"]; from?: unknown }) {
   if (hold.origin === "human") return "本人が指定";
@@ -47,6 +47,12 @@ export const DELIVERY_STAGES = {
   legacy: ["要確認", "過去の採用結果と既定の枝への到達・後始末を確認する", "調整役"],
 } as const;
 
+// The coordinator has yet to check the plan, or the hub is moving it. The person may still
+// approve early from the thread, but nothing waits on them, so lists and notices stay quiet.
+export function othersHoldDelivery(delivery: Pick<DeliveryStatus, "owner"> | null | undefined) {
+  return delivery?.owner === "調整役" || delivery?.owner === "hub";
+}
+
 const askErrors = new Map([
   ["bad question", "質問文は1〜300文字で入力する必要があります。"],
   ["missing question", "質問文がありません。"],
@@ -90,7 +96,8 @@ export function explainRejection(reason: string): string | null {
     const [, name, rule] = m;
     const field = `"${name}"`;
     const oneOf = /^one of (.+)$/.exec(rule!);
-    if (oneOf) return `${field} には ${oneOf[1]!.split("|").join("・")} のいずれかを書いてください。`;
+    if (oneOf)
+      return `${field} には ${oneOf[1]!.split("|").join("・")} のいずれかを書いてください。`;
     const rules: Record<string, string> = {
       blank: `${field} が空白だけです。内容を書いてください。`,
       "not a string": `${field} は文字列で書いてください。`,
@@ -506,52 +513,6 @@ function passiveWait(view: ThreadView): [keyof typeof WAIT_LABELS, string] {
             ? "調整役が停止理由と再開方法を確認します。"
             : "作業が終わったら、調整役が成果を添えてこのスレッドを再開します。";
   return ["thread_wait", name + "は" + status + "です。" + next];
-}
-
-export const pendingAnswerNotice = "回答を受け付けました。再回答は不要です。";
-
-const pendingLabels: Record<string, string> = {
-  "card.answered": "カードへの回答",
-  "card.relayed": "カードへの回答の転送",
-  "preview.finished": "撮影結果",
-  "verify.finished": "検査結果",
-  "verify.skipped": "検査の省略",
-  "delivery.progress": "納品状況",
-  "protocol.rejected": "送信内容の修正依頼",
-  "thread.refused": "起票の見送り",
-  "thread.closed": "スレッドの終了",
-  "thread.handoff": "引き継ぎ",
-  "coordination.check": "調整の依頼",
-  "review.images.skipped": "画像の添付見送り",
-  report: "作業報告",
-  message: "メッセージ",
-};
-
-export function pendingPreview(event: Event) {
-  const sender =
-    event.origin === "human"
-      ? "本人"
-      : event.origin === "hub"
-        ? "Hub"
-        : event.from === "coord"
-          ? "調整役"
-          : typeof event.from === "string" && /^t-[0-9a-f]{8}$/.test(event.from)
-            ? event.from
-            : externalSender(event.from);
-  const text = typeof event.text === "string" ? event.text.replace(/\s+/gu, " ").trim() : "";
-  const chars = Array.from(text.slice(0, 82));
-  const excerpt = chars.length > 40 ? chars.slice(0, 40).join("") + "…" : text;
-  const date = new Date(event.at);
-  const since = Number.isNaN(date.getTime())
-    ? event.at
-    : date.toLocaleString("ja-JP", {
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      });
-  return `${since} から · ${sender} · ${excerpt ? "「" + excerpt + "」" : (pendingLabels[event.kind] ?? "連絡")}`;
 }
 
 export function pendingSummary(view: ThreadView, block?: DiagnosticBlock | null) {
