@@ -1,7 +1,6 @@
-// Pictures of the delivery in the coordinator's conversation for verify-shot.ts. A delivery the
-// hub takes in by itself is one line without buttons; one that needs a person is one line with
-// its approval button, and its reason and review open below on 詳細.
+// The coordinator's conversation with automatic and manual deliveries, before and after 詳細.
 import { expect, type Browser } from "@playwright/test";
+import { diagnoseProject } from "../../src/project/diagnostics.ts";
 import type { DeliveryStatus } from "../../src/project/types.ts";
 import { base, response, serveWorkspace, staticHash, thread, workspace } from "./shot-fixture.ts";
 
@@ -37,12 +36,27 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
     delivery: automatic,
   };
   const held = {
-    ...thread("t-0be1d0c3", "設定画面の配色を変更", "review_ready"),
+    ...thread("t-0be1d0c3", "承認待ちの納品が main の更新で引っ込まないようにする", "review_ready"),
     branch: "casm/0be1d0c3",
     delivery: manual,
   };
   const service = { running: true, generation: "a", gitHead: null, updateAvailable: false };
   const counts = { total: 1, ask: 0, stop: 0, delivery: 1 };
+  const diagnostics = diagnoseProject(
+    {
+      schemaVersion: 1,
+      name: "workspace-ui",
+      repo: "/work/project",
+      createdAt: review.at,
+      coordinator: "codex",
+      agents: ["codex"],
+      autonomy: { coordinatorTurns: 4, threadSendsPerDay: 10 },
+    },
+    [],
+    [coord, auto, held],
+    { running: true, ssh: null, maxConcurrent: null, activeCount: 0, activeWorkers: [] },
+  );
+  diagnostics.threads[held.thread]!.verifyState = "passed";
   const pictures: string[] = [];
   for (const width of [1440, 390]) {
     const page = await browser.newPage({ viewport: { width, height: 844 }, locale: "ja-JP" });
@@ -50,7 +64,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       await serveWorkspace(page, {
         "/api/system": { staticHash, web: service, hub: service },
         "/api/models": { agents: [] },
-        [base + "/diagnostics"]: null,
+        [base + "/diagnostics"]: diagnostics,
         [base + "/files"]: { files: [] },
         [base + "/memory"]: { topics: [] },
         [base + "/decisions/summary"]: { counts, cursor: 0 },
@@ -76,13 +90,25 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
       );
-      // A delivery that needs a person is one line with its approval until it is opened.
-      const cardHeight = (await card.boundingBox())!.height;
-      if (width >= 760 && cardHeight > 56)
-        throw new Error(`承認が要る納品の行が ${cardHeight}px あります`);
+      await expect(card.getByText("確認 通過")).toBeVisible();
+      // Keep the collapsed card within two rows, including the verification badge.
+      expect((await card.boundingBox())!.height).toBeLessThanOrEqual(84);
+      const title = card.getByText(held.title, { exact: true });
+      const link = card.getByRole("button", { name: "スレッドを開く" });
+      await expect(link).toHaveText(held.thread);
+      await expect(link.locator("svg")).toBeVisible();
+      const nameBox = (await title.boundingBox())!;
+      const linkBox = (await link.boundingBox())!;
+      expect(nameBox.width).toBeGreaterThan(160);
+      expect(nameBox.x + nameBox.width).toBeLessThanOrEqual(linkBox.x);
+      expect(linkBox.y).toBeLessThan(nameBox.y + nameBox.height);
+      expect(linkBox.y + linkBox.height).toBeGreaterThan(nameBox.y);
+      expect(await link.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
       await expect(card.locator(".delivery-row-body")).toBeHidden();
       pictures.push((await page.screenshot()).toString("base64"));
       await card.getByRole("button", { name: "詳細" }).click();
+      await expect(card.getByText(held.thread, { exact: true })).toHaveCount(1);
       await expect(card.getByText(/納品前確認を指定中/).first()).toBeVisible();
       await expect(card.getByRole("button", { name: "納品案を確認", exact: true })).toBeVisible();
       pictures.push((await page.screenshot()).toString("base64"));
