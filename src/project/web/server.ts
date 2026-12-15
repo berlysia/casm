@@ -45,7 +45,7 @@ import {
   recordTarget,
 } from "../human.ts";
 import { deleteTopic, topicSnapshot, topicEntries } from "../memory.ts";
-import { verifyConfig, verifyOf } from "../verify.ts";
+import { verifyConfig, verifyOf, verifyWaitOf } from "../verify.ts";
 import { projectDiagnostics } from "../diagnostics.ts";
 import { recordRenew } from "../coordinator.ts";
 import { decisionsOf, deliveryAutomation, isOpen, takesText } from "../derive.ts";
@@ -816,6 +816,7 @@ export async function createWebHandler(
           diff: await threadDiff(dir, view),
           // The hub's check of the branch, and the pictures the thread put on the shelf.
           verify: verifyOf(all, thread!),
+          verifyWaiting: (verifyWaitOf(all, thread!)?.reason as string | undefined) ?? null,
           verifyCommand: verifyConfig(readConfig(dir, p))?.command.join(" ") ?? null,
           images: filesOf(all, thread!).filter((path) => IMAGE.test(path)),
         };
