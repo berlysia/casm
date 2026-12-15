@@ -209,8 +209,10 @@ async function launchDetached(
     stdio: ["ignore", "ignore", "ignore", "ipc"],
   });
   try {
+    // Tests raise this: parallel suites on a loaded host can take seconds just to load the CLI.
+    const startupMs = milliseconds(env, "CASM_WORKER_STARTUP_MS", 5000);
     const ready = await new Promise<SessionRecord>((resolve, reject) => {
-      const startup = setTimeout(() => reject(failure(1, "Worker startup timed out")), 5000);
+      const startup = setTimeout(() => reject(failure(1, "Worker startup timed out")), startupMs);
       child.once("error", (error) => {
         clearTimeout(startup);
         reject(error);
