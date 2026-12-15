@@ -8,7 +8,8 @@ import {
 } from "../src/project/project-instructions.ts";
 import { readConfig, setInstructions } from "../src/project/store.ts";
 import { newThread } from "../src/project/thread.ts";
-import { resume, start, wait } from "../src/run.ts";
+import { cancel, resume, start, wait } from "../src/run.ts";
+import { until } from "./helpers.ts";
 import { projectBox, settle } from "./project-helpers.ts";
 
 function writeCommon(home: string, lines: string[]): void {
@@ -221,6 +222,51 @@ test("agy retries changed instructions after failure until a turn succeeds", asy
     box.cleanup();
   }
 });
+
+for (const outcome of ["failure", "timeout", "interruption"] as const) {
+  test(`agy resends the current role after ${outcome} while delivering a change`, async () => {
+    const box = projectBox({ CASM_LOCK_SETTLE_MS: "2000" });
+    try {
+      box.setResult("ok");
+      const own = join(box.root, "own.md");
+      writeFileSync(own, "version A");
+      setInstructions(box.dir, "demo", [own]);
+      const { handle } = await newThread(box.dir, box.env, {
+        project: "demo",
+        agent: "agy",
+        brief: "first",
+        origin: "human",
+        mode: "read-only",
+      });
+      assert.equal((await wait(handle, 10, box.dir)).record.status, "done");
+      writeFileSync(own, "version B");
+      const hanging = { ...box.env, FAKE_AGY_HANG_AFTER_INIT: "1" };
+      if (outcome === "interruption") {
+        await resume(handle, "changed", 30, hanging, box.dir, undefined, true);
+        await until(() => box.logs().length === 2, 5000);
+        const stopped = await cancel(handle, box.env, box.dir, { interrupted: true });
+        assert.equal(stopped.status, "done");
+        assert.equal(stopped.reason, "interrupted");
+        assert.equal(stopped.deliveredRoleSha256, undefined);
+      } else {
+        const timeout = outcome === "timeout";
+        const env = timeout ? hanging : { ...box.env, FAKE_AGY_EXIT: "1" };
+        const failed = await resume(handle, "changed", timeout ? 1 : 30, env, box.dir);
+        assert.equal(failed.status, "failed");
+        if (timeout) assert.equal(failed.reason, "timeout");
+        writeFileSync(own, "version A");
+      }
+      assert.match(box.logs()[1]!.args.at(-1)!, /version B/);
+      const retry = await resume(handle, "retry", 30, box.env, box.dir);
+      assert.equal(retry.status, "done");
+      const prompt = box.logs()[2]!.args.at(-1)!;
+      assert.match(prompt, outcome === "interruption" ? /version B/ : /version A/);
+      assert.match(prompt, /この worker はプロジェクトのスレッドである/);
+    } finally {
+      box.cleanup();
+    }
+  });
+}
 
 test("project instructions is the person's to set; reading is open", async () => {
   const box = projectBox();

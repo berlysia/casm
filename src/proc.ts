@@ -343,8 +343,12 @@ export async function worker(dir: string, id: string): Promise<void> {
       ? hashPrompt(instructions)
       : null;
   // The adapter already prepends the role text on the first turn.
-  if (record.resume && roleHash !== null && record.deliveredRoleSha256 !== roleHash)
+  if (record.resume && roleHash !== null && record.deliveredRoleSha256 !== roleHash) {
+    // Even a failed turn can leave the new role in the conversation. A rollback must resend it.
+    delete record.deliveredRoleSha256;
+    saveRecord(dir, record);
     prompt = `${instructions}\n\n${prompt}`;
+  }
   let env = workerEnv(process.env, board);
   let profileNote: string | null = null;
   if (record.workerHome !== null) {
