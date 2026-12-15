@@ -284,8 +284,13 @@ function DecisionDetail({
       )}
       {item.kind === "delivery" && thread && item.stage !== "conflict" && (
         <DecisionDelivery
-          // A new review or a recheck starts over: no plan or note from the earlier head stays.
-          key={[hubDelivery ? "hub" : thread, item.review?.head, !!item.recheck].join(":")}
+          // A new review or a recheck starts over: no plan or note from the earlier head stays. A
+          // plain sync carries the review (originalHead), and the plan with it.
+          key={[
+            hubDelivery ? "hub" : thread,
+            item.review?.originalHead ?? item.review?.head,
+            !!item.recheck,
+          ].join(":")}
           project={project}
           thread={thread}
           disabled={disabled || !!hubDelivery || !!item.recheck}
