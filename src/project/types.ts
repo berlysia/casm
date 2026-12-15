@@ -123,7 +123,7 @@ export type ThreadView = {
   undelivered: Event[];
   rejected: number;
   tainted: boolean;
-  deliveryHold?: { seq: number; at: string; origin: Origin; reason: string | null } | null;
+  deliveryHold?: { seq: number; at: string; origin: Origin; from?: string; reason: string | null } | null;
   directTainted?: boolean;
   inheritedTainted?: boolean;
   turns: number;

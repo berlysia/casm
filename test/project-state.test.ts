@@ -720,7 +720,11 @@ test("hold survives replay and a changed head until the person releases it", asy
   const events = [created(), finished(1), ev("delivery.gate", { reason: "古い理由" }, "hub")];
   const view = () => deriveThread([...events], T, () => record("done", ["done"]));
   events.push(ev("delivery.hold", { from: "coord", hold: true, reason: "画像" }));
-  assert.match(automaticBlock(view()) ?? "", /画像/);
+  assert.match(automaticBlock(view()) ?? "", /調整役が指定.*画像/);
+  events.push(ev("delivery.hold", { hold: true, reason: "画像" }, "human"));
+  assert.match(automaticBlock(view()) ?? "", /本人が指定.*画像/);
+  events.push(ev("delivery.hold", { from: T, hold: true, reason: "画像" }));
+  assert.match(automaticBlock(view()) ?? "", /スレッドからの申請.*画像/);
   events.push(ev("delivery.approved", {}, "human"));
   events.push(ev("delivery.progress", { stage: "review", invalidated: true }, "hub"));
   assert.equal(view().deliveryHold?.reason, "画像");
@@ -734,11 +738,15 @@ test("hold survives replay and a changed head until the person releases it", asy
 test("hold atomically releases only automatic approvals, up to publication", async () => {
   const { holdEvents } = await import("../src/project/hold.ts");
   const { approvedDelivery, pendingApprovals } = await import("../src/project/delivery-state.ts");
-  const actor = { origin: "agent" as const, casmId: "coordinator", turn: 1 };
+  const actor = { origin: "agent" as const, from: "coord", casmId: "coordinator", turn: 1 };
   const creation = created();
   const auto = ev("delivery.approved", { auto: true }, "hub");
   const events = [creation, auto, ev("delivery.progress", { stage: "checks" }, "hub")];
-  const changes = holdEvents(events, T, "確認", actor);
+  const worker = { ...actor, from: T, casmId: "worker" };
+  assert.throws(() => holdEvents(events, T, "確認", { ...worker, from: "t-12345678" }), /自分/);
+  assert.throws(() => holdEvents(events, T, undefined, worker), /理由/);
+  const changes = holdEvents(events, T, "確認", worker);
+  assert.equal(changes[0]?.from, T);
   const replay = [...events, ...changes.map((e) => ev(e.kind, e, e.origin))];
   assert.equal(approvedDelivery(replay, T), undefined);
   assert.equal(pendingApprovals(replay).size, 0);
@@ -746,6 +754,7 @@ test("hold atomically releases only automatic approvals, up to publication", asy
   assert.equal(deriveThread(replay, T, () => null).deliveryHold?.reason, "確認");
   const signed = [...replay, ev("delivery.approved", { plan: {} }, "human")];
   assert.equal(holdEvents(signed, T, undefined, actor).length, 1);
+  assert.equal(holdEvents(signed, T, "確認", worker).length, 1);
   for (const marker of [
     ev("delivery.publishing", {}, "hub"),
     ev("delivery.progress", { stage: "merging" }, "hub"),

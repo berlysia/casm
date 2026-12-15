@@ -1,3 +1,4 @@
+import { holdSource } from "../../thread-state.ts";
 import { ReviewNotice, DeliveryNotice, DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -238,7 +239,7 @@ function DeliveryHold({ data }: { data: ThreadResponse }) {
     >
       {held ? (
         <>
-          <strong>納品前確認を指定中</strong>
+          <strong>納品前確認を指定中（{holdSource(held)}）</strong>
           {held.reason && <p className="[overflow-wrap:anywhere]">{held.reason}</p>}
           <p>このまま納品案を承認できます。解除すると、auto の場合は自動納品が再開します。</p>
         </>

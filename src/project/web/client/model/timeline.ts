@@ -1,5 +1,6 @@
 import { externalSender } from "../../../message-source.ts";
 import {
+  holdSource,
   coordinatorRejection,
   DELIVERY_STAGES,
   rejectionNotice,
@@ -292,7 +293,7 @@ function notice(event: Event): ConversationItem {
       return divider(
         event,
         event.hold
-          ? `納品前に本人が確認するよう指定しました${reason}`
+          ? `納品前確認（${holdSource(event)}）${reason}`
           : `納品前確認を解除しました${reason}`,
       );
     case "delivery.publishing":

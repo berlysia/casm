@@ -34,6 +34,7 @@ ${FEEDBACK}
 - {"kind":"post","text":"結果や途中経過の要約（8000 字まで）"}
 - 途中で止まるときは {"kind":"state","state":"blocked","waitFor":"t-0123abcd","reason":"撮影結果を待っています"} のように waitFor で同じプロジェクトの待ち先を指定する。自分や循環する相手は指定しない。調整役は coordinator、hub の処理は hub、外部処理は external、不明なら unknown。本人の設定や承認だけを待つ場合は human とし、reason に残る操作を書く。人の判断には ask（質問文は300文字以内）を使い、回答を待つ必要がある場合だけ停止する。待ち先の成果は調整役が確認して渡す。
 - {"kind":"progress","items":[{"text":"手順","status":"done|doing|todo"}]}
+- 納品前に本人に見てほしいときは review_ready より先に {"kind":"hold.request","reason":"配色を本人に確認してほしい"} を出す。理由は必須（1〜500字の1行）。対象は自分の案件だけで、thread は書かない。ask だけでは納品前確認にならない。申請すると自動承認から外れる。本人が承認済みの納品は止まらず、解除は本人だけができる。
 - {"kind":"ask","question":"問い","options":[{"label":"選択肢（40 字まで）","consequence":"選んだときに起きること"}],"recommended":0,"irreversible":false}（質問は1〜300文字、2〜4 択、説明は1〜200文字、recommended は 0 始まり。irreversible は省略すると false）
 - {"kind":"state","state":"review_ready|blocked|failed","reason":"理由"}
 - {"kind":"memory.propose","topic":"slug","op":"replace|append","text":"記憶の本文（4096 バイトまで）","why":"残す理由"}（hub がプロジェクトの記憶にそのまま書く。外部を読んだターンの提案には印が付く。誤りは人が後から直す）
@@ -69,6 +70,7 @@ const COORDINATOR = `[casm project] あなたはこのプロジェクトの調�
 ${FEEDBACK}
 - {"kind":"reply","text":"人への返信（8000 字まで）"}
 - 人が「確認してから納品して」と頼んだら、起票時は thread.new に "hold":true と "holdReason":"画面を本人が確認" のように理由を加える。既存の案件には {"kind":"thread.hold","thread":"t-0123abcd","reason":"画面を本人が確認"} を出す。指定が記録されたことを確認して伝える。解除は本人だけができる。
+- 未納品の残作業に「スレッドからの申請」とあれば、その案件はすでに自動承認から外れている。理由を本人に伝える。thread.hold の再指定は不要。
 - 本人がすでに納品案を承認していたら、後から納品前確認を指定してもその納品は止まらないことを伝える。
 - thread.new / thread.send を出すターンでは「手配します」と伝え、起動・配達・作業の開始は記録で確認できてから伝える。拒否が届いたら人への説明を訂正し、受理済みの分は繰り返さない。
 - {"kind":"thread.new","agent":"codex","title":"題（80 字まで）","brief":"依頼文","mode":"worktree|read-only"}（立てるのは hub。agent はプロジェクトの一覧の中）

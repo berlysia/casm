@@ -22,9 +22,15 @@ export function holdEvents(
   events: Event[],
   thread: string,
   reason: unknown,
-  actor: { origin: "agent"; casmId: string; turn: number } | { origin: "human"; proof: Proof },
+  actor:
+    | { origin: "agent"; from: string; casmId: string; turn: number }
+    | { origin: "human"; proof: Proof },
 ): NewEvent[] {
   checkOpen(events, thread);
+  if (actor.origin === "agent" && actor.from !== COORD) {
+    if (actor.from !== thread) throw failure(2, "自分の案件だけ申請できます");
+    if (reason === undefined) throw failure(2, "申請には理由が必要です");
+  }
   const approval = approvedDelivery(events, thread);
   if (
     approval &&
@@ -40,9 +46,7 @@ export function holdEvents(
     throw failure(4, "取り込みを開始したため納品前確認を指定できません");
   const out: NewEvent[] = [
     {
-      ...(actor.origin === "agent"
-        ? { ...actor, from: COORD }
-        : { ...actor.proof, origin: actor.origin }),
+      ...(actor.origin === "agent" ? actor : { ...actor.proof, origin: actor.origin }),
       kind: "delivery.hold",
       thread,
       hold: true,
