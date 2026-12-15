@@ -482,7 +482,8 @@ function coordinatorEvent(
         return divider(event, `${name} の確認は未実行`, "failed", action);
       if (event.ok === true) return divider(event, `${name} の確認 通過`, "ok", action);
       const exit = event.exitCode == null ? "" : `（exit ${event.exitCode}）`;
-      return divider(event, `${name} の確認 失敗${exit}`, "failed", action);
+      const text = `${name} の確認 失敗${exit}${reasonSuffix(event)}`;
+      return divider(event, text, "failed", action);
     }
     case "verify.started":
       return logItem(event);
@@ -603,11 +604,7 @@ function threadEvent(
       if (event.ok === true)
         return [message({ ...event, text: "画面の検査に通り、撮影しました" }, "途中撮影")];
       return [
-        divider(
-          event,
-          "画面を撮影できませんでした" + clip(reasonSuffix(event), 240),
-          "failed",
-        ),
+        divider(event, "画面を撮影できませんでした" + clip(reasonSuffix(event), 240), "failed"),
       ];
     case "file.put":
       // The result already includes the image. Keep the shelf receipt in the detailed log.
