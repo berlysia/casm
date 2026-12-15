@@ -61,9 +61,11 @@ test("successful read-only turns auto close while unchanged worktrees await clea
   try {
     const a = await open(box, "read-only");
     box.setResult('@casm {"kind":"state","state":"review_ready"}');
+    // Started by hand, so no kind of work is recorded: an empty branch still waits for approval.
     const b = await open(box, "worktree");
     await sweep(box.dir, box.env, "demo", hubOnce);
     assert.equal(threadView(box.dir, "demo", b.thread).delivery?.stage, "review");
+    assert.equal(threadView(box.dir, "demo", b.thread).state, "review_ready");
     {
       const { thread } = a;
       const events = readEvents(box.dir, "demo");
@@ -87,9 +89,11 @@ test("a successful verification leaves cleanup awaiting approval", async () => {
     box.setResult(
       `@casm ${JSON.stringify({ kind: "post", text: change })}\n@casm {"kind":"state","state":"review_ready"}`,
     );
-    const { thread, casmId } = await open(box, "worktree");
+    // A commit on the branch keeps the thread on the approval path rather than the unchanged close.
+    const { thread, casmId } = await open(box, "worktree", "feature");
     const tree = readRecord(box.dir, casmId).worktree!;
     const commit = tree.head;
+    assert.notEqual(commit, tree.base);
     setVerify(box.dir, "demo", { command: ["true"] });
     const started = append(box.dir, "demo", {
       kind: "verify.started",

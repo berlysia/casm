@@ -125,7 +125,7 @@ function completedResult(record: SessionRecord, closed: Event) {
   );
 }
 
-function waitingAfter(events: Event[], thread: string) {
+export function waitingAfter(events: Event[], thread: string) {
   return events.some(
     (e) =>
       Array.isArray(e.after) &&
