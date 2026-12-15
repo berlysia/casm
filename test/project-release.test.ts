@@ -129,7 +129,7 @@ test("release runs Playwright without a file list and propagates failure", (t) =
   writeFileSync(join(bin, "node"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
   writeFileSync(
     join(bin, "pnpm"),
-    '#!/bin/sh\necho "$*"\nif [ "$2" = test:web ]; then exit "$CODE"; fi\n',
+    '#!/bin/sh\necho "$CASM_RELEASE_UI $*"\nif [ "$2" = test:web ]; then exit "$CODE"; fi\n',
     { mode: 0o700 },
   );
   const run = (code: string) =>
@@ -137,7 +137,9 @@ test("release runs Playwright without a file list and propagates failure", (t) =
       env: { PATH: bin, CODE: code, TMPDIR: box.root },
       encoding: "utf8",
     });
-  assert.equal(run("0").trim().split("\n").at(-1), "run test:web");
+  const calls = run("0").trim().split("\n");
+  assert.ok(calls.includes("1 exec playwright install --only-shell chromium webkit"));
+  assert.equal(calls.at(-1), "1 run test:web --workers=2");
   assert.throws(() => run("1"));
 });
 
