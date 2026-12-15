@@ -905,3 +905,24 @@ test("hold queues a reviewed head without a gate and preserves verification trus
   events.push(ev("post", { tainted: true, taintSource: "direct" }));
   assert.equal(needsVerifyApproval(view(), config, events), true);
 });
+
+test("a thread's wake lists its own open cards by number, and a withdrawn one drops out", () => {
+  const c = created();
+  const open = card();
+  const gone = card();
+  const message = ev("message", { text: "続けて", from: "human" }, "human");
+  const events = [
+    c,
+    open,
+    gone,
+    finished(1),
+    ev("card.withdrawn", { casmId: "A", turn: 1, card: `c-${gone.seq}`, reason: "不要" }),
+    message,
+  ];
+  const lookup = () => record("done", ["done"]);
+  const views = new Map(deriveAll(events, lookup).map((v) => [v.thread, v]));
+  const { text } = wakeBody("demo", T, [message], cardsOf(events), views, events);
+  assert.match(text, /未回答の自分の問い（答えが要らなくなったら ask\.withdraw/);
+  assert.match(text, new RegExp(`^> c-${open.seq} q$`, "m"));
+  assert.doesNotMatch(text, new RegExp(`c-${gone.seq}\\b`));
+});

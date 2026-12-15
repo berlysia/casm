@@ -20,7 +20,7 @@ import {
 } from "../store.ts";
 import type { Event } from "../store.ts";
 import { allThreads } from "../thread.ts";
-import { threadDisplay } from "../thread-state.ts";
+import { othersHoldDelivery, threadDisplay } from "../thread-state.ts";
 import { verifyOf } from "../verify.ts";
 import type { Decision } from "../types.ts";
 import {
@@ -179,6 +179,16 @@ function decisionContext(dir: string, project: string, events: Event[], after: n
     // thread. Keep the notice for anything that would keep it out of automatic delivery.
     return state === "waiting" && authorized && !view.deliveryHold && !automaticBlock(view);
   }
+  // A worktree goes to the coordinator before the person. Until it checks the plan, or while the
+  // hub moves it, nothing waits on the person; once checked, the queue names the approval.
+  function viaQueue(thread: string): boolean {
+    const delivery = byThread.get(thread)?.delivery;
+    return (
+      othersHoldDelivery(delivery) ||
+      (!!delivery?.review &&
+        items.some((item) => item.thread === thread && item.kind === "delivery"))
+    );
+  }
 
   // Reports omit the reason. Use the same live thread as the queue, and forget
   // the match on resume. Never persist the reason itself in notify.json.
@@ -219,7 +229,7 @@ function decisionContext(dir: string, project: string, events: Event[], after: n
     }
     return causes.get(thread);
   }
-  return { items, automatic, causes, causeOf, byThread };
+  return { items, automatic, viaQueue, causes, causeOf, byThread };
 }
 
 export function noticeBody(notice: Notice): string {
@@ -408,14 +418,14 @@ function takeNotices(dir: string, project: string, now: number): Notice[] {
         if (notices.length) writeState(dir, state);
         return notices;
       }
-      const { items, automatic, causes, causeOf, byThread } = decisionContext(
+      const { items, automatic, viaQueue, causes, causeOf, byThread } = decisionContext(
         dir,
         project,
         events,
         position.seq,
       );
       const picked = pick(project, events, position.seq).filter(
-        (n) => n.kind !== "review_ready" || !automatic(n.thread),
+        (n) => n.kind !== "review_ready" || !(automatic(n.thread) || viaQueue(n.thread)),
       );
       // A state file from before the decision queue was read starts from the current queue.
       const added = position.decisions

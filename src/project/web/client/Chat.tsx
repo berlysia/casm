@@ -146,12 +146,12 @@ function AnswerStatus({ item }: { item: Extract<ConversationItem, { kind: "answe
   const pending = owner.undelivered.some((e) => e.seq === seq);
   const delivered = diagnosticByThread.get(owner.thread)?.deliveredAt[seq];
   return (
-    <div className="msg-meta mt-1 max-w-full" role="status">
+    <div className="msg-meta answer-status mt-1 max-w-full" role="status">
       {pending ? <span>回答は配達待ち</span> : delivered && <span>回答を配達済み</span>}
       <ThreadLink
         id={owner.thread}
         label={owner.title || owner.thread}
-        className="min-w-0 max-w-full wrap-anywhere"
+        className="answer-status-title"
       />
       <ThreadStateBadge thread={owner} />
     </div>

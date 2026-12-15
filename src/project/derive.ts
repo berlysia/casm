@@ -201,9 +201,15 @@ export function cardsOf(events: Event[]): Map<string, Card> {
         if (card.origin === "hub" && card.about === event.proposal && isOpen(card))
           card.withdrawn = event.seq;
     } else if (event.kind === "card.withdrawn") {
-      // The coordinator's own question, taken back after its answer came some other way.
+      // A worker's own question (the coordinator's or a thread's), taken back after its answer
+      // came some other way. Whichever of answer and withdrawal comes first stands.
       const card = cards.get(event.card as string);
-      if (card?.thread === COORD && card.origin === "agent" && isOpen(card))
+      if (
+        card !== undefined &&
+        card.thread === event.thread &&
+        card.origin === "agent" &&
+        isOpen(card)
+      )
         card.withdrawn = event.seq;
     } else if (event.kind === "card.answered") {
       const card = cards.get(event.card as string);

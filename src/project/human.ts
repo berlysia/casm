@@ -183,7 +183,7 @@ export function findCard(events: Event[], cardId: string, seq = checkCard(cardId
   if (card.withdrawn !== null)
     throw failure(
       2,
-      `Card withdrawn: ${cardId} — ${card.thread === COORD ? "調整役" : "スレッド"}が答えを待たずに先へ進んだので答えなくてよい`,
+      `Card withdrawn: ${cardId} — ${card.thread === COORD ? "調整役" : "スレッド"}が答えを待たずに取り下げたので答えなくてよい`,
     );
   if (card.origin === "hub" && closedOrFailed(events, card.thread))
     throw failure(

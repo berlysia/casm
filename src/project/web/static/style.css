@@ -785,6 +785,60 @@
     box-shadow: none;
   }
 
+  /* A delivery that waits for a person: one line with its approval, the rest opens below. */
+  .card.card-delivery-compact {
+    padding: 0.3rem 0.5rem;
+  }
+
+  .delivery-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem 0.4rem;
+    min-width: 0;
+    font-size: 0.82rem;
+  }
+
+  .delivery-row > .card-owner {
+    flex: 1 1 6rem;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .delivery-row > :not(.card-owner) {
+    flex: none;
+  }
+
+  .delivery-row > .delivery-row-action {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    margin-inline-start: auto;
+  }
+
+  .delivery-row-toggle[aria-expanded="true"] svg {
+    rotate: 90deg;
+  }
+
+  .delivery-row-body {
+    margin-top: 0.4rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid var(--amber-border);
+    overflow-wrap: anywhere;
+  }
+
+  .delivery-row-body[hidden],
+  .card-delivery-compact .option-list[hidden] {
+    display: none;
+  }
+
+  .delivery-row-body .card-question {
+    margin-top: 0.35rem;
+    font-size: 0.86rem;
+  }
+
   .card-meta {
     display: flex;
     align-items: center;
@@ -2096,7 +2150,9 @@
     flex-shrink: 0;
   }
 
-  @container (min-width: 400px) {
+  /* A pane on a phone, even the widest at 440px, keeps the time, number and reply below the
+     bubble so the text gets the whole row; wider panes put them in a column beside it. */
+  @container (min-width: 480px) {
     .msg-left:has(.msg-footer .reply-action) {
       max-width: 100%;
     }
@@ -2330,6 +2386,15 @@
 
   .sys-thread-row .pending-content {
     min-width: 0;
+  }
+
+  .delivery-auto-label {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .delivery-auto .sys-thread-row > :not(.sys-text) {
+    flex: none;
   }
 
   .sys-review_ready .sys-body {
@@ -2665,6 +2730,25 @@
   .thread-link:hover,
   .thread-link:focus-visible {
     text-decoration-thickness: 2px;
+  }
+
+  /* Under an answer, the thread's title and its state share one line: the title gives way and
+     ends in an ellipsis (the whole title stays in the link's text and tooltip). */
+  .answer-status {
+    flex-wrap: nowrap;
+  }
+
+  .answer-status > * {
+    flex-shrink: 0;
+  }
+
+  .answer-status > .answer-status-title {
+    display: block;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .open-mention-label {
@@ -4324,7 +4408,7 @@ button[aria-busy="true"]:disabled {
     padding-inline: 0;
   }
   .workspace > .ws-tabs,
-  .ws-grid > :not(.pane-main) {
+  .ws-grid > :not(.pane-main, .pane-sub) {
     margin-inline: var(--page-inset);
   }
   .ws-tabs {
@@ -4333,7 +4417,8 @@ button[aria-busy="true"]:disabled {
   .ws-grid {
     padding-top: 0;
   }
-  .pane-main {
+  .pane-main,
+  .pane-sub {
     border-inline: 0;
     border-radius: 0;
     box-shadow: none;
@@ -4413,5 +4498,58 @@ button[aria-busy="true"]:disabled {
      already gives in full. */
   .pane-main > .pane-head > .toggle-label::after {
     content: "ログ" / "";
+  }
+
+  /* The thread pane follows the coordinator: its tab already names the thread, so the head
+     keeps the state, the details and the way back on one line and the title stays for screen
+     readers. Opening the details brings the title back in full above them. */
+  .pane-sub > .pane-foot {
+    border-radius: 0;
+  }
+  .pane-sub > .sub-head {
+    position: relative;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.15rem 0.4rem;
+    padding: 0.3rem 0.55rem;
+    border-radius: 0;
+  }
+  .pane-sub > .sub-head > .pane-head-row {
+    order: 1;
+    flex: none;
+  }
+  .pane-sub > .sub-head > .thread-meta {
+    flex: 1 1 0;
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+  .pane-sub > .sub-head > .thread-meta > :not(details) {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pane-sub > .sub-head > .thread-meta > details {
+    flex: none;
+  }
+  .pane-sub > .sub-head:has(> .thread-meta):not(:has(details[open])) .pane-title {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .pane-sub > .sub-head:has(details[open]) > .pane-head-row {
+    order: -1;
+    flex: 1 1 100%;
+  }
+  .pane-sub > .sub-head:has(details[open]) > .thread-meta {
+    flex-wrap: wrap;
+  }
+  .pane-sub > .sub-head > .thread-meta > details[open] {
+    flex: 1 1 100%;
   }
 }
