@@ -21,7 +21,7 @@ import { repoGit } from "./git.ts";
 import { acquireLock, errorMessage, keyedLockHeld } from "../state.ts";
 import type { SessionRecord } from "../state.ts";
 import { failedTurnProblem, recordLookup } from "./thread.ts";
-import { currentSession, deriveThread, isBlocking, visible } from "./derive.ts";
+import { cardsOf, currentSession, deriveThread, isBlocking, isOpen, visible } from "./derive.ts";
 import { putFromBranch, reviewImages, snapshotAttachments } from "./files.ts";
 import { MAX_ATTACHMENTS } from "./types.ts";
 import { PREFIX, read, splitLines } from "./protocol.ts";
@@ -202,6 +202,19 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
       // Without the flag the thread goes on with the recommended option and the person may
       // overturn it later; only a step that cannot be undone waits for the answer.
       return { kind, ...common, ...fields, irreversible: fields.irreversible === true };
+    case "ask.withdraw": {
+      // Only the coordinator's own open question; a thread's card and the hub's gates stay.
+      const card = cardsOf(visible(events)).get(String(fields.card));
+      if (card?.thread !== COORD || card.origin !== "agent" || !isOpen(card))
+        return "not your open card";
+      return {
+        kind: "card.withdrawn",
+        origin: "agent",
+        ...base(context),
+        card: card.card,
+        reason: fields.reason,
+      };
+    }
     case "post":
     case "progress":
     case "state":

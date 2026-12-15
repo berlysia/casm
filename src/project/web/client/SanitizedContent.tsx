@@ -31,23 +31,38 @@ class MarkdownRenderer extends Renderer {
   }
 }
 
-function keepIdsWhole(fragment: DocumentFragment) {
+// A known id becomes a button: `open` marks a question still waiting for the person.
+export type IdLink = { label: string; open?: boolean; go: () => void };
+export type LinkId = (id: string) => IdLink | null;
+
+function keepIdsWhole(fragment: DocumentFragment, linkId?: LinkId) {
   const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
   const found: Text[] = [];
   while (walker.nextNode()) {
     const node = walker.currentNode as Text;
     if (splitIds(node.data).length > 1 && !node.parentElement?.closest("pre")) found.push(node);
   }
-  for (const node of found)
+  for (const node of found) {
+    // Code spans and links keep their text; only prose ids open what they name.
+    const plain = !node.parentElement?.closest("code, a, button");
     node.replaceWith(
       ...splitIds(node.data).map((part, i) => {
         if (i % 2 === 0) return part;
-        const id = document.createElement("span");
+        const link = plain ? linkId?.(part) : null;
+        const id = document.createElement(link ? "button" : "span");
         id.className = "id-text";
         id.textContent = part;
+        if (link && id instanceof HTMLButtonElement) {
+          id.type = "button";
+          id.className = `id-text id-link${link.open ? " is-open" : ""}`;
+          id.title = link.label;
+          id.setAttribute("aria-label", `${part}　${link.label}`);
+          id.addEventListener("click", link.go);
+        }
         return id;
       }),
     );
+  }
 }
 
 function markdownFragment(
@@ -55,6 +70,7 @@ function markdownFragment(
   signal: AbortSignal,
   truncated: boolean,
   openTopic?: (slug: string) => void,
+  linkId?: LinkId,
 ) {
   const renderer = new MarkdownRenderer();
   if (truncated && !value.endsWith("\n")) renderer.truncatedEnd = value;
@@ -96,7 +112,7 @@ function markdownFragment(
     pre.removeAttribute("title");
     renderMermaid(pre, source, signal);
   }
-  keepIdsWhole(fragment);
+  keepIdsWhole(fragment, linkId);
   return fragment;
 }
 
@@ -147,9 +163,11 @@ export function SanitizedContent({
   renderDiff,
   limit = 8000,
   openTopic,
+  linkId,
 }: ContentProps & {
   limit?: number;
   openTopic?: (slug: string) => void;
+  linkId?: LinkId;
   renderDiff?: (patch: string) => Node;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -167,7 +185,7 @@ export function SanitizedContent({
     const controller = new AbortController();
     try {
       host.replaceChildren(
-        markdownFragment(value, controller.signal, value.length < text.length, openTopic),
+        markdownFragment(value, controller.signal, value.length < text.length, openTopic, linkId),
       );
       host.className = className + " md";
     } catch {
@@ -175,7 +193,7 @@ export function SanitizedContent({
       host.className = className + " plain";
     }
     return () => controller.abort();
-  }, [text, renderDiff, className, limit, openTopic]);
+  }, [text, renderDiff, className, limit, openTopic, linkId]);
   return <div ref={ref} className={className} />;
 }
 
