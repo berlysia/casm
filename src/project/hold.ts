@@ -33,13 +33,13 @@ export function holdEvents(
     if (created.mode !== "worktree") throw failure(2, "worktree のスレッドだけ申請できます");
     const last = events.findLast((e) => e.thread === thread && e.kind === "delivery.hold");
     // A protocol rejection would itself block automatic delivery even after release.
-    if (last)
+    if (last || created.holdReleased === true)
       return [
         {
           ...actor,
           kind: "delivery.hold.refused",
           thread,
-          reason: last.hold
+          reason: last?.hold
             ? "納品前確認はすでに指定されています"
             : "本人が納品前確認を解除したため再申請できません",
         },
@@ -77,6 +77,36 @@ export function holdEvents(
       held: true,
     });
   return out;
+}
+
+// A thread that takes over another's work starts with the source's latest hold, read when the
+// thread is created and recorded under the name of whoever set it. Called under the project lock.
+export function inheritHold(
+  events: Event[],
+  thread: string,
+  source: string | undefined,
+): NewEvent | undefined {
+  if (source === undefined) return;
+  const last = events.findLast((e) => e.thread === source && e.kind === "delivery.hold");
+  if (last?.hold !== true) return;
+  return {
+    ...(last.origin === "human"
+      ? { origin: "human", assurance: last.assurance }
+      : { origin: "agent", from: typeof last.from === "string" ? last.from : COORD }),
+    kind: "delivery.hold",
+    thread,
+    hold: true,
+    reason: typeof last.reason === "string" ? last.reason : undefined,
+    inheritedFrom: { thread: source, seq: last.seq },
+  };
+}
+
+// Carry the person's release through repeated moves without inventing a new release event.
+export function holdReleased(events: Event[], source: string) {
+  const last = events.findLast(
+    (e) => e.thread === source && (e.kind === "delivery.hold" || e.kind === "thread.created"),
+  );
+  return last?.kind === "delivery.hold" ? last.hold === false : last?.holdReleased === true;
 }
 
 function checkOpen(events: Event[], thread: string) {
