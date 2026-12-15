@@ -150,7 +150,9 @@ export function explainRejection(reason: string): string | null {
     "missing seqs, query or thread":
       'ledger.read には "seqs"（番号の並び）・"query"（語）・"thread"（対象の会話）のどれかを書いてください。',
     "not your open card":
-      "取り下げられるのは、調整役が自分で出した未回答のカードだけです。未納品の残作業にある「未回答の自分の問い」の番号を確かめてください。",
+      "取り下げられるのは、自分で出した未回答のカードだけです。ほかのスレッド・調整役・hub のカードは取り下げられません。届いた「未回答の自分の問い」の番号を確かめてください。",
+    "card already answered":
+      "そのカードには人が先に答えています。答えは取り消せないので取り下げず、届いた答えに従ってください。",
     "named agent needs routeReason":
       '担当を名指しするときは、名指しした理由を "routeReason" に 1 行（1〜200 文字）で書いてください。理由がなければ "agent":"auto" と "work"・"size" で頼んでください。',
   };

@@ -39,7 +39,7 @@ const INTERNAL_EVENTS = new Set([
   "state",
   "card.answered",
   "card.relayed",
-  // Only the coordinator takes back its own question; its conversation says so.
+  // The asker's own conversation says so; elsewhere it stays in the log.
   "card.withdrawn",
   "compact.started",
   "coordination.check",
@@ -465,11 +465,15 @@ function coordinatorEvent(
     case "ask":
       // The inbox supplies cards together with the owner's current state.
       return null;
-    case "card.withdrawn":
+    case "card.withdrawn": {
+      const owner = String(event.thread ?? "");
+      const name =
+        owner === "coord" ? "調整役" : owners.get(owner)?.title || owner || "スレッド";
       return divider(
         event,
-        `調整役が質問 ${String(event.card)} を取り下げました${reasonSuffix(event)}`,
+        `${name}が質問 ${String(event.card)} を取り下げました${reasonSuffix(event)}`,
       );
+    }
     case "verify.finished":
     case "verify.skipped": {
       const thread = String(event.about);
@@ -637,6 +641,10 @@ function threadEvent(
       );
       return items;
     }
+    case "card.withdrawn":
+      return [
+        divider(event, `質問 ${String(event.card)} を取り下げました${reasonSuffix(event)}`),
+      ];
     case "report": {
       const state = String(event.state ?? "");
       if (!REPORT_DIVIDER_STATES.has(state)) return [logItem(event)];

@@ -102,9 +102,10 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       irreversible: { type: "boolean", optional: true },
     },
   },
-  // The coordinator takes back its own question once the answer came some other way.
+  // A worker takes back its own question once the answer came some other way or it no longer
+  // applies. ingest limits it to the writer's own open card.
   "ask.withdraw": {
-    roles: ["coordinator"],
+    roles: ["thread", "coordinator"],
     fields: { card: { type: "card" }, reason: { type: "text", min: 1, max: 300 } },
   },
   state: {
