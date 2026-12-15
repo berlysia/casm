@@ -1,6 +1,7 @@
-// A delivery waiting for the person's approval, with the thread's shelf images on its card, for
-// verify-shot.ts and decision-shots.spec.ts. The images are pictures of small fixture pages, so
-// the scene needs no real project or file.
+// A delivery waiting for the person's approval: its card with the shelf images, the zoomed view,
+// and the plan with the passkey approval inside the card, for verify-shot.ts and
+// decision-shots.spec.ts. The images are pictures of small fixture pages, so the scene needs no
+// real project or file.
 import { expect, type Browser, type Page } from "@playwright/test";
 import type { Decision, DeliveryPlan } from "../../src/project/types.ts";
 import {
@@ -162,6 +163,21 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
         .locator(".slide-image img")
         .evaluate((image) => (image as HTMLImageElement).decode());
       add(`${width}px　拡大表示`, await page.screenshot({ animations: "disabled" }));
+      await page.keyboard.press("Escape");
+      await expect(slides).toHaveCount(0);
+      // The plan opens inside the card, with the passkey approval under it.
+      await page.route("**" + base + "/threads/" + worker + "/close-challenge", (route) =>
+        route.fulfill({ json: { ...challenge, plan } }),
+      );
+      await button.click();
+      await expect(page.locator(".decision-plan")).toContainText(plan.head);
+      const approve = page.getByRole("button", { name: "main に納品して枝を消す" }).last();
+      await approve.scrollIntoViewIfNeeded();
+      await expect(approve).toBeEnabled();
+      add(
+        `${width}px　カードの中の納品案と passkey の承認`,
+        await page.screenshot({ animations: "disabled", fullPage: true }),
+      );
       expect(errors).toEqual([]);
     } finally {
       await page.close();

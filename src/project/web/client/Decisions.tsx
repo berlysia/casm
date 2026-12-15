@@ -331,9 +331,7 @@ function DecisionShots({
           </button>
         ))}
       </div>
-      {rest > 0 && (
-        <p className="decision-shots-more">ほか {rest} 件は拡大表示の中で送れます</p>
-      )}
+      {rest > 0 && <p className="decision-shots-more">ほか {rest} 件は拡大表示の中で送れます</p>}
       {selected && images.includes(selected) && (
         <ShelfSlides
           project={project}
