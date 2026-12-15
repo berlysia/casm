@@ -187,7 +187,11 @@ test("ntfySender posts the body with a Click header", async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
     const port = (server.address() as { port: number }).port;
-    await ntfySender(`http://127.0.0.1:${port}/topic`)("demo: カード — t", "https://x/#/p/demo");
+    await ntfySender(`http://127.0.0.1:${port}/topic`)(
+      "demo: カード — t",
+      "https://x/#/p/demo",
+      "demo/t/card",
+    );
     assert.deepEqual(seen, [{ body: "demo: カード — t", click: "https://x/#/p/demo" }]);
   } finally {
     server.close();

@@ -980,7 +980,8 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         await server.close();
         throw error;
       }
-      const stopNotify = config.notify.ntfy === null ? () => {} : startNotify(dir, config);
+      // Web Push needs no configuration, so the notifier always runs (ntfy only when configured).
+      const stopNotify = startNotify(dir, config);
       process.stderr.write(
         `casm web: listening on 127.0.0.1:${config.port}; publish it with\n  tailscale serve --bg --https=${config.httpsPort} http://127.0.0.1:${config.port}\nthen open ${publicOrigin(config)}/\n`,
       );

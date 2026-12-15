@@ -1,14 +1,25 @@
-// Notifications for the person (stage 5, ntfy only): read each project's ledger tail, pick the
-// events that want the person, and POST a short line to the ntfy topic. The body carries only the
-// project, the kind and the thread's title (never a post, a brief or a card's options); tapping it
-// opens the window on that thread. The read position is kept in web/notify.json so a restart does
+// Notifications for the person (stage 5): read each project's ledger tail, pick the events that
+// want the person and the items newly added to the decision queue, and send a short line to each
+// channel: the ntfy topic when web.json names one, and every device subscribed to Web Push. The
+// body carries only the project, the kind and the thread's title (never a post, a brief or a
+// card's options); tapping it opens the window on that thread. The read position is kept in web/notify.json so a restart does
 // not send the same event twice, and a failed send does not hold the ledger up.
 import { join } from "node:path";
 import { acquireKeyedLock, atomicWrite, isMissing, privateRead } from "../../state.ts";
 import { hubRuntime } from "../runtime.ts";
-import { visible } from "../derive.ts";
-import { COORD, listProjects, requireActiveProject, readEvents } from "../store.ts";
+import { decisionsOf, visible } from "../derive.ts";
+import {
+  COORD,
+  listProjects,
+  policyOf,
+  readConfig,
+  requireActiveProject,
+  readEvents,
+} from "../store.ts";
 import type { Event } from "../store.ts";
+import { allThreads } from "../thread.ts";
+import type { Decision } from "../types.ts";
+import { listSubscriptions, PushGone, removeSubscription, sendPush, vapidKeys } from "./push.ts";
 import { publicOrigin, webDir } from "./config.ts";
 import type { WebConfig } from "./config.ts";
 
@@ -16,10 +27,13 @@ export const RATE_MS = 60 * 1000;
 const TITLE_CHARS = 40;
 const RETRIES = 3;
 
-type Position = { seq: number; last: Record<string, number> };
+// decisions: the decision queue's item ids at seq; absent until the first pass that reads them.
+type Position = { seq: number; last: Record<string, number>; decisions?: string[] };
 type NotifyState = { ssh?: { since: string; at: number }; projects: Record<string, Position> };
 export type Notice = { project: string; thread: string; kind: string; title: string };
-export type Sender = (body: string, click: string) => Promise<void>;
+export type Sender = (body: string, click: string, tag: string) => Promise<void>;
+// A fixed sender, or the senders of this pass (one per subscribed device).
+export type Channels = Sender | { senders: () => Sender[] };
 
 const statePath = (dir: string): string => join(webDir(dir), "notify.json");
 function readState(dir: string): NotifyState {
@@ -44,6 +58,8 @@ const LABELS: Record<string, string> = {
   review_ready: "確認待ち",
   failed: "失敗",
   reply: "調整役の返信",
+  delivery: "納品の承認待ち",
+  stop: "停止",
 };
 
 // Which events after `after` want the person, one notice per thread and kind.
@@ -81,6 +97,37 @@ export function pick(project: string, events: Event[], after: number): Notice[] 
   return [...notices.values()];
 }
 
+// Decision queue items that were not there before. Cards, SSH and the threads that already have
+// a notice in this pass are left to the ledger's notices, so one change gives one notice.
+export function newDecisions(
+  project: string,
+  items: Decision[],
+  before: readonly string[],
+  noticed: ReadonlySet<string>,
+): Notice[] {
+  const seen = new Set(before);
+  const notices: Notice[] = [];
+  for (const item of items) {
+    if (seen.has(item.id) || item.kind === "ask" || item.thread === null) continue;
+    if (item.kind === "stop" && item.stage === "ssh_locked") continue;
+    if (noticed.has(item.thread)) continue;
+    notices.push({ project, thread: item.thread, kind: item.kind, title: item.title });
+  }
+  return notices;
+}
+
+function decisionItems(dir: string, project: string, events: Event[]): Decision[] {
+  const wait = hubRuntime(dir)?.sshWait;
+  return decisionsOf(
+    events,
+    allThreads(dir, project, events),
+    policyOf(readConfig(dir, project)),
+    wait?.state.locked
+      ? { operations: wait.operations[project] ?? [], command: wait.state.command }
+      : null,
+  ).items;
+}
+
 export function noticeBody(notice: Notice): string {
   const title = [...notice.title.replace(/\s+/g, " ").trim()].slice(0, TITLE_CHARS).join("");
   return `${notice.project}: ${LABELS[notice.kind] ?? notice.kind} — ${title}`;
@@ -90,6 +137,10 @@ export function noticeClick(config: WebConfig, notice: Notice): string {
   return notice.thread === COORD
     ? `${publicOrigin(config)}/#/p/${p}`
     : `${publicOrigin(config)}/#/p/${p}/t/${encodeURIComponent(notice.thread)}`;
+}
+
+export function noticeTag(notice: Notice): string {
+  return `${notice.project}/${notice.thread}/${notice.kind}`;
 }
 
 export function ntfySender(url: string): Sender {
@@ -104,15 +155,40 @@ export function ntfySender(url: string): Sender {
   };
 }
 
+// One sender per subscribed device. A device that has ended its subscription is forgotten.
+export function pushSenders(dir: string): () => Sender[] {
+  return () => {
+    const subscriptions = listSubscriptions(dir);
+    if (subscriptions.length === 0) return [];
+    const keys = vapidKeys(dir);
+    return subscriptions.map((subscription) => async (body, click, tag) => {
+      try {
+        await sendPush(keys, subscription, { title: "casm", body, url: click, tag });
+      } catch (error) {
+        if (!(error instanceof PushGone)) throw error;
+        removeSubscription(dir, subscription.endpoint);
+      }
+    });
+  };
+}
+
+// The channels casm web sends to: ntfy when configured, and Web Push always.
+export function defaultChannels(dir: string, config: WebConfig): Channels {
+  const ntfy = config.notify.ntfy === null ? null : ntfySender(config.notify.ntfy);
+  const push = pushSenders(dir);
+  return { senders: () => [...(ntfy ? [ntfy] : []), ...push()] };
+}
+
 async function deliver(
   send: Sender,
   body: string,
   click: string,
+  tag: string,
   wait: (ms: number) => Promise<void>,
 ): Promise<boolean> {
   for (let attempt = 1; attempt <= RETRIES; attempt += 1) {
     try {
-      await send(body, click);
+      await send(body, click, tag);
       return true;
     } catch {
       if (attempt < RETRIES) await wait(1000 * 2 ** (attempt - 1));
@@ -131,7 +207,7 @@ export type NotifyOptions = {
 export async function notifyOnce(
   dir: string,
   config: WebConfig,
-  send: Sender,
+  channels: Channels,
   options: NotifyOptions = {},
 ): Promise<void> {
   const now = options.now ?? Date.now;
@@ -145,9 +221,26 @@ export async function notifyOnce(
       log(`casm web notify: ${project}: ${(error as Error).message}`);
       continue;
     }
+    if (notices.length === 0) continue;
+    let senders: Sender[];
+    try {
+      senders = typeof channels === "function" ? [channels] : channels.senders();
+    } catch (error) {
+      log(`casm web notify: ${(error as Error).message}`);
+      continue;
+    }
     for (const notice of notices)
-      if (!(await deliver(send, noticeBody(notice), noticeClick(config, notice), wait)))
-        log(`casm web notify: could not send ${notice.kind} for ${project}/${notice.thread}`);
+      for (const send of senders)
+        if (
+          !(await deliver(
+            send,
+            noticeBody(notice),
+            noticeClick(config, notice),
+            noticeTag(notice),
+            wait,
+          ))
+        )
+          log(`casm web notify: could not send ${notice.kind} for ${project}/${notice.thread}`);
   }
 }
 
@@ -197,16 +290,27 @@ function takeNotices(dir: string, project: string, now: number): Notice[] {
         }
       }
       if (!position) {
-        state.projects[project] = { seq: tail, last: {} };
+        state.projects[project] = {
+          seq: tail,
+          last: {},
+          decisions: decisionItems(dir, project, events).map((item) => item.id),
+        };
         writeState(dir, state);
         return notices;
       }
-      if (tail <= position.seq) {
+      if (tail <= position.seq && position.decisions) {
         if (notices.length) writeState(dir, state);
         return notices;
       }
+      const picked = pick(project, events, position.seq);
+      const items = decisionItems(dir, project, events);
+      // A state file from before the decision queue was read starts from the current queue.
+      const added = position.decisions
+        ? newDecisions(project, items, position.decisions, new Set(picked.map((n) => n.thread)))
+        : [];
+      position.decisions = items.map((item) => item.id);
       notices.push(
-        ...pick(project, events, position.seq).filter((notice) => {
+        ...[...picked, ...added].filter((notice) => {
           const key = `${notice.thread}\n${notice.kind}`;
           if (now - (position.last[key] ?? -Infinity) < RATE_MS) return false;
           position.last[key] = now;
@@ -228,14 +332,14 @@ function takeNotices(dir: string, project: string, now: number): Notice[] {
 export function startNotify(
   dir: string,
   config: WebConfig,
-  send: Sender = ntfySender(config.notify.ntfy ?? ""),
+  channels: Channels = defaultChannels(dir, config),
   options: NotifyOptions & { intervalMs?: number } = {},
 ): () => void {
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   const tick = async (): Promise<void> => {
     try {
-      await notifyOnce(dir, config, send, options);
+      await notifyOnce(dir, config, channels, options);
     } catch (error) {
       (options.log ?? ((line) => process.stderr.write(`${line}\n`)))(
         `casm web notify: ${(error as Error).message}`,

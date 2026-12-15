@@ -96,6 +96,15 @@ import {
   updateSignCount,
 } from "./credentials.ts";
 import { threadDiff } from "./diff.ts";
+import {
+  addSubscription,
+  listSubscriptions,
+  PushGone,
+  removeSubscription,
+  sendPush,
+  vapidKeys,
+  vapidPublicKey,
+} from "./push.ts";
 import { eventPage } from "./history.ts";
 import { streamLive } from "./live.ts";
 import { macPeerOwner, peerUid } from "./peer.ts";
@@ -125,6 +134,15 @@ export type {
 } from "./types.ts";
 
 const BODY_LIMIT = 64 * 1024;
+// Served from the source tree at fixed paths: the service worker must sit at the root to cover
+// the whole window, and the Home Screen reads the manifest and icon by these names.
+const PWA_FILES: Record<string, { file: string; type: string }> = {
+  "/sw.js": { file: "sw.js", type: "text/javascript; charset=utf-8" },
+  "/manifest.webmanifest": { file: "manifest.webmanifest", type: "application/manifest+json" },
+  "/apple-touch-icon.png": { file: "apple-touch-icon.png", type: "image/png" },
+  "/icon-512.png": { file: "icon-512.png", type: "image/png" },
+};
+const staticSource = join(import.meta.dirname, "static");
 const MODELS_TTL_MS = 10 * 60 * 1000;
 
 class NotFound extends Error {}
@@ -469,6 +487,47 @@ export async function createWebHandler(
       },
     },
     { method: "GET", pattern: /^\/api\/system$/, run: system },
+    {
+      method: "GET",
+      pattern: /^\/api\/push$/,
+      run: () => ({ publicKey: vapidPublicKey(dir), devices: listSubscriptions(dir).length }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/push\/subscribe$/,
+      run: (_match, { body }) => {
+        addSubscription(dir, body as Parameters<typeof addSubscription>[1]);
+        return { devices: listSubscriptions(dir).length };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/push\/unsubscribe$/,
+      run: (_match, { body }) => ({ removed: removeSubscription(dir, body.endpoint) }),
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/push\/test$/,
+      run: async (_match, { body }) => {
+        const subscription = listSubscriptions(dir).find((s) => s.endpoint === body.endpoint);
+        if (!subscription) throw failure(2, "この端末の通知は登録されていません");
+        try {
+          await sendPush(vapidKeys(dir), subscription, {
+            title: "casm",
+            body: "通知のテストです",
+            url: publicOrigin(config) + "/",
+            tag: "test",
+          });
+        } catch (error) {
+          if (error instanceof PushGone) {
+            removeSubscription(dir, subscription.endpoint);
+            throw failure(2, "この端末の通知は無効になっていました。もう一度オンにしてください");
+          }
+          throw failure(1, "テスト通知を送れませんでした");
+        }
+        return { sent: true };
+      },
+    },
     {
       method: "POST",
       pattern: /^\/api\/system\/hub\/start-challenge$/,
@@ -942,14 +1001,20 @@ export async function createWebHandler(
         // Serve passes the tailnet checks, and must not stop automatic delivery in the person's name.
         if (body.hold === true)
           return issue({
-            kind: "hold.set", project: p, projectId: readConfig(dir, p).projectId,
-            thread: id, reason: holdReason(body.reason) ?? null,
+            kind: "hold.set",
+            project: p,
+            projectId: readConfig(dir, p).projectId,
+            thread: id,
+            reason: holdReason(body.reason) ?? null,
           });
         const held = threadView(dir, p, id).deliveryHold;
         if (!held || body.seq !== held.seq) throw failure(4, "納品前確認の指定が変わりました");
         return issue({
-          kind: "hold.release", project: p, projectId: readConfig(dir, p).projectId,
-          thread: id, seq: held.seq,
+          kind: "hold.release",
+          project: p,
+          projectId: readConfig(dir, p).projectId,
+          thread: id,
+          seq: held.seq,
         });
       },
     },
@@ -964,8 +1029,15 @@ export async function createWebHandler(
               throw new WebAuthnError("challenge was issued for another thread");
           });
           consume(challenge);
-          const event = recordHold(dir, p, bound.thread, true, bound.reason ?? undefined,
-            { ...proof, assurance: "passkey", by: login }, bound);
+          const event = recordHold(
+            dir,
+            p,
+            bound.thread,
+            true,
+            bound.reason ?? undefined,
+            { ...proof, assurance: "passkey", by: login },
+            bound,
+          );
           return { seq: event.seq, hold: true };
         }
         if (body.hold !== false) throw failure(2, "Expected a boolean hold");
@@ -974,8 +1046,15 @@ export async function createWebHandler(
             throw new WebAuthnError("challenge was issued for another thread");
         });
         consume(challenge);
-        const event = recordHold(dir, p, bound.thread, false, undefined,
-          { ...proof, assurance: "passkey", by: login }, bound);
+        const event = recordHold(
+          dir,
+          p,
+          bound.thread,
+          false,
+          undefined,
+          { ...proof, assurance: "passkey", by: login },
+          bound,
+        );
         return { seq: event.seq, hold: false };
       },
     },
@@ -1330,6 +1409,8 @@ export async function createWebHandler(
         }
         return sendStatic(res, "text/html; charset=utf-8", current.indexHtml);
       }
+      const pwa = Object.hasOwn(PWA_FILES, path) ? PWA_FILES[path]! : undefined;
+      if (pwa) return sendStatic(res, pwa.type, readFileSync(join(staticSource, pwa.file)));
       const asset = current.assets.get(path) ?? previous?.assets.get(path);
       if (asset === undefined) throw new NotFound(path);
       return sendStatic(res, asset.type, asset.body, "private, max-age=31536000, immutable");
