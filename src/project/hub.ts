@@ -10,6 +10,7 @@ import {
   sentRelays,
 } from "./queue-control.ts";
 import { approvedDelivery, preparationWait } from "./delivery-state.ts";
+import { unchangedWorktree } from "./handoff.ts";
 // casm project: the hub. A deterministic loop, not an agent: it opens requested threads, reports
 // finished turns to the coordinator, and wakes threads that have undelivered events with one
 // resume each. The ledger reserves each prompt before launch so a restarted hub can reconcile
@@ -184,6 +185,31 @@ function automaticClose(
   return { kind: "thread.closed", origin: "hub", thread: view.thread, auto: true };
 }
 
+// Review threads started in a worktree that reported without changing it. Their report is the
+// whole result, so they close on it, without a check of the unchanged branch.
+function unchangedReviews(
+  dir: string,
+  events: Event[],
+  list: ThreadView[],
+  ssh?: SshGate,
+): Set<string> {
+  const found = new Set<string>();
+  for (const view of list) {
+    if (view.state !== "review_ready" || !view.casmId || ssh?.blocked(view.thread)) continue;
+    const created = events.find((e) => e.kind === "thread.created" && e.thread === view.thread);
+    const request =
+      typeof created?.requestSeq === "number"
+        ? events.find((e) => e.seq === created.requestSeq && isThreadRequest(e))
+        : undefined;
+    if (created?.mode !== "worktree" || request?.workKind !== "review") continue;
+    if (approvedDelivery(events, view.thread) || view.deliveryHold) continue;
+    const record = recordLookup(dir)(view.casmId);
+    if (record?.worktree && !record.worktree.removed && unchangedWorktree(record))
+      found.add(view.thread);
+  }
+  return found;
+}
+
 function reportAndClose(
   list: ThreadView[],
   dir: string,
@@ -191,6 +217,7 @@ function reportAndClose(
   config: ProjectConfig,
   env: NodeJS.ProcessEnv,
   ssh?: SshGate,
+  unchanged: Set<string> = new Set(),
 ): void {
   // Use only turns seen by startVerifies. Newly finished turns wait for the next sweep.
   const initialEvents = readEvents(dir, project);
@@ -217,7 +244,16 @@ function reportAndClose(
       candidate.casmId &&
       !ssh?.blocked(candidate.thread) &&
       !approvedDelivery(initialEvents, candidate.thread)
-        ? observedDelivery(snapshot, config.defaultBranch, env, ssh)
+        ? unchanged.has(candidate.thread) && snapshot?.worktree
+          ? {
+              kind: "thread.closed",
+              origin: "hub" as const,
+              thread: candidate.thread,
+              auto: true,
+              unchanged: true,
+              head: snapshot.worktree.head,
+            }
+          : observedDelivery(snapshot, config.defaultBranch, env, ssh)
         : null;
     const decision =
       candidate.state === "review_ready" && !observed && !reviewReport(initialEvents, candidate)
@@ -259,7 +295,12 @@ function reportAndClose(
           if (decision.kind !== "pass") return next;
           out[0] = next[0]!;
         }
-        if (view.state === "review_ready" && verifyConfig(config) && record?.worktree) {
+        if (
+          view.state === "review_ready" &&
+          verifyConfig(config) &&
+          record?.worktree &&
+          observed?.unchanged !== true
+        ) {
           const result = verifyOf(events, view.thread);
           if (result?.state !== "passed" || result.commit !== record.worktree.head) return out;
         }
@@ -721,14 +762,17 @@ async function prepare(
     });
     resumeDeliveries(dir, project, candidates, env, ssh);
     const review = views(dir, project);
+    const unchanged = unchangedReviews(dir, review.events, review.list, ssh);
     startVerifies(
       dir,
       env,
       project,
       config,
-      review.list.filter((view) => verifyCandidate(view, review.events)),
+      review.list.filter(
+        (view) => !unchanged.has(view.thread) && verifyCandidate(view, review.events),
+      ),
     );
-    reportAndClose(review.list, dir, project, config, env, ssh);
+    reportAndClose(review.list, dir, project, config, env, ssh, unchanged);
     await interruptCoordinator(dir, project, env);
     {
       const running = views(dir, project);

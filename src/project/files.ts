@@ -251,6 +251,20 @@ export function filesOf(events: Event[], thread: string): string[] {
     ...new Set(events.filter((e) => e.kind === "file.put" && e.thread === thread).map(shelfPathOf)),
   ];
 }
+const IMAGE = /\.(?:png|jpe?g|webp|gif)$/i;
+// Shelf images a review of `threads` starts with: the newest first, only those the hub took
+// (verify screenshots) or a worker put without outside context, so attaching them taints nothing.
+export function reviewImages(events: Event[], threads: string[], limit: number): string[] {
+  const picked: string[] = [];
+  for (const e of events.toReversed()) {
+    if (picked.length >= limit) break;
+    if (e.kind !== "file.put" || !threads.includes(String(e.thread))) continue;
+    if (!(e.origin === "hub" || (e.origin === "agent" && e.tainted === false))) continue;
+    const path = shelfPathOf(e);
+    if (IMAGE.test(path) && !picked.includes(path)) picked.push(path);
+  }
+  return picked;
+}
 export function listShelf(dir: string, project: string): string[] {
   return shelfFiles(dir, project).map((file) => file.path);
 }

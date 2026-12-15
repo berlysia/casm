@@ -239,6 +239,9 @@ casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_read
   - `unknown`、省略、同じプロジェクトに存在しない ID、循環は調整役が確認します。理由の文章は分類に使いません。指定はそのターンの停止だけに有効です。
   - hub は待ち先の確認待ち・完了・失敗・停止の報告に待っているスレッドを示します。先に結果が届いた場合は停止報告に待ち先の情報を添えます。調整役が結果を確認し、枝・コミット・棚のパスなどを添えて `thread.send` で再開します。相手が閉じた場合も調整役が成果の有無を確認します。自動再開はしません。
 - **依存と伝言**: `--after`（調整役は `thread.new` の `after`）のスレッドは、相手がすべて review_ready か done になるまで worker を起動せず（`waiting`）、相手の最後の post・ブランチ・棚のファイルを本文の前に付けて始まります。相手が failed なら `dependency failed` で failed になります。依存でつながるスレッドどうしは `send {to, text}` で伝言でき、人の発言なしに `autonomy.coordinatorTurns` 回起こし合うと `thread.paused` で止まります。
+- **レビュー担当**: 調整役が `thread.new` に `"work":"review"` を書くと、`mode` に `read-only` と書いてあっても、hub は作業場所あり（worktree）で立てます。読み取り専用の worker は、ほかの枝の worktree・棚・git に届かないためです。
+  - `files` を書かず `after` に対象を挙げると、対象のスレッドの棚から画像（png・jpg・webp・gif）を新しい順に最大 4 件添付します。添付するのは hub が撮った verify の画面と、外部資料を参照していない担当が置いた画像だけで、依頼は外部資料扱いになりません。`files` を書いたときはその分だけを添付し、従来どおり外部資料扱いになります。
+  - 作業枝にコミットも未コミットの変更もないまま review_ready を報告したレビュー担当は、hub が報告を調整役に届けると同時に閉じます（`thread.closed` に `unchanged: true`）。verify はかけず、採否も付けないので、承認待ちや未納品の一覧には残りません。変更があれば、通常の作業枝と同じく検査と納品の流れに乗ります。
 - **振り分けと記録**: 調整役が `thread.new` で `agent` に `auto` を指定すると、hub がルーターを呼びます。`work` と `size` も指定してください。担当を直接指定した場合はルーターを呼びません。
   - hub は `project.json` の `router.command` を優先します。指定がなければ `$XDG_CONFIG_HOME/casm/router`（通常は `~/.config/casm/router`）を実行します。
   - どちらもシェルを介さずに起動します。標準入力には `{"v":1,"kind":"impl","size":"S","title":"例","agents":["claude","codex"]}` のような JSON が 1 行届きます。
