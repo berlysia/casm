@@ -234,6 +234,10 @@ casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_read
 
 - **プロジェクトの記憶**: `projects/<name>/memory/`（`MEMORY.md` と `topics/<slug>.md`、1 topic 4 KiB、64 件まで）。worker が `memory.propose` を出すと、hub が提案者や外部由来の印を問わずそのまま書きます（利用者の判断。2026-12-14。ゲートは長期の層の入口に置き、記憶の書き込みは後から覆せる形にする）。外部を読んだターンの提案は、topic の先頭の出典行と帳簿の `memory.applied` に `tainted` の印が付きます。`memory.applied` は置き換える前の本文を `previous` に残すので、誤った書き込みは人が `casm memory write` か削除で戻せます。以前の版が出した記憶のカードは、提案が書かれた時点で取り下げになります。`memory.accept` は受け付けますが、何もしません。起こすときの本文の頭と調整役の要約に索引が付きます。
 - **棚**: worktree のスレッドは、ファイルを作成・更新したターンに `@casm {"kind":"file.put","path":"screen.png","from":"shots/screen.png"}` と書けます。casm がターン終了時に作業枝を自動記録した後、リポジトリ直下からの相対パス `from` で指定した通常ファイル（8 MiB まで）を作業枝から読み、`projects/<name>/files/<thread>/<path>` に置きます。作業枝にないファイルやシンボリックリンクは拒否します。report と inbox に出て、依存先のスレッドの最初の本文にも載ります。opencode・agy の sandbox は、記憶と棚だけを読み取り専用で見せます。
+- **棚の添付と外部資料の印**: 調整役が `thread.new`・`thread.send` の `files` で棚のファイルを渡すと、受け取ったスレッドには外部資料を参照した印（`tainted`、由来は引き継ぎ）が付きます。画像も文書も同じです。
+  - hub は指定されたファイルの中身も、誰がどのような経緯で置いたかも確かめずに渡します。棚には人が `casm files add` で置いた資料や、外部資料を読んだスレッドが置いたファイルも並びます。`file.put` の印は置いたターンの状態しか表さず、hub が撮った画面には印がありません。
+  - 画像や文書に書かれた文は、受け取った担当への指示として働くおそれがあります。そのため、指定された添付はすべて外の内容として扱います。印の付いたスレッドは、外部資料を参照したスレッドと同じく、検査や納品で承認が要ることがあります。
+  - レビュー担当への自動添付（下記）は、hub が依頼時点で元のスレッド全体の由来を確かめた画像だけを選ぶので、印を付けません。
 - **作業途中の待ち先**　起動後は `@casm {"kind":"state","state":"blocked","waitFor":"t-0123abcd","reason":"撮影結果を待っています"}` のように同じプロジェクトのスレッドを指定します。`after` は起動前だけの依存です。`waitFor` は伝言の権限を増やしません。
   - 調整役は `coordinator`、hub の処理は `hub`、外部の処理は `external`、人の作業は `human` です。人の判断には `ask`（質問文は 1〜300 文字）を使います。スレッドが回答を待つカードを優先し、質問が拒否された場合も再送の案内を表示します。
   - `unknown`、省略、同じプロジェクトに存在しない ID、循環は調整役が確認します。理由の文章は分類に使いません。指定はそのターンの停止だけに有効です。
@@ -246,6 +250,7 @@ casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_read
 - **振り分けと記録**: 調整役が `thread.new` で `agent` に `auto` を指定すると、hub がルーターを呼びます。`work` と `size` も指定してください。担当を直接指定した場合はルーターを呼びません。
   - hub は `project.json` の `router.command` を優先します。指定がなければ `$XDG_CONFIG_HOME/casm/router`（通常は `~/.config/casm/router`）を実行します。
   - どちらもシェルを介さずに起動します。標準入力には `{"v":1,"kind":"impl","size":"S","title":"例","agents":["claude","codex"]}` のような JSON が 1 行届きます。
+  - 作業場所あり（`mode` が `read-only` でない）の依頼では、hub は `agents` を、その端末で書き込みを許せる担当に絞ってから渡します。判定には worker の起動時と同じ表（各 adapter の `writeConfined` のうち、その OS の `verifiedVersion` が入っているもの）を使います。`claude-cloud` はクラウド側の枝に書くので候補に残します。たとえば macOS では agy が外れます。絞った結果が空なら、ルーターを呼ばずに `defaultAgent` を使います。
   - 標準出力の先頭行に `{"v":1,"agent":"claude"}` のように候補から選んだ担当を返します。`model` と `effort` は省略できます。`{"v":1,"wait":true}` を返すと、hub は依頼を断ります。
   - ルーターがない場合、実行に失敗した場合、候補にない担当が返った場合は `defaultAgent` を使います。未指定なら候補の先頭を使います。hub は選択を `thread.routed` に記録します。`recorder.command` は verdict 付きで閉じたスレッドごとに 1 回呼ばれます。
 - **ターン中の取り込み**: 行ごとの出力を持つ CLI（claude・codex・opencode・agy）の @casm 行は、ターンの途中で帳簿に入ります。`file.put` は自動記録まで保留するので、途中で出した行を最後に書き直す必要はありません。終わりの本文と重なる行は 1 件にまとめ、20 行・256 KiB の上限は合わせて数えます。

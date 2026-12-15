@@ -119,14 +119,14 @@ export function verifyWrite(adapter: Adapter, cwd: string, env: NodeJS.ProcessEn
 // Writing is allowed only for an agent/OS pair whose sandbox has been checked.
 // The CLI version is not compared: agents update every few days, and an exact match
 // blocked every write after each update. verifiedVersion records which release was checked.
+export function writeConfined(adapter: Adapter, platform: string = process.platform): boolean {
+  return platform === "linux" || platform === "darwin"
+    ? adapter.capabilities.writeConfined[platform].verifiedVersion !== null
+    : false;
+}
 export function verifyWriteConfined(adapter: Adapter): void {
-  const platform = process.platform;
-  const verified =
-    platform === "linux" || platform === "darwin"
-      ? adapter.capabilities.writeConfined[platform].verifiedVersion
-      : null;
-  if (verified === null)
-    throw failure(5, `writing: 未確認 (${adapter.command}, ${platform}); use --read-only`);
+  if (!writeConfined(adapter))
+    throw failure(5, `writing: 未確認 (${adapter.command}, ${process.platform}); use --read-only`);
 }
 
 export async function launchWorker(
