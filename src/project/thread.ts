@@ -123,7 +123,7 @@ export type NewThreadOptions = {
   hold?: boolean;
   holdReason?: unknown;
   // The thread whose work this one takes over; its hold wins over `hold` (see inheritHold).
-  holdFrom?: string;
+  holdFrom?: string | undefined;
   casmId?: string;
   project: string;
   agent: string;

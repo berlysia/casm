@@ -68,8 +68,8 @@ export function inheritHold(
   thread: string,
   source: string | undefined,
 ): NewEvent | undefined {
-  const last =
-    source && events.findLast((e) => e.thread === source && e.kind === "delivery.hold");
+  if (source === undefined) return;
+  const last = events.findLast((e) => e.thread === source && e.kind === "delivery.hold");
   if (last?.hold !== true) return;
   return {
     ...(last.origin === "human"

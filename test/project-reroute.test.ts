@@ -271,11 +271,11 @@ test("inheritHold reads the source's latest hold and keeps whoever set it", () =
   assert.equal(inheritHold([human], "t-99999999", undefined), undefined);
   // Another thread's later hold is not the source's.
   assert.equal(run([human, off, elsewhere]), undefined);
-  assert.equal(run([human, elsewhere])?.inheritedFrom?.seq, human.seq);
+  assert.deepEqual(run([human, elsewhere])?.inheritedFrom, { thread, seq: human.seq });
 });
 
 // The hold is read from the source when the new thread is created, not when the move is asked.
-const created = (b: ReturnType<typeof setup>, requestSeq: number | null) => {
+const spawned = (b: ReturnType<typeof setup>, requestSeq: number | null) => {
   const event = b.events().find((e) => e.kind === "thread.created" && e.requestSeq === requestSeq);
   assert.ok(event?.thread);
   return {
@@ -296,7 +296,7 @@ test("a hold set after the reroute request reaches the new thread under the pers
   const moved = b.move(b.send().seq);
   recordHold(b.dir, "demo", thread, true, "後から指定", tty);
   assert.equal(await spawn(b), 1);
-  const next = created(b, moved.requestSeq);
+  const next = spawned(b, moved.requestSeq);
   assert.equal(next.view.deliveryHold?.origin, "human");
   assert.equal(next.view.deliveryHold?.reason, "後から指定");
   assert.equal(next.hold?.assurance, "tty");
@@ -314,7 +314,7 @@ test("a hold lifted after the reroute request is not carried over", async (t) =>
   const moved = b.move(b.send().seq);
   recordHold(b.dir, "demo", thread, false, undefined, tty);
   assert.equal(await spawn(b), 1);
-  const next = created(b, moved.requestSeq);
+  const next = spawned(b, moved.requestSeq);
   assert.equal(next.view.deliveryHold, null);
   assert.equal(next.hold, undefined);
 });
@@ -326,7 +326,7 @@ test("a reason changed after the reroute request is the one carried over", async
   const moved = b.move(b.send().seq);
   coordHold(b, "新しい理由");
   assert.equal(await spawn(b), 1);
-  const next = created(b, moved.requestSeq);
+  const next = spawned(b, moved.requestSeq);
   assert.equal(next.view.deliveryHold?.reason, "新しい理由");
   // The coordinator's hold stays the coordinator's.
   assert.equal(next.view.deliveryHold?.origin, "agent");
@@ -355,7 +355,7 @@ test("a handoff takes the source's current hold, else keeps the coordinator's ow
   const own = request({ hold: true, holdReason: "調整役の理由" });
   recordHold(b.dir, "demo", thread, true, "本人の理由", tty);
   assert.equal(await spawn(b), 1);
-  const first = created(b, own.seq);
+  const first = spawned(b, own.seq);
   assert.equal(first.view.deliveryHold?.origin, "human");
   assert.equal(first.view.deliveryHold?.reason, "本人の理由");
   // The coordinator's own hold on a handoff is not a copy of the source's: asked while the source
@@ -365,13 +365,13 @@ test("a handoff takes the source's current hold, else keeps the coordinator's ow
   recordHold(b.dir, "demo", thread, true, "後の指定", tty);
   recordHold(b.dir, "demo", thread, false, undefined, tty);
   assert.equal(await spawn(b), 1);
-  const second = created(b, kept.seq);
+  const second = spawned(b, kept.seq);
   assert.equal(second.view.deliveryHold?.origin, "agent");
   assert.equal(second.view.deliveryHold?.reason, "調整役の理由");
   // Without a hold of its own, the handoff is not held once the source is lifted.
   const bare = request();
   assert.equal(await spawn(b), 1);
-  assert.equal(created(b, bare.seq).view.deliveryHold, null);
+  assert.equal(spawned(b, bare.seq).view.deliveryHold, null);
   await settle(b.dir);
 });
 
