@@ -246,6 +246,7 @@ casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_read
 - **振り分けと記録**: 調整役が `thread.new` で `agent` に `auto` を指定すると、hub がルーターを呼びます。`work` と `size` も指定してください。担当を直接指定した場合はルーターを呼びません。
   - hub は `project.json` の `router.command` を優先します。指定がなければ `$XDG_CONFIG_HOME/casm/router`（通常は `~/.config/casm/router`）を実行します。
   - どちらもシェルを介さずに起動します。標準入力には `{"v":1,"kind":"impl","size":"S","title":"例","agents":["claude","codex"]}` のような JSON が 1 行届きます。
+  - 作業場所あり（`mode` が `read-only` でない）の依頼では、hub は `agents` を、その端末で書き込みを許せる担当に絞ってから渡します。判定には worker の起動時と同じ表（各 adapter の `writeConfined` のうち、その OS の `verifiedVersion` が入っているもの）を使います。`claude-cloud` はクラウド側の枝に書くので候補に残します。たとえば macOS では agy が外れます。絞った結果が空なら、ルーターを呼ばずに `defaultAgent` を使います。
   - 標準出力の先頭行に `{"v":1,"agent":"claude"}` のように候補から選んだ担当を返します。`model` と `effort` は省略できます。`{"v":1,"wait":true}` を返すと、hub は依頼を断ります。
   - ルーターがない場合、実行に失敗した場合、候補にない担当が返った場合は `defaultAgent` を使います。未指定なら候補の先頭を使います。hub は選択を `thread.routed` に記録します。`recorder.command` は verdict 付きで閉じたスレッドごとに 1 回呼ばれます。
 - **ターン中の取り込み**: 行ごとの出力を持つ CLI（claude・codex・opencode・agy）の @casm 行は、ターンの途中で帳簿に入ります。`file.put` は自動記録まで保留するので、途中で出した行を最後に書き直す必要はありません。終わりの本文と重なる行は 1 件にまとめ、20 行・256 KiB の上限は合わせて数えます。

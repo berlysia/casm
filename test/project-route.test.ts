@@ -297,3 +297,99 @@ echo '{"v":1,"agent":"codex"}'
     box.cleanup();
   }
 });
+
+test("a writing request offers the router only agents that can write on this OS", () => {
+  const box = projectBox({}, { agents: ["agy", "claude", "codex"] });
+  try {
+    const config = readConfig(box.dir, "demo");
+    const req = { kind: "impl", size: "S", title: "t" };
+    const log = join(box.root, "pick.log");
+    const router = { command: script(box, "pick", '{"v":1,"agent":"agy"}\n') };
+    const sent = () => readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    // agy's write sandbox is unchecked on macOS, so a worktree request there cannot go to agy.
+    assert.deepEqual(route({ ...config, router }, req, box.env, true, "darwin"), {
+      by: "default",
+      agent: "claude",
+      model: null,
+      effort: null,
+      reason: "router chose an agent that cannot write here",
+    });
+    assert.deepEqual(sent().at(-1).agents, ["claude", "codex"]);
+    // The default agent is also taken from the writers.
+    assert.equal(
+      (route({ ...config, router, defaultAgent: "agy" }, req, box.env, true, "darwin") as {
+        agent: string;
+      }).agent,
+      "claude",
+    );
+    // Read-only requests and a host where agy's sandbox was checked keep agy.
+    for (const [write, platform] of [
+      [false, "darwin"],
+      [true, "linux"],
+    ] as const) {
+      assert.deepEqual(route({ ...config, router }, req, box.env, write, platform), {
+        by: "router",
+        agent: "agy",
+        model: null,
+        effort: null,
+      });
+      assert.deepEqual(sent().at(-1).agents, ["agy", "claude", "codex"]);
+    }
+    // claude-cloud writes on its own branch; grok's sandbox is unchecked everywhere.
+    const calls = sent().length;
+    assert.deepEqual(
+      route({ ...config, router, agents: ["grok", "claude-cloud"] }, req, box.env, true, "linux"),
+      {
+        by: "default",
+        agent: "claude-cloud",
+        model: null,
+        effort: null,
+        reason: "router chose an agent outside the project's list",
+      },
+    );
+    assert.deepEqual(sent().at(-1).agents, ["claude-cloud"]);
+    // With no writer the router is not asked and the default agent stays (its start fails as before).
+    assert.deepEqual(
+      route({ ...config, router, agents: ["grok", "agy"] }, req, box.env, true, "darwin"),
+      {
+        by: "default",
+        agent: "grok",
+        model: null,
+        effort: null,
+        reason: "no agent can write on darwin",
+      },
+    );
+    assert.equal(sent().length, calls + 1);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("the hub routes a worktree request among writers only", async () => {
+  const box = projectBox({}, { agents: ["grok", "claude"] });
+  try {
+    configure(box, { router: { command: script(box, "router", '{"v":1,"agent":"claude"}\n') } });
+    box.setResult("ok");
+    const request = append(box.dir, "demo", {
+      kind: "thread.requested",
+      origin: "agent",
+      thread: "coord",
+      agent: "auto",
+      title: "直す",
+      brief: "直して",
+      mode: "worktree",
+      workKind: "impl",
+      size: "S",
+      tainted: false,
+    });
+    await runHub(box.dir, box.env, hubOnce);
+    await settle(box.dir);
+    const routed = kinds(box, "thread.routed").find((e) => e.about === request.seq)!;
+    assert.equal(routed.agent, "claude");
+    assert.equal(routed.by, "router");
+    const input = JSON.parse(readFileSync(join(box.root, "router.log"), "utf8"));
+    assert.deepEqual(input.agents, ["claude"]);
+  } finally {
+    box.cleanup();
+  }
+});
