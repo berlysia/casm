@@ -89,6 +89,21 @@ test("an id carries where its card or thread stands now", () => {
   });
 });
 
+test("an answer in the person's own words reads as on the card's note", () => {
+  const owners = [
+    owner("coord", "調整役", [
+      card(70, "coord", { option: null, label: null, text: "どちらでもない", seq: 71, at }),
+      card(72, "coord", { option: 1, label: "絞る", text: "ただし急がない", seq: 73, at }),
+    ]),
+  ];
+  assert.deepEqual(idTarget("c-70", owners)!.badge, { text: "回答済み 自由記述", tone: "settled" });
+  assert.deepEqual(idTarget("c-72", owners)!.badge, {
+    text: "回答済み 1",
+    detail: "絞る＋自由記述",
+    tone: "settled",
+  });
+});
+
 test("the known ids stay the same text until a link would show something else", () => {
   const owners = () => [
     owner("coord", "調整役", [card(40, "coord")]),

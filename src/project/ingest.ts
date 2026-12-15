@@ -203,10 +203,12 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
       // overturn it later; only a step that cannot be undone waits for the answer.
       return { kind, ...common, ...fields, irreversible: fields.irreversible === true };
     case "ask.withdraw": {
-      // Only the coordinator's own open question; a thread's card and the hub's gates stay.
+      // Only the writer's own open question; another thread's card, the coordinator's (for a
+      // thread), and the hub's gates stay. An answer recorded first wins over the withdrawal.
       const card = cardsOf(visible(events)).get(String(fields.card));
-      if (card?.thread !== COORD || card.origin !== "agent" || !isOpen(card))
-        return "not your open card";
+      if (card?.thread !== self || card.origin !== "agent") return "not your open card";
+      if (card.answered !== null) return "card already answered";
+      if (!isOpen(card)) return "not your open card";
       return {
         kind: "card.withdrawn",
         origin: "agent",

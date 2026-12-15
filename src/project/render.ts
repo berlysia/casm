@@ -3,7 +3,7 @@
 import { externalSender } from "./message-source.ts";
 import { FAILED_CLOSE_LABEL } from "./types.ts";
 import { sanitize } from "./protocol.ts";
-import { cardsOf, isOpen, visible } from "./derive.ts";
+import { cardsOf, isOpen, takesText, visible } from "./derive.ts";
 import type { Card, ThreadState, ThreadView } from "./derive.ts";
 import { overThreshold } from "./compact.ts";
 import { filesOf } from "./files.ts";
@@ -45,7 +45,11 @@ function openCardLines(view: ThreadView, project: string, closed = false): strin
     .filter(isOpen)
     .flatMap((card) => [
       ...cardBlock(card, closed),
-      ...(closed ? [] : [`      回答: casm answer ${project} ${card.card} <番号>`]),
+      ...(closed
+        ? []
+        : [
+            `      回答: casm answer ${project} ${card.card} <番号>${takesText(card) ? '（文で答えるなら -- "<文>"）' : ""}`,
+          ]),
     ]);
 }
 export function replies(events: Event[], count = 5): Event[] {
@@ -279,7 +283,13 @@ function eventSummary(event: Event): string {
     case "card.relayed":
       return `${field("about")} ${field("card")}`;
     case "card.answered":
-      return `${field("card")} ${field("option")}（${field("label")}）`;
+      return [
+        field("card"),
+        typeof event.option === "number" ? `${field("option")}（${field("label")}）` : "文で回答",
+        field("text") && `「${field("text")}」`,
+      ]
+        .filter(Boolean)
+        .join(" ");
     case "card.withdrawn":
       return `${field("card")} を取り下げ　${field("reason")}`;
     case "card.reminded":

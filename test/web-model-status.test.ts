@@ -8,16 +8,19 @@ import type {
   ThreadDisplay,
 } from "../src/project/web/types.ts";
 import {
+  answerLabel,
   cardNote,
   cardOptions,
   isCardAnswerable,
   openCardsOf,
+  takesText,
 } from "../src/project/web/client/model/cards.ts";
 import { canQueueAutomaticDelivery } from "../src/project/web/client/model/delivery.ts";
 import { diagnosticFor } from "../src/project/web/client/model/diagnostics.ts";
 import {
   ATTENTION_STATES,
   awaitsPerson,
+  awaitsPersonOn,
   displayLabel,
   displayRank,
   stateLabel,
@@ -51,6 +54,23 @@ test("thread states have Japanese labels and attention ranks, with an unknown-st
 function worker(thread: string, state: ThreadView["state"], createdSeq: number | null) {
   return { thread, role: "thread" as const, state, createdSeq };
 }
+
+const at = (owner: string | null) => ({
+  delivery: owner === null ? undefined : ({ owner } as ThreadView["delivery"]),
+});
+
+test("a finished worktree waits on the person only once nobody else holds its delivery", () => {
+  const ready = { state: "review_ready", action: null } as const;
+  // The coordinator has yet to check the plan, or the hub is moving it.
+  assert.equal(awaitsPersonOn(at("調整役"), ready), false);
+  assert.equal(awaitsPersonOn(at("hub"), ready), false);
+  // The plan waits for approval, or the thread has nothing to deliver.
+  assert.equal(awaitsPersonOn(at("人"), ready), true);
+  assert.equal(awaitsPersonOn(at(null), ready), true);
+  // Other states keep their own reading.
+  assert.equal(awaitsPersonOn(at("調整役"), { state: "failed", action: null }), true);
+  assert.equal(awaitsPersonOn(at("調整役"), { state: "working", action: null }), false);
+});
 
 test("worker threads exclude the coordinator and sort by state then newest creation", () => {
   const input = [
@@ -141,10 +161,7 @@ test("a card's note names whoever asked the question", () => {
       `推奨で進めています。別の選択肢を選ぶと、${asker}がその答えに合わせてやり直します`,
     );
     assert.equal(cardNote({ ...question, proceeding: false }, idle), null);
-    assert.equal(
-      cardNote({ ...question, withdrawn: 7 }, idle),
-      `${asker}が先に進んだため取り下げ`,
-    );
+    assert.equal(cardNote({ ...question, withdrawn: 7 }, idle), `${asker}が先に進んだため取り下げ`);
     assert.equal(
       cardNote(question, { ...owner, state: "failed" }),
       `${asker}が終了したため回答できません`,
@@ -154,6 +171,24 @@ test("a card's note names whoever asked the question", () => {
       `回答済み　${answer.option}. ${answer.label}`,
     );
   }
+});
+
+test("an answer in the person's own words reads 自由記述, alone or beside the option", () => {
+  const idle = { thread: "t-0123abcd", role: "thread", state: "idle" } as const;
+  const words = { ...answer, option: null, label: null, text: "別の形で" };
+  assert.equal(answerLabel(words), "自由記述");
+  assert.equal(cardNote({ ...question, answered: words }, idle), "回答済み　自由記述");
+  assert.equal(
+    answerLabel({ ...answer, text: "補足" }),
+    `${answer.option}. ${answer.label}＋自由記述`,
+  );
+  // Only a thread's or the coordinator's question takes words; the hub's gates do not.
+  assert.equal(takesText({ origin: "agent" }), true);
+  assert.equal(takesText({ origin: "hub" }), false);
+  assert.deepEqual(
+    cardOptions({ ...question, answered: words }).map((o) => o.chosen),
+    question.options.map(() => false),
+  );
 });
 
 test("the verification line uses the current result, short commit and optional output", () => {

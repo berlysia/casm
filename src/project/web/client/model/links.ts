@@ -29,17 +29,19 @@ export function idTargets(owners: readonly Owner[], displayOf?: DisplayOf): stri
   return JSON.stringify(targets);
 }
 
-// The one place that words a card's state beside its id. Another way of answering adds its
-// wording here.
+// The one place that words a card's state beside its id, in the words of the card's own note
+// (cardNote, answerLabel): an answer in words alone reads 自由記述, words beside an option add ＋自由記述.
 export function cardBadge(
   card: Pick<Card, "answered" | "withdrawn">,
   open: boolean,
 ): IdBadge {
   if (open) return { text: "未回答", tone: "open" };
-  if (card.answered)
+  const answered = card.answered;
+  if (answered?.option === null) return { text: "回答済み 自由記述", tone: "settled" };
+  if (answered)
     return {
-      text: `回答済み ${card.answered.option}`,
-      detail: card.answered.label,
+      text: `回答済み ${answered.option}`,
+      detail: `${answered.label ?? ""}${answered.text ? "＋自由記述" : ""}`,
       tone: "settled",
     };
   if (card.withdrawn) return { text: "取り下げ", tone: "settled" };

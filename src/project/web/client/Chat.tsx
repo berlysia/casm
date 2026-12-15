@@ -37,9 +37,17 @@ import {
   loadOlder,
   projectKey,
   answerCard,
+  answeredText,
   threadQuery,
 } from "./data.ts";
-import { cardNote, cardOptions, isCardAnswerable, isCoordinator } from "./model/cards.ts";
+import { CardWords, cardWords } from "./CardWords.tsx";
+import {
+  cardNote,
+  cardOptions,
+  isCardAnswerable,
+  isCoordinator,
+  takesText,
+} from "./model/cards.ts";
 import { needsAction, shortReason, type DeliveryDiagnostic } from "./model/diagnostics.ts";
 import { postHash, postSeq, projectBase } from "./model/routes.ts";
 import { chatTime, clip, formatTime } from "./model/text.ts";
@@ -138,12 +146,12 @@ function AnswerStatus({ item }: { item: Extract<ConversationItem, { kind: "answe
   const pending = owner.undelivered.some((e) => e.seq === seq);
   const delivered = diagnosticByThread.get(owner.thread)?.deliveredAt[seq];
   return (
-    <div className="msg-meta mt-1 max-w-full" role="status">
+    <div className="msg-meta answer-status mt-1 max-w-full" role="status">
       {pending ? <span>回答は配達待ち</span> : delivered && <span>回答を配達済み</span>}
       <ThreadLink
         id={owner.thread}
         label={owner.title || owner.thread}
-        className="min-w-0 max-w-full wrap-anywhere"
+        className="answer-status-title"
       />
       <ThreadStateBadge thread={owner} />
     </div>
@@ -318,7 +326,9 @@ function Question({
 }) {
   const { archived, project, signing, setSigning, passkey, threadSwitching } = useWorkspace();
   const linkId = useIdLinks(main);
+  // 0: the answer is the person's words alone.
   const [answering, setAnswering] = useState<number>();
+  const [words, setWords] = useState("");
   const { locked } = useThreadOperation(owner.thread);
   const say = useStatus();
   const cache = useQueryClient();
@@ -328,8 +338,11 @@ function Question({
     archived || locked || signing || answering !== undefined || (!main && threadSwitching);
   // A ledger update can withdraw this question during the challenge or the native prompt.
   useLayoutEffect(() => () => active.current?.abort(), [answerable]);
+  const writable = answerable && takesText(card);
   const answer = async (option: number) => {
     if (!answerable || disabled || passkey.current) return;
+    const text = writable ? cardWords(words) : undefined;
+    if (option === 0 && text === undefined) return;
     const controller = new AbortController();
     passkey.current = active.current = controller;
     setAnswering(option);
@@ -337,9 +350,15 @@ function Question({
     if (card.irreversible !== false) say("passkey で確かめています…", "progress");
     const base = `${projectBase(project)}/cards/${encodeURIComponent(card.card)}`;
     try {
-      const result = await answerCard(base, card, option, controller.signal);
+      const result = await answerCard(
+        base,
+        card,
+        { ...(option > 0 && { option }), ...(text !== undefined && { text }) },
+        controller.signal,
+      );
       active.current = null;
-      say(`${result.card} に ${result.option}（${result.label}）と答えました`, "ok");
+      setWords("");
+      say(answeredText(result), "ok");
     } catch (error) {
       if (
         controller.signal.aborted &&
@@ -393,6 +412,11 @@ function Question({
         {note && (
           <p className={card.answered ? "card-note card-note-answered" : "card-note"}>{note}</p>
         )}
+        {card.answered?.text && (
+          <blockquote className="card-answer-text" aria-label="あなたの自由記述">
+            {card.answered.text}
+          </blockquote>
+        )}
         <div className="option-list">
           {cardOptions(card).map((option) => {
             const label = `${option.number}. ${option.label}${option.recommended ? "（推奨）" : ""}`;
@@ -431,6 +455,16 @@ function Question({
             );
           })}
         </div>
+        {writable && (
+          <CardWords
+            card={card.card}
+            value={words}
+            onChange={setWords}
+            onSubmit={() => void answer(0)}
+            disabled={disabled}
+            pending={answering === 0}
+          />
+        )}
       </Card>
     </div>
   );

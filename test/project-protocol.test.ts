@@ -137,21 +137,23 @@ test("coordinator kinds only from the coordinator", () => {
   );
 });
 
-test("the coordinator asks with a card and takes back only by card id", () => {
+test("the coordinator and a thread ask with a card and take back only by card id", () => {
   const asked = read(ask([opt("A"), opt("B")], 1), "coordinator");
   assert.equal(asked.rejected.length, 0);
   assert.equal(asked.events[0]!.kind, "ask");
   const withdraw = { kind: "ask.withdraw", card: "c-12", reason: "返信で答えが届いた" };
-  assert.deepEqual(read(line(withdraw), "coordinator").events, [withdraw]);
-  assert.equal(
-    read(line(withdraw), "thread").rejected[0]!.reason,
-    "ask.withdraw is not allowed for a thread",
-  );
-  for (const card of ["12", "c-0", "c-1x", "t-0123abcd"])
+  for (const role of ["coordinator", "thread"] as const) {
+    assert.deepEqual(read(line(withdraw), role).events, [withdraw]);
     assert.equal(
-      read(line({ ...withdraw, card }), "coordinator").rejected[0]!.reason,
-      "bad card: card id",
+      read(line({ kind: "ask.withdraw", card: "c-12" }), role).rejected[0]!.reason,
+      "missing reason",
     );
+    for (const card of ["12", "c-0", "c-1x", "t-0123abcd"])
+      assert.equal(
+        read(line({ ...withdraw, card }), role).rejected[0]!.reason,
+        "bad card: card id",
+      );
+  }
   assert.equal(read(line({ ...withdraw, reason: "" }), "coordinator").rejected.length, 1);
 });
 
