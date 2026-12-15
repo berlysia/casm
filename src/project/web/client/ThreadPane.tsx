@@ -22,6 +22,7 @@ import { canSendToThread, diagnosticFor } from "./model/diagnostics.ts";
 import { diffFiles } from "./model/diff.ts";
 import { projectHash } from "./model/routes.ts";
 import { FAILED_CLOSE_LABEL } from "../../types.ts";
+import { othersHoldDelivery } from "../../thread-state.ts";
 import { verdictLabel } from "./model/status.ts";
 import { threadTimeline } from "./model/timeline.ts";
 import { Shots, useThreadShelf } from "./ShelfSlides.tsx";
@@ -118,15 +119,18 @@ function Guide({ data }: { data: ThreadResponse }) {
   const { view } = data;
   let title = "待機中";
   let body: string | null = null;
+  // Nothing waits on the person: the box takes the plain look of a passive wait.
+  let quiet = false;
   let actions: ReactNode;
   switch (view.state) {
     case "review_ready":
       title = "変更差分を確かめて閉じる";
       if (view.branch && !view.delivery?.review) {
         title = "調整役の確認待ち";
+        quiet = othersHoldDelivery(view.delivery);
         body =
           view.delivery?.reason ??
-          "最新コミットは未確認です。手動で進める場合は「採否・終了」から納品案を確認できます。";
+          "操作は不要です。調整役が最新コミットを確かめ、承認が要るときに知らせます。確認を待たずに承認するときは「採否・終了」から納品案を開けます。";
       }
       actions = (
         <>
@@ -185,7 +189,10 @@ function Guide({ data }: { data: ThreadResponse }) {
   }
   return (
     <div className="sub-guide">
-      <div className={`guide-box guide-${view.state}`}>
+      <div
+        className={quiet ? "guide-box" : `guide-box guide-${view.state}`}
+        data-quiet={quiet || undefined}
+      >
         <p className="guide-title">{title}</p>
         {body && (
           <p className="guide-body small">
