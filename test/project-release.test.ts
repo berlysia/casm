@@ -2,7 +2,7 @@ import { readRecord, saveRecord } from "../src/state.ts";
 import { snapshot } from "../src/worktree.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { advanceRelease } from "../src/project/release.ts";
@@ -60,6 +60,28 @@ test("release keeps the verified worker head through mechanical integration", as
   await finished(w, 2);
   sweep(w);
   assert.equal(published(w), git(w.root, "--git-dir", w.bare, "rev-parse", "trunk"));
+});
+
+test("release checks a clean merge when the approved changes overlap", async (t) => {
+  const w = await fixture(t);
+  const config = configure(w);
+  startVerifies(w.dir, w.env, "demo", config, [w.view()]);
+  await finished(w, 1);
+  const plan = w.plan();
+  w.approve(plan.id);
+  // Identical additions merge cleanly, but both branches changed the same path.
+  copyFileSync(join(w.tree.path, "out.txt"), join(w.other, "out.txt"));
+  git(w.other, "add", "out.txt");
+  git(w.other, "commit", "-m", "add the same file");
+  git(w.other, "push", "origin", "trunk");
+  const base = git(w.other, "rev-parse", "HEAD");
+  w.run();
+  assert.equal(w.view().delivery?.stage, "checks");
+  assert.equal(w.events().findLast((e) => e.kind === "verify.started")?.base, base);
+  await finished(w, 2);
+  w.run();
+  assert.equal(w.view().state, "done");
+  assert.equal(w.events().filter((e) => e.kind === "verify.started").length, 2);
 });
 
 test("publication finishes the running commit then checks only the newest delivery", async (t) => {
