@@ -123,9 +123,10 @@ test("coordinator kinds only from the coordinator", () => {
   const asThread = read(coordinatorLines, "thread");
   assert.equal(asThread.events.length, 0);
   assert.equal(asThread.rejected.length, 3);
-  const threadLines = [ask([opt("A"), opt("B")]), line({ kind: "state", state: "blocked" })].join(
-    "\n",
-  );
+  const threadLines = [
+    line({ kind: "post", text: "途中経過" }),
+    line({ kind: "state", state: "blocked" }),
+  ].join("\n");
   assert.equal(read(threadLines, "coordinator").rejected.length, 2);
   assert.equal(
     read(
@@ -134,6 +135,24 @@ test("coordinator kinds only from the coordinator", () => {
     ).events.length,
     0,
   );
+});
+
+test("the coordinator asks with a card and takes back only by card id", () => {
+  const asked = read(ask([opt("A"), opt("B")], 1), "coordinator");
+  assert.equal(asked.rejected.length, 0);
+  assert.equal(asked.events[0]!.kind, "ask");
+  const withdraw = { kind: "ask.withdraw", card: "c-12", reason: "返信で答えが届いた" };
+  assert.deepEqual(read(line(withdraw), "coordinator").events, [withdraw]);
+  assert.equal(
+    read(line(withdraw), "thread").rejected[0]!.reason,
+    "ask.withdraw is not allowed for a thread",
+  );
+  for (const card of ["12", "c-0", "c-1x", "t-0123abcd"])
+    assert.equal(
+      read(line({ ...withdraw, card }), "coordinator").rejected[0]!.reason,
+      "bad card: card id",
+    );
+  assert.equal(read(line({ ...withdraw, reason: "" }), "coordinator").rejected.length, 1);
 });
 
 test("review requires a coordinator, a full head and nonempty checks", () => {

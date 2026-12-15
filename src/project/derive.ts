@@ -10,6 +10,7 @@ import {
   pendingInputReason,
 } from "./delivery-state.ts";
 import { createHash } from "node:crypto";
+import { filesOf } from "./files.ts";
 import type { SessionRecord } from "../state.ts";
 import { COORD, LEDGER_VERSION } from "./store.ts";
 import type { AutonomyPolicy } from "./store.ts";
@@ -83,6 +84,7 @@ export const KNOWN = new Set([
   "queue.released",
   "card.answered",
   "card.relayed",
+  "card.withdrawn",
   "delivered",
   "preview.requested",
   "preview.started",
@@ -162,7 +164,12 @@ export function cardsOf(events: Event[]): Map<string, Card> {
         about: typeof event.about === "number" ? event.about : null,
         tainted: event.tainted === true,
         irreversible,
-        proceeding: !irreversible && event.origin === "agent" && recommended !== null,
+        // The coordinator does not go on with a recommendation: every answer reaches it.
+        proceeding:
+          !irreversible &&
+          event.origin === "agent" &&
+          recommended !== null &&
+          event.thread !== COORD,
         answered: null,
         withdrawn: null,
       });
@@ -179,6 +186,11 @@ export function cardsOf(events: Event[]): Map<string, Card> {
       for (const card of cards.values())
         if (card.origin === "hub" && card.about === event.proposal && isOpen(card))
           card.withdrawn = event.seq;
+    } else if (event.kind === "card.withdrawn") {
+      // The coordinator's own question, taken back after its answer came some other way.
+      const card = cards.get(event.card as string);
+      if (card?.thread === COORD && card.origin === "agent" && isOpen(card))
+        card.withdrawn = event.seq;
     } else if (event.kind === "card.answered") {
       const card = cards.get(event.card as string);
       if (card !== undefined && card.answered === null)
@@ -658,6 +670,7 @@ export function deliveryAutomation(
   return { state: "waiting" };
 }
 
+const IMAGE = /\.(?:png|jpe?g|webp|gif)$/i;
 export function decisionsOf(
   events: Event[],
   views: ThreadView[],
@@ -702,9 +715,14 @@ export function decisionsOf(
         delivery.reason ??
         (view.deliveryHold && automaticBlock(view)) ??
         (policy.delivery.mode === "auto" && gate ? String(gate.reason) : delivery.next);
+      // filesOf leaves out what must not stand as delivery evidence, like in-progress previews.
+      const images = filesOf(events, thread)
+        .filter((path) => IMAGE.test(path))
+        .toReversed();
       items.push({
         kind: "delivery",
         ...(delivery.review && { review: delivery.review }),
+        ...(images.length > 0 && { images }),
         id: "delivery:" + thread,
         thread,
         title,
