@@ -718,7 +718,13 @@ for (const path of ["manual", "failed", "switch", "compact", "interrupted", "out
     assert.deepEqual(before.undelivered, []);
     assert.ok(events().some((e) => e.kind === "card.relayed" && e.card === card));
 
-    const request = { kind: "thread.new", agent: "claude-cloud", title: "雲", brief: "続き" };
+    const request = {
+      kind: "thread.new",
+      routeReason: "テスト",
+      agent: "claude-cloud",
+      title: "雲",
+      brief: "続き",
+    };
     const ready = () => box.setResult(`@casm ${JSON.stringify(request)}`);
     if (path === "compact") {
       const file = join(projectPath(box.dir, "demo"), "project.json");

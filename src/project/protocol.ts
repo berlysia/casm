@@ -130,6 +130,8 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       size: { type: "enum", values: ["S", "M", "L"], optional: true },
       model: { type: "text", min: 1, max: 100, optional: true },
       effort: { type: "enum", values: ["low", "medium", "high", "xhigh", "max"], optional: true },
+      // Why the coordinator named the agent instead of "auto"; ingest requires it then.
+      routeReason: { type: "text", min: 1, max: 200, optional: true },
     },
   },
   "hold.request": { roles: ["thread"], fields: { reason: { type: "text", min: 1, max: 500 } } },
@@ -222,6 +224,8 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
     return String(checks).trim() ? null : "bad checks: blank";
   },
   "hold.request": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),
+  "thread.new": ({ routeReason }) =>
+    routeReason === undefined || String(routeReason).trim() ? null : "bad routeReason: blank",
   "thread.close": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),
   progress: (value) => {
     const items = value.items;
