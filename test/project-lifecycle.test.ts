@@ -102,7 +102,18 @@ test("archived projects refuse writers and explicit starts and retain their noti
   await notify();
   const cursor = join(dir, "web", "notify.json");
   const before = readFileSync(cursor, "utf8");
-  append(dir, "demo", { kind: "reply", origin: "agent", thread: "coord" });
+  append(dir, "demo", {
+    kind: "ask",
+    origin: "agent",
+    thread: "coord",
+    question: "確認",
+    options: [
+      { label: "進める", consequence: "続行" },
+      { label: "止める", consequence: "中断" },
+    ],
+    recommended: 0,
+    irreversible: true,
+  });
   archiveProject(dir, "demo", proof);
   const thread = "t-0123abcd";
   for (const write of [
