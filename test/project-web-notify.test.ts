@@ -690,12 +690,12 @@ test("an automatic delivery that stops being automatic is sent after the grace p
   await run();
   clock += 10 * 60 * 1000;
   await run();
-  assert.deepEqual(r.sent, []);
+  assert.equal(r.sent.length, 0);
   appendEvents(dir, "demo", () => [
     { ...turn, kind: "delivery.hold", origin: "human", hold: true, reason: "確認" },
   ]);
   await run();
-  assert.deepEqual(r.sent, []);
+  assert.equal(r.sent.length, 0);
   clock += GRACE_MS;
   await run();
   assert.deepEqual(
