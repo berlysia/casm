@@ -248,7 +248,7 @@ ${START}
   casm inbox <project>               受信箱（質問カードと各スレッドの様子）を一度表示
   casm watch <project>               受信箱を表示し続け、その場でカードに答える
   casm follow <project>              返信・カード・スレッドの報告が届くたびに JSON を 1 行出す（頼んだエージェント向け）
-  casm answer <project> <card> <n>   カードに番号で答える（本人のみ）
+  casm answer <project> <card> <n>   カードに番号で答える（-- の後ろに文を添えても、文だけで答えてもよい。本人のみ）
   casm thread list|read|send|new|close ...   スレッドを見る・話す・作る・閉じる
   casm hub run [--project <p>]       調整役とスレッドを動かす常駐プロセス
   casm coordinator renew <project>   調整役のセッションを新しくする（本人のみ）
@@ -305,18 +305,24 @@ ${START}
   casm say my-app -- "ログイン画面のバグを直して、テストも足して"
   cat request.md | casm say my-app -- -
 `,
-  answer: `casm answer — 質問カードに番号で答える（本人のみ）
+  answer: `casm answer — 質問カードに番号か文で答える（本人のみ）
 
 使い方:
   casm answer <project> <card> <number>
+  casm answer <project> <card> [<number>] -- <text|->
 
   <card> は c- と数字（例: c-12）、<number> は選択肢の番号（1 から）。
+  合う選択肢がなければ、番号を省いて -- の後ろに文を書く。番号と文を両方書くと、文は番号への補足になる。
+  文のある答えは、推奨どおりの番号でも必ず担当に届く。文は 1〜8000 字（-- - なら標準入力から読む）。
+  hub の確認カード（スレッドの起動の可否など）は番号だけで答える。
   開いているカードと選択肢は casm inbox <project> で確かめる。
   自分の端末から直接実行する。エージェントのセッションからは拒まれる（exit 13）。
 
 例:
   casm inbox my-app
   casm answer my-app c-12 1
+  casm answer my-app c-12 2 -- "ただしテストは後回しでよい"
+  casm answer my-app c-12 -- "どちらでもなく、まず原因を調べてほしい"
 `,
   feedback: `casm feedback — 手元に記録した casm 自体の問題を端末で確認する（人専用）
 
@@ -946,10 +952,30 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
   },
   answer: async (args) => {
     if (wantsHelp(args)) return help("answer");
-    const parsed = parse(args, [], []);
-    const [project, card, option] = positionals(parsed, 3, "casm answer <project> <card> <number>");
+    const usage = "casm answer <project> <card> [<number>] [-- <text|->]";
+    const parsed = parse(
+      args,
+      [],
+      [],
+      args.includes("--"),
+      'casm answer my-app c-12 -- "A 案で、ただし B は残す"',
+    );
+    // The number may be left out only when the person answers in their own words.
+    const words = parsed.positionals.length === 2 && parsed.text !== null;
+    const [project, card, option] = positionals(parsed, words ? 2 : 3, usage);
     checkName(project!);
-    json(answer(ensureState(), project!, card!, option!, process.env, tty()));
+    json(
+      answer(
+        ensureState(),
+        project!,
+        card!,
+        option ?? null,
+        process.env,
+        tty(),
+        parsed.text,
+        parsed.stdinBody,
+      ),
+    );
     return 0;
   },
   feedback: async (args) => {
