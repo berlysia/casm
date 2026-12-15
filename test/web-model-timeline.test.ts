@@ -639,3 +639,23 @@ test("the requester sees a bounded explanation when a preview fails or is skippe
   assert.ok(failure.text.length < 300);
   assert.ok(skipped?.kind === "divider" && skipped.text.includes("外部資料"));
 });
+
+test("a withdrawn card is named in its asker's conversation, the thread's or the coordinator's", () => {
+  const withdrawn = event(12, "card.withdrawn", {
+    origin: "agent",
+    thread: "worker",
+    card: "c-6",
+    reason: "方針が変わった",
+  });
+  const own = threadTimeline({ view: view(), events: [withdrawn] });
+  assert.deepEqual(
+    own.items.map((item) => (item.kind === "divider" ? item.text : item.kind)),
+    ["質問 c-6 を取り下げました: 方針が変わった"],
+  );
+  const coord = view({ thread: "coord", role: "coordinator" });
+  const relayed = coordinatorTimeline({ threads: [view()] }, { view: coord, events: [withdrawn] });
+  assert.match(
+    relayed.items.map((item) => (item.kind === "divider" ? item.text : "")).join("\n"),
+    /調査が質問 c-6 を取り下げました/,
+  );
+});
