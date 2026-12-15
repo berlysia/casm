@@ -2042,7 +2042,9 @@
     flex-shrink: 0;
   }
 
-  @container (min-width: 400px) {
+  /* A pane on a phone, even the widest at 440px, keeps the time, number and reply below the
+     bubble so the text gets the whole row; wider panes put them in a column beside it. */
+  @container (min-width: 480px) {
     .msg-left:has(.msg-footer .reply-action) {
       max-width: 100%;
     }
