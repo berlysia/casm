@@ -43,6 +43,7 @@ const INTERNAL_EVENTS = new Set([
   "card.withdrawn",
   "compact.started",
   "coordination.check",
+  "stall.signal",
   "thread.linked",
   "thread.routed",
   "recorder.done",

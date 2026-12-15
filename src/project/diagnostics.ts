@@ -12,6 +12,7 @@ import {
   isBlocking,
   isOpen,
   isPersonMessage,
+  isStallSignal,
   visible,
 } from "./derive.ts";
 import { hubRuntime } from "./runtime.ts";
@@ -149,7 +150,9 @@ export function wakeDecision(
   if (pending.length === 0) return "idle";
   if (view.thread === COORD && view.state === "idle" && repeatedFeedback(view, events))
     return "repeat";
-  if (automatic && view.autonomousWakes >= autonomyLimit) return "pause";
+  // Stall signals alone wake the coordinator without pushing it to the limit (stall.ts).
+  if (automatic && view.autonomousWakes >= autonomyLimit && !pending.every(isStallSignal))
+    return "pause";
   return "ready";
 }
 
