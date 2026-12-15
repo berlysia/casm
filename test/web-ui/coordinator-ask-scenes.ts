@@ -83,23 +83,23 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
         });
         await page.goto(workspace + path);
         const main = page.locator(".pane-main");
+        // The permanent address lights its post for 1.6 s, so look before anything else.
+        if (path) await expect(main.locator('[data-seq="36"]')).toHaveClass(/quote-highlight/);
         const open = main.locator('[data-card="c-40"]');
         await expect(open).toBeVisible();
         await expect(open.getByText("調整役からの質問")).toBeVisible();
         await expect(main.locator('[data-card="c-30"]')).toContainText("回答済み");
-        const link = main.getByRole("button", { name: /^c-40　/ });
-        await expect(link).toHaveClass(/is-open/);
-        const threadLink = main.getByRole("button", { name: new RegExp(`^${workerId}　`) });
+        // An accessible name folds the ideographic space after the id into a plain one.
+        const link = main.getByRole("button", { name: /^c-40\s調整役の未回答の質問へ移動/ });
+        await expect(link).toHaveClass(/\bis-open\b/);
+        const threadLink = main.getByRole("button", {
+          name: new RegExp(`^${workerId}\\sスレッド「`),
+        });
         await expect(threadLink.first()).toBeVisible();
         const number = main.getByRole("button", { name: "投稿 #41 へのリンクをコピー" });
         await expect(number).toBeVisible();
-        if (path) {
-          const row = main.locator('[data-seq="36"]');
-          await expect(row).toHaveClass(/quote-highlight/);
-          await expect(row).toBeInViewport();
-        } else {
-          await main.locator('[data-seq="41"]').scrollIntoViewIfNeeded();
-        }
+        if (path) await expect(main.locator('[data-seq="36"]')).toBeInViewport();
+        else await main.locator('[data-seq="41"]').scrollIntoViewIfNeeded();
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
           width,
         );
