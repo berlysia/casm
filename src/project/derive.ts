@@ -90,6 +90,7 @@ export const KNOWN = new Set([
   "reply",
   "thread.requested",
   "thread.refused",
+  "review.images.skipped",
   "coordinator.failed",
   "coordinator.paused",
   "coordinator.renewed",
@@ -298,6 +299,9 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
   if (event.kind === "message" || event.kind === "report") return event.thread === thread;
   // A refused request is news for the coordinator (daily limit, router wait, the person's no).
   if (event.kind === "thread.refused") return thread === COORD && event.thread === COORD;
+  // Only the coordinator can hand a skipped image to a review through files.
+  if (event.kind === "review.images.skipped")
+    return thread === COORD && event.thread === COORD && event.origin === "hub";
   // The hub's check of a thread's branch goes to the coordinator, which hands work on.
   if (event.kind === "verify.finished" || event.kind === "verify.skipped")
     return thread === COORD && event.thread === COORD;

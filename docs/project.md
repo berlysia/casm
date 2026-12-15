@@ -241,7 +241,7 @@ casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_read
 - **依存と伝言**: `--after`（調整役は `thread.new` の `after`）のスレッドは、相手がすべて review_ready か done になるまで worker を起動せず（`waiting`）、相手の最後の post・ブランチ・棚のファイルを本文の前に付けて始まります。相手が failed なら `dependency failed` で failed になります。依存でつながるスレッドどうしは `send {to, text}` で伝言でき、人の発言なしに `autonomy.coordinatorTurns` 回起こし合うと `thread.paused` で止まります。
 - **レビュー担当**: 調整役が `thread.new` に `"work":"review"` を書くと、`mode` に `read-only` と書いてあっても、hub は作業場所あり（worktree）で立てます。読み取り専用の worker は、ほかの枝の worktree・棚・git に届かないためです。
   - `files` を書かず `after` に対象を挙げると、hub が verify で撮った画面と担当が外部資料なしで置いた画像（png・jpg・jpeg・webp・gif）を、対象全体で新しい順に最大 4 件添付します。
-  - 依頼時点で外部資料を参照したことがあるスレッドは、参照前の画像も hub が撮った画面もすべて自動添付から外します。外したときはレビュー担当にその旨を知らせます。調整役が `files` に画像を指定すると、指定した分だけを外部資料として渡せます。
+  - 依頼時点で外部資料を参照したことがあるスレッドは、参照前の画像も hub が撮った画面もすべて自動添付から外します。選んだ 4 件より古い画像を外したときも含め、外したときはレビュー担当と調整役にその旨を知らせます。調整役には外したスレッドを挙げるので、画像を渡すかどうかを調整役が決めます。調整役が `files` に画像を指定すると、指定した分だけを外部資料として渡せます。
   - 作業枝にコミットも未コミットの変更もないまま review_ready を報告したレビュー担当は、hub が報告を調整役に届けると同時に閉じます（`thread.closed` に `unchanged: true`）。verify はかけず、採否も付けないので、承認待ちや未納品の一覧には残りません。変更があれば、通常の作業枝と同じく検査と納品の流れに乗ります。
 - **振り分けと記録**: 調整役が `thread.new` で `agent` に `auto` を指定すると、hub がルーターを呼びます。`work` と `size` も指定してください。担当を直接指定した場合はルーターを呼びません。
   - hub は `project.json` の `router.command` を優先します。指定がなければ `$XDG_CONFIG_HOME/casm/router`（通常は `~/.config/casm/router`）を実行します。
