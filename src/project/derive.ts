@@ -82,6 +82,7 @@ export const KNOWN = new Set([
   "queue.released",
   "card.answered",
   "card.relayed",
+  "card.withdrawn",
   "delivered",
   "verify.started",
   "verify.finished",
@@ -158,7 +159,12 @@ export function cardsOf(events: Event[]): Map<string, Card> {
         about: typeof event.about === "number" ? event.about : null,
         tainted: event.tainted === true,
         irreversible,
-        proceeding: !irreversible && event.origin === "agent" && recommended !== null,
+        // The coordinator does not go on with a recommendation: every answer reaches it.
+        proceeding:
+          !irreversible &&
+          event.origin === "agent" &&
+          recommended !== null &&
+          event.thread !== COORD,
         answered: null,
         withdrawn: null,
       });
@@ -175,6 +181,11 @@ export function cardsOf(events: Event[]): Map<string, Card> {
       for (const card of cards.values())
         if (card.origin === "hub" && card.about === event.proposal && isOpen(card))
           card.withdrawn = event.seq;
+    } else if (event.kind === "card.withdrawn") {
+      // The coordinator's own question, taken back after its answer came some other way.
+      const card = cards.get(event.card as string);
+      if (card?.thread === COORD && card.origin === "agent" && isOpen(card))
+        card.withdrawn = event.seq;
     } else if (event.kind === "card.answered") {
       const card = cards.get(event.card as string);
       if (card !== undefined && card.answered === null)

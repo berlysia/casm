@@ -116,6 +116,7 @@ export function deliverySummary(dir: string, project: string): string {
     ...pending.map((request) =>
       quote("起票待ち（再依頼不要） " + request.title + "　" + requestLabels[request.reason]),
     ),
+    ...openQuestionLines(views),
     ...views.flatMap((view) =>
       view.undelivered
         .filter((e) => e.kind === "message" && e.origin === "agent" && e.from === COORD)
@@ -125,6 +126,19 @@ export function deliverySummary(dir: string, project: string): string {
     ),
     ...outstandingLines(outstanding).map((line) => quote(clip(line, 700))),
   ].join("\n");
+}
+// The coordinator's own questions still waiting for the person, by number, so a later reply can
+// point at the card instead of asking again in prose.
+export function openQuestionLines(views: ThreadView[]): string[] {
+  const coord = views.find((view) => view.thread === COORD);
+  const open = (coord?.cards ?? []).filter(
+    (card) => card.origin === "agent" && card.answered === null && card.withdrawn === null,
+  );
+  if (!open.length) return [];
+  return [
+    "[casm hub] 未回答の自分の問い（人の画面ではカードとして残る。催促や言及では番号を書き、問いを reply で書き直さない。答えが別の形で届いたら ask.withdraw で取り下げる）",
+    ...open.map((card) => quote(`${card.card} ${clip(card.question, 120)}`)),
+  ];
 }
 const DIGEST_LIMIT = 24 * 1024;
 // `tainted`: an answer still in the text came from a card or thread that read outside content, so
