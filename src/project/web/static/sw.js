@@ -11,10 +11,13 @@ self.addEventListener("push", (event) => {
   } catch {
     data = { body: event.data ? event.data.text() : "" };
   }
+  // A tag names the thread: a newer notice replaces the thread's earlier one and still alerts.
+  const tag = typeof data.tag === "string" ? data.tag : undefined;
   event.waitUntil(
     self.registration.showNotification(typeof data.title === "string" ? data.title : "casm", {
       body: typeof data.body === "string" ? data.body : "",
-      tag: typeof data.tag === "string" ? data.tag : undefined,
+      tag,
+      renotify: tag !== undefined,
       icon: "/apple-touch-icon.png",
       data: { url: typeof data.url === "string" ? data.url : "/" },
     }),
