@@ -38,6 +38,7 @@
 }
 .attachment-icon {
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   width: 2.25rem;
   height: 2.25rem;
@@ -168,6 +169,20 @@
   max-height: 80dvh;
   object-fit: contain;
   margin: auto;
+}
+
+@media (max-width: 759px) {
+  .attachment-strip {
+    max-height: min(10rem, 22dvh);
+  }
+  .attachment-icon:has(canvas, img) {
+    width: 4.5rem;
+    height: 4.5rem;
+  }
+  .attachment-chip > button {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
 }
 
 @media (max-width: 390px) {

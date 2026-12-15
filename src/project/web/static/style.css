@@ -186,14 +186,16 @@
   }
 
   html {
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
     touch-action: pan-x pan-y;
   }
 
   body {
     margin: 0 auto;
+    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
     max-width: 60rem;
     --page-inset: 1rem;
-    padding-bottom: 5.5rem;
+    padding-bottom: calc(5.5rem + var(--safe-bottom));
     background-color: var(--bg-canvas);
     color: var(--fg);
     overflow-wrap: anywhere;
@@ -302,7 +304,7 @@
   .topbar {
     anchor-name: --topbar;
     position: sticky;
-    top: 0;
+    top: env(safe-area-inset-top, 0px);
     z-index: 40;
     display: flex;
     align-items: center;
@@ -1251,9 +1253,14 @@
     bottom: auto;
   }
 
+  #root {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
   /* The workspace fills the viewport exactly and only its panes scroll. Flex gives the grid
      whatever the topbar and tabs leave, so their heights are never repeated here. */
   .workspace-mode #root {
+    padding-bottom: var(--safe-bottom);
     display: flex;
     flex-direction: column;
     height: 100dvh;

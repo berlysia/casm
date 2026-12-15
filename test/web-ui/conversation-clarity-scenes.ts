@@ -1,9 +1,19 @@
 // Test data and pictures for the conversation, header and tabs. This module only describes the
 // scenes; whoever runs it owns the browser and decides where the PNG goes.
 import { expect, type Browser, type Locator, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { diagnoseProject } from "../../src/project/diagnostics.ts";
 import type { Card } from "../../src/project/types.ts";
-import { at, event, origin, response, serveWorkspace, staticHash, thread } from "./shot-fixture.ts";
+import {
+  at,
+  event,
+  origin,
+  response,
+  serveWorkspace,
+  shots,
+  staticHash,
+  thread,
+} from "./shot-fixture.ts";
 
 // The longest name a project can have.
 export const name = "customer-support-knowledge-base-renewal2";
@@ -141,6 +151,16 @@ type Scene = {
 
 // Crops keep the sheet at one image pixel per CSS pixel, so breaks and overlaps stay readable.
 export const scenes: Scene[] = [
+  ...[360, 390].map((width): Scene => ({
+    label:
+      width +
+      "px　下端の安全領域と添付画像（" +
+      (width === 360 ? "アップロード中" : "送信前") +
+      "）",
+    width,
+    height: width === 360 ? 780 : 844,
+    take: showPreview,
+  })),
   ...[1440, 390].map((width): Scene => ({
     label: width + "px　スレッド一覧の納品前確認",
     width,
@@ -256,6 +276,93 @@ export const scenes: Scene[] = [
     },
   },
 ];
+
+async function showPreview(page: Page) {
+  const { width, height } = page.viewportSize()!;
+  const form = mainPane(page).locator(".composer");
+  const send = form.locator("button[type=submit]").first();
+  const add = form.getByRole("button", { name: "添付", exact: true });
+  await expect(page.locator('meta[name="viewport"]')).toHaveAttribute(
+    "content",
+    /viewport-fit=cover/,
+  );
+  await expect(send).toBeVisible();
+  const bottom = () => send.evaluate((el) => el.getBoundingClientRect().bottom);
+  const before = await bottom();
+  const inset = 34;
+  await page.evaluate(
+    (px) => document.documentElement.style.setProperty("--safe-bottom", px + "px"),
+    inset,
+  );
+  expect(before - (await bottom())).toBeCloseTo(inset, 0);
+  async function checkControls() {
+    for (const control of [form.getByRole("textbox"), add, send]) {
+      await expect(control).toBeInViewport(whole);
+      expect(await control.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
+        height - inset,
+      );
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
+  await checkControls();
+
+  const held = Promise.withResolvers<void>();
+  const photo = "作業画面.png";
+  const image = await readFile(new URL("coordinator-compact-390.png", shots));
+  const uploads: string[] = [];
+  await page.route("**/attachments/upload?*", async (route) => {
+    const name = new URL(route.request().url()).searchParams.get("name")!;
+    uploads.push(name);
+    if (name === photo) await held.promise;
+    const mime = name === photo ? "image/png" : "text/plain";
+    const bytes = route.request().postDataBuffer()!.length;
+    await route.fulfill({ json: { attachment: { name, mime, bytes, id: "stage:" + name } } });
+  });
+  const strip = form.getByRole("list", { name: "送信前の添付" });
+  const remove = strip.getByRole("button", { name: photo + " を外す" });
+  let shot: Buffer | undefined;
+  try {
+    await add.click();
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "写真・ファイルを選ぶ" }).click();
+    await (
+      await chooser
+    ).setFiles([
+      { name: photo, mimeType: "image/png", buffer: image },
+      { name: "メモ.txt", mimeType: "text/plain", buffer: Buffer.from("確認用") },
+    ]);
+    await expect(strip).toContainText("メモ.txt");
+    await expect(send).toBeDisabled();
+    await expect(strip).toContainText("アップロード中");
+    await expect
+      .poll(() =>
+        strip
+          .locator("canvas")
+          .evaluate((canvas: HTMLCanvasElement) =>
+            canvas
+              .getContext("2d")!
+              .getImageData(0, 0, canvas.width, canvas.height)
+              .data.some(Boolean),
+          ),
+      )
+      .toBe(true);
+    await expect(remove).toBeInViewport(whole);
+    await checkControls();
+    if (width === 360) shot = await page.screenshot();
+  } finally {
+    held.resolve();
+  }
+  await expect(send).toBeEnabled();
+  await expect(strip.locator("canvas")).toBeInViewport(whole);
+  await checkControls();
+  shot ??= await page.screenshot();
+  await remove.click();
+  await expect(strip.locator("canvas")).toHaveCount(0);
+  await expect(strip.getByRole("listitem")).toHaveCount(1);
+  await expect(strip).toContainText("メモ.txt");
+  expect(uploads.toSorted()).toEqual([photo, "メモ.txt"].toSorted());
+  return shot;
+}
 
 // Makes the window tall enough for the whole conversation, so nothing depends on scrolling.
 async function unroll(page: Page, pane: Locator) {
