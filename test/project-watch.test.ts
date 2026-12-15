@@ -78,7 +78,7 @@ test("without a terminal, casm watch prints the inbox once and exits", async () 
 });
 
 test("watch detects a live hub lock without creating state", () => {
-  const box = projectBox();
+  const box = projectBox({}, { ps: "optional" });
   try {
     const absent = join(box.dir, "absent");
     assert.equal(isHubRunning(absent), false);

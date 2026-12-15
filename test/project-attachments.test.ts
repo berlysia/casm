@@ -130,7 +130,14 @@ test("thread.new and thread.send deliver explicit snapshots only to their target
     await runHub(box.dir, box.env, hubOnce);
     await settle(box.dir);
   };
-  const setup = { kind: "thread.new", agent: "codex", title: "対象", brief: "読む", files };
+  const setup = {
+    kind: "thread.new",
+    routeReason: "テスト",
+    agent: "codex",
+    title: "対象",
+    brief: "読む",
+    files,
+  };
   box.setResult("@casm " + JSON.stringify(setup));
   recordMessage(box.dir, "demo", "coord", "開始", { assurance: "tty" });
   await cycle();

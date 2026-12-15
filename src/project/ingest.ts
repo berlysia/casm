@@ -216,7 +216,11 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
       if (agent === "auto") {
         if (fields.work === undefined || fields.size === undefined)
           return "auto needs work and size";
-      } else if (!context.agents.includes(agent)) return "agent not allowed";
+      } else {
+        if (!context.agents.includes(agent)) return "agent not allowed";
+        // Naming an agent bypasses the router's share of usage, so the ledger keeps why.
+        if (fields.routeReason === undefined) return "named agent needs routeReason";
+      }
       const after = (fields.after as string[] | undefined) ?? [];
       if (typeof fields.handoffFrom === "string") {
         const problem = linkProblem(events, fields.handoffFrom);
@@ -250,6 +254,7 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         ...(fields.size === undefined ? {} : { size: fields.size }),
         ...(fields.model === undefined ? {} : { model: fields.model }),
         ...(fields.effort === undefined ? {} : { effort: fields.effort }),
+        ...(fields.routeReason === undefined ? {} : { routeReason: fields.routeReason }),
       };
     }
     case "thread.handoff": {
@@ -437,6 +442,8 @@ function eventsFor(
     );
   inheritHook(context, events);
   const out: NewEvent[] = [];
+  // Hub notices follow the turn's own events, so the replay below sees only those.
+  const notices: NewEvent[] = [];
   const firstSeq = (events.at(-1)?.seq ?? 0) + 1;
   for (const proto of parsed.events) {
     // Apply earlier queue and close decisions to this append only. Every handler
@@ -599,8 +606,18 @@ function eventsFor(
       for (const thread of event.after as string[])
         taintByThread.set(thread, deriveThread(events, thread, lookup).tainted);
       const { images, skipped } = reviewImages(events, taintByThread, MAX_ATTACHMENTS);
-      if (skipped)
+      if (skipped.length) {
         event.brief = `${event.brief}\n\n[casm hub] 外部資料を参照したスレッドの画像は自動添付から外しました。調整役が依頼時に files で指定すると、外部資料として渡せます。`;
+        // files is the coordinator's to give, so the coordinator hears of the skip as well.
+        notices.push({
+          kind: "review.images.skipped",
+          origin: "hub",
+          thread: COORD,
+          about: firstSeq + out.length,
+          title: event.title,
+          skipped,
+        });
+      }
       try {
         if (images.length)
           event.attachments = snapshotAttachments(
@@ -636,6 +653,7 @@ function eventsFor(
       ),
     );
   }
+  out.push(...notices);
   return out;
 }
 function contextOf(

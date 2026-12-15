@@ -47,6 +47,10 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       await pane.getByLabel("納品前に本人が確認する理由（任意）").fill("画面を本人が確認");
       const button = pane.getByRole("button", { name: "passkey でこの案件だけ納品前に確認する" });
       await expect(button).toBeInViewport({ ratio: 1 });
+      // The field's focus ring reaches 4px below it (2px outline, 2px offset) and must clear the button.
+      const field = (await pane.getByLabel("納品前に本人が確認する理由（任意）").boundingBox())!;
+      const below = (await button.boundingBox())!;
+      expect(below.y - (field.y + field.height)).toBeGreaterThanOrEqual(6);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
       );

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { eventBody } from "../src/project/body.ts";
+import { deriveThread } from "../src/project/derive.ts";
 import { threadText } from "../src/project/render.ts";
 import { putVerifyScreenshot } from "../src/project/files.ts";
 import { runHub } from "../src/project/hub.ts";
@@ -73,6 +75,7 @@ test("a review asked read-only starts in a worktree with the reviewed thread's o
   const say = coordinator(box.dir);
   const request = say({
     kind: "thread.new",
+    routeReason: "テスト",
     agent: "codex",
     title: "レビュー",
     brief: "読む",
@@ -90,6 +93,7 @@ test("a review asked read-only starts in a worktree with the reviewed thread's o
   // Without a review kind the requested mode stays as written, with nothing attached.
   const plain = say({
     kind: "thread.new",
+    routeReason: "テスト",
     agent: "codex",
     title: "調査",
     brief: "読む",
@@ -121,6 +125,7 @@ test("a review skips all images of a tainted thread unless explicitly requested"
   const later = shelve(box.dir, target, "agent", false);
   const review = {
     kind: "thread.new",
+    routeReason: "テスト",
     agent: "codex",
     title: "レビュー",
     brief: "読む",
@@ -147,6 +152,69 @@ test("a review skips all images of a tainted thread unless explicitly requested"
     explicit.attachments?.map((a) => a.name),
     [verify.path, later.path].map((p) => String(p).split("/").at(-1)),
   );
+  // The coordinator hears of each automatic skip; an explicit files request skips nothing.
+  const notices = readEvents(box.dir, "demo").filter((e) => e.kind === "review.images.skipped");
+  assert.deepEqual(
+    notices.map((e) => [e.about, e.skipped]),
+    [
+      [request.seq, [target]],
+      [excluded.seq, [target]],
+    ],
+  );
+});
+
+test("a review tells of a tainted image older than the four it attached", (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const say = coordinator(box.dir);
+  const target = "t-12345678";
+  const clean = "t-87654321";
+  for (const thread of [target, clean])
+    append(box.dir, "demo", { kind: "thread.created", origin: "hub", thread });
+  const old = shelve(box.dir, target, "hub");
+  append(box.dir, "demo", {
+    kind: "turn.finished",
+    origin: "hub",
+    thread: target,
+    tainted: true,
+    taintSource: "direct",
+  });
+  const recent = [1, 2, 3, 4, 5].map(() => shelve(box.dir, clean, "hub"));
+  const request = say({
+    kind: "thread.new",
+    routeReason: "テスト",
+    agent: "codex",
+    title: "レビュー",
+    brief: "読む",
+    work: "review",
+    after: [target, clean],
+  });
+  assert.equal(request.kind, "thread.requested");
+  assert.notEqual(request.tainted, true);
+  const names = request.attachments?.map((a) => a.name) ?? [];
+  assert.deepEqual(
+    names,
+    recent
+      .slice(1)
+      .toReversed()
+      .map((p) => String(p.path).split("/").at(-1)),
+  );
+  assert.ok(!names.includes(String(old.path).split("/").at(-1)!));
+  assert.match(String(request.brief), /自動添付から外しました/);
+  const events = readEvents(box.dir, "demo");
+  const notice = events.find((e) => e.kind === "review.images.skipped");
+  assert.equal(notice?.origin, "hub");
+  assert.equal(notice?.thread, "coord");
+  assert.equal(notice?.about, request.seq);
+  assert.deepEqual(notice?.skipped, [target]);
+  // It reaches the coordinator with what to do, and nobody else.
+  const lookup = recordLookup(box.dir);
+  assert.ok(deriveThread(events, "coord", lookup).undelivered.some((e) => e.seq === notice!.seq));
+  assert.ok(
+    !deriveThread(events, target, lookup).undelivered.some((e) => e.seq === notice!.seq),
+  );
+  const text = eventBody(notice!, new Map(), new Map(), events).text;
+  assert.match(text, new RegExp(`${target}.*自動添付から外した.*thread\\.send の files`));
 });
 
 test("a review that changed nothing closes on its report; other unchanged work stays open", async (t) => {
@@ -163,6 +231,7 @@ test("a review that changed nothing closes on its report; other unchanged work s
   const say = coordinator(box.dir);
   const request = say({
     kind: "thread.new",
+    routeReason: "テスト",
     agent: "codex",
     title: "レビュー",
     brief: "読む",
