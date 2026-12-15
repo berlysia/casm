@@ -335,7 +335,14 @@ test("manual handoff respects session and launch locks, preceding input, and sup
   f.add({ kind: "thread.closed", origin: "hub", thread: successor, auto: true });
   assert.equal(f.run([finish])[0]?.kind, "protocol.rejected");
   const [requested] = f.run([
-    { kind: "thread.new", agent: "codex", title: "比較", brief: "比較", handoffFrom: source },
+    {
+      kind: "thread.new",
+      routeReason: "テスト",
+      agent: "codex",
+      title: "比較",
+      brief: "比較",
+      handoffFrom: source,
+    },
   ]);
   assert.equal(requested?.kind, "thread.requested");
   assert.equal(requested?.handoffFrom, source);
@@ -370,7 +377,14 @@ test("manual handoff respects session and launch locks, preceding input, and sup
   assert.match(deliverySummary(f.dir, "demo"), /manual/);
   assert.equal(
     f.run([
-      { kind: "thread.new", agent: "codex", title: "後続", brief: "後続", after: [source] },
+      {
+        kind: "thread.new",
+        routeReason: "テスト",
+        agent: "codex",
+        title: "後続",
+        brief: "後続",
+        after: [source],
+      },
     ])[0]?.kind,
     "protocol.rejected",
   );

@@ -144,6 +144,8 @@ export function explainRejection(reason: string): string | null {
     "no link to that thread":
       "依存でつながっていないスレッドには送れません。必要なら調整役への報告（post）に書いてください。",
     "unknown proposal": "その seq 番号の記憶の提案が見つかりません。",
+    "named agent needs routeReason":
+      '担当を名指しするときは、名指しした理由を "routeReason" に 1 行（1〜200 文字）で書いてください。理由がなければ "agent":"auto" と "work"・"size" で頼んでください。',
   };
   return fixed[code] ?? null;
 }

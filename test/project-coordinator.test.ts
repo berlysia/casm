@@ -13,7 +13,14 @@ import { human, hubOnce, noTty, projectBox, settle } from "./project-helpers.ts"
 
 const line = (value: object): string => `@casm ${JSON.stringify(value)}`;
 const newLine = (title: string, agent = "codex") =>
-  line({ kind: "thread.new", agent, title, brief: `${title} を調べる`, mode: "read-only" });
+  line({
+    kind: "thread.new",
+    agent,
+    routeReason: "テスト",
+    title,
+    brief: `${title} を調べる`,
+    mode: "read-only",
+  });
 function setConfig(
   box: ReturnType<typeof projectBox>,
   change: (config: Record<string, any>) => void,
