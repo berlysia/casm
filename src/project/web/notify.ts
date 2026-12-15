@@ -19,7 +19,16 @@ import {
 import type { Event } from "../store.ts";
 import { allThreads } from "../thread.ts";
 import type { Decision } from "../types.ts";
-import { listSubscriptions, PushGone, removeSubscription, sendPush, vapidKeys } from "./push.ts";
+import {
+  listSubscriptions,
+  pushDiagnostic,
+  PushFailure,
+  PushForbidden,
+  PushGone,
+  removeSubscription,
+  sendPush,
+  vapidKeys,
+} from "./push.ts";
 import { publicOrigin, webDir } from "./config.ts";
 import type { WebConfig } from "./config.ts";
 
@@ -97,6 +106,11 @@ export function pick(project: string, events: Event[], after: number): Notice[] 
   return [...notices.values()];
 }
 
+// Old cursors used the id alone. Learn the first head without repeating that notice.
+function decisionKey(item: Decision): string {
+  return item.kind === "delivery" && item.review ? `${item.id}@${item.review.head}` : item.id;
+}
+
 // Decision queue items that were not there before. Cards, SSH and the threads that already have
 // a notice in this pass are left to the ledger's notices, so one change gives one notice.
 export function newDecisions(
@@ -108,7 +122,8 @@ export function newDecisions(
   const seen = new Set(before);
   const notices: Notice[] = [];
   for (const item of items) {
-    if (seen.has(item.id) || item.kind === "ask" || item.thread === null) continue;
+    if (item.kind === "ask" || item.thread === null) continue;
+    if (seen.has(item.id) || seen.has(decisionKey(item))) continue;
     if (item.kind === "stop" && item.stage === "ssh_locked") continue;
     if (noticed.has(item.thread)) continue;
     notices.push({ project, thread: item.thread, kind: item.kind, title: item.title });
@@ -151,7 +166,7 @@ export function ntfySender(url: string): Sender {
       headers: { Click: click, "Content-Type": "text/plain; charset=utf-8" },
       signal: AbortSignal.timeout(10_000),
     });
-    if (!response.ok) throw new Error(`ntfy answered ${response.status}`);
+    if (!response.ok) throw new PushFailure(`ntfy answered ${response.status}`);
   };
 }
 
@@ -160,14 +175,22 @@ export function pushSenders(dir: string): () => Sender[] {
   return () => {
     const subscriptions = listSubscriptions(dir);
     if (subscriptions.length === 0) return [];
-    const keys = vapidKeys(dir);
-    return subscriptions.map((subscription) => async (body, click, tag) => {
-      try {
-        await sendPush(keys, subscription, { title: "casm", body, url: click, tag });
-      } catch (error) {
-        if (!(error instanceof PushGone)) throw error;
-        removeSubscription(dir, subscription.endpoint);
-      }
+    let keys: ReturnType<typeof vapidKeys> | undefined;
+    return subscriptions.map((subscription): Sender => {
+      let retired = false;
+      return async (body, click, tag) => {
+        if (retired) return;
+        try {
+          keys ??= vapidKeys(dir);
+          await sendPush(keys, subscription, { title: "casm", body, url: click, tag });
+        } catch (error) {
+          if (error instanceof PushGone || error instanceof PushForbidden) {
+            retired = true;
+            removeSubscription(dir, subscription.endpoint);
+          }
+          throw error;
+        }
+      };
     });
   };
 }
@@ -185,16 +208,20 @@ async function deliver(
   click: string,
   tag: string,
   wait: (ms: number) => Promise<void>,
-): Promise<boolean> {
+  log: (line: string) => void,
+): Promise<void> {
   for (let attempt = 1; attempt <= RETRIES; attempt += 1) {
     try {
       await send(body, click, tag);
-      return true;
-    } catch {
-      if (attempt < RETRIES) await wait(1000 * 2 ** (attempt - 1));
+      return;
+    } catch (error) {
+      if (attempt === RETRIES || error instanceof PushGone || error instanceof PushForbidden) {
+        log(`casm web notify: could not send ${tag}: ${pushDiagnostic(error)}`);
+        return;
+      }
+      await wait(1000 * 2 ** (attempt - 1));
     }
   }
-  return false;
 }
 
 export type NotifyOptions = {
@@ -213,6 +240,16 @@ export async function notifyOnce(
   const now = options.now ?? Date.now;
   const wait = options.wait ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const log = options.log ?? ((line) => process.stderr.write(`${line}\n`));
+  const senders = typeof channels === "function" ? [channels] : channels.senders();
+  if (senders.length === 0) {
+    // Start at the current tail when a device returns, even across a web restart.
+    if (Object.keys(readState(dir).projects).length)
+      withNotifyState(dir, (state) => {
+        state.projects = {};
+        writeState(dir, state);
+      });
+    return;
+  }
   for (const project of listProjects(dir)) {
     let notices: Notice[];
     try {
@@ -221,26 +258,16 @@ export async function notifyOnce(
       log(`casm web notify: ${project}: ${(error as Error).message}`);
       continue;
     }
-    if (notices.length === 0) continue;
-    let senders: Sender[];
-    try {
-      senders = typeof channels === "function" ? [channels] : channels.senders();
-    } catch (error) {
-      log(`casm web notify: ${(error as Error).message}`);
-      continue;
-    }
     for (const notice of notices)
       for (const send of senders)
-        if (
-          !(await deliver(
-            send,
-            noticeBody(notice),
-            noticeClick(config, notice),
-            noticeTag(notice),
-            wait,
-          ))
-        )
-          log(`casm web notify: could not send ${notice.kind} for ${project}/${notice.thread}`);
+        await deliver(
+          send,
+          noticeBody(notice),
+          noticeClick(config, notice),
+          noticeTag(notice),
+          wait,
+          log,
+        );
   }
 }
 
@@ -293,7 +320,7 @@ function takeNotices(dir: string, project: string, now: number): Notice[] {
         state.projects[project] = {
           seq: tail,
           last: {},
-          decisions: decisionItems(dir, project, events).map((item) => item.id),
+          decisions: decisionItems(dir, project, events).map(decisionKey),
         };
         writeState(dir, state);
         return notices;
@@ -308,7 +335,16 @@ function takeNotices(dir: string, project: string, now: number): Notice[] {
       const added = position.decisions
         ? newDecisions(project, items, position.decisions, new Set(picked.map((n) => n.thread)))
         : [];
-      position.decisions = items.map((item) => item.id);
+      // SSH temporarily hides a thread's pending decision. Keep its previous id until
+      // the queue can distinguish a continuing wait from a genuinely new decision.
+      const ids = items.map(decisionKey);
+      for (const item of items) {
+        if (item.kind !== "stop" || item.stage !== "ssh_locked" || !item.thread) continue;
+        for (const id of position.decisions ?? [])
+          if (id === `stop:${item.thread}` || id.split("@")[0] === `delivery:${item.thread}`)
+            ids.push(id);
+      }
+      position.decisions = ids;
       notices.push(
         ...[...picked, ...added].filter((notice) => {
           const key = `${notice.thread}\n${notice.kind}`;

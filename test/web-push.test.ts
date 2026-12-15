@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createDecipheriv, createECDH, createHmac, createPublicKey, verify } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { appendEvents, COORD } from "../src/project/store.ts";
@@ -12,6 +12,7 @@ import {
   addSubscription,
   encryptPayload,
   listSubscriptions,
+  pushDiagnostic,
   PushGone,
   removeSubscription,
   sendPush,
@@ -79,6 +80,10 @@ test("encryptPayload follows RFC 8291 and the device can read it", () => {
   assert.equal(message.readUInt32BE(16), 4096);
   assert.equal(message[20], 65);
   assert.deepEqual(message.subarray(21, 86), as.getPublicKey());
+  assert.deepEqual(
+    message.subarray(86),
+    b64("8pfeW0KbunFT06SuDKoJH9Ql87S1QUrdirN6GcG7sFz1y1sqLgVi1VhjVkHsUoEsbI_0LpXMuGvnzQ"),
+  );
   assert.equal(decrypt(message, b64(RFC.uaPrivate), b64(RFC.auth)), RFC.plaintext);
   // A fresh key and salt each time.
   const again = encryptPayload({ p256dh: uaPublic, auth: RFC.auth }, Buffer.from("x"));
@@ -196,6 +201,7 @@ test("sendPush posts an encrypted body with VAPID; 404 and 410 mean the device i
     await sendPush(keys, subscription, message, { fetch });
     const headers = calls[0]!.init.headers as Record<string, string>;
     assert.equal(calls[0]!.url, APPLE);
+    assert.equal(calls[0]!.init.redirect, "error");
     assert.equal(headers["Content-Encoding"], "aes128gcm");
     assert.equal(headers.TTL, "86400");
     assert.match(headers.Authorization!, /^vapid t=.+, k=/);
@@ -270,4 +276,76 @@ test("notifyOnce sends each notice to every channel, and a failing one does not 
   } finally {
     box.cleanup();
   }
+});
+
+test("corrupt push storage and arbitrary errors never expose their contents", (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  vapidKeys(box.dir);
+  writeFileSync(join(box.dir, "web", "vapid.json"), "SECRET fragment");
+  assert.throws(() => vapidKeys(box.dir), { message: "invalid JSON in vapid.json" });
+  assert.equal(pushDiagnostic(new Error("SECRET")), "push failed");
+});
+
+test("403 logs only the provider reason and retires the subscription without retry", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const p256dh = createECDH("prime256v1").generateKeys().toString("base64url");
+  addSubscription(box.dir, { endpoint: APPLE, keys: { p256dh, auth: RFC.auth } });
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ reason: "BadJwtToken", detail: "SECRET" }, { status: 403 }),
+  );
+  const logs: string[] = [];
+  const run = () =>
+    notifyOnce(
+      box.dir,
+      config,
+      { senders: pushSenders(box.dir) },
+      {
+        log: (line) => void logs.push(line),
+        wait: async () => assert.fail("unexpected retry"),
+      },
+    );
+  await run();
+  appendEvents(box.dir, "demo", () => [
+    { kind: "reply", origin: "agent", thread: COORD, text: "SECRET" },
+    { kind: "report", origin: "hub", thread: COORD, about: "t-0123abcd", state: "failed" },
+  ]);
+  await run();
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.deepEqual(listSubscriptions(box.dir), []);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0]!, /403 \(BadJwtToken\)/);
+  assert.doesNotMatch(logs[0]!, /SECRET|apple|example/);
+});
+
+test("a new review head replaces an existing decision without repeating legacy ids", () => {
+  const item = decision({
+    id: "delivery:t-1",
+    kind: "delivery",
+    review: { head: "new", at: "now", checks: "" },
+  });
+  const count = (id: string) => newDecisions("demo", [item], [id], new Set()).length;
+  assert.equal(count("delivery:t-1"), 0);
+  assert.equal(count("delivery:t-1@new"), 0);
+  assert.equal(count("delivery:t-1@old"), 1);
+});
+
+test("idle passes skip projects and returning devices do not receive a backlog", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const path = join(box.dir, "web", "notify.json");
+  const idle = { senders: () => [] };
+  await notifyOnce(box.dir, config, idle);
+  assert.throws(() => statSync(path), { code: "ENOENT" });
+  const send: Sender = async () => assert.fail("unexpected notification");
+  await notifyOnce(box.dir, config, send);
+  await notifyOnce(box.dir, config, idle);
+  appendEvents(box.dir, "demo", () => [
+    { kind: "reply", origin: "agent", thread: COORD, text: "old" },
+  ]);
+  await notifyOnce(box.dir, config, send, {
+    log: (line) => assert.fail(line),
+    wait: async () => {},
+  });
 });
