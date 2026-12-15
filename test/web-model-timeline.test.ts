@@ -678,3 +678,32 @@ test("a withdrawn card is named in its asker's conversation, the thread's or the
     /調査が質問 c-6 を取り下げました/,
   );
 });
+
+test("a handoff note folds to one line naming its writer and keeps the whole text", () => {
+  const note = "続きに要る事柄。\n".repeat(120);
+  const coord = view({ thread: "coord", role: "coordinator" });
+  const coordinator = coordinatorTimeline(
+    { threads: [] },
+    {
+      view: coord,
+      events: [event(6521, "handoff", { origin: "agent", thread: "coord", text: note })],
+    },
+  );
+  assert.deepEqual(coordinator.items, [
+    {
+      kind: "handoff",
+      seq: 6521,
+      at,
+      summary: "調整役の引き継ぎの文",
+      text: note,
+    },
+  ]);
+  const thread = threadTimeline({
+    view: view(),
+    events: [event(40, "handoff", { origin: "agent", thread: "worker", text: note })],
+  });
+  assert.deepEqual(
+    thread.items.map((item) => item.kind === "handoff" && [item.summary, item.text]),
+    [["スレッド（codex）の引き継ぎの文", note]],
+  );
+});
