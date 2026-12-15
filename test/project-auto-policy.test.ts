@@ -177,11 +177,11 @@ test("automatic delivery rechecks an integrated head and serializes approvals th
   run();
   assert.notEqual(readRecord(w.dir, w.casmId).worktree?.head, w.tree.head);
   assert.equal(w.events().filter((e) => e.kind === "delivery.approved").length, 0);
-  startVerifies(w.dir, w.env, "demo", config, allThreads(w.dir, "demo"));
-  await until(
-    () => [w.thread, second.thread].every((id) => verifyOf(w.events(), id)?.state === "passed"),
-    10000,
-  );
+  // One host check at a time: each sweep starts the next waiting thread.
+  await until(() => {
+    startVerifies(w.dir, w.env, "demo", config, allThreads(w.dir, "demo"));
+    return [w.thread, second.thread].every((id) => verifyOf(w.events(), id)?.state === "passed");
+  }, 10000);
   run({ WAIT_CHECKS: "1" });
   run({ WAIT_CHECKS: "1" });
   const approvals = w.events().filter((e) => e.kind === "delivery.approved");

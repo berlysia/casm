@@ -12,6 +12,7 @@ import { defaultBranch, git, isSshLocked, hasOrigin, latestBase, repoGit } from 
 import { append, appendEvents, autoAuthorized, readConfig, readEvents } from "./store.ts";
 import type { Event, NewEvent } from "./store.ts";
 import { recordLookup, threadView } from "./thread.ts";
+import { HOST_CHECK_WAIT } from "./host-check.ts";
 import {
   approvedHeadVerify,
   needsVerifyApproval,
@@ -789,8 +790,10 @@ function manualMergeReady(
     merge.stdout.trim(),
     env,
   );
-  if (result === "running") {
-    progress("checks", { reason: "納品先との統合結果を verify 中です" });
+  if (result === "running" || result === "waiting") {
+    progress("checks", {
+      reason: result === "waiting" ? HOST_CHECK_WAIT : "納品先との統合結果を verify 中です",
+    });
     return false;
   }
   return result === "passed" ? merge.stdout.trim() : review(result);
@@ -1009,8 +1012,10 @@ function advance(
     }
     if (!cleaning && (plan.hostVerify || head !== original.head)) {
       const result = approvedHeadVerify(dir, project, thread, approval, plan, env);
-      if (result === "running") {
-        progress("checks", { reason: "承認した作業枝をホストで検査中です" });
+      if (result === "running" || result === "waiting") {
+        progress("checks", {
+          reason: result === "waiting" ? HOST_CHECK_WAIT : "承認した作業枝をホストで検査中です",
+        });
         return;
       }
       if (result !== "passed") {

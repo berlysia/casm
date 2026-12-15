@@ -372,7 +372,7 @@ export function DeliveryStatusBanner({
           </p>
         </div>
       )}
-      {view.undelivered.length > 0 && (
+      {!coordinator && view.undelivered.length > 0 && (
         <div className="delivery-reason">
           <p>{pendingPreview(view.undelivered[0]!)}</p>
           {view.undelivered.length > 1 && (
@@ -514,6 +514,13 @@ export function DeliveryStatusBanner({
           </summary>
           <div className="coordinator-status-details" tabIndex={0}>
             {queueCounts}
+            {view.undelivered.length > 0 && (
+              <div className="delivery-reason">
+                {view.undelivered.map((item) => (
+                  <p key={item.seq}>{pendingPreview(item)}</p>
+                ))}
+              </div>
+            )}
             {deliveryCount > 0 && (
               <ul className="delivery-list" aria-label="未納品">
                 {clone && <li className="delivery-item">{clone}</li>}

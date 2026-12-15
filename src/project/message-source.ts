@@ -29,7 +29,7 @@ export function externalSender(from: unknown): string {
   return tool ? `外部エージェント（${tool}）` : "外部エージェント";
 }
 
-export const pendingAnswerNotice = "回答を受け付けました。再回答は不要です。";
+export const pendingAnswerNotice = "回答を受け付けました。スレッドへの配達待ちです。再回答は不要です。";
 
 const pendingLabels: Record<string, string> = {
   "card.answered": "カードへの回答",
