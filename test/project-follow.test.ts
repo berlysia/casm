@@ -153,8 +153,14 @@ test("follow --once waits for an event appended later", async () => {
     let stdout = "";
     child.stdout.setEncoding("utf8").on("data", (data: string) => (stdout += data));
     const exited = new Promise<number | null>((resolve) => child.once("close", resolve));
-    // Give follow time to take the current tail as its start.
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    // follow announces its start seq on stderr only after taking the current tail.
+    await new Promise<void>((resolve) => {
+      let stderr = "";
+      child.stderr.setEncoding("utf8").on("data", (data: string) => {
+        stderr += data;
+        if (stderr.includes("casm follow:")) resolve();
+      });
+    });
     append(box.dir, "demo", { kind: "reply", origin: "agent", thread: "coord", text: "後から" });
     assert.equal(await exited, 0);
     assert.equal(JSON.parse(stdout.trim()).text, "後から");
