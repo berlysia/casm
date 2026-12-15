@@ -120,6 +120,7 @@ export const KNOWN = new Set([
   "coordinator.renewed",
   "coordinator.configured",
   "coordination.check",
+  "stall.signal",
   "ledger.lookup",
   "wake.failed",
   // Stage 2.
@@ -317,6 +318,15 @@ export function isHumanInput(event: Event): boolean {
     (event.kind === "card.relayed" && event.direct === true)
   );
 }
+// The hub's stall signals for the coordinator (stall.ts). A start wakes it without counting
+// toward the autonomy limit; an end only rides along with its next wake.
+export const STALL_KIND = "stall.signal";
+export function isStallSignal(event: Event): boolean {
+  return event.kind === STALL_KIND && event.origin === "hub" && event.thread === COORD;
+}
+export function isStallEnd(event: Event): boolean {
+  return isStallSignal(event) && event.phase === "end";
+}
 export function reviewReport(events: Event[], view: ThreadView) {
   return events.findLast(
     (e) =>
@@ -340,6 +350,7 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
     return thread === COORD && event.thread === COORD;
   if (event.kind === "coordination.check")
     return thread === COORD && event.thread === COORD && event.origin === "hub";
+  if (event.kind === STALL_KIND) return thread === COORD && isStallSignal(event);
   // The coordinator's own look back at the ledger; the answer rides on its next wake.
   if (event.kind === "ledger.lookup")
     return thread === COORD && event.thread === COORD && event.origin === "agent";
@@ -373,14 +384,17 @@ export function relaysOf(events: Event[]): Map<unknown, Event> {
 }
 
 // An answer its thread can act on only rides along with the coordinator's next wake. Once the
-// thread has ended, nobody else can act on it, so it wakes the coordinator.
+// thread has ended, nobody else can act on it, so it wakes the coordinator. A stall signal's end
+// rides along the same way.
 function withoutIdleRelays(pending: Event[], events: Event[]): Event[] {
   const idle = (relay: Event) =>
-    relay.kind === "card.relayed" &&
-    relay.direct !== true &&
-    !events.some(
-      (e) => e.thread === relay.about && (e.kind === "thread.closed" || e.kind === "thread.failed"),
-    );
+    isStallEnd(relay) ||
+    (relay.kind === "card.relayed" &&
+      relay.direct !== true &&
+      !events.some(
+        (e) =>
+          e.thread === relay.about && (e.kind === "thread.closed" || e.kind === "thread.failed"),
+      ));
   return pending.every(idle) ? [] : pending;
 }
 
@@ -422,6 +436,8 @@ function baseView(
   const humanSeqs = new Set(
     events.filter((e) => isHumanInput(e) && deliverable(e, thread, cards)).map((e) => e.seq),
   );
+  // A wake that carried only stall signals does not count toward the limit.
+  const stallSeqs = new Set(events.filter(isStallSignal).map((e) => e.seq));
   // A wake that only carried the coordinator's own ledger lookups is free a few times per input
   // from the person, so checking the facts does not use up the limit; past that it counts, so
   // repeated lookups still stop.
@@ -438,6 +454,7 @@ function baseView(
       !(event.seqs as number[]).some((seq) => humanSeqs.has(seq))
     ) {
       const seqs = event.seqs as number[];
+      if (seqs.length > 0 && seqs.every((seq) => stallSeqs.has(seq))) continue;
       if (freeLookups > 0 && seqs.length > 0 && seqs.every((seq) => lookups.has(seq)))
         freeLookups -= 1;
       else autonomousWakes += 1;

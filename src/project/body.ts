@@ -280,6 +280,15 @@ export function retryLine(all: Event[], seq: number): string | null {
   return `同じコミットのやり直し。理由: ${String(retry.reason)}。${before}`;
 }
 
+const STALL_LABELS: Record<string, string> = {
+  gate: "納品が同じ理由で止まり続けています",
+  withdrawn: "承認待ちの版が取り込みで繰り返し引っ込んでいます",
+  timeouts: "複数の枝で検査が時間切れで落ちています",
+  same_failure: "別々の枝で同じテストが落ちています",
+  answer: "回答済みのカードを担当が待ち続けています",
+  launch: "依頼した案件が起動していないか、起動に失敗しています",
+};
+
 export function eventBody(
   event: Event,
   cards: Map<string, Card>,
@@ -362,6 +371,32 @@ export function eventBody(
         (d?.label ?? "納品状況を更新") +
         (d?.reason ? "\n" + quote(d.reason) : ""),
       tainted: views.get(event.thread!)?.tainted === true,
+    };
+  }
+  if (event.kind === "stall.signal" && event.origin === "hub") {
+    const targets = Array.isArray(event.targets) ? event.targets.map(String) : [];
+    const names = targets.map((id) => {
+      const v = views.get(id);
+      return id + (v ? "（" + v.title.replace(/\n/g, " ") + "）" : "");
+    });
+    const subject = names.length ? names.join("、") + " " : "";
+    const end = event.phase === "end";
+    return {
+      text: [
+        head +
+          " [casm hub] 詰まりの兆候" +
+          (end ? "が解消: " : ": ") +
+          subject +
+          (STALL_LABELS[String(event.sign)] ?? String(event.sign)),
+        ...(end
+          ? []
+          : [
+              "帳簿から hub が計算した兆候です（推定を含む）。原因を確かめ、調整役の権限で進められることだけを進めてください。本人への連絡が要るときは、何を決めてほしいかを添えて reply で伝えます。対応済みや誤検知なら何もしません。同じ兆候は解消するまで繰り返し届きません。",
+            ]),
+        quote(String(event.reason ?? "")),
+      ].join("\n"),
+      // Test names come from the threads' own output.
+      tainted: targets.some((id) => views.get(id)?.tainted === true),
     };
   }
   if (event.kind === LOOKUP_KIND && event.thread === COORD) {
