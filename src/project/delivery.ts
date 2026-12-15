@@ -30,7 +30,8 @@ import {
   pendingApprovals,
   preparationWait,
 } from "./delivery-state.ts";
-import { deliveryGate, isOpen } from "./derive.ts";
+import { returnWork, returned } from "./review-hook.ts";
+import { deliveryGate, isOpen, reviewReport } from "./derive.ts";
 import { contentMerged } from "./content-merged.ts";
 import { automaticBlock, deriveThread } from "./derive.ts";
 import { fallbackSubject, publication, pullBody } from "./change-message.ts";
@@ -39,6 +40,7 @@ import {
   mechanicalBaseSync,
   canMechanicalSync,
   inspectCandidate,
+  mergeConflicts,
   integrate,
   mergeCommit as createMerge,
 } from "./adopt.ts";
@@ -499,7 +501,7 @@ function updateWorktree(
       ? "cloud の作業枝に origin/" +
         plan.defaultBranch +
         " を取り込み、衝突を解消してテストし、通常のターンの成果として返してください。"
-      : "既定の枝との衝突を worktree に展開しました。衝突を解消し、テストして review_ready を報告してください。";
+      : "既定の枝との衝突を worktree に展開しました。ファイルを編集して衝突を解消し、テストして review_ready を報告してください。git add と統合コミットは hub が行います。";
     progress("conflict", { head: plan.head }, [
       {
         kind: "message",
@@ -584,12 +586,69 @@ function finishSync(
   });
 }
 
+// reviewHook owns the first return. A later base advance must not require a new
+// worker turn just to trigger that hook again. Both automatic paths hold the worker lock.
+function returnLateConflict(
+  dir: string,
+  project: string,
+  view: ThreadView,
+  record: SessionRecord,
+  plan: DeliveryPlan,
+  base: string,
+  conflicts: string[],
+  env: NodeJS.ProcessEnv,
+  automatic: boolean,
+) {
+  const { thread } = view;
+  appendEvents(dir, project, (latest) => {
+    const config = readConfig(dir, project);
+    const current = deriveThread(latest, thread, recordLookup(dir));
+    const report = reviewReport(latest, current);
+    if (
+      !record.worktree ||
+      !report ||
+      report.conflictDeferred ||
+      current.state !== "review_ready" ||
+      current.delivery?.stage !== "review" ||
+      current.casmId !== view.casmId ||
+      current.turns !== view.turns ||
+      current.undelivered.length ||
+      current.cards.some(isOpen) ||
+      returned(latest, current) ||
+      approvedDelivery(latest, thread) ||
+      verifyOf(latest, thread)?.state === "running" ||
+      deliveryPlan(dir, project, thread, env).id !== plan.id
+    )
+      return [];
+    if (automatic) {
+      if (!autoAuthorized(config, latest)) return [];
+      autoReady(current, record);
+    }
+    const result = returnWork(
+      {
+        kind: "return",
+        reason: `既定の枝（${base}）との衝突: ${conflicts.join(", ").slice(0, 1500)}`,
+        conflict: { branch: plan.defaultBranch, base, tree: record.worktree },
+      },
+      latest,
+      current,
+      config,
+      record,
+      env,
+    );
+    return typeof result === "string"
+      ? [{ kind: "delivery.progress", origin: "hub", thread, stage: "stopped", reason: result }]
+      : result;
+  });
+}
+
 // Refresh the candidate before showing it for a new approval.
 export function prepareDelivery(
   dir: string,
   project: string,
   thread: string,
   env = process.env,
+  speculative = false,
 ): DeliveryPlan {
   const view = threadView(dir, project, thread);
   if (!view.handle || !view.casmId) throw failure(2, "Thread has no worker");
@@ -633,6 +692,14 @@ export function prepareDelivery(
     const base = latestBase(plan.repo, plan.defaultBranch, env);
     if (ancestor(plan.repo, plan.head, base, env) || ancestor(plan.repo, base, plan.head, env))
       return prepared(plan);
+    if (speculative && record.worktree && !record.cloud) {
+      const fork = git(plan.repo, ["merge-base", base, plan.head], env);
+      const conflicts = mergeConflicts(plan.repo, fork, base, plan.head, env);
+      if (conflicts) {
+        returnLateConflict(dir, project, view, record, plan, base, conflicts, env, false);
+        throw new DeliveryDeferred("衝突の確認を待っています");
+      }
+    }
     updateWorktree(
       dir,
       thread,
@@ -1479,7 +1546,16 @@ function autoDelivery(
     if (!plan.remote) throw failure(4, "origin が未設定です");
     checkTree(plan, env);
     const base = latestBase(plan.repo, plan.target, env);
-    inspectCandidate(dir, project, thread, events, plan, record.worktree.base, base, env);
+    const tree = record.worktree;
+    const conflicts = inspectCandidate(dir, project, thread, events, plan, tree.base, base, env);
+    if (conflicts) {
+      const report = reviewReport(events, view);
+      if (!report)
+        throw failure(4, "既定の枝との衝突があります。hub が報告時に自動展開の条件を確認します");
+      if (report.conflictDeferred) throw failure(4, String(report.reviewIssue));
+      returnLateConflict(dir, project, view, record, plan, base, conflicts, env, true);
+      return;
+    }
     const proof = !record.cloud && contentMerged(dir, project, thread, events, plan, base, env);
     if (!proof && view.delivery?.stage !== "review") return;
     if (proof && plan.previousRemoteHead && plan.previousRemoteHead !== plan.head)
@@ -1610,8 +1686,9 @@ export function resumeDeliveries(
         if (waiting || (auditedAt.get(key) ?? 0) + 60_000 < Date.now()) {
           auditedAt.set(key, Date.now());
           try {
-            prepareDelivery(dir, project, view.thread, env);
+            prepareDelivery(dir, project, view.thread, env, !waiting);
           } catch (error) {
+            if (error instanceof DeliveryDeferred) continue;
             if (isSshLocked(error)) {
               auditedAt.delete(key);
               ssh?.wait(view.thread, error);

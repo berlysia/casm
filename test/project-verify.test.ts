@@ -308,10 +308,25 @@ test("a review return prepares a local conflict only for the checked snapshot", 
   assert.equal(finalize()[0]?.kind, "report");
   assert.equal(readFileSync(file, "utf8"), "local edit\n");
   writeFileSync(file, "worker\n");
+  const ordinary: Event = { ...receipt, kind: "message", thread: "t", reviewReturn: true };
+  const oldConflict: Event[] = [
+    { ...receipt, kind: "delivery.progress", thread: "t", stage: "conflict" },
+    { ...ordinary, seq: 2 },
+  ];
+  const both = [...oldConflict, { ...ordinary, seq: 3, reviewConflict: true }];
+  assert.match(String(finalize({}, both)[0]?.reviewIssue), /衝突の自動展開は2回/);
+  const verifyFailure = { kind: "return", reason: "verify 失敗" } as const;
+  const retry = (events: Event[]) =>
+    reviewEvents(verifyFailure, report, events, view, config, record, process.env)[0]!;
+  assert.equal(retry(both).kind, "message");
+  const failures = [ordinary, { ...ordinary, seq: 2 }];
+  assert.match(String(retry(failures).reviewIssue), /通常の自動差し戻しは2回/);
+  const expanded = finalize({}, failures);
   assert.deepEqual(
-    finalize().map((e) => e.stage ?? e.kind),
+    expanded.map((e) => e.stage ?? e.kind),
     ["conflict", "message"],
   );
+  assert.equal(expanded[1]?.reviewConflict, true);
   assert.equal(git(tree.path, "rev-parse", "HEAD"), head);
   assert.equal(git(tree.path, "rev-parse", "MERGE_HEAD"), base);
   assert.match(readFileSync(file, "utf8"), /<<<<<<< HEAD/);
@@ -383,6 +398,7 @@ for (const scenario of ["ui", "conflict", "rejected", "budget"] as const) {
       }
       if (scenario === "conflict") {
         assert.match(box.logs().at(-1)!.args.at(-1)!, /衝突を worktree に展開/);
+        assert.match(box.logs().at(-1)!.args.at(-1)!, /統合コミットは hub/);
         const events = readEvents(box.dir, "demo");
         assert.ok(events.some((e) => e.thread === thread && e.stage === "conflict"));
         assert.ok(!events.some((e) => e.kind === "delivery.approved"));

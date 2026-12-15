@@ -199,6 +199,56 @@ test("automatic delivery rechecks an integrated head and serializes approvals th
   assert.equal(w.events().filter((e) => e.kind === "delivery.approved").length, 1);
 });
 
+for (const mode of ["auto", "manual", "exhausted"] as const) {
+  test("a conflict after the review report returns once without publishing: " + mode, async (t) => {
+    const w = await fixture(t);
+    if (mode !== "manual") enableAuto(w);
+    if (mode === "exhausted") {
+      for (let i = 0; i < 2; i++) {
+        const message = append(w.dir, "demo", {
+          kind: "message",
+          origin: "hub",
+          thread: w.thread,
+          reviewReturn: true,
+          reviewConflict: true,
+          text: "earlier return",
+        });
+        append(w.dir, "demo", {
+          kind: "delivered",
+          origin: "hub",
+          thread: w.thread,
+          seqs: [message.seq],
+        });
+      }
+    }
+    append(w.dir, "demo", {
+      kind: "report",
+      origin: "hub",
+      thread: "coord",
+      about: w.thread,
+      state: "review_ready",
+      casmId: w.casmId,
+      turn: w.view().turns,
+    });
+    const base = w.advance("out.txt");
+    w.run();
+    w.run();
+    if (mode === "exhausted") {
+      const stopped = w.events().filter((e) => e.stage === "stopped");
+      assert.equal(stopped.length, 1);
+      assert.match(String(stopped[0]?.reason), /衝突の自動展開は2回/);
+      assert.equal(git(w.tree.path, "ls-files", "-u"), "");
+      assert.equal(w.remote(), "");
+      return;
+    }
+    assert.equal(w.view().delivery?.stage, "conflict");
+    assert.equal(w.events().filter((e) => e.reviewConflict === true).length, 1);
+    assert.equal(git(w.tree.path, "rev-parse", "MERGE_HEAD"), base);
+    assert.equal(git(w.tree.path, "rev-parse", "HEAD"), w.tree.head);
+    assert.equal(w.remote(), "");
+  });
+}
+
 for (const [gate, expected] of [
   ["direct", /直接外部/],
   ["conflict", /衝突/],

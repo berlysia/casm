@@ -192,25 +192,68 @@ export function reviewEvents(
   if (decision.kind === "wait") return [];
   const verifySeq = verifyConfig(config) ? verifyOf(events, view.thread)?.seq : undefined;
   if (decision.kind === "pass") return [{ ...report, verifySeq }];
+  const result =
+    decision.kind === "escalate"
+      ? decision.reason
+      : returnWork(decision, events, view, config, record, env);
+  return typeof result === "string"
+    ? [
+        {
+          ...report,
+          verifySeq,
+          reviewIssue: result,
+          ...(decision.kind === "return" && decision.conflict && { conflictDeferred: true }),
+        },
+      ]
+    : result;
+}
+
+// Older hubs appended the progress and message together without a message flag.
+function conflictReturn(events: Event[], index: number) {
+  const message = events[index]!;
+  const previous = events[index - 1];
+  return (
+    message.reviewConflict === true ||
+    (previous?.kind === "delivery.progress" &&
+      previous.origin === "hub" &&
+      previous.thread === message.thread &&
+      previous.stage === "conflict" &&
+      previous.seq + 1 === message.seq)
+  );
+}
+
+// Worker and ledger locks are held, including when the base advances after a report.
+export function returnWork(
+  decision: Extract<ReviewDecision, { kind: "return" }>,
+  events: Event[],
+  view: ThreadView,
+  config: ProjectConfig,
+  record: SessionRecord | null,
+  env: NodeJS.ProcessEnv,
+): NewEvent[] | string {
+  const { conflict } = decision;
   const attempts = events.filter(
-    (e) =>
+    (e, index) =>
       e.kind === "message" &&
       e.origin === "hub" &&
       e.thread === view.thread &&
-      e.reviewReturn === true,
+      e.reviewReturn === true &&
+      conflictReturn(events, index) === !!conflict,
   ).length;
-  if (
-    decision.kind === "escalate" ||
-    attempts >= 2 ||
-    view.autonomousWakes >= config.autonomy.coordinatorTurns
-  )
-    return [{ ...report, verifySeq, reviewIssue: decision.reason }];
-  const { conflict } = decision;
+  const stop = (reason: string) =>
+    decision.reason +
+    "\n" +
+    reason +
+    (conflict
+      ? "。担当に git merge を頼まず、取り込み先との差分を確認し、必要な修正を thread.send で伝えてください。"
+      : "");
+  if (attempts >= 2)
+    return stop(conflict ? "衝突の自動展開は2回までです" : "通常の自動差し戻しは2回までです");
+  if (view.autonomousWakes >= config.autonomy.coordinatorTurns)
+    return stop("自律起床の上限に達しました");
   const next: NewEvent[] = [];
   if (conflict) {
-    const issue = [
-      { ...report, verifySeq, reviewIssue: decision.reason + "\n衝突の自動展開を見送りました" },
-    ];
+    const issue = stop("安全に展開できる条件がそろわず、衝突の自動展開を見送りました");
     if (
       !record ||
       !view.handle ||
@@ -247,6 +290,7 @@ export function reviewEvents(
       thread: view.thread,
       from: "hub",
       reviewReturn: true,
+      ...(conflict && { reviewConflict: true }),
       casmId: view.casmId,
       turn: view.turns,
       text: conflict
