@@ -10,13 +10,16 @@ import { initGitRepo, sandbox } from "./helpers.ts";
 
 export function projectBox(
   extra: NodeJS.ProcessEnv = {},
-  options: { coordinator?: string; agents?: string[] } = {},
+  options: { coordinator?: string; agents?: string[]; ps?: "required" | "optional" } = {},
 ) {
-  const box = sandbox({ CASM_HUB_POLL_MS: "20", CASM_LOCK_SETTLE_MS: "0", ...extra });
+  const { ps, ...projectOptions } = options;
+  const box = sandbox({ CASM_HUB_POLL_MS: "20", CASM_LOCK_SETTLE_MS: "0", ...extra }, false, {
+    ps,
+  });
   const repo = join(box.root, "repo");
   mkdirSync(repo);
   initGitRepo(repo, box.env);
-  initProject(box.dir, { name: "demo", repo, ...options });
+  initProject(box.dir, { name: "demo", repo, ...projectOptions });
   const resultFile = join(box.root, "result.txt");
   const setResult = (text: string): void => writeFileSync(resultFile, text);
   const env: NodeJS.ProcessEnv = { ...box.env, FAKE_RESULT_FILE: resultFile };
