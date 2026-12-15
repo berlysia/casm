@@ -1,4 +1,4 @@
-import { holdSource } from "../../thread-state.ts";
+import { holdSource, othersHoldDelivery } from "../../thread-state.ts";
 import { Fragment, useState } from "react";
 import { needsAction, shortReason } from "./model/diagnostics.ts";
 import { BookOpen, FolderOpen, ListTree } from "lucide-react";
@@ -8,7 +8,7 @@ import { AgentModel } from "./Models.tsx";
 import { useLibrary, useLibraryCounts } from "./Library.tsx";
 import { openCardsOf } from "./model/cards.ts";
 import { threadHash } from "./model/routes.ts";
-import { awaitsPerson, displayLabel, DISPLAY_LABELS } from "./model/status.ts";
+import { awaitsPersonOn, displayLabel, DISPLAY_LABELS } from "./model/status.ts";
 import { clip } from "./model/text.ts";
 import { ThreadProcessingBadge } from "./ThreadOperation.tsx";
 import { isThreadFinishing, useThreadOperation, useWorkspace } from "./workspace-context.ts";
@@ -67,7 +67,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
     ]
       .filter(Boolean)
       .join(" · ");
-  const attention = awaitsPerson(display) || !!needsAction(block, diagnostics);
+  const attention = awaitsPersonOn(t, display) || !!needsAction(block, diagnostics);
   const selected = requestedThread === t.thread;
   return (
     <li>
@@ -107,7 +107,10 @@ function ThreadRow({ t }: { t: ThreadView }) {
             <ThreadProcessingBadge id={t.thread} />
           ) : (
             t.delivery && (
-              <Badge tone="amber" className="whitespace-nowrap">
+              <Badge
+                tone={othersHoldDelivery(t.delivery) ? "subtle" : "amber"}
+                className="whitespace-nowrap"
+              >
                 {t.delivery.label}
               </Badge>
             )
@@ -170,7 +173,7 @@ export function ThreadList({ threads }: { threads: ThreadView[] }) {
         : Object.hasOwn(DISPLAY_LABELS, display.state)
           ? display.state
           : "other";
-    if (key !== "processing" && awaitsPerson(display)) needsYou.add(key);
+    if (key !== "processing" && awaitsPersonOn(t, display)) needsYou.add(key);
     const group = groups.get(key);
     if (group) group.push(t);
     else groups.set(key, [t]);

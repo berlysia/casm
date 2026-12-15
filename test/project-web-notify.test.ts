@@ -10,7 +10,7 @@ import { requireRecord } from "../src/run.ts";
 import { readRecord, saveRecord } from "../src/state.ts";
 import { parentRecord } from "./helpers.ts";
 import type { WebConfig } from "../src/project/web/config.ts";
-import { notifyOnce, ntfySender, RATE_MS } from "../src/project/web/notify.ts";
+import { GRACE_MS, noticeTag, notifyOnce, ntfySender, RATE_MS } from "../src/project/web/notify.ts";
 import type { Sender } from "../src/project/web/notify.ts";
 import { projectBox } from "./project-helpers.ts";
 
@@ -97,7 +97,9 @@ for (const hold of [null, "human", "agent"] as const)
     );
     const turn = worker(dir);
     const r = recorder();
-    await notifyOnce(dir, config, r.send);
+    let clock = Date.now();
+    const run = () => notifyOnce(dir, config, r.send, { now: () => clock });
+    await run();
     if (hold)
       appendEvents(dir, "demo", () => [
         {
@@ -114,8 +116,9 @@ for (const hold of [null, "human", "agent"] as const)
       { ...turn, kind: "turn.finished", origin: "hub", status: "done" },
       { ...report("review_ready"), casmId: turn.casmId },
     ]);
-    await notifyOnce(dir, config, r.send);
-    assert.deepEqual(r.sent.map((s) => s.body.split(" — ")[0]), hold ? ["demo: 確認待ち"] : []);
+    await run();
+    // The coordinator checks the plan first, so the finished turn alone asks nothing of the person.
+    assert.equal(r.sent.length, 0);
     appendEvents(dir, "demo", () => [
       {
         kind: "thread.reviewed",
@@ -127,13 +130,21 @@ for (const hold of [null, "human", "agent"] as const)
       },
       { kind: "delivery.gate", origin: "hub", thread: T, reason: "承認が必要" },
     ]);
-    await notifyOnce(dir, config, r.send);
-    assert.equal(r.sent.length, hold ? 2 : 1);
-    assert.match(r.sent.at(-1)!.body, /納品の承認待ち/);
+    await run();
+    // An approval waits GRACE_MS: the hub often clears a gate within seconds.
+    assert.equal(r.sent.length, 0);
+    clock += GRACE_MS;
+    await run();
+    // Without a hold the hub is expected to take it on its own, so the person hears nothing.
+    assert.deepEqual(
+      r.sent.map((s) => s.body.split(" — ")[0]),
+      hold ? ["納品を承認してください"] : [],
+    );
   });
 
-// Threads that stay out of automatic delivery keep their review notice, including while the hub
-// merges the default branch into the worktree before approval (the delivery owner is the hub).
+// Threads that stay out of automatic delivery wait for the coordinator first, including while
+// the hub merges the default branch into the worktree before approval (the hub owns delivery).
+// The person hears of them once the coordinator has checked the plan.
 const kept: Record<string, { manual?: true; unauthorized?: true; events: NewEvent[] }> = {
   directTainted: {
     events: [
@@ -165,7 +176,7 @@ const kept: Record<string, { manual?: true; unauthorized?: true; events: NewEven
 };
 for (const [name, { manual, unauthorized, events }] of Object.entries(kept))
   for (const preparing of [false, true])
-    test(`review notice is kept for ${name}${preparing ? " while the hub prepares" : ""}`, async (t) => {
+    test(`review notice waits for the coordinator for ${name}${preparing ? " while the hub prepares" : ""}`, async (t) => {
       const box = projectBox();
       t.after(box.cleanup);
       const { dir } = box;
@@ -184,7 +195,9 @@ for (const [name, { manual, unauthorized, events }] of Object.entries(kept))
           { kind: "policy.changed", origin: "hub", policy: policyOf(readConfig(dir, "demo")) },
         ]);
       const r = recorder();
-      await notifyOnce(dir, config, r.send);
+      let clock = Date.now();
+      const run = () => notifyOnce(dir, config, r.send, { now: () => clock });
+      await run();
       appendEvents(dir, "demo", () => [
         ...events.map((e) => ({ ...turn, ...e })),
         { ...turn, kind: "state", origin: "agent", state: "review_ready" },
@@ -202,10 +215,28 @@ for (const [name, { manual, unauthorized, events }] of Object.entries(kept))
           : []),
         { ...report("review_ready"), casmId: turn.casmId },
       ]);
-      await notifyOnce(dir, config, r.send);
+      await run();
+      assert.equal(r.sent.length, 0);
+      appendEvents(dir, "demo", () => [
+        ...(preparing
+          ? [{ ...turn, kind: "delivery.progress", origin: "hub" as const, stage: "review" }]
+          : []),
+        {
+          kind: "thread.reviewed",
+          origin: "agent",
+          thread: T,
+          from: COORD,
+          head: "head",
+          checks: "ok",
+        },
+        { kind: "delivery.gate", origin: "hub", thread: T, reason: "承認が必要" },
+      ]);
+      await run();
+      clock += GRACE_MS;
+      await run();
       assert.deepEqual(
         r.sent.map((s) => s.body.split(" — ")[0]),
-        ["demo: 確認待ち"],
+        ["納品を承認してください"],
       );
     });
 
@@ -244,13 +275,16 @@ test("a stop covers the later failure report only while its reason is unchanged"
   appendEvents(box.dir, "demo", () => [created, failure]);
   await run(1);
   appendEvents(box.dir, "demo", () => [report("failed")]);
-  await run(2 * RATE_MS);
+  await run(GRACE_MS + 1);
   assert.equal(r.sent.length, 1);
-  assert.match(r.sent[0]!.body, /停止/);
+  assert.match(r.sent[0]!.body, /^止まった案件を確かめてください — /);
   appendEvents(box.dir, "demo", () => [{ ...failure, reason: "second" }, report("failed")]);
-  await run(3 * RATE_MS);
+  const later = GRACE_MS + 1 + RATE_MS;
+  await run(later);
+  assert.equal(r.sent.length, 1);
+  await run(later + GRACE_MS);
   assert.equal(r.sent.length, 2);
-  assert.match(r.sent[1]!.body, /失敗/);
+  assert.match(r.sent[1]!.body, /^失敗した案件を確かめてください — /);
 });
 
 test("a blocked stop covers its report but not a report from another turn", async (t) => {
@@ -267,13 +301,15 @@ test("a blocked stop covers its report but not a report from another turn", asyn
   await run(1);
   const blocked = { ...report("blocked"), casmId: turn.casmId, displayState: "no_question" };
   appendEvents(box.dir, "demo", () => [blocked]);
-  await run(2 * RATE_MS);
+  await run(GRACE_MS + 1);
   assert.equal(r.sent.length, 1);
-  assert.match(r.sent[0]!.body, /停止/);
+  assert.match(r.sent[0]!.body, /^止まった案件を確かめてください/);
   appendEvents(box.dir, "demo", () => [{ ...blocked, turn: 2 }]);
-  await run(3 * RATE_MS);
+  const later = GRACE_MS + 1 + RATE_MS;
+  await run(later);
+  await run(later + GRACE_MS);
   assert.equal(r.sent.length, 2);
-  assert.match(r.sent[1]!.body, /連絡待ち/);
+  assert.match(r.sent[1]!.body, /^止まった担当に返事をしてください/);
 });
 
 test("a no-question report covers the worker stop exposed after SSH unlock", async (t) => {
@@ -298,31 +334,31 @@ test("a no-question report covers the worker stop exposed after SSH unlock", asy
   await notifyOnce(box.dir, config, r.send);
   setHubSsh(box.dir, null);
   appendEvents(box.dir, "demo", () => [{ ...turn, kind: "post", origin: "agent", text: "ok" }]);
-  await notifyOnce(box.dir, config, r.send, { now: () => Date.now() + 2 * RATE_MS });
-  assert.deepEqual(r.sent.map((s) => s.body.split(" — ")[0]), [
-    "demo: SSH 鍵の解錠を待っています",
-    "demo: 連絡待ち",
-  ]);
+  await notifyOnce(box.dir, config, r.send, { now: () => Date.now() + GRACE_MS });
+  assert.deepEqual(
+    r.sent.map((s) => s.body.split(" — ")[0]),
+    ["端末で SSH 鍵を解錠してください（demo）", "止まった担当に返事をしてください"],
+  );
 });
 
-test("only an exact coordinator question in this pass covers a reply", async (t) => {
+test("the coordinator's cards are sent at once and its replies are not sent", async (t) => {
   const box = projectBox();
   t.after(box.cleanup);
   const r = recorder();
   const run = (now: number) => notifyOnce(box.dir, config, r.send, { now: () => now });
-  const reply = { kind: "reply", origin: "agent" as const, thread: COORD, text: ask.question };
-  const card = { ...ask, thread: COORD };
+  const reply = { kind: "reply", origin: "agent" as const, thread: COORD, text: "SECRET REPLY" };
   await run(0);
-  appendEvents(box.dir, "demo", () => [reply, card]);
+  appendEvents(box.dir, "demo", () => [reply, { ...ask, thread: COORD }]);
   await run(1);
-  assert.deepEqual(r.sent.map((s) => s.body), ["demo: カード — 調整役"]);
-  appendEvents(box.dir, "demo", () => [card, reply, { ...reply, text: reply.text + " 追記" }]);
-  await run(2 * RATE_MS);
-  assert.equal(r.sent.length, 3);
-  assert.match(r.sent[2]!.body, /調整役の返信/);
-  appendEvents(box.dir, "demo", () => [created, ask, reply]);
-  await run(3 * RATE_MS);
-  assert.equal(r.sent.length, 5);
+  assert.deepEqual(r.sent, [
+    {
+      body: "カードに答えてください — 調整役（demo）",
+      click: "https://hub.tail0000.ts.net:8444/#/p/demo",
+    },
+  ]);
+  appendEvents(box.dir, "demo", () => [reply, { ...reply, text: "次の報告" }]);
+  await run(GRACE_MS + RATE_MS);
+  assert.equal(r.sent.length, 1);
 });
 
 test("the first pass starts at the tail and sends nothing from the past", async () => {
@@ -339,7 +375,7 @@ test("the first pass starts at the tail and sends nothing from the past", async 
   }
 });
 
-test("cards, review_ready, failed and coordinator replies are sent; progress and posts are not", async () => {
+test("cards and failures are sent; review_ready, replies, progress and posts are not", async () => {
   const box = projectBox();
   try {
     const r = recorder();
@@ -358,21 +394,26 @@ test("cards, review_ready, failed and coordinator replies are sent; progress and
     ]);
     let clock = 0;
     await notifyOnce(box.dir, config, r.send, { ...quiet, now: () => clock });
-    // The blocked report went with the card: one notice for the thread, one for the reply.
-    assert.equal(r.sent.length, 2);
+    // The blocked report went with the card, and the reply is read in the window.
+    assert.equal(r.sent.length, 1);
     assert.equal(
       r.sent[0]!.body,
-      "demo: カード — ログインの不具合を直す 秘密のブリーフ本文はここには出ない、とても長い題名を四十",
+      "カードに答えてください — ログインの不具合を直す 秘密のブリーフ本文はここには出ない、とても長い題名を四十（demo）",
     );
     assert.equal(r.sent[0]!.click, `https://hub.tail0000.ts.net:8444/#/p/demo/t/${T}`);
-    assert.equal(r.sent[1]!.body, "demo: 調整役の返信 — 調整役");
-    assert.equal(r.sent[1]!.click, "https://hub.tail0000.ts.net:8444/#/p/demo");
     clock += RATE_MS;
-    appendEvents(box.dir, "demo", () => [report("review_ready"), report("failed")]);
+    appendEvents(box.dir, "demo", () => [
+      report("review_ready"),
+      { kind: "thread.failed", origin: "hub", thread: T, reason: "x" },
+      report("failed"),
+    ]);
+    await notifyOnce(box.dir, config, r.send, { ...quiet, now: () => clock });
+    assert.equal(r.sent.length, 1);
+    clock += GRACE_MS;
     await notifyOnce(box.dir, config, r.send, { ...quiet, now: () => clock });
     assert.deepEqual(
-      r.sent.slice(2).map((s) => s.body.split(" — ")[0]),
-      ["demo: 確認待ち", "demo: 失敗"],
+      r.sent.slice(1).map((s) => s.body.split(" — ")[0]),
+      ["失敗した案件を確かめてください"],
     );
     for (const { body } of r.sent) assert.doesNotMatch(body, /SECRET/);
   } finally {
@@ -487,7 +528,7 @@ test("one SSH notice per wait, including a web restart with no ledger movement",
   await run(1);
   await run(2 * RATE_MS);
   assert.equal(r.sent.length, 1);
-  assert.match(r.sent[0]!.body, /SSH 鍵の解錠/);
+  assert.match(r.sent[0]!.body, /SSH 鍵を解錠/);
   assert.ok(!r.sent[0]!.body.includes("private"));
   setHubSsh(box.dir, null);
   wait("second");
@@ -510,7 +551,8 @@ test("unlocking SSH does not repeat a decision hidden during the wait", async (t
     { kind: "thread.failed", origin: "hub", thread: T },
   ]);
   await run(1);
-  assert.match(r.sent[0]!.body, /停止/);
+  await run(GRACE_MS + 1);
+  assert.match(r.sent[0]!.body, /止まった案件/);
   setHubSsh(box.dir, {
     state: {
       locked: true,
@@ -526,11 +568,11 @@ test("unlocking SSH does not repeat a decision hidden during the wait", async (t
       { kind: "post", origin: "agent", thread: T, casmId: CASM, turn: 1, text: "progress" },
     ]);
   advance();
-  await run(2 * RATE_MS);
+  await run(GRACE_MS + 1 + RATE_MS);
   assert.match(r.sent[1]!.body, /SSH/);
   setHubSsh(box.dir, null);
   advance();
-  await run(3 * RATE_MS);
+  await run(2 * GRACE_MS + 2 * RATE_MS);
   assert.equal(r.sent.length, 2);
 });
 
@@ -541,7 +583,8 @@ test("a held review keeps one approval notice across a mechanical sync", async (
   const turn = worker(dir);
   const r = recorder();
   let time = Date.now();
-  const now = () => (time += RATE_MS + 1);
+  // Each pass is a grace period after the last, so a held approval goes out on the next pass.
+  const now = () => (time += GRACE_MS + 1);
   await notifyOnce(dir, config, r.send, { now });
   const review = {
     kind: "thread.reviewed",
@@ -556,6 +599,8 @@ test("a held review keeps one approval notice across a mechanical sync", async (
     { kind: "delivery.hold", thread: T, origin: "human", hold: true, reason: "review" },
     { ...review, head: "head" },
   ]);
+  await notifyOnce(dir, config, r.send, { now });
+  assert.equal(r.sent.length, 0);
   await notifyOnce(dir, config, r.send, { now });
   assert.equal(r.sent.length, 1);
   const progress = { kind: "delivery.progress", thread: T, origin: "hub" as const };
@@ -573,5 +618,95 @@ test("a held review keeps one approval notice across a mechanical sync", async (
   saveRecord(dir, record);
   appendEvents(dir, "demo", () => [{ ...review, head: "other" }]);
   await notifyOnce(dir, config, r.send, { now });
+  await notifyOnce(dir, config, r.send, { now });
   assert.equal(r.sent.length, 2);
+});
+
+// A manual approval, checked by the coordinator, that stops asking within GRACE_MS (here the
+// person closes the thread from a terminal) is never sent.
+test("an approval that ends within the grace period is not sent", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const { dir } = box;
+  const project = readConfig(dir, "demo");
+  setPolicy(
+    dir,
+    "demo",
+    { ...policyOf(project), delivery: { mode: "manual" } },
+    { assurance: "tty" },
+    { ...project, policyRevision: project.policyRevision ?? 0 },
+  );
+  const turn = worker(dir);
+  const r = recorder();
+  let clock = Date.now();
+  const run = () => notifyOnce(dir, config, r.send, { now: () => clock });
+  await run();
+  appendEvents(dir, "demo", () => [
+    { ...turn, kind: "state", origin: "agent", state: "review_ready" },
+    { ...turn, kind: "turn.finished", origin: "hub", status: "done" },
+    { kind: "thread.reviewed", origin: "agent", thread: T, from: COORD, head: "head", checks: "ok" },
+  ]);
+  await run();
+  clock += GRACE_MS - 1;
+  appendEvents(dir, "demo", () => [
+    { kind: "thread.closed", origin: "human", thread: T, verdict: "adopted" },
+  ]);
+  await run();
+  clock += GRACE_MS;
+  await run();
+  assert.deepEqual(r.sent, []);
+});
+
+// The hub was expected to take the delivery, then the person put a hold on it: the approval is
+// sent once it has waited on the person for GRACE_MS.
+test("an automatic delivery that stops being automatic is sent after the grace period", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const { dir } = box;
+  const project = readConfig(dir, "demo");
+  setPolicy(
+    dir,
+    "demo",
+    { ...policyOf(project), delivery: { mode: "auto" } },
+    { assurance: "tty" },
+    { ...project, policyRevision: project.policyRevision ?? 0 },
+  );
+  const turn = worker(dir);
+  const r = recorder();
+  let clock = Date.now();
+  const run = () => notifyOnce(dir, config, r.send, { now: () => clock });
+  await run();
+  appendEvents(dir, "demo", () => [
+    { ...turn, kind: "state", origin: "agent", state: "review_ready" },
+    { ...turn, kind: "turn.finished", origin: "hub", status: "done" },
+    { kind: "thread.reviewed", origin: "agent", thread: T, from: COORD, head: "head", checks: "ok" },
+    {
+      kind: "delivery.gate",
+      origin: "hub",
+      thread: T,
+      reason: "最新コミットの verify が通過していません",
+    },
+  ]);
+  await run();
+  clock += 10 * 60 * 1000;
+  await run();
+  assert.equal(r.sent.length, 0);
+  appendEvents(dir, "demo", () => [
+    { ...turn, kind: "delivery.hold", origin: "human", hold: true, reason: "確認" },
+  ]);
+  await run();
+  assert.equal(r.sent.length, 0);
+  clock += GRACE_MS;
+  await run();
+  assert.deepEqual(
+    r.sent.map((s) => s.body),
+    [`納品を承認してください — ${created.title.slice(0, 40)}（demo）`],
+  );
+});
+
+test("notices for one thread share a tag, so a newer one replaces the older", () => {
+  const notice = { project: "demo", thread: T, title: "題" };
+  assert.equal(noticeTag({ ...notice, kind: "card" }), `demo/${T}`);
+  assert.equal(noticeTag({ ...notice, kind: "delivery" }), `demo/${T}`);
+  assert.equal(noticeTag({ ...notice, thread: COORD, kind: "ssh_locked" }), "demo/ssh");
 });

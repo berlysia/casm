@@ -92,6 +92,7 @@ for (const width of [1440, 390])
     await serveWorkspace(page, responses, secure);
     const card = page.locator('[data-card="delivery:' + id + '"]');
     const pane = page.locator(".pane-sub");
+    const row = page.locator(".thread-row", { hasText: "検索結果の配色を調整" });
     await page.goto(workspace);
     await expect(page.locator(".pane-main").getByText(/が「確認待ち」になりました/)).toBeVisible();
     await expect(card).toHaveCount(0);
@@ -101,6 +102,11 @@ for (const width of [1440, 390])
     await expect(page.getByText("すべて判断済み")).toBeVisible();
     await page.goto(workspace + "/t/" + id);
     await expect(pane.getByText("調整役の確認待ち", { exact: true })).toBeVisible();
+    // Until the coordinator checks the plan, nothing waits on the person; early approval stays
+    // reachable from the guide.
+    await expect(pane.locator(".guide-box[data-quiet]")).toContainText("操作は不要です");
+    await expect(pane.locator(".guide-box[data-quiet]")).toContainText("確認を待たずに承認する");
+    if (width === 1440) await expect(row).not.toHaveClass(/needs-you/);
     await pane.getByRole("tab", { name: "採否・終了" }).click();
     await expect(pane.getByRole("button", { name: "納品案を確認", exact: true })).toBeEnabled();
     update("after");
@@ -110,8 +116,9 @@ for (const width of [1440, 390])
     if (width === 390) await page.locator(".ws-tab-coord").click();
     await expect(card).toBeVisible();
     await expect(card).toContainText(checks);
+    if (width === 1440) await expect(row).toHaveClass(/needs-you/);
     await expect(card).toContainText("f12a0d39");
-    await card.getByRole("button", { name: "納品案を確認" }).scrollIntoViewIfNeeded();
+    await card.getByRole("button", { name: "納品案を確認", exact: true }).scrollIntoViewIfNeeded();
     await capture("after");
     await card.getByRole("button", { name: "スレッドを開く" }).click();
     await expect(pane.getByRole("separator").filter({ hasText: "調整役確認済み" })).toContainText(

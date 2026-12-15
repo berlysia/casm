@@ -39,7 +39,7 @@ const INTERNAL_EVENTS = new Set([
   "state",
   "card.answered",
   "card.relayed",
-  // Only the coordinator takes back its own question; its conversation says so.
+  // The asker's own conversation says so; elsewhere it stays in the log.
   "card.withdrawn",
   "compact.started",
   "coordination.check",
@@ -126,7 +126,9 @@ export function eventSummary(event: Event): string {
         .join(" / "),
     );
   } else if (event.kind === "card.answered") {
-    parts.push(`${event.card ?? ""}: ${event.option}. ${event.label ?? ""}`);
+    parts.push(
+      `${event.card ?? ""}: ${typeof event.option === "number" ? `${event.option}. ${event.label ?? ""}` : "文で回答"}${typeof event.text === "string" ? `　${clip(event.text, 200)}` : ""}`,
+    );
   } else {
     const body = event.text ?? event.question ?? event.reason ?? event.title ?? event.state ?? "";
     if (body) parts.push(clip(body, 200));
@@ -249,7 +251,10 @@ function answerItem(
     seq: answer.seq,
     at: answer.at,
     question: clip(card.question, 80),
-    text: `${answer.option}. ${answer.label}`,
+    text:
+      answer.option === null
+        ? (answer.text ?? "")
+        : `${answer.option}. ${answer.label}${answer.text ? `\n${answer.text}` : ""}`,
   };
 }
 
@@ -388,6 +393,7 @@ function coordinatorEvent(
     case "preview.requested":
     case "preview.started":
     case "preview.finished":
+    case "preview.waiting":
       return null;
     case "file.put":
       return event.preview === undefined ? notice(event) : null;
@@ -464,11 +470,15 @@ function coordinatorEvent(
     case "ask":
       // The inbox supplies cards together with the owner's current state.
       return null;
-    case "card.withdrawn":
+    case "card.withdrawn": {
+      const owner = String(event.thread ?? "");
+      const name =
+        owner === "coord" ? "調整役" : owners.get(owner)?.title || owner || "スレッド";
       return divider(
         event,
-        `調整役が質問 ${String(event.card)} を取り下げました${reasonSuffix(event)}`,
+        `${name}が質問 ${String(event.card)} を取り下げました${reasonSuffix(event)}`,
       );
+    }
     case "verify.finished":
     case "verify.skipped": {
       const thread = String(event.about);
@@ -478,9 +488,11 @@ function coordinatorEvent(
         return divider(event, `${name} の確認は未実行`, "failed", action);
       if (event.ok === true) return divider(event, `${name} の確認 通過`, "ok", action);
       const exit = event.exitCode == null ? "" : `（exit ${event.exitCode}）`;
-      return divider(event, `${name} の確認 失敗${exit}`, "failed", action);
+      const text = `${name} の確認 失敗${exit}${reasonSuffix(event)}`;
+      return divider(event, text, "failed", action);
     }
     case "verify.started":
+    case "verify.waiting":
       return logItem(event);
   }
   return INTERNAL_EVENTS.has(event.kind) ? logItem(event) : notice(event);
@@ -593,17 +605,15 @@ function threadEvent(
   switch (event.kind) {
     case "preview.requested":
       return [divider(event, "画面の撮影を依頼しました")];
+    case "preview.waiting":
+      return [divider(event, "ほかの検査が終わるまで、画面の検査の開始を待っています", "pending")];
     case "preview.started":
       return [divider(event, "画面の検査を開始しました。撮影結果を待っています", "pending")];
     case "preview.finished":
       if (event.ok === true)
         return [message({ ...event, text: "画面の検査に通り、撮影しました" }, "途中撮影")];
       return [
-        divider(
-          event,
-          "画面を撮影できませんでした" + clip(reasonSuffix(event), 240),
-          "failed",
-        ),
+        divider(event, "画面を撮影できませんでした" + clip(reasonSuffix(event), 240), "failed"),
       ];
     case "file.put":
       // The result already includes the image. Keep the shelf receipt in the detailed log.
@@ -636,6 +646,10 @@ function threadEvent(
       );
       return items;
     }
+    case "card.withdrawn":
+      return [
+        divider(event, `質問 ${String(event.card)} を取り下げました${reasonSuffix(event)}`),
+      ];
     case "report": {
       const state = String(event.state ?? "");
       if (!REPORT_DIVIDER_STATES.has(state)) return [logItem(event)];

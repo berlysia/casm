@@ -2,13 +2,14 @@
 import type { SessionRecord } from "../state.ts";
 import type { Worktree } from "../worktree.ts";
 import { candidateDiff, mergeConflicts, missingUiImage } from "./adopt.ts";
+import { verifyWaitOf } from "./verify.ts";
 import { rejectionDetail } from "./thread-state.ts";
 import { approvedDelivery } from "./delivery-state.ts";
 import { git, hasOrigin, isSshLocked, latestBase, repoGit, resumeLocationProblem } from "./git.ts";
 import type { SshGate } from "./ssh-watch.ts";
 import type { Event, NewEvent, ProjectConfig } from "./store.ts";
 import type { ThreadView } from "./types.ts";
-import { verifyConfig, verifyKey, verifyOf } from "./verify.ts";
+import { movedDuringCheck, verifyConfig, verifyKey, verifyOf } from "./verify.ts";
 
 type Conflict = { branch: string; base: string; tree: Worktree };
 
@@ -16,7 +17,9 @@ function reviewBranch(events: Event[], thread: string, config: ProjectConfig) {
   return String(
     events.findLast(
       (e) => e.thread === thread && (e.kind === "thread.created" || e.kind === "thread.base"),
-    )?.defaultBranch ?? config.defaultBranch ?? "main",
+    )?.defaultBranch ??
+      config.defaultBranch ??
+      "main",
   );
 }
 
@@ -61,6 +64,9 @@ export function reviewHook(
       (e) => e.about === thread && (e.kind === "verify.started" || e.kind === "verify.skipped"),
     );
     if (check?.state === "running") return { kind: "wait" };
+    // The check of this head waits for another host check to finish.
+    const waiting = verifyWaitOf(events, thread);
+    if (waiting && waiting.approval === undefined) return { kind: "wait" };
     if (
       !check ||
       check.commit !== tree.head ||
@@ -69,6 +75,9 @@ export function reviewHook(
     )
       return { kind: "escalate", reason: "最新の作業枝に対応する検証結果を確認できません" };
     captureDeferred = verify.screenshot === true && check.state === "skipped";
+    // Not the worker's fault: report it instead of spending an automatic return.
+    if (check.state === "failed" && movedDuringCheck(events, run.seq))
+      return { kind: "escalate", reason: check.reason ?? "検査中に作業枝が進みました" };
     if (check.state === "failed")
       problems.push(
         `verify 失敗（exit ${check.exitCode}） ${check.reason ?? ""}\n${check.tail?.slice(-1500) ?? ""}`,
@@ -124,7 +133,10 @@ export function reviewHook(
   }
   if (problems.length) return { kind: "return", reason: problems.join("\n") };
   if (captureDeferred)
-    return { kind: "escalate", reason: "外部資料を参照したため、検査と撮影には納品案の承認が必要です" };
+    return {
+      kind: "escalate",
+      reason: "外部資料を参照したため、検査と撮影には納品案の承認が必要です",
+    };
   // A future prereview can return the same decision here, before the locked append.
   return { kind: "pass" };
 }
