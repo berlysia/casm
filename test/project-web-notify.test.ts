@@ -5,6 +5,7 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { COORD, appendEvents, policyOf, readConfig, setPolicy } from "../src/project/store.ts";
+import type { NewEvent } from "../src/project/store.ts";
 import { requireRecord } from "../src/run.ts";
 import { saveRecord } from "../src/state.ts";
 import { parentRecord } from "./helpers.ts";
@@ -114,7 +115,10 @@ for (const hold of [null, "human", "agent"] as const)
       { ...report("review_ready"), casmId: turn.casmId },
     ]);
     await notifyOnce(dir, config, r.send);
-    assert.deepEqual(r.sent.map((s) => s.body.split(" — ")[0]), hold ? ["demo: 確認待ち"] : []);
+    assert.deepEqual(
+      r.sent.map((s) => s.body.split(" — ")[0]),
+      hold ? ["demo: 確認待ち"] : [],
+    );
     appendEvents(dir, "demo", () => [
       {
         kind: "thread.reviewed",
@@ -133,10 +137,16 @@ for (const hold of [null, "human", "agent"] as const)
 
 // Threads that stay out of automatic delivery keep their review notice, including while the hub
 // merges the default branch into the worktree before approval (the delivery owner is the hub).
-const kept: Record<string, { manual?: true; unauthorized?: true; events: object[] }> = {
+const kept: Record<string, { manual?: true; unauthorized?: true; events: NewEvent[] }> = {
   directTainted: {
     events: [
-      { kind: "turn.finished", origin: "hub", status: "done", tainted: true, taintSource: "direct" },
+      {
+        kind: "turn.finished",
+        origin: "hub",
+        status: "done",
+        tainted: true,
+        taintSource: "direct",
+      },
     ],
   },
   manual: { manual: true, events: [] },
@@ -183,12 +193,23 @@ for (const [name, { manual, unauthorized, events }] of Object.entries(kept))
         { ...turn, kind: "state", origin: "agent", state: "review_ready" },
         { ...turn, kind: "turn.finished", origin: "hub", status: "done" },
         ...(preparing
-          ? [{ ...turn, kind: "delivery.progress", origin: "hub", stage: "updating", base: "base" }]
+          ? [
+              {
+                ...turn,
+                kind: "delivery.progress",
+                origin: "hub" as const,
+                stage: "updating",
+                base: "base",
+              },
+            ]
           : []),
         { ...report("review_ready"), casmId: turn.casmId },
       ]);
       await notifyOnce(dir, config, r.send);
-      assert.deepEqual(r.sent.map((s) => s.body.split(" — ")[0]), ["demo: 確認待ち"]);
+      assert.deepEqual(
+        r.sent.map((s) => s.body.split(" — ")[0]),
+        ["demo: 確認待ち"],
+      );
     });
 
 test("a thread fit for automatic delivery has no review notice while the hub prepares", async (t) => {
@@ -281,10 +302,10 @@ test("a no-question report covers the worker stop exposed after SSH unlock", asy
   setHubSsh(box.dir, null);
   appendEvents(box.dir, "demo", () => [{ ...turn, kind: "post", origin: "agent", text: "ok" }]);
   await notifyOnce(box.dir, config, r.send, { now: () => Date.now() + 2 * RATE_MS });
-  assert.deepEqual(r.sent.map((s) => s.body.split(" — ")[0]), [
-    "demo: SSH 鍵の解錠を待っています",
-    "demo: 連絡待ち",
-  ]);
+  assert.deepEqual(
+    r.sent.map((s) => s.body.split(" — ")[0]),
+    ["demo: SSH 鍵の解錠を待っています", "demo: 連絡待ち"],
+  );
 });
 
 test("only an exact coordinator question in this pass covers a reply", async (t) => {
@@ -297,7 +318,10 @@ test("only an exact coordinator question in this pass covers a reply", async (t)
   await run(0);
   appendEvents(box.dir, "demo", () => [reply, card]);
   await run(1);
-  assert.deepEqual(r.sent.map((s) => s.body), ["demo: カード — 調整役"]);
+  assert.deepEqual(
+    r.sent.map((s) => s.body),
+    ["demo: カード — 調整役"],
+  );
   appendEvents(box.dir, "demo", () => [card, reply, { ...reply, text: reply.text + " 追記" }]);
   await run(2 * RATE_MS);
   assert.equal(r.sent.length, 3);
