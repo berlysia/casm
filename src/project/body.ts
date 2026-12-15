@@ -79,14 +79,31 @@ export function postLines(
       ]
     : kept;
 }
-// The last notice of this kind to the same recipient about the same thread, before `seq`.
-function previousReport(all: Event[], recipient: unknown, about: unknown, seq: number): number {
-  return (
+// Up to where the recipient already has the posts of `about`, before `seq`: the last notice of
+// this kind to it about that thread, or the dependency results quoted in its brief at start.
+export function previousReport(
+  all: Event[],
+  recipient: unknown,
+  about: unknown,
+  seq: number,
+): number {
+  const reported =
     all.findLast(
       (e) => e.kind === "report" && e.thread === recipient && e.about === about && e.seq < seq,
-    )?.seq ?? 0
+    )?.seq ?? 0;
+  const handed = all.findLast(
+    (e) =>
+      e.kind === HANDED &&
+      e.thread === recipient &&
+      Array.isArray(e.after) &&
+      e.after.includes(about) &&
+      e.seq < seq,
   );
+  return Math.max(reported, typeof handed?.upTo === "number" ? handed.upTo : 0);
 }
+// Written when a waiting thread starts with its dependencies' posts up to `upTo` in its brief. It
+// is no input and no state, so it stays out of the visible ledger (derive.ts KNOWN).
+export const HANDED = "thread.handed";
 export function mergedLine(event: Event | undefined): string | null {
   const merged = event?.merged as
     | { branch: string; into: string; commit: string }
