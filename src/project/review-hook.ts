@@ -1,17 +1,29 @@
 // Evaluate a finished turn outside the ledger lock. Only a pass may enter prereview.
+import type { SessionRecord } from "../state.ts";
 import type { Worktree } from "../worktree.ts";
 import { candidateDiff, mergeConflicts, missingUiImage } from "./adopt.ts";
 import { approvedDelivery } from "./delivery-state.ts";
-import { git, isSshLocked, latestBase } from "./git.ts";
+import { git, hasOrigin, isSshLocked, latestBase, repoGit, resumeLocationProblem } from "./git.ts";
 import type { SshGate } from "./ssh-watch.ts";
 import type { Event, NewEvent, ProjectConfig } from "./store.ts";
 import type { ThreadView } from "./types.ts";
 import { verifyConfig, verifyKey, verifyOf } from "./verify.ts";
 
+type Conflict = { branch: string; base: string; tree: Worktree };
+
+function reviewBranch(events: Event[], thread: string, config: ProjectConfig) {
+  return String(
+    events.findLast(
+      (e) => e.thread === thread && (e.kind === "thread.created" || e.kind === "thread.base"),
+    )?.defaultBranch ?? config.defaultBranch ?? "main",
+  );
+}
+
 export type ReviewDecision =
   | { kind: "wait" }
   | { kind: "pass" }
-  | { kind: "return" | "escalate"; reason: string };
+  | { kind: "return"; reason: string; conflict?: Conflict }
+  | { kind: "escalate"; reason: string };
 
 export function returned(events: Event[], view: ThreadView) {
   return events.some(
@@ -75,16 +87,11 @@ export function reviewHook(
   if (tree && !tree.removed && !tree.error) {
     if (ssh?.blocked(thread)) return { kind: "wait" };
     try {
-      const branch =
-        events.findLast(
-          (e) => e.thread === thread && (e.kind === "thread.created" || e.kind === "thread.base"),
-        )?.defaultBranch ??
-        config.defaultBranch ??
-        "main";
+      const branch = reviewBranch(events, thread, config);
       const target = view.targetRef ?? "refs/heads/" + branch;
       const base =
         target === "refs/heads/" + branch
-          ? latestBase(tree.repo, String(branch), env)
+          ? latestBase(tree.repo, branch, env)
           : git(tree.repo, ["rev-parse", "--verify", target], env);
       const { paths, fork } = candidateDiff(tree.repo, tree.base, base, tree.head, env);
       if (!captureDeferred && missingUiImage(dir, project, thread, events, paths))
@@ -92,8 +99,15 @@ export function reviewHook(
           "UI 変更のラスタ画像が棚にありません。画面を撮り file.put で棚に置いてください。",
         );
       const conflicts = mergeConflicts(tree.repo, fork, base, tree.head, env);
-      if (conflicts)
+      if (conflicts) {
         problems.push(`${target}（${base}）との衝突: ${conflicts.join(", ").slice(0, 1500)}`);
+        if (target === "refs/heads/" + branch)
+          return {
+            kind: "return",
+            reason: problems.join("\n"),
+            conflict: { branch, base, tree: { ...tree } },
+          };
+      }
     } catch (error) {
       if (ssh && isSshLocked(error)) {
         ssh.wait(thread, error);
@@ -109,6 +123,56 @@ export function reviewHook(
   return { kind: "pass" };
 }
 
+// Both locks are held. Use only the fetched object, never fetch under the ledger lock.
+function expandConflict(conflict: Conflict, record: SessionRecord, env: NodeJS.ProcessEnv) {
+  const { branch, base, tree } = conflict;
+  const { path, repo, head } = tree;
+  const current = record.worktree;
+  if (
+    record.mode !== "worktree" ||
+    record.cloud ||
+    record.status !== "done" ||
+    !current ||
+    current.removed ||
+    current.error ||
+    current.path !== path ||
+    current.repo !== repo ||
+    current.head !== head ||
+    current.branch !== tree.branch ||
+    current.branch !== "casm/" + record.casmId.slice(0, 8) ||
+    resumeLocationProblem(record, (cwd, args) => repoGit(cwd, args, env))
+  )
+    return false;
+  const ref = (hasOrigin(repo, env) ? "refs/remotes/origin/" : "refs/heads/") + branch;
+  if (
+    git(repo, ["rev-parse", "--verify", ref], env) !== base ||
+    git(path, ["rev-parse", "HEAD"], env) !== head ||
+    repoGit(path, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], env).status !== 1 ||
+    git(path, ["status", "--porcelain", "--untracked-files=all"], env)
+  )
+    return false;
+  const merge = repoGit(
+    path,
+    [
+      "-c",
+      "rerere.enabled=false",
+      "merge",
+      "--no-ff",
+      "--no-commit",
+      "--no-autostash",
+      "--no-overwrite-ignore",
+      base,
+    ],
+    env,
+  );
+  return (
+    merge.status === 1 &&
+    git(path, ["rev-parse", "MERGE_HEAD"], env) === base &&
+    git(path, ["rev-parse", "HEAD"], env) === head &&
+    !!git(path, ["ls-files", "-u"], env)
+  );
+}
+
 // Share the normal wake budget. A queued return is also the durable per-turn receipt.
 export function reviewEvents(
   decision: ReviewDecision,
@@ -116,6 +180,8 @@ export function reviewEvents(
   events: Event[],
   view: ThreadView,
   config: ProjectConfig,
+  record: SessionRecord | null,
+  env: NodeJS.ProcessEnv,
 ): NewEvent[] {
   if (decision.kind === "wait") return [];
   const verifySeq = verifyConfig(config) ? verifyOf(events, view.thread)?.seq : undefined;
@@ -133,7 +199,42 @@ export function reviewEvents(
     view.autonomousWakes >= config.autonomy.coordinatorTurns
   )
     return [{ ...report, verifySeq, reviewIssue: decision.reason }];
+  const { conflict } = decision;
+  const next: NewEvent[] = [];
+  if (conflict) {
+    const issue = [
+      { ...report, verifySeq, reviewIssue: decision.reason + "\n衝突の自動展開を見送りました" },
+    ];
+    if (
+      !record ||
+      !view.handle ||
+      view.casmId !== record.casmId ||
+      view.handedTo ||
+      view.delivery?.stage === "conflict" ||
+      (view.targetRef && view.targetRef !== "refs/heads/" + conflict.branch) ||
+      view.tainted ||
+      view.directTainted ||
+      approvedDelivery(events, view.thread) ||
+      verifyOf(events, view.thread)?.state === "running" ||
+      reviewBranch(events, view.thread, config) !== conflict.branch
+    )
+      return issue;
+    try {
+      if (!expandConflict(conflict, record, env)) return issue;
+    } catch {
+      return issue;
+    }
+    next.push({
+      kind: "delivery.progress",
+      origin: "hub",
+      thread: view.thread,
+      stage: "conflict",
+      head: conflict.tree.head,
+      base: conflict.base,
+    });
+  }
   return [
+    ...next,
     {
       kind: "message",
       origin: "hub",
@@ -142,7 +243,9 @@ export function reviewEvents(
       reviewReturn: true,
       casmId: view.casmId,
       turn: view.turns,
-      text: decision.reason,
+      text: conflict
+        ? "既定の枝との衝突を worktree に展開しました。\n" + decision.reason
+        : decision.reason,
       tainted: view.tainted,
     },
   ];
