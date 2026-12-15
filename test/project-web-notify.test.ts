@@ -115,10 +115,7 @@ for (const hold of [null, "human", "agent"] as const)
       { ...report("review_ready"), casmId: turn.casmId },
     ]);
     await notifyOnce(dir, config, r.send);
-    assert.deepEqual(
-      r.sent.map((s) => s.body.split(" — ")[0]),
-      hold ? ["demo: 確認待ち"] : [],
-    );
+    assert.deepEqual(r.sent.map((s) => s.body.split(" — ")[0]), hold ? ["demo: 確認待ち"] : []);
     appendEvents(dir, "demo", () => [
       {
         kind: "thread.reviewed",
@@ -302,10 +299,10 @@ test("a no-question report covers the worker stop exposed after SSH unlock", asy
   setHubSsh(box.dir, null);
   appendEvents(box.dir, "demo", () => [{ ...turn, kind: "post", origin: "agent", text: "ok" }]);
   await notifyOnce(box.dir, config, r.send, { now: () => Date.now() + 2 * RATE_MS });
-  assert.deepEqual(
-    r.sent.map((s) => s.body.split(" — ")[0]),
-    ["demo: SSH 鍵の解錠を待っています", "demo: 連絡待ち"],
-  );
+  assert.deepEqual(r.sent.map((s) => s.body.split(" — ")[0]), [
+    "demo: SSH 鍵の解錠を待っています",
+    "demo: 連絡待ち",
+  ]);
 });
 
 test("only an exact coordinator question in this pass covers a reply", async (t) => {
@@ -318,10 +315,7 @@ test("only an exact coordinator question in this pass covers a reply", async (t)
   await run(0);
   appendEvents(box.dir, "demo", () => [reply, card]);
   await run(1);
-  assert.deepEqual(
-    r.sent.map((s) => s.body),
-    ["demo: カード — 調整役"],
-  );
+  assert.deepEqual(r.sent.map((s) => s.body), ["demo: カード — 調整役"]);
   appendEvents(box.dir, "demo", () => [card, reply, { ...reply, text: reply.text + " 追記" }]);
   await run(2 * RATE_MS);
   assert.equal(r.sent.length, 3);
