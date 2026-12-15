@@ -1,3 +1,4 @@
+import { readRecord, saveRecord } from "../src/state.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -221,4 +222,33 @@ test("direct verifies the combined tree before publishing an advanced base", asy
   assert.equal(w.view().delivery?.stage, "review");
   assert.equal(git(w.repo, "--git-dir=" + w.bare, "rev-parse", "trunk"), tip);
   assert.equal(git(w.tree.path, "rev-parse", "HEAD"), p.head);
+});
+
+test("direct rejects clean merges touching different lines of the same file", async (t) => {
+  const w = await fixture(t);
+  direct(w);
+  const text = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
+  const edit = (path: string, content: string) => {
+    writeFileSync(join(path, "shared"), content);
+    git(path, "add", "shared");
+    git(path, "commit", "-m", "edit shared");
+  };
+  edit(w.other, text);
+  git(w.other, "push", "origin", "trunk");
+  w.plan();
+  edit(w.tree.path, text.replace("one", "ONE"));
+  const record = readRecord(w.dir, w.casmId);
+  record.worktree!.head = git(w.tree.path, "rev-parse", "HEAD");
+  saveRecord(w.dir, record);
+  const plan = w.plan();
+  w.approve(plan.id);
+  edit(w.other, text.replace("seven", "SEVEN"));
+  git(w.other, "push", "origin", "trunk");
+  w.run();
+  assert.match(w.view().delivery?.reason ?? "", /重な/);
+  assert.equal(w.events().at(-1)?.invalidated, true);
+  assert.equal(git(w.tree.path, "rev-parse", "HEAD"), plan.head);
+  const next = w.plan();
+  assert.notEqual(next.head, plan.head);
+  assert.throws(() => w.approve(plan.id), /納品案/);
 });

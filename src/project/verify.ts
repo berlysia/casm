@@ -144,7 +144,7 @@ export function needsVerifyApproval(view: ThreadView, config: ProjectConfig, eve
   return view.directTainted || (view.tainted && !autoAuthorized(config, events));
 }
 
-// A person's delivery approval covers only the displayed command and snapshot.
+// Bind the configured command to the approval and each isolated run to the effective commit.
 // Use the same isolated checkout as integration verification, before any publication.
 export function approvedHeadVerify(
   dir: string,
@@ -154,14 +154,16 @@ export function approvedHeadVerify(
   plan: DeliveryPlan,
   env: NodeJS.ProcessEnv,
 ): string {
-  const verify = verifyConfig(readConfig(dir, project));
-  const key = approvedKey(plan);
-  if (
-    !verify ||
-    approval.origin !== "human" ||
-    approval.auto ||
-    key !== verifyKey(verify)
-  )
+  const config = readConfig(dir, project);
+  const verify = verifyConfig(config);
+  const external = needsVerifyApproval(
+    threadView(dir, project, thread),
+    config,
+    readEvents(dir, project),
+  );
+  if (!plan.hostVerify && !config.verify && approval.verifyKey === null) return "passed";
+  const key = plan.hostVerify ? approvedKey(plan) : external ? undefined : approval.verifyKey;
+  if (!verify || approval.origin !== "human" || approval.auto || key !== verifyKey(verify))
     return "ホスト検査の設定が変わりました。納品案を再確認してください";
   const events = readEvents(dir, project);
   const started = events.findLast(
@@ -286,7 +288,11 @@ export function startVerifies(
     if (commit === null) continue;
     const latest = readEvents(dir, project);
     const approval = approvedDelivery(latest, view.thread);
-    if (approval && latest.some((e) => e.kind === "verify.started" && e.approval === approval.seq))
+    if (
+      approval &&
+      (latest.some((e) => e.kind === "verify.started" && e.approval === approval.seq) ||
+        (approval.plan as DeliveryPlan).head !== commit)
+    )
       continue;
     const outside = needsVerifyApproval(view, config, latest);
     const last = latest.findLast(
@@ -301,7 +307,11 @@ export function startVerifies(
     )
       continue;
     if (verifyOf(latest, view.thread)?.state === "running") continue;
-    const holdForReview = view.state === "review_ready" && !approval && !reviewReport(latest, view);
+    const holdForReview =
+      view.state === "review_ready" &&
+      !approval &&
+      !view.delivery?.syncedHeads &&
+      !reviewReport(latest, view);
     if (outside) {
       appendEvents(dir, project, () => [
         {
