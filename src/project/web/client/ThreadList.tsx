@@ -89,7 +89,9 @@ function ThreadRow({ t }: { t: ThreadView }) {
         className={`thread-row${selected ? " is-selected" : ""}${!label && attention ? " needs-you" : ""}`}
       >
         <div className="thread-row-head">
-          <span className="thread-row-title">{t.title || t.thread}</span>
+          <span className="thread-row-title">
+            {t.title ? <Phrases text={t.title} /> : <IdText text={t.thread} />}
+          </span>
           {cards > 0 && <span className="badge badge-alert">質問 {cards}</span>}
         </div>
         <div className="thread-row-meta">
