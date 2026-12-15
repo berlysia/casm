@@ -9,6 +9,7 @@ import {
   turnRejection,
 } from "./thread-state.ts";
 import { isNotice } from "./message-source.ts";
+import { independentReview, independentReviewLabel } from "./independent-review.ts";
 import { queueIndex } from "./queue-state.ts";
 import {
   approvedDelivery,
@@ -771,10 +772,19 @@ export function decisionsOf(
               view.state === "review_ready" &&
               (policy.delivery.mode === "manual" || view.deliveryHold || gate)))))
     ) {
-      const reason =
+      // Shown, not enforced: the person may still approve held work nobody else has checked.
+      const review = independentReview(events, view);
+      const base = describeReason(
+        view,
         delivery.reason ??
-        (view.deliveryHold && automaticBlock(view)) ??
-        (policy.delivery.mode === "auto" && gate ? String(gate.reason) : delivery.next);
+          (view.deliveryHold && automaticBlock(view)) ??
+          (policy.delivery.mode === "auto" && gate ? String(gate.reason) : delivery.next),
+        pending,
+      );
+      const reason =
+        review && (review.state === "missing" || review.state === "requested")
+          ? base + "　" + independentReviewLabel(review)
+          : base;
       // filesOf leaves out what must not stand as delivery evidence, like in-progress previews.
       const images = filesOf(events, thread)
         .filter((path) => IMAGE.test(path))
@@ -786,7 +796,7 @@ export function decisionsOf(
         id: "delivery:" + thread,
         thread,
         title,
-        reason: describeReason(view, reason, pending),
+        reason,
         stage: delivery.stage,
       });
     } else if (
