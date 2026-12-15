@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { wakeBody } from "../src/project/body.ts";
+import { cardsOf, deriveThread } from "../src/project/derive.ts";
 import { wakeDecision } from "../src/project/diagnostics.ts";
 import { runHub } from "../src/project/hub.ts";
 import { say } from "../src/project/human.ts";
@@ -219,4 +221,62 @@ test("the hub wakes the coordinator for a start, uncounted, and lets an end ride
   say(box.dir, "demo", "続き", {}, human, false);
   assert.equal(await cycle(), 1);
   assert.match(box.logs().at(-1)!.args.at(-1)!, /詰まりの兆候が解消: 納品が同じ理由で止まり続けています/);
+});
+
+test("a wake that mixes a stall signal with other input counts once toward the limit", () => {
+  const base = { v: 1, at: at(0), origin: "hub" as const, thread: "coord" };
+  let n = 0;
+  const events: Event[] = [
+    { ...base, seq: ++n, kind: "thread.created", role: "coordinator", casmId: "s", handle: "h" },
+    { ...base, seq: ++n, kind: "message", origin: "human", text: "進めて" },
+    { ...base, seq: ++n, kind: "delivered", seqs: [2], casmId: "s", turn: 1 },
+  ] as Event[];
+  const stall = () =>
+    ({ ...base, seq: ++n, kind: "stall.signal", phase: "start", sign: "gate", key: "k" + n }) as Event;
+  const report = () =>
+    ({ ...base, seq: ++n, kind: "report", origin: "agent", about: "t-1", state: "blocked" }) as Event;
+  const lookup = () => ({ ...base, seq: ++n, kind: "ledger.lookup", origin: "agent", query: "q" }) as Event;
+  const wake = (...inputs: Event[]) =>
+    events.push(...inputs, {
+      ...base,
+      seq: ++n,
+      kind: "delivered",
+      seqs: inputs.map((e) => e.seq),
+      casmId: "s",
+      turn: 2,
+    } as Event);
+  const count = () => deriveThread(events, "coord", () => null).autonomousWakes;
+  wake(stall());
+  assert.equal(count(), 0);
+  wake(stall(), report());
+  assert.equal(count(), 1);
+  // A stall signal riding with a lookup does not make the wake free either, even with
+  // free lookups left: the mix counts once.
+  wake(stall(), lookup());
+  assert.equal(count(), 2);
+  wake(lookup());
+  assert.equal(count(), 2);
+});
+
+test("the coordinator's wake body carries a stall signal's text exactly once", () => {
+  const start = ev("stall.signal", {
+    thread: "coord",
+    phase: "start",
+    sign: "gate",
+    key: "gate:t-1",
+    targets: ["t-1"],
+    reason: "納品が同じ理由で 12 分止まっています",
+  });
+  const report = ev("report", { thread: "coord", about: "t-1", state: "blocked", origin: "agent" });
+  const events = [start, report];
+  const views = new Map([
+    ["coord", coord],
+    ["t-1", view({ title: "検索の修正" })],
+  ]);
+  const body = wakeBody("demo", "coord", [start, report], cardsOf(events), views, events);
+  const times = (pattern: RegExp) => body.text.match(new RegExp(pattern, "g"))?.length ?? 0;
+  assert.equal(times(/詰まりの兆候/), 1);
+  assert.equal(times(/帳簿から hub が計算した兆候です/), 1);
+  assert.equal(times(/納品が同じ理由で 12 分止まっています/), 1);
+  assert.equal(times(new RegExp(`\\[seq ${start.seq}\\]`)), 1);
 });
