@@ -83,7 +83,7 @@ import { reviewEvents, reviewHook, returned } from "./review-hook.ts";
 import { coordinationCheck } from "./coordination.ts";
 import { missingRelays } from "./relay.ts";
 import { startPreviews } from "./preview.ts";
-import { startVerifies, verifyConfig, verifyOf } from "./verify.ts";
+import { retryAsked, startVerifies, verifyConfig, verifyOf } from "./verify.ts";
 import { collectClaims, retractStale, steerRunning } from "./steer.ts";
 
 export type HubOptions = Limits & {
@@ -834,7 +834,9 @@ async function prepare(
       project,
       config,
       review.list.filter(
-        (view) => !unchanged.has(view.thread) && verifyCandidate(view, review.events),
+        (view) =>
+          !unchanged.has(view.thread) &&
+          (verifyCandidate(view, review.events) || retryAsked(view, review.events)),
       ),
     );
     try {

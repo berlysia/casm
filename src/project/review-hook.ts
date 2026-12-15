@@ -78,6 +78,26 @@ export function reviewHook(
     // Not the worker's fault: report it instead of spending an automatic return.
     if (check.state === "failed" && movedDuringCheck(events, run.seq))
       return { kind: "escalate", reason: check.reason ?? "検査中に作業枝が進みました" };
+    // The branch is unchanged and so is the result: another return would repeat the same words.
+    // The coordinator decides whether to retry the check or what to ask the thread.
+    if (
+      check.state === "failed" &&
+      events.some(
+        (e) =>
+          e.kind === "message" &&
+          e.origin === "hub" &&
+          e.reviewReturn === true &&
+          e.thread === thread &&
+          e.verifySeq === check.seq,
+      )
+    )
+      return {
+        kind: "escalate",
+        reason:
+          "同じ検査結果ですでに一度差し戻しました。作業枝は変わっていません。" +
+          "枝の変更と関係ない失敗なら検査のやり直し（verify.retry）を、そうでなければ担当への直しの依頼を判断してください。\n" +
+          `verify 失敗（exit ${check.exitCode}） ${check.reason ?? ""}`,
+      };
     if (check.state === "failed")
       problems.push(
         `verify 失敗（exit ${check.exitCode}） ${check.reason ?? ""}\n${check.tail?.slice(-1500) ?? ""}`,
@@ -261,6 +281,8 @@ export function reviewEvents(
       reviewReturn: true,
       casmId: view.casmId,
       turn: view.turns,
+      // The check this return rests on, so the same result never returns the thread twice.
+      ...(verifySeq !== undefined && { verifySeq }),
       text: conflict
         ? "既定の枝との衝突を worktree に展開しました。\n" + decision.reason
         : decision.reason,

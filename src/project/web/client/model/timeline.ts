@@ -486,10 +486,23 @@ function coordinatorEvent(
       const action = { kind: "thread", thread, label: name } as const;
       if (event.kind === "verify.skipped")
         return divider(event, `${name} の確認は未実行`, "failed", action);
-      if (event.ok === true) return divider(event, `${name} の確認 通過`, "ok", action);
+      // A retried run says so, so a pass after a failure is never read as the first result.
+      const again = typeof event.retry === "number" ? "（やり直し）" : "";
+      if (event.ok === true)
+        return divider(event, `${name} の確認${again} 通過`, "ok", action);
       const exit = event.exitCode == null ? "" : `（exit ${event.exitCode}）`;
-      const text = `${name} の確認 失敗${exit}${reasonSuffix(event)}`;
+      const text = `${name} の確認${again} 失敗${exit}${reasonSuffix(event)}`;
       return divider(event, text, "failed", action);
+    }
+    case "verify.retry": {
+      const thread = String(event.about);
+      const name = owners.get(thread)?.title || thread;
+      return divider(
+        event,
+        `調整役が ${name} の確認のやり直しを頼みました（${String(event.commit).slice(0, 8)}、前回の失敗 seq ${String(event.failed)}）${reasonSuffix(event)}`,
+        "pending",
+        { kind: "thread", thread, label: name },
+      );
     }
     case "verify.started":
     case "verify.waiting":

@@ -1,0 +1,324 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { eventBody } from "../src/project/body.ts";
+import { cardsOf, deriveAll, visible } from "../src/project/derive.ts";
+import { runHub } from "../src/project/hub.ts";
+import { ingestTurn } from "../src/project/ingest.ts";
+import { check } from "../src/project/protocol.ts";
+import { reviewEvents, reviewHook } from "../src/project/review-hook.ts";
+import { append, projectPath, readEvents } from "../src/project/store.ts";
+import type { Event, ProjectConfig } from "../src/project/store.ts";
+import { coordinatorRejection } from "../src/project/thread-state.ts";
+import { newThread, recordLookup, threadView } from "../src/project/thread.ts";
+import type { ThreadView } from "../src/project/types.ts";
+import { pendingRetry, retryProblem, verifyKey, verifyOf } from "../src/project/verify.ts";
+import { requireRecord } from "../src/run.ts";
+import { readRecord, saveRecord } from "../src/state.ts";
+import { parentRecord } from "./helpers.ts";
+import { hubOnce, projectBox, settle } from "./project-helpers.ts";
+
+const IDENTITY = {
+  GIT_AUTHOR_NAME: "t",
+  GIT_AUTHOR_EMAIL: "t@example.com",
+  GIT_COMMITTER_NAME: "t",
+  GIT_COMMITTER_EMAIL: "t@example.com",
+};
+Object.assign(process.env, IDENTITY);
+const READY = '終えた\n@casm {"kind":"state","state":"review_ready"}';
+const HEAD = "a".repeat(40);
+const KEY = verifyKey({ command: ["k"] });
+const CONFIG = { verify: { command: ["k"] } } as unknown as ProjectConfig;
+
+function view(extra: Partial<ThreadView> = {}): ThreadView {
+  return {
+    thread: "t-00000001",
+    casmId: "c",
+    turns: 1,
+    state: "review_ready",
+    tainted: false,
+    directTainted: false,
+    ...extra,
+  } as unknown as ThreadView;
+}
+function failedCheck(extra: Record<string, unknown> = {}): Event[] {
+  return [
+    {
+      seq: 1,
+      kind: "verify.started",
+      about: "t-00000001",
+      commit: HEAD,
+      commandKey: KEY,
+      ...extra,
+    },
+    {
+      seq: 2,
+      kind: "verify.finished",
+      about: "t-00000001",
+      started: 1,
+      ok: false,
+      exitCode: null,
+      reason: "timed out after 900s",
+    },
+  ] as unknown as Event[];
+}
+const retried = (seq: number, commit = HEAD) =>
+  ({
+    seq,
+    kind: "verify.retry",
+    about: "t-00000001",
+    commit,
+    commandKey: KEY,
+    failed: 2,
+    reason: "時間切れ",
+  }) as unknown as Event;
+
+test("the retry line needs a thread, a full head and a one-line reason, for the coordinator only", () => {
+  const ok = { kind: "verify.retry", thread: "t-00000001", head: HEAD, reason: "時間切れ" };
+  assert.deepEqual(check(ok, "coordinator"), ok);
+  assert.equal(check(ok, "thread"), "verify.retry is not allowed for a thread");
+  assert.equal(check({ ...ok, head: "abc1234" }, "coordinator"), "bad head: length 7 (40-64)");
+  assert.equal(check({ ...ok, head: "G".repeat(40) }, "coordinator"), "bad head: full commit hash");
+  assert.equal(check({ ...ok, reason: "  " }, "coordinator"), "bad reason: blank");
+  assert.equal(check({ ...ok, reason: "一\n二" }, "coordinator"), "newline not allowed in reason");
+  assert.equal(
+    check({ ...ok, reason: "長".repeat(301) }, "coordinator"),
+    "bad reason: length 301 (1-300)",
+  );
+  const missing = { kind: "verify.retry", thread: "t-00000001", head: HEAD };
+  assert.equal(check(missing, "coordinator"), "missing reason");
+});
+
+test("only the latest failed check of the current head may be retried, once per commit and command", () => {
+  const events = failedCheck();
+  const accepted = retryProblem(events, view(), HEAD, HEAD, CONFIG);
+  assert.equal(typeof accepted, "object");
+  assert.equal((accepted as { failed: Event }).failed.seq, 2);
+  assert.equal((accepted as { commandKey: string }).commandKey, KEY);
+
+  assert.equal(retryProblem(events, view(), HEAD, "b".repeat(40), CONFIG), "stale verify head");
+  assert.equal(retryProblem(events, view(), HEAD, null, CONFIG), "stale verify head");
+  assert.equal(retryProblem(events, view({ state: "working" }), HEAD, HEAD, CONFIG), "thread busy");
+  const none = {} as ProjectConfig;
+  assert.equal(retryProblem(events, view(), HEAD, HEAD, none), "verify not configured");
+  // The command changed since the failure: the hub checks the new command by itself.
+  const other = { verify: { command: ["other"] } } as unknown as ProjectConfig;
+  assert.equal(retryProblem(events, view(), HEAD, HEAD, other), "no failed verify for head");
+  // External material: the check runs only after the person's approval.
+  assert.equal(
+    retryProblem(events, view({ directTainted: true, tainted: true }), HEAD, HEAD, CONFIG),
+    "verify needs approval",
+  );
+  // A pass, a run still going and an approval-bound check are not retried.
+  const passed = [...events];
+  passed[1] = { ...passed[1]!, ok: true } as Event;
+  assert.equal(retryProblem(passed, view(), HEAD, HEAD, CONFIG), "no failed verify for head");
+  assert.equal(retryProblem(events.slice(0, 1), view(), HEAD, HEAD, CONFIG), "verify running");
+  assert.equal(
+    retryProblem(failedCheck({ approval: 9 }), view(), HEAD, HEAD, CONFIG),
+    "no failed verify for head",
+  );
+  // Once asked, the same commit and command cannot be asked again, even after another failure.
+  const again = [
+    ...events,
+    retried(3),
+    {
+      seq: 4,
+      kind: "verify.started",
+      about: "t-00000001",
+      commit: HEAD,
+      commandKey: KEY,
+      retry: 3,
+    },
+    { seq: 5, kind: "verify.finished", about: "t-00000001", started: 4, ok: false, exitCode: 1 },
+  ] as unknown as Event[];
+  assert.equal(retryProblem(again, view(), HEAD, HEAD, CONFIG), "verify retry used");
+  for (const code of [
+    "verify retry used",
+    "stale verify head",
+    "verify needs approval",
+    "no failed verify for head",
+    "verify running",
+    "thread busy",
+    "verify not configured",
+  ])
+    assert.doesNotMatch(
+      coordinatorRejection({ reason: code, action: "verify.retry" } as unknown as Event),
+      new RegExp(code),
+    );
+});
+
+test("a retry is pending until a check starts after it, and only for its commit and command", () => {
+  const events = [...failedCheck(), retried(3)];
+  assert.equal(pendingRetry(events, "t-00000001", HEAD, KEY)?.seq, 3);
+  assert.equal(pendingRetry(events, "t-00000001", "b".repeat(40), KEY), null);
+  assert.equal(pendingRetry(events, "t-00000001", HEAD, '["other"]'), null);
+  const taken = [
+    ...events,
+    { seq: 4, kind: "verify.started", about: "t-00000001", commit: HEAD, commandKey: KEY },
+  ] as unknown as Event[];
+  assert.equal(pendingRetry(taken, "t-00000001", HEAD, KEY), null);
+});
+
+test("the same failed result never returns the thread twice; the coordinator decides instead", () => {
+  const events = failedCheck();
+  const tree = { head: HEAD, removed: false, error: "skip" } as never;
+  const first = reviewHook("", "demo", CONFIG, events, view(), tree, {});
+  assert.equal(first.kind, "return");
+  const [message] = reviewEvents(
+    first,
+    { kind: "report" } as never,
+    events,
+    view(),
+    { ...CONFIG, autonomy: { coordinatorTurns: 10 } } as unknown as ProjectConfig,
+    null,
+    {},
+  );
+  assert.equal(message?.reviewReturn, true);
+  // The return names the check it rests on.
+  assert.equal(message?.verifySeq, 2);
+  const later = [...events, { ...message!, seq: 3, thread: "t-00000001" } as unknown as Event];
+  const second = reviewHook("", "demo", CONFIG, later, view({ turns: 2 }), tree, {});
+  assert.equal(second.kind, "escalate");
+  assert.match((second as { reason: string }).reason, /同じ検査結果ですでに一度差し戻しました/);
+  assert.match((second as { reason: string }).reason, /verify\.retry/);
+  // A new result (another check) may be returned again.
+  const rechecked = [
+    ...later,
+    { seq: 4, kind: "verify.started", about: "t-00000001", commit: HEAD, commandKey: KEY },
+    { seq: 5, kind: "verify.finished", about: "t-00000001", started: 4, ok: false, exitCode: 1 },
+  ] as unknown as Event[];
+  const third = reviewHook("", "demo", CONFIG, rechecked, view({ turns: 2 }), tree, {});
+  assert.equal(third.kind, "return");
+});
+
+function configure(box: ReturnType<typeof projectBox>, verify: unknown): void {
+  const path = join(projectPath(box.dir, "demo"), "project.json");
+  writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), verify }));
+}
+async function nth(dir: string, thread: string, n: number): Promise<Event> {
+  for (let i = 0; i < 300; i++) {
+    const done = readEvents(dir, "demo").filter(
+      (e) => e.kind === "verify.finished" && e.about === thread,
+    );
+    if (done.length >= n) return done[n - 1]!;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("verify did not finish");
+}
+function coordinator(box: ReturnType<typeof projectBox>) {
+  const handle = parentRecord(box.dir, null);
+  const coord = requireRecord(box.dir, handle);
+  coord.project = { name: "demo", thread: "coord", role: "coordinator" };
+  coord.nativeId = coord.casmId;
+  coord.cwd = box.repo;
+  append(box.dir, "demo", {
+    kind: "thread.created",
+    origin: "hub",
+    thread: "coord",
+    role: "coordinator",
+    handle,
+    casmId: coord.casmId,
+  });
+  saveRecord(box.dir, coord);
+  return (proto: object) => {
+    const before = readEvents(box.dir, "demo").at(-1)!.seq;
+    assert.ok(
+      ingestTurn(box.dir, coord, "@casm " + JSON.stringify(proto), "done", null, false).ok,
+    );
+    return readEvents(box.dir, "demo").filter(
+      (e) => e.seq > before && (e.kind === "verify.retry" || e.kind === "protocol.rejected"),
+    );
+  };
+}
+
+test("a flaky failure is returned once, then retried on the coordinator's word and passes on the same commit", async () => {
+  const box = projectBox(IDENTITY);
+  const scratch = mkdtempSync(join(tmpdir(), "casm-retry-"));
+  try {
+    const marker = join(scratch, "ran");
+    // The first run fails like a timeout; later runs pass on the same commit.
+    configure(box, {
+      command: [
+        process.execPath,
+        "-e",
+        `const fs = require('node:fs');
+        if (!fs.existsSync(${JSON.stringify(marker)})) {
+          fs.writeFileSync(${JSON.stringify(marker)}, '');
+          fs.writeSync(2, 'slow test timed out');
+          process.exit(1);
+        }`,
+      ],
+    });
+    box.setResult(READY);
+    const created = await newThread(
+      box.dir,
+      { ...box.env, ...IDENTITY, FAKE_WRITE: "out.txt" },
+      { project: "demo", agent: "codex", brief: "書いて", origin: "human", mode: "worktree" },
+    );
+    const thread = created.thread;
+    await settle(box.dir);
+    await runHub(box.dir, box.env, hubOnce);
+    const first = await nth(box.dir, thread, 1);
+    assert.equal(first.ok, false);
+    // The worker is returned once and reports review_ready again without changing the branch.
+    for (let i = 0; i < 4; i++) {
+      await runHub(box.dir, box.env, hubOnce);
+      await settle(box.dir);
+    }
+    let events = readEvents(box.dir, "demo");
+    const returns = events.filter((e) => e.reviewReturn === true && e.thread === thread);
+    assert.equal(returns.length, 1);
+    assert.equal(returns[0]!.verifySeq, first.seq);
+    assert.equal(events.filter((e) => e.kind === "verify.started").length, 1);
+    const issue = events.findLast(
+      (e) => e.kind === "report" && e.about === thread && typeof e.reviewIssue === "string",
+    );
+    assert.match(String(issue?.reviewIssue), /同じ検査結果ですでに一度差し戻しました/);
+
+    const say = coordinator(box);
+    const head = readRecord(box.dir, threadView(box.dir, "demo", thread).casmId!).worktree!.head;
+    const [stale] = say({ kind: "verify.retry", thread, head: "b".repeat(40), reason: "時間切れ" });
+    assert.equal(stale?.kind, "protocol.rejected");
+    assert.equal(stale?.reason, "stale verify head");
+    const [asked] = say({ kind: "verify.retry", thread, head, reason: "時間切れで変更と無関係" });
+    assert.equal(asked?.kind, "verify.retry");
+    assert.equal(asked?.failed, first.seq);
+    assert.equal(asked?.commit, head);
+    // The limit is one per commit and command, counted from the request.
+    const [twice] = say({ kind: "verify.retry", thread, head, reason: "もう一度" });
+    assert.equal(twice?.reason, "verify retry used");
+
+    await runHub(box.dir, box.env, hubOnce);
+    const second = await nth(box.dir, thread, 2);
+    assert.equal(second.ok, true);
+    assert.equal(second.retry, asked!.seq);
+    events = readEvents(box.dir, "demo");
+    const started = events.find((e) => e.seq === second.started)!;
+    assert.equal(started.commit, head);
+    assert.equal(started.retry, asked!.seq);
+    assert.equal(started.holdForReview, false);
+    assert.equal(verifyOf(events, thread)!.state, "passed");
+    // The first failure stays in the ledger, and the result names it with the reason.
+    assert.ok(events.some((e) => e.seq === first.seq && e.ok === false));
+    const list = deriveAll(events, recordLookup(box.dir));
+    const views = new Map(list.map((v) => [v.thread, v]));
+    assert.ok(views.get("coord")!.undelivered.some((e) => e.seq === second.seq));
+    const body = eventBody(second, cardsOf(visible(events)), views, events);
+    assert.match(body.text, /: 通過/);
+    assert.match(body.text, /同じコミットのやり直し。理由: 時間切れで変更と無関係/);
+    assert.match(body.text, new RegExp(`前回の検査（seq ${first.seq}）は失敗（exit 1`));
+    // No third run on the same head.
+    await runHub(box.dir, box.env, hubOnce);
+    await settle(box.dir);
+    assert.equal(
+      readEvents(box.dir, "demo").filter((e) => e.kind === "verify.started").length,
+      2,
+    );
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+    box.cleanup();
+  }
+});

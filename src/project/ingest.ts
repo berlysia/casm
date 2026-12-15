@@ -13,6 +13,7 @@ import { feedbackReceipt } from "./feedback.ts";
 import { readOperation } from "./shared-read.ts";
 import { queueOperation, queueAction } from "./reroute.ts";
 import { approvedDelivery } from "./delivery-state.ts";
+import { retryProblem } from "./verify.ts";
 import { join } from "node:path";
 import { CLAIMED, names, readJson, steerDir, type Inbox } from "./steer-inbox.ts";
 import { messageControl } from "./queue-view.ts";
@@ -330,6 +331,37 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         turn: context.turn,
         head: fields.head,
         checks: fields.checks,
+      };
+    }
+    case "verify.retry": {
+      if (self !== COORD || context.record.project!.role !== "coordinator") return "調整役専用です";
+      const thread = String(fields.thread);
+      const problem = threadProblem(events, thread);
+      if (problem) return problem;
+      if (approvedDelivery(events, thread)) return "納品中です。別スレッドを起票してください";
+      const lookup = recordLookup(context.dir);
+      const view = deriveThread(events, thread, lookup);
+      const tree = view.casmId ? lookup(view.casmId)?.worktree : null;
+      const checked = retryProblem(
+        events,
+        view,
+        String(fields.head),
+        tree && !tree.removed ? tree.head : null,
+        readConfig(context.dir, context.record.project!.name),
+      );
+      if (typeof checked === "string") return checked;
+      return {
+        kind,
+        origin: "agent",
+        ...base(context),
+        from: COORD,
+        about: thread,
+        commit: fields.head,
+        commandKey: checked.commandKey,
+        // The failure this run is asked to repeat stays visible beside the retried result.
+        failed: checked.failed.seq,
+        reason: fields.reason,
+        tainted: context.tainted,
       };
     }
     case "thread.send": {
