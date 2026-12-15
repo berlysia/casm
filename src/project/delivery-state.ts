@@ -135,8 +135,33 @@ export function deliveryState(
     delivery.owner = "調整役";
     delivery.label = last ? "未納品（再確認待ち）" : "未納品（調整役の確認待ち）";
     delivery.next = "最新の作業結果を確認する";
+    if (last) delivery.recheck = recheckReason(mine, last.seq);
   }
   return delivery;
+}
+
+// What moved the branch away from the reviewed head, in the person's words. Read from the
+// receipts only, like the rest of the read model.
+export function recheckReason(mine: Event[], after: number): string {
+  const later = mine.filter((e) => e.seq > after);
+  // The worker's own report after a sync is a consequence; name the sync that started it.
+  const progress = (test: (e: Event) => boolean) =>
+    later.some((e) => e.kind === "delivery.progress" && test(e));
+  const updating = later.findLast((e) => e.kind === "delivery.progress" && e.stage === "updating");
+  const branch = String(
+    (updating?.plan as { defaultBranch?: unknown } | undefined)?.defaultBranch ?? "既定の枝",
+  );
+  const cause = later.findLast(breaksSync);
+  const why = progress((e) => e.invalidated === true)
+    ? "取り込みで承認した変更と違いが出たため"
+    : progress((e) => e.stage === "conflict")
+      ? branch + " との衝突を解消したため"
+      : progress((e) => e.mechanicalSync === false)
+        ? branch + " を取り込んだため"
+        : cause?.kind === "thread.target" || cause?.kind === "thread.base"
+          ? "納品先が変わったため"
+          : "作業枝が更新されたため";
+  return why + "、調整役が確認中です。終わったら承認できます";
 }
 
 function stageOf(

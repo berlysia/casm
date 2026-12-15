@@ -24,7 +24,7 @@ import type { AddressInfo, Socket } from "node:net";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { failure, keyedLockHeld } from "../../state.ts";
-import type { Failure } from "../../state.ts";
+import type { Failure, FailureWait } from "../../state.ts";
 import {
   attachmentIds,
   FILE_BYTES,
@@ -1655,13 +1655,16 @@ function reply(res: ServerResponse, status: number, body: unknown): void {
   });
   res.end(JSON.stringify(body ?? null));
 }
-function errorStatus(error: unknown): [number, { error: string }] {
+function errorStatus(error: unknown): [number, { error: string; wait?: FailureWait }] {
   if (error instanceof Forbidden) return [403, { error: "forbidden" }];
   if (error instanceof NotFound) return [404, { error: "not found" }];
   if (error instanceof WebAuthnError) return [400, { error: `passkey: ${error.message}` }];
   const code = (error as Failure).exitCode;
-  if (typeof code === "number")
-    return [code === 4 ? 409 : 400, { error: (error as Error).message }];
+  if (typeof code === "number") {
+    // A held session clears by itself; the window retries and words it without the handle.
+    const wait = (error as Failure).wait ?? ((error as Failure).lock ? "busy" : undefined);
+    return [code === 4 ? 409 : 400, { error: (error as Error).message, ...(wait && { wait }) }];
+  }
   return [500, { error: "internal error" }];
 }
 

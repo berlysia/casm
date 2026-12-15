@@ -6,6 +6,7 @@ import { readingPosition, rememberRow } from "./ChatScroll.tsx";
 import type { DeliveryOwner } from "./model/timeline.ts";
 import { VERDICTS } from "./model/status.ts";
 import { useDeliveryPlan, useThreadClose } from "./thread-actions.ts";
+import { PlanProblemNote } from "./PlanProblem.tsx";
 import { ThreadProcessingBadge, ThreadStateBadge } from "./ThreadOperation.tsx";
 import { AsyncButton, Badge, Button, Card } from "./ui/index.tsx";
 import { useWorkspace } from "./workspace-context.ts";
@@ -31,7 +32,8 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
   const { openThread, diagnostics, positions } = useWorkspace();
   const name = owner.title || owner.thread;
   const { disabled, delivery, label, close } = useThreadClose(owner.thread, false, name);
-  const { plan, preview, clearPlan, pending, refreshPending, verifying } = useDeliveryPlan(owner);
+  const { plan, preview, clearPlan, pending, refreshPending, verifying, problem } =
+    useDeliveryPlan(owner);
   const previewScroll = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (pending) return;
@@ -48,8 +50,10 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
   const verify = diagnostics?.threads[owner.thread]?.verifyState;
   const automation = owner.delivery?.automation;
   const reason = automation?.state === "excluded" ? null : (delivery ?? owner.delivery)?.reason;
+  // Back with the coordinator: the card keeps its place and says when it can be approved.
+  const recheck = delivery ? undefined : owner.delivery?.recheck;
   // The hub takes these in without a person, so one line says what happens and opens the thread.
-  if (automation?.state === "waiting" || automation?.state === "running")
+  if (!recheck && (automation?.state === "waiting" || automation?.state === "running"))
     return (
       <div
         role="status"
@@ -93,7 +97,7 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
           {label ? (
             <ThreadProcessingBadge id={owner.thread} />
           ) : (
-            <Badge tone="amber">納品の承認</Badge>
+            <Badge tone="amber">{recheck ? "確認待ち" : "納品の承認"}</Badge>
           )}
           {verify && (
             <Badge tone={verify === "passed" ? "green" : verify === "failed" ? "red" : "subtle"}>
@@ -125,7 +129,7 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
             plan={plan}
             size="xs"
             className="delivery-row-action"
-            disabled={disabled || verifying}
+            disabled={disabled || verifying || !!recheck}
             pending={pending}
             onClick={({ currentTarget }) => {
               if (plan) return close(VERDICTS[0], plan, clearPlan);
@@ -161,6 +165,7 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
             </div>
           )}
         </div>
+        <PlanProblemNote problem={recheck ? { text: recheck, waiting: true } : problem} />
         <div className="option-list" hidden={!plan}>
           {plan && <pre className="delivery-plan">{describePlan(plan)}</pre>}
           {plan && (

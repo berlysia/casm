@@ -1,6 +1,12 @@
 // casm project: thread and card state, derived from the ledger and each thread's casm record.
 // Nothing here writes; the hub and the CLI act on what this returns.
-import { holdLabel, resolveWait, readNotice, threadDisplay, turnRejection } from "./thread-state.ts";
+import {
+  holdLabel,
+  resolveWait,
+  readNotice,
+  threadDisplay,
+  turnRejection,
+} from "./thread-state.ts";
 import { independentReview, independentReviewLabel } from "./independent-review.ts";
 import { queueIndex } from "./queue-state.ts";
 import {
@@ -609,15 +615,16 @@ function baseView(
         e.inherited === true ||
         (e.tainted === true && ["message", "thread.created", "thread.deferred"].includes(e.kind)),
     ),
-    deliveryHold: hold?.hold === true
-      ? {
-          seq: hold.seq,
-          at: hold.at,
-          origin: hold.origin,
-          ...(typeof hold.from === "string" && { from: hold.from }),
-          reason: typeof hold.reason === "string" ? hold.reason : null,
-        }
-      : null,
+    deliveryHold:
+      hold?.hold === true
+        ? {
+            seq: hold.seq,
+            at: hold.at,
+            origin: hold.origin,
+            ...(typeof hold.from === "string" && { from: hold.from }),
+            reason: typeof hold.reason === "string" ? hold.reason : null,
+          }
+        : null,
     directTainted: provenance.some(
       (e) =>
         e.taintSource === "direct" ||
@@ -659,7 +666,13 @@ export function deliveryGate(
   const last = events.findLast(
     (e) =>
       e.thread === thread &&
-      ["delivery.hold", "delivery.gate", "delivery.progress", "delivery.approved", "thread.closed"].includes(e.kind),
+      [
+        "delivery.hold",
+        "delivery.gate",
+        "delivery.progress",
+        "delivery.approved",
+        "thread.closed",
+      ].includes(e.kind),
   );
   return last?.kind === "delivery.gate" && !clearedDeliveryBlock(events, last, pending)
     ? last
@@ -777,6 +790,23 @@ export function decisionsOf(
         stage: delivery.stage,
       });
     } else if (
+      delivery?.recheck &&
+      delivery.stage === "review" &&
+      view.state === "review_ready" &&
+      (policy.delivery.mode === "manual" || view.deliveryHold || gate)
+    ) {
+      // An approval that went back to the coordinator keeps its place, so pressing its button
+      // never makes it vanish; it says why it cannot be approved and stays out of the counts.
+      items.push({
+        kind: "delivery",
+        id: "delivery:" + thread,
+        thread,
+        title,
+        reason: delivery.recheck,
+        stage: delivery.stage,
+        recheck: delivery.recheck,
+      });
+    } else if (
       view.state === "failed" ||
       (view.state === "paused" && !open.length) ||
       display.state === "read_setup" ||
@@ -804,7 +834,14 @@ export function decisionsOf(
       reason: "SSH 鍵の解除を待っています: " + ssh!.command,
     });
   }
-  const counts = { ask: 0, delivery: 0, stop: 0, total: items.length };
-  for (const item of items) counts[item.kind]++;
+  const counts = { ask: 0, delivery: 0, stop: 0, total: 0, rechecking: 0 };
+  for (const item of items) {
+    if (item.kind === "delivery" && item.recheck) {
+      counts.rechecking++;
+      continue;
+    }
+    counts[item.kind]++;
+    counts.total++;
+  }
   return { items, counts, cursor: events.at(-1)?.seq ?? 0 };
 }

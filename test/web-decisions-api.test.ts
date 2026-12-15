@@ -47,7 +47,7 @@ test("decision rows, summary, signed policy scope and replay", async (t) => {
     options: [{ label: "開始", consequence: "起票" }],
   });
   const result = await webJson(server, base + "decisions");
-  assert.deepEqual(result.counts, { ask: 1, delivery: 0, stop: 0, total: 1 });
+  assert.deepEqual(result.counts, { ask: 1, delivery: 0, stop: 0, total: 1, rechecking: 0 });
   assert.equal(result.items[0].card.card, "c-" + ask.seq);
   assert.deepEqual(await webJson(server, base + "decisions/summary"), {
     counts: result.counts,
@@ -342,16 +342,32 @@ test("coordinator can request hold at creation and later, but cannot release it"
   const thread = "t-12345678";
   add({ thread, awaitingBase: true });
   const send = (fields: object) =>
-    ingestLive(box.dir, coord, "@casm " + JSON.stringify(fields), false, { bytes: 0, lines: 0 }, new Map());
+    ingestLive(
+      box.dir,
+      coord,
+      "@casm " + JSON.stringify(fields),
+      false,
+      { bytes: 0, lines: 0 },
+      new Map(),
+    );
   assert.ok(send({ kind: "thread.hold", thread, reason: "既存" }));
   assert.equal(threadView(box.dir, "demo", thread).deliveryHold?.reason, "既存");
   assert.ok(send({ kind: "thread.hold", thread, hold: false }));
   assert.equal(readEvents(box.dir, "demo").at(-1)?.kind, "protocol.rejected");
   assert.equal(threadView(box.dir, "demo", thread).deliveryHold?.reason, "既存");
-  assert.ok(send({
-    kind: "thread.new", routeReason: "テスト", title: "新規", brief: "作業", agent: "codex",
-    mode: "read-only", after: [thread], hold: true, holdReason: "起票時",
-  }));
+  assert.ok(
+    send({
+      kind: "thread.new",
+      routeReason: "テスト",
+      title: "新規",
+      brief: "作業",
+      agent: "codex",
+      mode: "read-only",
+      after: [thread],
+      hold: true,
+      holdReason: "起票時",
+    }),
+  );
   assert.equal(await processRequests(box.dir, box.env, "demo", readConfig(box.dir, "demo")), 1);
   const events = readEvents(box.dir, "demo");
   const created = events.findLast((e) => e.kind === "thread.created")!;

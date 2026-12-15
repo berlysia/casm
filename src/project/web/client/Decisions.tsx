@@ -10,7 +10,6 @@ import {
   type DeliveryStatus,
   type ThreadView,
 } from "../../types.ts";
-import type { ChallengeResponse } from "../types.ts";
 import {
   api,
   errorText,
@@ -29,10 +28,12 @@ import { CardWords, cardWords } from "./CardWords.tsx";
 import { projectBase, projectHash, threadHash } from "./model/routes.ts";
 import { shelfName } from "./model/shelf.ts";
 import { ShelfSlides, Thumbnail } from "./ShelfSlides.tsx";
+import { fetchPlan, planProblem, PlanProblemNote, type PlanProblem } from "./PlanProblem.tsx";
 import { Shell } from "./Shell.tsx";
 import { Badge, Button } from "./ui/index.tsx";
 
 const labels = { ask: "質問", delivery: "納品の承認", stop: "要確認の停止" } as const;
+const recheckNote = "作業枝が更新されたため、調整役が確認中です。終わったら承認できます";
 
 export function DecisionsScreen({
   project,
@@ -143,6 +144,7 @@ function DecisionList({
     <>
       <p className="decision-total" aria-live="polite">
         未判断 <strong>{counts.total}</strong> 件
+        {!!counts.rechecking && `　ほかに調整役の確認待ち ${counts.rechecking} 件`}
       </p>
       <ul className="decision-sheet decision-list">
         {items.map((item, i) => {
@@ -189,22 +191,27 @@ function DecisionList({
                         {item.card.card}
                       </Badge>
                     )}
+                    {item.kind === "delivery" && item.recheck && (
+                      <Badge tone="amber">確認待ち</Badge>
+                    )}
                   </span>
                   <span className="decision-question">
-                    {busy
-                      ? automation?.state === "waiting"
-                        ? "自動取り込み待ち"
-                        : status?.label
-                      : item.kind === "delivery"
-                        ? item.stage === "conflict"
-                          ? "取り込み時の衝突を確認"
-                          : "この作業を取り込みますか？"
-                        : item.reason}
+                    {item.kind === "delivery" && item.recheck
+                      ? "調整役の確認が終わるまで承認できません"
+                      : busy
+                        ? automation?.state === "waiting"
+                          ? "自動取り込み待ち"
+                          : status?.label
+                        : item.kind === "delivery"
+                          ? item.stage === "conflict"
+                            ? "取り込み時の衝突を確認"
+                            : "この作業を取り込みますか？"
+                          : item.reason}
                   </span>
                   {item.kind === "delivery" && (
                     <span className="decision-reason">
                       <ReviewNotice review={item.review} />
-                      {automation && item.stage !== "conflict" ? (
+                      {automation && item.stage !== "conflict" && !item.recheck ? (
                         <DeliveryNotice automation={automation} />
                       ) : busy ? (
                         (status?.reason ?? status?.next)
@@ -278,11 +285,12 @@ function DecisionDetail({
           key={hubDelivery ? "hub" : thread}
           project={project}
           thread={thread}
-          disabled={disabled || !!hubDelivery}
+          disabled={disabled || !!hubDelivery || !!item.recheck}
           pending={pending}
           run={run}
           reviewedHead={item.review?.head}
           delivering={hubDelivery}
+          recheck={item.recheck}
         />
       )}
       {item.kind !== "ask" && (
@@ -413,29 +421,48 @@ function DecisionDelivery({
   run,
   reviewedHead,
   delivering,
+  recheck,
 }: Pick<ReturnType<typeof useDecisionAction>, "pending" | "run"> & {
   project: string;
   thread: string;
   disabled: boolean;
   reviewedHead: string | undefined;
   delivering: DeliveryStatus | undefined;
+  // Why the item cannot be approved now; the button stays, disabled, with this beside it.
+  recheck: string | undefined;
 }) {
   const [plan, setPlan] = useState<DeliveryPlan>();
+  const [problem, setProblem] = useState<PlanProblem | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const base = threadBase(project, thread);
   const body = { verdict: "adopted", merge: true };
   async function onClick() {
     if (disabled) return;
     if (!plan) {
+      setProblem(null);
       await run("preview", async (signal) => {
-        const result = await api<ChallengeResponse>(base + "/close-challenge", body, signal);
-        if (!result.plan) throw new Error("納品案を取得できません");
-        if (
-          reviewedHead &&
-          reviewedHead !== result.plan.head &&
-          !result.syncedHeads?.includes(reviewedHead)
-        )
-          throw new Error("作業枝が更新されました。調整役の再確認を待っています。");
-        setPlan(result.plan);
+        try {
+          const result = await fetchPlan(
+            base + "/close-challenge",
+            () => setRetrying(true),
+            signal,
+          );
+          if (!result.plan) throw new Error("納品案を取得できません");
+          if (
+            reviewedHead &&
+            reviewedHead !== result.plan.head &&
+            !result.syncedHeads?.includes(reviewedHead)
+          ) {
+            // The refreshed list keeps this item in place with the coordinator's recheck.
+            setProblem({ text: recheckNote, waiting: true });
+            return;
+          }
+          setPlan(result.plan);
+        } catch (error) {
+          if (!signal.aborted) setProblem(planProblem(error));
+        } finally {
+          setRetrying(false);
+        }
       });
       return;
     }
@@ -463,7 +490,9 @@ function DecisionDelivery({
           : pending === "approve"
             ? "承認中…"
             : pending === "preview"
-              ? "納品案を確認中…"
+              ? retrying
+                ? "準備中…"
+                : "納品案を確認中…"
               : undefined
       }
       onClick={onClick}
@@ -472,6 +501,7 @@ function DecisionDelivery({
   return (
     <>
       {button}
+      <PlanProblemNote problem={recheck ? { text: recheck, waiting: true } : problem} />
       {plan && pending !== "preview" && (
         <>
           <pre className="decision-plan">{describePlan(plan)}</pre>

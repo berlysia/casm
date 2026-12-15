@@ -88,6 +88,9 @@ export type DeliveryStatus = {
   next: string;
   owner: string;
   reason: string | null;
+  // Why an approval the person could give before cannot be given now, and when it can again.
+  // Set only while the coordinator checks a branch it had reviewed at an earlier head.
+  recheck?: string;
 };
 export type ThreadView = {
   waitFor?: string;
@@ -132,7 +135,13 @@ export type ThreadView = {
   undelivered: Event[];
   rejected: number;
   tainted: boolean;
-  deliveryHold?: { seq: number; at: string; origin: Origin; from?: string; reason: string | null } | null;
+  deliveryHold?: {
+    seq: number;
+    at: string;
+    origin: Origin;
+    from?: string;
+    reason: string | null;
+  } | null;
   directTainted?: boolean;
   inheritedTainted?: boolean;
   turns: number;
@@ -215,7 +224,8 @@ export function planGroups(plan: DeliveryPlan): PlanGroup[] {
     subject.push({
       label: "ホスト検査",
       value:
-        JSON.stringify(plan.hostVerify) + (plan.hostScreenshot ? "（標準出力の PNG を棚に保存）" : ""),
+        JSON.stringify(plan.hostVerify) +
+        (plan.hostScreenshot ? "（標準出力の PNG を棚に保存）" : ""),
       kind: "text",
       note: "外部資料を参照したため、承認後に作業枝と必要な統合結果をホストで検査します。失敗時は納品しません",
     });
@@ -316,10 +326,13 @@ export type Decision =
       review?: CoordinatorReview;
       // The thread's shelf images, newest first, so the card shows the latest check on top.
       images?: string[];
+      // Present while the coordinator checks the branch again: the item stays, not approvable.
+      recheck?: string;
     })
   | (DecisionBase & { kind: "stop"; stage: string });
 export type DecisionsResponse = {
   items: Decision[];
-  counts: { ask: number; delivery: number; stop: number; total: number };
+  // total leaves out the items waiting for the coordinator's recheck, counted in rechecking.
+  counts: { ask: number; delivery: number; stop: number; total: number; rechecking?: number };
   cursor: number;
 };
