@@ -1,0 +1,357 @@
+import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { eventBody } from "../src/project/body.ts";
+import { deliverySummary } from "../src/project/coordinator.ts";
+import { dependencyView, deriveThread } from "../src/project/derive.ts";
+import { handoffProblem, handoffs, linkProblem } from "../src/project/handoff.ts";
+import { sweep } from "../src/project/hub.ts";
+import { ingestTurn } from "../src/project/ingest.ts";
+import { check } from "../src/project/protocol.ts";
+import { threadListText } from "../src/project/render.ts";
+import { append, readEvents, type Event } from "../src/project/store.ts";
+import { threadDisplay } from "../src/project/thread-state.ts";
+import { threadTimeline } from "../src/project/web/client/model/timeline.ts";
+import { requireRecord } from "../src/run.ts";
+import { acquireLock, processStart, saveRecord, type SessionRecord } from "../src/state.ts";
+import { createWorktree } from "../src/worktree.ts";
+import { git, parentRecord, repo, sandbox } from "./helpers.ts";
+import { hubOnce, projectBox } from "./project-helpers.ts";
+
+const thread = "t-00983d40";
+const to = "t-fade1e85";
+const link = { kind: "thread.handoff", thread, to };
+const close = { kind: "thread.close", thread, handedTo: to, reason: "比較レビューを受領" };
+function fixture(request = false) {
+  const events: Event[] = [];
+  function add(kind: string, fields: Partial<Event> = {}) {
+    const e: Event = {
+      ...(kind === "ask" && {
+        question: "確認",
+        options: [
+          { label: "はい", consequence: "進む" },
+          { label: "いいえ", consequence: "止める" },
+        ],
+      }),
+      v: 1,
+      seq: events.length + 1,
+      at: new Date().toISOString(),
+      kind,
+      origin: "agent" as const,
+      thread,
+      ...fields,
+    };
+    events.push(e);
+    return e;
+  }
+  const records = new Map<string, SessionRecord>();
+  function create(id: string, requestSeq?: number) {
+    const record = {
+      casmId: id,
+      aliases: [id],
+      status: "done",
+      turns: [{ status: "done" }],
+      project: { name: "demo", role: "thread", thread: id },
+      mode: "read-only",
+      write: false,
+      worktree: null,
+      cloud: null,
+    } as SessionRecord;
+    records.set(id, record);
+    const common = { thread: id, casmId: id };
+    const created = add("thread.created", {
+      ...common,
+      origin: "hub",
+      role: "thread",
+      mode: record.mode,
+      handle: id,
+      title: "設計案の比較レビュー",
+      requestSeq,
+    });
+    const state = add("state", {
+      ...common,
+      turn: 1,
+      state: id === thread ? "blocked" : "review_ready",
+      waitFor: id === thread ? "coordinator" : undefined,
+    });
+    add("turn.finished", { ...common, turn: 1, status: "done", origin: "hub" });
+    return { record, created, state };
+  }
+  const source = create(thread);
+  const pending = request
+    ? add("thread.requested", { thread: "coord", handoffFrom: thread })
+    : undefined;
+  const target = create(to);
+  const closed = add("thread.closed", { origin: "hub", thread: to, auto: true });
+  const lookup = (id: string) => records.get(id) ?? null;
+  return {
+    events,
+    add,
+    source,
+    target,
+    pending,
+    closed,
+    lookup,
+    records,
+    register: () => add(link.kind, { ...link, from: "coord" }),
+    problem: () => handoffProblem(events, "demo", thread, to, lookup),
+  };
+}
+
+test("manual: an existing comparison review needs explicit pairing, then closes without a success verdict", () => {
+  const f = fixture();
+  assert.match(f.problem()!, /対応/);
+  assert.equal(linkProblem(f.events, thread, to), undefined);
+  assert.ok(linkProblem(f.events, thread, thread));
+  assert.ok(linkProblem(f.events, thread, "t-00000000"));
+  f.register();
+  assert.equal(f.problem(), undefined);
+  const event = f.add("thread.closed", { from: "coord", handedTo: to, reason: close.reason });
+  const view = deriveThread(f.events, thread, f.lookup);
+  assert.equal(view.state, "done");
+  assert.equal(view.closedFailed, undefined);
+  assert.equal(view.delivery, undefined);
+  assert.equal(dependencyView(view).state, "failed");
+  assert.equal(threadDisplay(view).label, "引き継ぎ済み");
+  for (const text of [
+    threadListText([view]),
+    eventBody(event, new Map(), new Map()).text,
+    JSON.stringify(threadTimeline({ view, events: [event] }).items),
+  ]) {
+    assert.match(text, /引き継ぎ済み/);
+    assert.match(text, /t-fade1e85/);
+    assert.doesNotMatch(text, /失敗後/);
+  }
+  assert.ok(f.problem());
+});
+
+test("a branch successor needs an adopted result with delivery completed", () => {
+  const f = fixture();
+  f.register();
+  f.target.created.mode = f.target.record.mode = "worktree";
+  f.closed.verdict = "adopted";
+  assert.ok(f.problem());
+  f.closed.merged = { branch: "casm/target", commit: "a".repeat(40) };
+  f.target.record.worktree = {
+    branch: "casm/target",
+    repo: "/repo",
+    path: "/work",
+    base: "b".repeat(40),
+    head: "c".repeat(40),
+    commits: 1,
+    removed: true,
+    error: null,
+  };
+  assert.ok(f.problem());
+  f.closed.cleaned = f.closed.pushed = true;
+  assert.equal(f.problem(), undefined);
+  f.target.record.worktree = null;
+  assert.ok(f.problem());
+});
+
+test("coordinator protocol binds a new request by requestSeq only", () => {
+  const request = {
+    kind: "thread.new",
+    agent: "codex",
+    title: "比較",
+    brief: "比較",
+    handoffFrom: thread,
+  };
+  for (const proto of [request, link, close]) {
+    assert.deepEqual(check(proto, "coordinator"), proto);
+    assert.equal(typeof check(proto, "thread"), "string");
+  }
+  assert.equal(typeof check({ ...close, reason: " " }, "coordinator"), "string");
+  const f = fixture(true);
+  const pending = f.pending!;
+  assert.equal(handoffs(f.events).get(thread)?.to, null);
+  assert.ok(f.problem());
+  f.target.created.requestSeq = pending.seq;
+  assert.equal(f.problem(), undefined);
+  pending.kind = "message.rerouted";
+  assert.ok(f.problem());
+});
+
+for (const [name, change] of Object.entries<(f: ReturnType<typeof fixture>) => void>({
+  "open card": (f) => f.add("ask", { irreversible: true }),
+  "proceeding card": (f) => f.add("ask", { irreversible: false, recommended: 0 }),
+  "queued message": (f) => f.add("message", { from: "coord" }),
+  "queued answer": (f) => {
+    const ask = f.add("ask");
+    f.add("card.answered", { card: "c-" + ask.seq, option: 1, origin: "human" });
+  },
+  "target pending input hidden by closure": (f) => f.add("message", { thread: to }),
+  "verification in progress": (f) => f.add("verify.started", { thread: "coord", about: thread }),
+  "unverified writable mode": (f) => (f.source.record.write = true),
+  "delivery claim": (f) => f.add("queue.claimed", { seqs: [] }),
+  person: (f) => (f.source.state.waitFor = "human"),
+  "unknown wait": (f) => (f.source.state.waitFor = undefined),
+  running: (f) => (f.source.record.status = "running"),
+  "running target": (f) => (f.target.record.status = "running"),
+  "missing session": (f) => f.records.delete(thread),
+  "missing target": (f) => f.records.delete(to),
+  "unknown version": (f) => f.add("message", { v: 999 }),
+  hold: (f) => f.add("delivery.hold", { hold: true }),
+  approval: (f) => f.add("delivery.approved"),
+  "waiting dependent": (f) => f.add("thread.created", { thread: "t-00000001", after: [thread] }),
+  "queued dependent": (f) => f.add("thread.requested", { thread: "coord", after: [thread] }),
+  unfinished: (f) => (f.closed.kind = "post"),
+  failed: (f) => (f.target.state.state = "failed"),
+  "closed after failure": (f) => (f.closed.from = "coord"),
+  discarded: (f) => (f.closed.verdict = "discarded"),
+  redone: (f) => (f.closed.verdict = "redone"),
+  reassigned: (f) => f.add("thread.handoff", { from: "coord", to: "t-00000001" }),
+  resumed: (f) => {
+    f.source.record.turns.push(f.source.record.turns[0]!);
+    f.add("state", { casmId: thread, turn: 2, state: "blocked", waitFor: "coordinator" });
+    f.add("turn.finished", { casmId: thread, turn: 2, status: "done" });
+  },
+}))
+  test("keep original: " + name, () => {
+    const f = fixture();
+    f.register();
+    change(f);
+    assert.ok(f.problem());
+  });
+
+test("only a clean worktree still on its recorded branch and base qualifies", (t) => {
+  const b = sandbox();
+  t.after(b.cleanup);
+  const f = fixture();
+  f.register();
+  const record = f.source.record;
+  record.mode = "worktree";
+  record.write = true;
+  f.source.created.mode = "worktree";
+  assert.ok(f.problem());
+  const tree = createWorktree(b.dir, repo(b.root), "12345678", b.env);
+  record.worktree = tree;
+  record.cwd = tree.path;
+  assert.equal(f.problem(), undefined);
+  tree.error = "snapshot";
+  assert.ok(f.problem());
+  tree.error = null;
+  writeFileSync(join(tree.path, "new"), "change");
+  assert.match(f.problem()!, /変更/);
+  git(tree.path, "add", "new");
+  assert.ok(f.problem());
+  git(tree.path, "commit", "-m", "change");
+  assert.ok(f.problem());
+  tree.commits = 1;
+  tree.head = git(tree.path, "rev-parse", "HEAD");
+  assert.ok(f.problem());
+  assert.equal(git(tree.repo, "rev-parse", tree.branch), tree.head);
+});
+
+test("ledger append rechecks a live lock and earlier lines, without changing manual policy", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const { dir } = box;
+  function create(id: string) {
+    const handle = parentRecord(dir, null);
+    const record = requireRecord(dir, handle);
+    const role = id === "coord" ? "coordinator" : "thread";
+    record.project = { name: "demo", role, thread: id };
+    const base = { thread: id, casmId: record.casmId };
+    append(dir, "demo", {
+      kind: "thread.created",
+      origin: "hub",
+      ...base,
+      handle,
+      role,
+      mode: record.mode,
+    });
+    if (id !== "coord") {
+      append(dir, "demo", {
+        kind: "state",
+        origin: "agent",
+        ...base,
+        turn: 1,
+        state: id === thread ? "blocked" : "review_ready",
+        ...(id === thread && { waitFor: "coordinator" }),
+      });
+      append(dir, "demo", {
+        kind: "turn.finished",
+        origin: "hub",
+        ...base,
+        turn: 1,
+        status: "done",
+      });
+      record.turns.push({
+        status: "done",
+        reason: null,
+        result: null,
+        startedAt: null,
+        finishedAt: null,
+        promptFirstLine: null,
+        promptSha256: null,
+      });
+    }
+    saveRecord(dir, record);
+    return record;
+  }
+  const coord = create("coord");
+  const original = create(thread);
+  create(to);
+  append(dir, "demo", { kind: "thread.closed", origin: "hub", thread: to, auto: true });
+  function run(...ops: object[]) {
+    assert.ok(
+      ingestTurn(
+        dir,
+        coord,
+        ops.map((o) => "@casm " + JSON.stringify(o)).join("\n"),
+        "done",
+        null,
+        false,
+      ).ok,
+    );
+    return readEvents(dir, "demo").at(-2)!;
+  }
+  assert.equal(run(close).kind, "protocol.rejected");
+  const requested = run({
+    kind: "thread.new",
+    agent: "codex",
+    title: "比較",
+    brief: "比較",
+    handoffFrom: thread,
+  });
+  assert.equal(requested.kind, "thread.requested");
+  assert.equal(requested.handoffFrom, thread);
+  assert.equal(run(link).kind, "protocol.rejected");
+  append(dir, "demo", {
+    kind: "thread.refused",
+    origin: "hub",
+    thread: "coord",
+    about: requested.seq,
+  });
+  assert.equal(run(link).kind, "thread.handoff");
+  assert.match(deliverySummary(dir, "demo"), /manual.*引き継ぎ済みとして終了できます/s);
+  const release = acquireLock(dir, original.aliases[0]!);
+  try {
+    assert.equal(run(close).kind, "protocol.rejected");
+  } finally {
+    release();
+  }
+  assert.equal(run({ kind: "thread.send", thread, text: "追加" }, close).kind, "protocol.rejected");
+  const seq = readEvents(dir, "demo").find((e) => e.kind === "message")!.seq;
+  assert.match(deliverySummary(dir, "demo"), /未配達/);
+  const end = run({ kind: "message.withdraw", thread, seqs: [seq] }, close);
+  assert.equal(end.kind, "thread.closed");
+  assert.equal(end.handedTo, to);
+  assert.equal(end.verdict, undefined);
+  coord.status = "running";
+  coord.pid = process.pid;
+  coord.processStart = processStart(process.pid);
+  saveRecord(dir, coord);
+  await sweep(dir, box.env, "demo", hubOnce);
+  assert.ok(
+    !readEvents(dir, "demo").some(
+      (e) => e.kind === "report" && e.about === thread && e.state === "done",
+    ),
+  );
+  assert.equal(
+    run({ kind: "thread.new", agent: "codex", title: "後続", brief: "後続", after: [thread] }).kind,
+    "protocol.rejected",
+  );
+});

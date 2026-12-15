@@ -17,11 +17,12 @@ export function ThreadStateBadge({
   thread,
   display,
 }: {
-  thread: Pick<ThreadView, "thread" | "state">;
+  thread: Pick<ThreadView, "thread" | "state" | "handedTo">;
   display?: ThreadDisplay;
 }) {
   const { diagnosticByThread } = useWorkspace();
   const shown = display ?? diagnosticByThread.get(thread.thread)?.display;
+  if (thread.handedTo) return <Badge tone="teal">引き継ぎ済み</Badge>;
   return <StateBadge state={shown?.state ?? thread.state} />;
 }
 

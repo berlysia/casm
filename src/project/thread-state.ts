@@ -320,6 +320,7 @@ export function resolveWait(
       title,
       state,
       cycle,
+      ...(target.handedTo && { handedTo: target.handedTo }),
       ...(closedFailed && { closedFailed }),
       ...(state === "blocked" &&
         threadDisplay(target).state === "awaiting_answer" && { awaitingAnswer: true }),
@@ -347,11 +348,13 @@ function passiveWait(view: ThreadView): [keyof typeof WAIT_LABELS, string] {
   const name = "「" + target.title + "」（" + target.thread + "）";
   const status = target.awaitingAnswer
     ? "回答待ち"
-    : target.closedFailed
-      ? "失敗後に終了"
-      : target.state === "done"
-        ? "終了"
-        : STATE_LABELS[target.state];
+    : target.handedTo
+      ? "引き継ぎ済み → " + target.handedTo
+      : target.closedFailed
+        ? "失敗後に終了"
+        : target.state === "done"
+          ? "終了"
+          : STATE_LABELS[target.state];
   const next = target.awaitingAnswer
     ? "待ち先のカードに回答が届き、作業が終わったら調整役が成果を渡します。"
     : target.cycle
@@ -373,7 +376,7 @@ export function threadDisplay(
 ): ThreadDisplay {
   const base: ThreadDisplay = {
     state: view.state,
-    label: STATE_LABELS[view.state],
+    label: view.handedTo ? "引き継ぎ済み" : STATE_LABELS[view.state],
     reason: block?.kind ?? null,
     summary: block?.summary ?? view.reason,
     action: block?.action ?? null,

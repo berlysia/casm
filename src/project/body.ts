@@ -307,6 +307,23 @@ export function eventBody(
         quote(coordinatorRejection(event)),
       tainted: false,
     };
+  if (event.kind === "thread.handoff" || (event.kind === "thread.closed" && event.handedTo))
+    return {
+      text:
+        head +
+        " [casm hub] " +
+        (event.handedTo ? "引き継ぎ済み" : "引き継ぎを記録") +
+        "\n" +
+        quote(
+          event.thread +
+            " → " +
+            String(event.handedTo ?? event.to) +
+            "　" +
+            String(event.reason ?? ""),
+        ) +
+        (event.handedTo ? waiters(views, event.thread) : ""),
+      tainted: event.noticeTaintSource != null || event.tainted === true,
+    };
   if (event.kind === "thread.closed" && event.from === COORD)
     return {
       text:
