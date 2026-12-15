@@ -48,6 +48,7 @@ type Field =
     }
   | { type: "enum"; values: readonly string[]; optional?: boolean }
   | { type: "thread"; optional?: boolean }
+  | { type: "card"; optional?: boolean }
   | { type: "slug"; optional?: boolean }
   | { type: "seqs"; optional?: boolean }
   | { type: "boolean"; optional?: boolean }
@@ -92,13 +93,19 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
   "read.deny": { roles: ["coordinator"], fields: decisionFields },
   "read.revoke": { roles: ["coordinator"], fields: { ...readFields, thread: { type: "thread" } } },
   post: { roles: ["thread"], fields: { text: { type: "text", min: 1, max: 8000, newline: true } } },
+  "preview.request": { roles: ["thread"], fields: {} },
   progress: { roles: ["thread"], fields: {} },
   ask: {
-    roles: ["thread"],
+    roles: ["thread", "coordinator"],
     fields: {
       question: { type: "text", min: 1, max: 300 },
       irreversible: { type: "boolean", optional: true },
     },
+  },
+  // The coordinator takes back its own question once the answer came some other way.
+  "ask.withdraw": {
+    roles: ["coordinator"],
+    fields: { card: { type: "card" }, reason: { type: "text", min: 1, max: 300 } },
   },
   state: {
     roles: ["thread"],
@@ -298,6 +305,8 @@ function checkFields(record: Record<string, unknown>, kind: string, role: Role):
         return `bad ${name}: one of ${field.values.join("|")}`;
     } else if (field.type === "thread") {
       if (typeof raw !== "string" || !/^t-[0-9a-f]{8}$/.test(raw)) return `bad ${name}: thread id`;
+    } else if (field.type === "card") {
+      if (typeof raw !== "string" || !/^c-[1-9]\d{0,15}$/.test(raw)) return `bad ${name}: card id`;
     } else if (field.type === "slug") {
       if (typeof raw !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(raw))
         return `bad ${name}: slug`;

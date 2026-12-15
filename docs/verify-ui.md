@@ -17,12 +17,14 @@ casm project verify casm-ui --timeout 1800 --screenshot -- /bin/sh -ec '
   pnpm run build:web >&2
   pnpm run typecheck >&2
   pnpm run lint >&2
-  node --test --test-timeout=60000 test/project-auto-policy.test.ts test/web-decisions-api.test.ts test/project-cli-help.test.ts test/project-verify.test.ts test/project-diagnostics.test.ts test/web-model-content.test.ts test/web-model-status.test.ts test/web-model-timeline.test.ts test/web-server.test.ts test/web-css.test.ts test/project-state.test.ts test/progress.test.ts test/project-answer.test.ts test/project-watch.test.ts test/project-hub.test.ts test/project-review-thread.test.ts test/web-push.test.ts test/project-web-notify.test.ts >&2
+  node --test --test-timeout=60000 test/project-auto-policy.test.ts test/web-decisions-api.test.ts test/project-cli-help.test.ts test/project-verify.test.ts test/project-preview.test.ts test/project-diagnostics.test.ts test/web-model-content.test.ts test/web-model-status.test.ts test/web-model-timeline.test.ts test/web-server.test.ts test/web-css.test.ts test/project-state.test.ts test/progress.test.ts test/project-answer.test.ts test/project-watch.test.ts test/project-hub.test.ts test/project-review-thread.test.ts test/web-push.test.ts test/project-web-notify.test.ts >&2
   specs="test/web-ui/layout.spec.ts test/web-ui/rendering.spec.ts $(grep -l CASM_TEST_CHROMIUM test/web-ui/*.spec.ts)"
   pnpm run test:web $specs >&2
   node test/web-ui/verify-shot.ts
 '
 ```
+
+作業途中にもホストで同じ検査と撮影を行う場合は、上の設定の `--screenshot` の直後に `--preview` を加えます。枝のコードをホスト権限で実行する機会が増えます。[依頼方法と制限](project.md#作業途中で画面を確認する)を確認してください。
 
 撮影を始める前の設定に戻すときは、次を貼ります。
 
