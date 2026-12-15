@@ -46,6 +46,38 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
   const verify = diagnostics?.threads[owner.thread]?.verifyState;
   const automation = owner.delivery?.automation;
   const reason = automation?.state === "excluded" ? null : (delivery ?? owner.delivery)?.reason;
+  // The hub takes these in without a person, so one line says what happens and opens the thread.
+  if (automation?.state === "waiting" || automation?.state === "running")
+    return (
+      <div
+        role="status"
+        className="sys-divider sys-ok delivery-auto"
+        data-card={`delivery:${owner.thread}`}
+      >
+        <div className="sys-body sys-thread-row">
+          <span className="sys-text">
+            <AsyncButton
+              variant={null}
+              size={null}
+              className="thread-link sys-thread-title"
+              title={name}
+              onClick={() => openThread(owner.thread)}
+            >
+              {name}
+            </AsyncButton>
+            <span className="delivery-auto-label">
+              {automation.state === "running" ? "自動統合中" : "自動統合は有効・取り込み待ち"}
+            </span>
+            {label && <ThreadProcessingBadge id={owner.thread} />}
+          </span>
+          {verify && (
+            <Badge tone={verify === "passed" ? "green" : verify === "failed" ? "red" : "subtle"}>
+              {VERIFY_LABELS[verify] ?? verify}
+            </Badge>
+          )}
+        </div>
+      </div>
+    );
   return (
     <div className="msg msg-left msg-card" data-card={`delivery:${owner.thread}`}>
       <Card className="card-delivery">

@@ -2231,6 +2231,15 @@
     min-width: 0;
   }
 
+  .delivery-auto-label {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .delivery-auto .sys-thread-row > :not(.sys-text) {
+    flex: none;
+  }
+
   .sys-review_ready .sys-body {
     border-color: var(--accent-border);
     background-color: var(--accent-bg);
