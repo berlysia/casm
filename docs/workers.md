@@ -48,7 +48,7 @@ OpenCode の worker が受け付けるのは、OpenCode Go のモデル（`--mod
 
 ## 権限と制約
 
-プロジェクトの worktree で隔離のために検査や撮影ができない場合は、本人が設定する [verify の撮影機能](project.md#検査と撮影をまとめる)を使えます。hub がレビュー待ちの枝で実行します。worker の localhost 接続や待ち受けの権限は変わりません。
+プロジェクトの worktree で隔離のために検査や撮影ができない場合は、本人が設定する [verify の撮影機能](project.md#検査と撮影をまとめる)を使えます。hub がレビュー待ちの枝で実行します。本人が途中利用も有効にしていれば、[作業途中に検査と撮影を依頼](project.md#作業途中で画面を確認する)し、次のターンで画像を確認できます。worker の localhost 接続や待ち受けの権限は変わりません。
 
 Claude は `--restricted`、`--strict-mcp-config`、`--permission-mode dontAsk`、sandbox を有効にする設定で起動します。読み取り専用では `--tools Read,Grep,Glob` / `--allowedTools Read,Grep,Glob` です。
 Codex は読み取り専用では `read-only`、書き込みでは `workspace-write` の sandbox で起動します。
