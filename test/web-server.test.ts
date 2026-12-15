@@ -832,3 +832,53 @@ test("queue action binds the project, thread, operation, seqs and timing to a si
     }
   }
 });
+
+test("the window serves the PWA files and keeps this device's Web Push subscription", async () => {
+  const w = await windowBox("memory");
+  try {
+    const sw = await w.call("GET", "/sw.js");
+    assert.equal(sw.status, 200);
+    assert.match(String(sw.headers["content-type"]), /^text\/javascript/);
+    assert.equal(sw.headers["cache-control"], "no-store");
+    assert.match(sw.text, /showNotification/);
+    const manifest = await w.call("GET", "/manifest.webmanifest");
+    assert.equal(manifest.json.display, "standalone");
+    assert.equal((await w.call("GET", "/apple-touch-icon.png")).status, 200);
+    assert.match((await w.call("GET", "/")).text, /rel="manifest"/);
+    // Outside the tailnet the files are refused like everything else.
+    assert.equal((await w.call("GET", "/sw.js", undefined, { host: "127.0.0.1" })).status, 403);
+
+    const key = await w.call("GET", "/api/push");
+    assert.equal(key.status, 200, key.text);
+    assert.equal(Buffer.from(key.json.publicKey, "base64url").length, 65);
+    assert.equal(key.json.devices, 0);
+    assert.equal(statSync(join(w.box.dir, "web", "vapid.json")).mode & 0o777, 0o600);
+    assert.doesNotMatch(key.text, /"d"/);
+
+    const p256dh = Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 1)]).toString("base64url");
+    const auth = Buffer.alloc(16, 2).toString("base64url");
+    const endpoint = "https://web.push.apple.com/device";
+    const refused = await w.call("POST", "/api/push/subscribe", {
+      endpoint: "https://127.0.0.1:9/hook",
+      keys: { p256dh, auth },
+    });
+    assert.equal(refused.status, 400);
+    const crossSite = await w.call(
+      "POST",
+      "/api/push/subscribe",
+      { endpoint, keys: { p256dh, auth } },
+      { ...good, origin: "https://evil.example" },
+    );
+    assert.equal(crossSite.status, 403);
+    const added = await w.call("POST", "/api/push/subscribe", { endpoint, keys: { p256dh, auth } });
+    assert.equal(added.status, 200, added.text);
+    assert.equal(added.json.devices, 1);
+    const unknown = await w.call("POST", "/api/push/test", { endpoint: endpoint + "-other" });
+    assert.equal(unknown.status, 400);
+    const removed = await w.call("POST", "/api/push/unsubscribe", { endpoint });
+    assert.deepEqual(removed.json, { removed: true });
+    assert.equal((await w.call("GET", "/api/push")).json.devices, 0);
+  } finally {
+    await w.close();
+  }
+});
