@@ -578,7 +578,9 @@ function HandoffNote({
       <summary className="sys-divider">
         <span className="sys-body">
           <ChevronRight className="handoff-chevron size-3" aria-hidden="true" />
-          <span className="sys-text">{item.summary}</span>
+          <span className="sys-text" title={item.summary}>
+            {item.summary}
+          </span>
           <Time at={item.at} />
           {permalink && <span onClick={(e) => e.preventDefault()}>{permalink}</span>}
         </span>

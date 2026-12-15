@@ -57,7 +57,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       const details = row.locator("details.handoff-note");
       const summary = details.locator("summary");
       const body = details.locator(".handoff-text");
-      await expect(summary).toContainText("調整役が次のセッションへ引き継ぎました");
+      await expect(summary).toContainText("調整役の引き継ぎの文");
       await expect(summary.getByRole("button", { name: /#6521/ })).toBeVisible();
       await expect(body).toBeHidden();
       await row.evaluate((el) => el.scrollIntoView({ block: "center" }));

@@ -694,7 +694,7 @@ test("a handoff note folds to one line naming its writer and keeps the whole tex
       kind: "handoff",
       seq: 6521,
       at,
-      summary: "調整役が次のセッションへ引き継ぎました",
+      summary: "調整役の引き継ぎの文",
       text: note,
     },
   ]);
@@ -704,6 +704,6 @@ test("a handoff note folds to one line naming its writer and keeps the whole tex
   });
   assert.deepEqual(
     thread.items.map((item) => item.kind === "handoff" && [item.summary, item.text]),
-    [["スレッド（codex）が次のセッションへ引き継ぎました", note]],
+    [["スレッド（codex）の引き継ぎの文", note]],
   );
 });

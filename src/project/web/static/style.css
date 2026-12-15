@@ -2507,6 +2507,23 @@
     color: var(--fg);
   }
 
+  /* Folded, the note stays one line; a long writer's name gives way before the time and number. */
+  .handoff-note > summary .sys-body {
+    flex-wrap: nowrap;
+    min-width: 0;
+    white-space: nowrap;
+  }
+
+  .handoff-note > summary .sys-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .handoff-note > summary .sys-body > :not(.sys-text) {
+    flex: none;
+  }
+
   .handoff-chevron {
     flex: none;
   }

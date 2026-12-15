@@ -239,7 +239,7 @@ function messageItem(event: Event, pending: ReadonlySet<number>): ConversationIt
   return message(event, `${event.from || "エージェント"} からの伝言`, "left", "relay", undelivered);
 }
 
-export const HANDOFF_SUFFIX = "が次のセッションへ引き継ぎました";
+export const HANDOFF_SUFFIX = "の引き継ぎの文";
 
 function handoffItem(event: Event, who: string): ConversationItem {
   return {
