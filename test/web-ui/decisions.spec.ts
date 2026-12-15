@@ -489,7 +489,7 @@ test("a withdrawn question cancels a pending passkey before any answer is posted
   expect(writes).toBe(0);
 });
 
-test("hold during automatic checks and release with a signed challenge", async ({ page }) => {
+test("hold during automatic checks and release, both with a signed challenge", async ({ page }) => {
   const { responses } = await fixture(page);
   const inbox = responses[base + "/inbox"] as InboxResponse;
   const view = inbox.threads.find((entry) => entry.thread === worker)!;
@@ -521,10 +521,16 @@ test("hold during automatic checks and release with a signed challenge", async (
   await pane.getByRole("tab", { name: /^差分/ }).click();
   const input = pane.getByLabel("納品前に本人が確認する理由（任意）");
   await input.fill(reason);
-  await pane.getByRole("button", { name: "この案件だけ納品前に確認する" }).click();
+  await pane.getByRole("button", { name: "passkey でこの案件だけ納品前に確認する" }).click();
   await expect(pane.getByText("納品前確認を指定中")).toBeVisible();
   await expect(pane.getByText(/自動納品が再開/)).toBeVisible();
   await pane.getByRole("button", { name: "passkey で納品前確認を解除" }).click();
   await expect(input).toBeVisible();
-  expect(requests).toEqual([{ hold: true, reason }, { seq: 7 }, { hold: false, credential }]);
+  // The reason goes into the signed challenge, not the answer.
+  expect(requests).toEqual([
+    { hold: true, reason },
+    { hold: true, credential },
+    { seq: 7 },
+    { hold: false, credential },
+  ]);
 });

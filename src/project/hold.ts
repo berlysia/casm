@@ -124,22 +124,23 @@ export function recordHold(
   hold: boolean,
   reason: unknown,
   proof: Proof,
-  signed?: { seq: number; projectId: string },
+  // The passkey challenge's bound values; a release is bound to the hold it lifts.
+  signed?: { seq?: number; projectId: string },
 ) {
+  // Both directions need the person: a hold set over the tailnet alone could come from a worker
+  // on the same host that reached the page through Tailscale Serve.
+  if (proof.assurance !== "tty" && !(proof.assurance === "passkey" && signed))
+    throw failure(2, (hold ? "指定" : "解除") + "には本人の端末または passkey が必要です");
   return appendEvents(dir, project, (events) => {
+    if (signed && readConfig(dir, project).projectId !== signed.projectId)
+      throw failure(4, "納品前確認の指定が変わりました");
     if (hold) {
       requireHoldSupport(dir);
       return holdEvents(events, thread, reason, { origin: "human", proof });
     }
     checkOpen(events, thread);
     const last = events.findLast((e) => e.thread === thread && e.kind === "delivery.hold");
-    if (proof.assurance !== "tty" && !(proof.assurance === "passkey" && signed))
-      throw failure(2, "解除には本人の端末または passkey が必要です");
-    if (
-      last?.hold !== true ||
-      (signed &&
-        (last.seq !== signed.seq || readConfig(dir, project).projectId !== signed.projectId))
-    )
+    if (last?.hold !== true || (signed && last.seq !== signed.seq))
       throw failure(4, "納品前確認の指定が変わりました");
     return [
       { ...proof, origin: "human", kind: "delivery.hold", thread, hold, reason: holdReason(reason) },
