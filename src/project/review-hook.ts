@@ -2,6 +2,7 @@
 import type { SessionRecord } from "../state.ts";
 import type { Worktree } from "../worktree.ts";
 import { candidateDiff, mergeConflicts, missingUiImage } from "./adopt.ts";
+import { docsOrTestsOnly } from "./independent-review.ts";
 import { verifyWaitOf } from "./verify.ts";
 import { rejectionDetail } from "./thread-state.ts";
 import { approvedDelivery } from "./delivery-state.ts";
@@ -23,11 +24,12 @@ function reviewBranch(events: Event[], thread: string, config: ProjectConfig) {
   );
 }
 
+// docsOnly: the diff against the target touches only documents and tests (unset when unread).
 export type ReviewDecision =
   | { kind: "wait" }
-  | { kind: "pass" }
-  | { kind: "return"; reason: string; conflict?: Conflict }
-  | { kind: "escalate"; reason: string };
+  | { kind: "pass"; docsOnly?: boolean | undefined }
+  | { kind: "return"; reason: string; conflict?: Conflict; docsOnly?: boolean | undefined }
+  | { kind: "escalate"; reason: string; docsOnly?: boolean | undefined };
 
 export function returned(events: Event[], view: ThreadView) {
   return events.some(
@@ -58,6 +60,7 @@ export function reviewHook(
   const problems: string[] = [];
   const verify = verifyConfig(config);
   let captureDeferred = false;
+  let docsOnly: boolean | undefined;
   if (tree && verify && !tree.removed) {
     const check = verifyOf(events, thread);
     const run = events.findLast(
@@ -109,6 +112,7 @@ export function reviewHook(
           ? latestBase(tree.repo, branch, env)
           : git(tree.repo, ["rev-parse", "--verify", target], env);
       const { paths, fork } = candidateDiff(tree.repo, tree.base, base, tree.head, env);
+      docsOnly = docsOrTestsOnly(paths);
       if (!captureDeferred && missingUiImage(dir, project, thread, events, paths))
         problems.push(
           "UI 変更のラスタ画像が棚にありません。画面を撮り file.put で棚に置いてください。",
@@ -121,6 +125,7 @@ export function reviewHook(
             kind: "return",
             reason: problems.join("\n"),
             conflict: { branch, base, tree: { ...tree } },
+            docsOnly,
           };
       }
     } catch (error) {
@@ -131,14 +136,15 @@ export function reviewHook(
       return { kind: "escalate", reason: "取り込み先との差分または棚画像を確認できません" };
     }
   }
-  if (problems.length) return { kind: "return", reason: problems.join("\n") };
+  if (problems.length) return { kind: "return", reason: problems.join("\n"), docsOnly };
   if (captureDeferred)
     return {
       kind: "escalate",
       reason: "外部資料を参照したため、検査と撮影には納品案の承認が必要です",
+      docsOnly,
     };
   // A future prereview can return the same decision here, before the locked append.
-  return { kind: "pass" };
+  return { kind: "pass", docsOnly };
 }
 
 // Both locks are held. Use only the fetched object, never fetch under the ledger lock.
@@ -194,7 +200,7 @@ function expandConflict(conflict: Conflict, record: SessionRecord, env: NodeJS.P
 // Share the normal wake budget. A queued return is also the durable per-turn receipt.
 export function reviewEvents(
   decision: ReviewDecision,
-  report: NewEvent,
+  reported: NewEvent,
   events: Event[],
   view: ThreadView,
   config: ProjectConfig,
@@ -203,6 +209,11 @@ export function reviewEvents(
 ): NewEvent[] {
   if (decision.kind === "wait") return [];
   const verifySeq = verifyConfig(config) ? verifyOf(events, view.thread)?.seq : undefined;
+  // Kept on the report so the ledger alone tells whether held work needs an independent check.
+  const report =
+    decision.docsOnly === undefined
+      ? reported
+      : { ...reported, docsOnly: decision.docsOnly };
   if (decision.kind === "pass") return [{ ...report, verifySeq }];
   const attempts = events.filter(
     (e) =>

@@ -1,6 +1,7 @@
 // casm project: thread and card state, derived from the ledger and each thread's casm record.
 // Nothing here writes; the hub and the CLI act on what this returns.
 import { holdLabel, resolveWait, readNotice, threadDisplay, turnRejection } from "./thread-state.ts";
+import { independentReview, independentReviewLabel } from "./independent-review.ts";
 import { queueIndex } from "./queue-state.ts";
 import {
   approvedDelivery,
@@ -118,6 +119,8 @@ export const KNOWN = new Set([
   "coordinator.renewed",
   "coordinator.configured",
   "coordination.check",
+  "stall.signal",
+  "ledger.lookup",
   "wake.failed",
   // Stage 2.
   "thread.linked",
@@ -133,6 +136,8 @@ export const KNOWN = new Set([
   "handoff",
   "compact.started",
 ]);
+// Wakes that only answer the coordinator's ledger.read, not counted per input from the person.
+export const FREE_LOOKUP_WAKES = 3;
 export function visible(events: Event[]): Event[] {
   return events.filter((event) => event.v <= LEDGER_VERSION && KNOWN.has(event.kind));
 }
@@ -312,6 +317,15 @@ export function isHumanInput(event: Event): boolean {
     (event.kind === "card.relayed" && event.direct === true)
   );
 }
+// The hub's stall signals for the coordinator (stall.ts). A start wakes it without counting
+// toward the autonomy limit; an end only rides along with its next wake.
+export const STALL_KIND = "stall.signal";
+export function isStallSignal(event: Event): boolean {
+  return event.kind === STALL_KIND && event.origin === "hub" && event.thread === COORD;
+}
+export function isStallEnd(event: Event): boolean {
+  return isStallSignal(event) && event.phase === "end";
+}
 export function reviewReport(events: Event[], view: ThreadView) {
   return events.findLast(
     (e) =>
@@ -335,6 +349,10 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
     return thread === COORD && event.thread === COORD;
   if (event.kind === "coordination.check")
     return thread === COORD && event.thread === COORD && event.origin === "hub";
+  if (event.kind === STALL_KIND) return thread === COORD && isStallSignal(event);
+  // The coordinator's own look back at the ledger; the answer rides on its next wake.
+  if (event.kind === "ledger.lookup")
+    return thread === COORD && event.thread === COORD && event.origin === "agent";
   if (event.kind === "preview.finished") return event.origin === "hub" && event.thread === thread;
   if (event.kind === "message" || event.kind === "report") return event.thread === thread;
   // A refused request is news for the coordinator (daily limit, router wait, the person's no).
@@ -365,14 +383,17 @@ export function relaysOf(events: Event[]): Map<unknown, Event> {
 }
 
 // An answer its thread can act on only rides along with the coordinator's next wake. Once the
-// thread has ended, nobody else can act on it, so it wakes the coordinator.
+// thread has ended, nobody else can act on it, so it wakes the coordinator. A stall signal's end
+// rides along the same way.
 function withoutIdleRelays(pending: Event[], events: Event[]): Event[] {
   const idle = (relay: Event) =>
-    relay.kind === "card.relayed" &&
-    relay.direct !== true &&
-    !events.some(
-      (e) => e.thread === relay.about && (e.kind === "thread.closed" || e.kind === "thread.failed"),
-    );
+    isStallEnd(relay) ||
+    (relay.kind === "card.relayed" &&
+      relay.direct !== true &&
+      !events.some(
+        (e) =>
+          e.thread === relay.about && (e.kind === "thread.closed" || e.kind === "thread.failed"),
+      ));
   return pending.every(idle) ? [] : pending;
 }
 
@@ -414,6 +435,15 @@ function baseView(
   const humanSeqs = new Set(
     events.filter((e) => isHumanInput(e) && deliverable(e, thread, cards)).map((e) => e.seq),
   );
+  // A wake that carried only stall signals does not count toward the limit.
+  const stallSeqs = new Set(events.filter(isStallSignal).map((e) => e.seq));
+  // A wake that only carried the coordinator's own ledger lookups is free a few times per input
+  // from the person, so checking the facts does not use up the limit; past that it counts, so
+  // repeated lookups still stop.
+  const lookups = new Set(
+    thread === COORD ? events.filter((e) => e.kind === "ledger.lookup").map((e) => e.seq) : [],
+  );
+  let freeLookups = FREE_LOOKUP_WAKES;
   for (const event of mine)
     if (
       event.kind === "delivered" &&
@@ -421,8 +451,13 @@ function baseView(
       event.steered !== true &&
       event.seq > lastHumanSeq &&
       !(event.seqs as number[]).some((seq) => humanSeqs.has(seq))
-    )
-      autonomousWakes += 1;
+    ) {
+      const seqs = event.seqs as number[];
+      if (seqs.length > 0 && seqs.every((seq) => stallSeqs.has(seq))) continue;
+      if (freeLookups > 0 && seqs.length > 0 && seqs.every((seq) => lookups.has(seq)))
+        freeLookups -= 1;
+      else autonomousWakes += 1;
+    }
   const closed = mine.find((e) => e.kind === "thread.closed");
   const failedEvent = mine.findLast((e) => e.kind === "thread.failed") ?? null;
   const coordFailed =
@@ -734,10 +769,16 @@ export function decisionsOf(
               view.state === "review_ready" &&
               (policy.delivery.mode === "manual" || view.deliveryHold || gate)))))
     ) {
-      const reason =
+      // Shown, not enforced: the person may still approve held work nobody else has checked.
+      const review = independentReview(events, view);
+      const base =
         delivery.reason ??
         (view.deliveryHold && automaticBlock(view)) ??
         (policy.delivery.mode === "auto" && gate ? String(gate.reason) : delivery.next);
+      const reason =
+        review && (review.state === "missing" || review.state === "requested")
+          ? base + "　" + independentReviewLabel(review)
+          : base;
       // filesOf leaves out what must not stand as delivery evidence, like in-progress previews.
       const images = filesOf(events, thread)
         .filter((path) => IMAGE.test(path))
