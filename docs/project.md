@@ -242,7 +242,7 @@ casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_read
   - 調整役は `coordinator`、hub の処理は `hub`、外部の処理は `external`、人の作業は `human` です。人の判断には `ask`（質問文は 1〜300 文字）を使います。スレッドが回答を待つカードを優先し、質問が拒否された場合も再送の案内を表示します。
   - `unknown`、省略、同じプロジェクトに存在しない ID、循環は調整役が確認します。理由の文章は分類に使いません。指定はそのターンの停止だけに有効です。
   - hub は待ち先の確認待ち・完了・失敗・停止の報告に待っているスレッドを示します。先に結果が届いた場合は停止報告に待ち先の情報を添えます。調整役が結果を確認し、枝・コミット・棚のパスなどを添えて `thread.send` で再開します。相手が閉じた場合も調整役が成果の有無を確認します。自動再開はしません。
-- **依存と伝言**: `--after`（調整役は `thread.new` の `after`）のスレッドは、相手がすべて review_ready か done になるまで worker を起動せず（`waiting`）、相手の最後の post・ブランチ・棚のファイルを本文の前に付けて始まります。相手が failed なら `dependency failed` で failed になります。依存でつながるスレッドどうしは `send {to, text}` で伝言でき、人の発言なしに `autonomy.coordinatorTurns` 回起こし合うと `thread.paused` で止まります。
+- **依存と伝言**: `--after`（調整役は `thread.new` の `after`）のスレッドは、相手がすべて review_ready か done になるまで worker を起動せず（`waiting`）、相手の状態の理由・post（古い順、1件 8000 字・合計 24KB まで）・ブランチ・棚のファイルを本文の前に付けて始まります。相手が failed なら `dependency failed` で failed になります。依存でつながるスレッドどうしは `send {to, text}` で伝言でき、人の発言なしに `autonomy.coordinatorTurns` 回起こし合うと `thread.paused` で止まります。
 - **レビュー担当**: 調整役が `thread.new` に `"work":"review"` を書くと、`mode` に `read-only` と書いてあっても、hub は作業場所あり（worktree）で立てます。読み取り専用の worker は、ほかの枝の worktree・棚・git に届かないためです。
   - `files` を書かず `after` に対象を挙げると、hub が verify で撮った画面と担当が外部資料なしで置いた画像（png・jpg・jpeg・webp・gif）を、対象全体で新しい順に最大 4 件添付します。
   - 依頼時点で外部資料を参照したことがあるスレッドは、参照前の画像も hub が撮った画面もすべて自動添付から外します。外したときはレビュー担当にその旨を知らせます。調整役が `files` に画像を指定すると、指定した分だけを外部資料として渡せます。
