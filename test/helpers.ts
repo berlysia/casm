@@ -49,7 +49,28 @@ export type VersionLog = {
   normalVar?: string;
 };
 export type BoardLog = { command: string; args: string[]; board?: string; cwd: string };
-export function sandbox(extra: NodeJS.ProcessEnv = {}, withoutBoard = false) {
+let psDenied: boolean | undefined;
+// Without test/sandbox-process.ts, a sandbox that denies ps turns hundreds of hub tests into
+// unrelated failures. Stop with the one-line fix instead. Tests that check locks or process
+// identity without the mock pass { ps: "optional" }.
+function requirePsOrMock(): void {
+  if (process.platform !== "darwin" || process.env.CASM_TEST_PS === "1") return;
+  psDenied ??= ["EACCES", "EPERM"].includes(
+    (spawnSync("/bin/ps", ["-p", String(process.pid)]).error as NodeJS.ErrnoException | undefined)
+      ?.code ?? "",
+  );
+  if (!psDenied) return;
+  process.stderr.write(
+    "casm test: ps is denied in this sandbox; run with node --import ./test/sandbox-process.ts --test …\n",
+  );
+  process.exit(1);
+}
+export function sandbox(
+  extra: NodeJS.ProcessEnv = {},
+  withoutBoard = false,
+  options: { ps?: "required" | "optional" } = {},
+) {
+  if (options.ps !== "optional") requirePsOrMock();
   const root = realpathSync(mkdtempSync(join(tmpdir(), "casm-test-")));
   const bin = join(root, "bin");
   mkdirSync(bin);
