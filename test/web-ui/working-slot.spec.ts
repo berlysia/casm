@@ -25,6 +25,9 @@ for (const [width, height] of [
     await expect(strip.locator(".working-text")).toHaveText("調整役が作業中…");
     // The declared step names the work; the strip stays one line however long it is.
     await expect(strip.locator(".working-now")).toHaveText("作業中の表示を最下部の帯に移す");
+    // A running turn alone adds no bar above the conversation; the strip offers the interruption.
+    await expect(pane.locator(".coordinator-status")).toHaveCount(0);
+    await expect(strip.getByRole("button", { name: "割り込む" })).toBeVisible();
     const slot = await pane.locator(".working-slot").boundingBox();
     const line = await strip.locator(".working-text").boundingBox();
     expect(line!.height).toBeLessThanOrEqual(slot!.height);

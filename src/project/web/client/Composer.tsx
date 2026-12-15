@@ -17,6 +17,7 @@ import {
 } from "../../types.ts";
 import { canSendToThread, type DeliveryDiagnostic } from "./model/diagnostics.ts";
 import { DeliveryStatusBanner } from "./DeliveryStatusBanner.tsx";
+import { InterruptCoordinator } from "./LiveOutput.tsx";
 import { Button } from "./ui/index.tsx";
 import {
   createContext,
@@ -533,10 +534,18 @@ export function Composer({
     />
   );
   if (thread && !canSendToThread(view, diagnostic.block)) return banner;
+  const interrupt =
+    canInterrupt && !disabled && !draft.queueAction
+      ? () => {
+          setInterruptMode(true);
+          box.current?.focus();
+          say("割り込みたい内容を入力して送ってください");
+        }
+      : null;
   return (
     <>
       {banner}
-      {children}
+      <InterruptCoordinator value={interrupt}>{children}</InterruptCoordinator>
       <div className="pane-foot">
         <form
           className="composer"

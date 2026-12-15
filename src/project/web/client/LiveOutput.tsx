@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronUp, Loader2, Terminal } from "lucide-react";
+import { Check, ChevronUp, Loader2, Terminal, Zap } from "lucide-react";
 import { createContext, useContext, useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 import type { LiveSnapshot } from "../types.ts";
@@ -10,6 +10,8 @@ import { Badge } from "./ui/index.tsx";
 import { useWorkspace } from "./workspace-context.ts";
 
 export const LiveMessageTarget = createContext<HTMLDivElement | null>(null);
+// Set by the coordinator's composer while a running turn accepts an interrupting message.
+export const InterruptCoordinator = createContext<(() => void) | null>(null);
 
 type Progress = NonNullable<Conversation["progress"]>;
 
@@ -49,6 +51,7 @@ function LiveOutput({
   const { project } = useWorkspace();
   const cache = useQueryClient();
   const messageTarget = useContext(LiveMessageTarget);
+  const interrupt = useContext(InterruptCoordinator);
   const [snapshot, setSnapshot] = useState<LiveSnapshot>();
   const [closed, setClosed] = useState(false);
   const [status, setStatus] = useState("");
@@ -125,6 +128,12 @@ function LiveOutput({
           {steps.length ? <Badge tone="subtle">{steps.length}</Badge> : null}
           <ChevronUp className="size-3.5" aria-hidden="true" />
         </button>
+        {main && interrupt && (
+          <button type="button" className="working-toggle" onClick={interrupt}>
+            <Zap className="size-3.5 text-[var(--teal-fg)]" aria-hidden="true" />
+            <span>割り込む</span>
+          </button>
+        )}
         <div id={panel} className="working-panel" hidden={!open}>
           {!!progress?.length && (
             <ul className="progress-list">
