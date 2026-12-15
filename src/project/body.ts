@@ -589,6 +589,11 @@ export function wakeBody(
   const rejectedLines =
     current && thread !== COORD && !reviewReturned ? turnRejectionLines(all, current) : [];
   const stoppedWithout = rejection && !current?.cards.some(isOpen);
+  // A thread learns its cards' numbers here, so it can take back one it no longer needs.
+  const ownCards =
+    current && thread !== COORD
+      ? current.cards.filter((card) => card.origin === "agent" && isOpen(card))
+      : [];
   const tainted = parts.some((part) => part.tainted);
   const body = {
     text: [
@@ -611,6 +616,12 @@ export function wakeBody(
               rejectedLines.length +
               " 件は受理されませんでした。受理済みの行は繰り返さず、必要な行だけを直して出し直してください。\n" +
               rejectedLines.map((text) => "- " + text).join("\n"),
+          ]
+        : []),
+      ...(ownCards.length
+        ? [
+            "[casm hub] 未回答の自分の問い（答えが要らなくなったら ask.withdraw で番号を書いて取り下げる）\n" +
+              ownCards.map((card) => quote(`${card.card} ${clip(card.question, 120)}`)).join("\n"),
           ]
         : []),
       ...(receipt
