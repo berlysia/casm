@@ -136,7 +136,90 @@ test("a thread after another gets its state reason and every post", async () => 
     const posts = readEvents(box.dir, "demo").filter((e) => e.kind === "post");
     assert.match(body, new RegExp(`^> 前の post（seq ${posts[0]!.seq}）: 設計案の本体$`, "m"));
     assert.match(body, /^> 最後の post: 補足$/m);
+    // What the brief quoted is recorded, so a's completion notice to b starts after it.
+    const handed = readEvents(box.dir, "demo").find(
+      (e) => e.kind === "thread.handed" && e.thread === b.thread,
+    );
+    assert.deepEqual(handed?.after, [a.thread]);
+    assert.ok(Number(handed?.upTo) >= posts.at(-1)!.seq);
   } finally {
     box.cleanup();
   }
+});
+
+// A notice to `recipient` about THREAD, rendered with the views it needs.
+function noticeTo(all: Event[], event: Event, views: ThreadView[] = []): string {
+  const map = new Map(views.map((v) => [v.thread, v]));
+  if (!map.has(THREAD)) map.set(THREAD, view(null));
+  return eventBody(event, new Map(), map, [...all, event]).text;
+}
+const reportTo = (seq: number, thread: string, about = THREAD): Event =>
+  ({ ...report(seq), thread, about }) as Event;
+const labels = (body: string) =>
+  quoted(body)
+    .filter((l) => l.includes("post") || l.includes("報告"))
+    .map((l) => l.slice(0, l.indexOf(":")));
+
+test("only a notice to the same recipient about the same thread bounds the posts", () => {
+  const posts = [post(1, "一"), post(3, "二"), post(5, "三")];
+  // A notice to another thread about THREAD, and one to coord about another thread.
+  const all = [
+    posts[0]!,
+    reportTo(2, "t-0000000b"),
+    posts[1]!,
+    reportTo(4, "coord", "t-0000000c"),
+    posts[2]!,
+  ];
+  const body = noticeTo(all, reportTo(6, "coord"), [view("三")]);
+  assert.deepEqual(labels(body), ["前の post（seq 1）", "前の post（seq 3）", "最後の post"]);
+});
+
+test("a thread started with a dependency's posts gets only the later ones on its completion", () => {
+  const W = "t-0000000b";
+  const handed = (seq: number, thread: string, after: string[], upTo: number): Event =>
+    ({ seq, kind: "thread.handed", origin: "hub", thread, after, upTo }) as unknown as Event;
+  const all = [
+    post(1, "設計案の本体"),
+    post(2, "補足"),
+    handed(3, W, [THREAD], 2),
+    // Starts of other threads, or after other dependencies, are no bound for W.
+    handed(4, "t-0000000c", [THREAD], 6),
+    handed(5, W, ["t-0000000d"], 6),
+    post(7, "完了の報告"),
+  ];
+  const body = noticeTo(all, { ...reportTo(8, W), state: "done" } as Event, [view("完了の報告")]);
+  assert.deepEqual(labels(body), ["最後の post"]);
+  const before = noticeTo(all.slice(0, 2).concat(all.slice(3)), reportTo(8, W), [
+    view("完了の報告"),
+  ]);
+  assert.deepEqual(labels(before), ["前の post（seq 1）", "前の post（seq 2）", "最後の post"]);
+});
+
+test("a waiter's notice quotes its target's posts after the last notice about the target", () => {
+  const WAITER = "t-0000000b";
+  const target = { ...view("三"), state: "review_ready" } as ThreadView;
+  const waiter = {
+    ...view(null),
+    thread: WAITER,
+    title: "待つ側",
+    state: "blocked",
+    waitFor: THREAD,
+    waitTarget: { thread: THREAD, title: "調査", state: "review_ready" },
+    undelivered: [],
+  } as unknown as ThreadView;
+  const all = [post(1, "一"), reportTo(2, "coord"), post(3, "二"), post(4, "三")];
+  const body = noticeTo(
+    all,
+    { ...reportTo(5, "coord", WAITER), state: "blocked", casmId: "c", turn: 2 } as Event,
+    [target, waiter],
+  );
+  assert.deepEqual(labels(body), ["待ち先の前の報告（seq 3）", "待ち先の報告"]);
+});
+
+test("once a post is dropped for length, no older post is quoted", () => {
+  // The latest and seq 2 fill most of 24KB; seq 1 is short and would still fit, but is older.
+  const posts = [post(1, "短い"), post(2, "あ".repeat(7000)), post(3, "い".repeat(1500))];
+  const lines = quoted(notice(posts, 4));
+  assert.equal(lines[0], "長さの上限（24KB）で省いた前の post: seq 1（2 字）、seq 2（7000 字）");
+  assert.ok(!lines.some((l) => l.includes("短い")));
 });

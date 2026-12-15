@@ -22,7 +22,7 @@ import {
 } from "../state.ts";
 import type { Failure, SessionRecord } from "../state.ts";
 import type { WorkerMode } from "../worktree.ts";
-import { clip, POST_LIMIT, postLines, quote } from "./body.ts";
+import { clip, HANDED, POST_LIMIT, postLines, quote } from "./body.ts";
 import { cardsOf, deriveAll, dependencyIndex, dependencyView, deriveThread } from "./derive.ts";
 import { filesOf } from "./files.ts";
 import type { RecordLookup, ThreadView } from "./derive.ts";
@@ -500,6 +500,15 @@ export async function startWaiting(
         continue;
       }
     }
+    // A later completion notice from a dependency quotes only the posts after these.
+    if (view.after.length > 0)
+      append(dir, project, {
+        kind: HANDED,
+        origin: "hub",
+        thread: view.thread,
+        after: view.after,
+        upTo: events.at(-1)?.seq ?? 0,
+      });
     try {
       const started = await launch(
         dir,

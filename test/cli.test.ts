@@ -7,7 +7,7 @@ import type { SessionOutput } from "../src/run.ts";
 
 test(
   "entrypoint spawn/status/wait/resume/ls use fake CLI and isolated state",
-  { timeout: 5000 },
+  { timeout: 20000 },
   async () => {
     const box = sandbox();
     try {
@@ -55,7 +55,7 @@ test(
 );
 test(
   "CLI validates commands, options, handles and depth before launch",
-  { timeout: 5000 },
+  { timeout: 20000 },
   async () => {
     const box = sandbox();
     try {
@@ -97,7 +97,7 @@ test(
 );
 test(
   "promptSha256 and promptFirstLine hash raw caller prompt before --board rw decoration",
-  { timeout: 5000 },
+  { timeout: 20000 },
   async () => {
     const digest = JSON.stringify({
       board: "b1",

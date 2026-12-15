@@ -237,6 +237,32 @@ writeFileSync(1, '{"type":"thread.started","thread_id":"codex-test"}\\n{"type":"
   for (const ref of msg.attachments!) assert.ok(prompt.includes(ref.id));
 });
 
+// Linux refuses a single argument of 128 KiB or more (E2BIG), so a long prompt goes on stdin even
+// without attachments: several full post notices can be delivered in one turn.
+test("a long prompt without attachments reaches Codex in full on stdin", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const capture = join(box.root, "stdin-capture");
+  writeFileSync(
+    join(box.bin, "codex.ts"),
+    `#!/usr/bin/env node
+import {readFileSync,writeFileSync} from "node:fs";
+if (process.argv.at(-1) !== "-") process.exit(3);
+writeFileSync(process.env.CAPTURE, readFileSync(0));
+writeFileSync(1, '{"type":"thread.started","thread_id":"codex-test"}\\n{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}\\n');
+`,
+  );
+  const brief = "報告".repeat(22 * 1024) + "末尾";
+  const thread = await newThread(
+    box.dir,
+    { ...box.env, CAPTURE: capture },
+    { agent: "codex", mode: "read-only", project: "demo", brief, origin: "human" },
+  );
+  await settle(box.dir);
+  assert.equal(readRecord(box.dir, thread.casmId).status, "done");
+  assert.ok(readFileSync(capture, "utf8").includes(brief));
+});
+
 test("the Hub reserves bounded turns and gives a promoted attachment priority", async (t) => {
   const box = projectBox();
   t.after(box.cleanup);
