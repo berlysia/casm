@@ -4226,7 +4226,9 @@ button[aria-busy="true"]:disabled {
     height: 1px;
     overflow: hidden;
   }
+  /* The empty alternative text keeps the short word out of the checkbox's name, which the label
+     already gives in full. */
   .pane-main > .pane-head > .toggle-label::after {
-    content: "ログ";
+    content: "ログ" / "";
   }
 }

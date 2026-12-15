@@ -120,7 +120,14 @@ for (const width of [360, 390]) {
     // The selected tab names the pane, so on a phone its head keeps one line and no frame.
     const head = pane.locator(".pane-head");
     await expect(pane.getByRole("heading", { name: "調整役" })).toBeAttached();
-    await expect(pane.getByRole("checkbox", { name: "詳細ログを表示" })).toBeVisible();
+    // The short word on screen must not join the name, or a reader hears both.
+    const detail = pane.getByRole("checkbox", { name: "詳細ログを表示", exact: true });
+    await expect(detail).toBeVisible();
+    await expect(detail).toHaveAccessibleName("詳細ログを表示");
+    const toggle = head.locator(".toggle-label");
+    expect((await toggle.boundingBox())!.width).toBeGreaterThan(
+      (await detail.boundingBox())!.width + 16,
+    );
     expect((await head.boundingBox())!.height).toBeLessThanOrEqual(44);
     expect(await head.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
     const paneBox = (await pane.boundingBox())!;
