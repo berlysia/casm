@@ -164,7 +164,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   thread withdraw <project> <thread> <seq[,seq...]>
   thread send <project> <thread> [--reply-to <seq>] -- <message|->
   thread list <project> [--json]
-  thread read <project> <thread> [--json]
+  thread read <project> <thread> [--seq <n>] [--json]   (--seq: one post by its number, as the window's #n)
   thread target <project> <thread> <ref>
   thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--plan <id>]   (person only; review the delivery plan, then approve its ID)
   say <project> [--interrupt] [--reply-to <seq>] -- <message|->
@@ -264,7 +264,8 @@ ${START}
 
 使い方:
   casm thread list <project> [--json]
-  casm thread read <project> <thread> [--json]
+  casm thread read <project> <thread> [--seq <n>] [--json]
+      --seq は窓の投稿に出る番号（#1234）で 1 件だけ出す。パーマリンクの ?seq= と同じ番号。調整役の会話は coord
   casm thread reroute <project> <thread> <seq[,seq...]> [--now]   （本人のみ。既定は元枝の取り込みを待つ）
   casm thread withdraw <project> <thread> <seq[,seq...]>   （本人のみ。未配達の発言を取り下げる）
   casm thread send <project> <thread> [--reply-to <seq>] -- <message|->
@@ -860,13 +861,23 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       return 0;
     }
     if (sub === "read") {
-      const parsed = parse(rest, [], ["--json"]);
+      const parsed = parse(rest, ["--seq"], ["--json"]);
       const [project, thread] = positionals(parsed, 2, "casm thread read <project> <thread>");
       checkName(project!);
       checkThread(thread!);
       const view = threadView(dir, project!, thread!);
-      const events = threadEvents(readEvents(dir, project!), thread!);
-      if (parsed.flags.has("--json")) json(events);
+      const all = threadEvents(readEvents(dir, project!), thread!);
+      // One post by the number the window shows (#1234, a permanent address's ?seq=).
+      const seq = value(parsed, "--seq");
+      if (seq !== undefined && !/^[1-9]\d{0,15}$/.test(seq))
+        throw failure(2, "--seq takes the post's number (a whole number, #1234 → 1234)");
+      const events = seq === undefined ? all : all.filter((e) => e.seq === Number(seq));
+      if (seq !== undefined && events.length === 0)
+        throw failure(
+          3,
+          `No post #${seq} in ${thread} — 番号と会話を確かめる（調整役の会話は coord）。casm thread read ${project} ${thread} で一覧を見る`,
+        );
+      if (parsed.flags.has("--json")) json(seq === undefined ? events : events[0]);
       else {
         const hint = threadHint(view, project!);
         process.stdout.write(threadText(events) + (hint ? hint + "\n" : ""));

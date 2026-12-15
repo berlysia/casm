@@ -16,7 +16,7 @@ import {
 } from "./data.ts";
 import type { MemoryTopic } from "../types.ts";
 import { MemoryManager } from "./MemoryManager.tsx";
-import { projectBase } from "./model/routes.ts";
+import { postSeq, projectBase } from "./model/routes.ts";
 import { groupShelf, newestFirst, shelfName, shelfOwner, type ShelfGroup } from "./model/shelf.ts";
 import { SanitizedContent } from "./SanitizedContent.tsx";
 import { ShelfSlides } from "./ShelfSlides.tsx";
@@ -24,13 +24,15 @@ import { AsyncButton, Button } from "./ui/index.tsx";
 import { useWorkspace } from "./workspace-context.ts";
 
 export type LibraryKind = "memory" | "shelf";
-export type LibrarySearch = { library?: LibraryKind; item?: string };
+// `seq`: the post a permanent address points at (model/routes.ts postHash).
+export type LibrarySearch = { library?: LibraryKind; item?: string; seq?: number };
 
 export function validateLibrarySearch(search: Record<string, unknown>): LibrarySearch {
   const library =
     search.library === "memory" || search.library === "shelf" ? search.library : undefined;
   const item = library && typeof search.item === "string" && search.item ? search.item : undefined;
-  return { ...(library && { library }), ...(item && { item }) };
+  const seq = postSeq(search);
+  return { ...(library && { library }), ...(item && { item }), ...(seq && { seq }) };
 }
 
 export function useLibrary() {

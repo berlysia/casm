@@ -121,6 +121,31 @@ function cardLines(card: Card): string {
     ].join("\n"),
   );
 }
+// The hub's answer to each ask.remind of the last turn, read from the ledger now: the reminder
+// itself never reaches the person, who sees the card and its state beside every c-N.
+export function reminderLines(all: Event[], current: ThreadView, cards: Map<string, Card>) {
+  const named = new Set(
+    all
+      .filter(
+        (e) =>
+          e.kind === "card.reminded" &&
+          e.thread === current.thread &&
+          e.casmId === current.casmId &&
+          e.turn === current.turns,
+      )
+      .map((e) => String(e.card)),
+  );
+  return [...named].flatMap((id) => {
+    const card = cards.get(id);
+    if (card === undefined) return [];
+    const state = card.answered
+      ? `回答済み（seq ${card.answered.seq} で選択肢 ${card.answered.option}「${card.answered.label}」）。未回答と書かず、この答えに合わせて進める`
+      : card.withdrawn !== null
+        ? "取り下げ済み。答えは来ないので、催促しない"
+        : "未回答。本人には、カードと本文の番号の横の札で見えている。本文で催促しない";
+    return [`[casm hub] 催促したカード ${id} は${state}。\n${cardLines(card)}`];
+  });
+}
 // What the person chose on a card, with the messages they sent to its thread in reply to it.
 // A message sent on their behalf is no part of their answer; only the thread gets it.
 export function answerLines(card: Card, all: Event[], max = 8000): string {
@@ -587,6 +612,7 @@ export function wakeBody(
         (e) =>
           e.kind === "feedback.limit" && e.casmId === receipt.casmId && e.turn === receipt.turn,
       ));
+  const reminded = current ? reminderLines(all, current, cards) : [];
   const rejection = current?.turnRejection && rejectionNotice(current.turnRejection);
   // Every line the thread wrote last turn that was not accepted, whatever state it ended in,
   // unless the hub's review return already carries them.
@@ -629,6 +655,7 @@ export function wakeBody(
               (extra ? " 1ターン1件までのため2件目以降は記録していません。" : ""),
           ]
         : []),
+      ...reminded,
       ...(head === null ? [] : [head]),
       ...parts.map((part) => part.text),
     ].join("\n\n"),

@@ -651,6 +651,78 @@
     overflow-wrap: normal;
   }
 
+  /* A thread or card id in a post that opens what it names. */
+  .id-link {
+    display: inline;
+    padding: 0 0.15em;
+    border: 0;
+    border-radius: 0.25rem;
+    background: none;
+    color: var(--accent-fg);
+    font: inherit;
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+    cursor: pointer;
+  }
+
+  /* A question still waiting for the person stands out before anyone answers it. */
+  .id-link.is-open {
+    background-color: var(--amber-bg);
+    color: var(--amber-fg);
+    box-shadow: inset 0 0 0 1px var(--amber-border);
+    text-decoration: none;
+  }
+
+  .id-link:hover,
+  .id-link:focus-visible {
+    background-color: var(--bg-subtle);
+  }
+
+  /* Where the card or thread an id names stands now, beside the id. */
+  .id-badge {
+    display: inline-block;
+    margin: 0 0.25em 0 0.15em;
+    padding: 0 0.35em;
+    border-radius: 0.25rem;
+    background-color: var(--bg-subtle);
+    color: var(--muted);
+    font-size: 0.75em;
+    line-height: 1.5;
+    white-space: nowrap;
+    vertical-align: 0.05em;
+  }
+
+  .id-badge.is-open {
+    background-color: var(--amber-bg);
+    color: var(--amber-fg);
+    box-shadow: inset 0 0 0 1px var(--amber-border);
+  }
+
+  /* A narrow screen keeps the state and drops the chosen option's name. */
+  @media (max-width: 480px) {
+    .id-badge-detail {
+      display: none;
+    }
+  }
+
+  /* The post's number; pressing it copies the post's permanent address. */
+  .post-link {
+    padding: 0 0.2rem;
+    border: 0;
+    border-radius: 0.25rem;
+    background: none;
+    color: var(--muted);
+    font-size: 0.7rem;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+  }
+
+  .post-link:hover,
+  .post-link:focus-visible {
+    background-color: var(--bg-subtle);
+    color: var(--accent-fg);
+  }
+
   .badge-alert {
     border-color: var(--amber-border);
     background-color: var(--amber-bg);

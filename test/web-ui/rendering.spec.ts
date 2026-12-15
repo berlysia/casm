@@ -84,9 +84,13 @@ test("a post that names a thread offers to open it, and status notices link the 
   const post = main.locator(".msg-left").filter({ hasText: "を確認してください" });
   await expect(post.locator(".open-mention")).toHaveCount(1);
   const notice = main.getByRole("separator").filter({ hasText: "の確認 通過" });
-  await expect(notice.getByRole("button")).toHaveCount(1);
+  // The thread name is the notice's one way into the thread; the other button is its number.
+  await expect(notice.locator("button:not(.post-link)")).toHaveCount(1);
+  await expect(notice.locator("button.post-link")).toHaveCount(1);
   await expect(notice.getByRole("button", { name: "配色の変更", exact: true })).toBeVisible();
-  await post.getByRole("button", { name: "スレッド「配色の変更」を開く" }).click();
+  // The id in the text opens the thread as well.
+  await expect(post.locator("button.id-link")).toHaveText(review);
+  await post.getByRole("button", { name: "スレッド「配色の変更」を開く", exact: true }).click();
   const pane = page.getByRole("region", { name: "スレッドの会話" });
   await expect(pane.getByRole("heading", { name: "配色の変更" })).toBeVisible();
 });
