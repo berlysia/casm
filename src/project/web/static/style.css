@@ -2318,23 +2318,89 @@
     word-break: break-word;
   }
 
-  /* Working state & live output */
-  .working {
-    align-self: flex-start;
-    max-width: min(38rem, 94%);
-    padding: 0.6rem 0.85rem;
-    border-radius: 0.95rem;
-    border-top-left-radius: 0.28rem;
-    border: 1px solid var(--teal-border);
+  /* Working state & live output. The slot keeps one height whether or not a turn is running, so
+     the conversation and the composer below it never move when the work starts or ends. */
+  .working-slot {
+    position: relative;
+    block-size: 2rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .working-slot[data-working="true"] {
+    border-top-color: var(--teal-border);
     background-color: var(--teal-bg);
   }
 
-  .working-head {
+  .working {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.45rem;
+    block-size: 100%;
+    padding-inline: 0.85rem 0.4rem;
+    font-size: 0.8rem;
+    white-space: nowrap;
+  }
+
+  .working-text {
+    flex: none;
     font-weight: 600;
-    font-size: 0.88rem;
+  }
+
+  .working-now {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--fg-secondary);
+  }
+
+  .working-toggle {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    min-block-size: 1.6rem;
+    margin-inline-start: auto;
+    padding: 0 0.45rem;
+    border-radius: 0.4rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--fg-secondary);
+    cursor: pointer;
+  }
+
+  .working-toggle:hover:not(:disabled) {
+    background-color: var(--bg-hover);
+    color: var(--fg);
+  }
+
+  .working-toggle:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  .working-toggle[aria-expanded="true"] > svg:last-child {
+    transform: rotate(180deg);
+  }
+
+  /* The log opens over the conversation, upward from the strip, so it moves nothing either. */
+  .working-panel {
+    position: absolute;
+    inset-inline: 0.5rem;
+    bottom: calc(100% + 0.25rem);
+    z-index: 2;
+    max-block-size: min(24rem, 55vh);
+    overflow-y: auto;
+    padding: 0.55rem 0.75rem;
+    border: 1px solid var(--teal-border);
+    border-radius: 0.6rem;
+    background-color: var(--bg-surface);
+    box-shadow: var(--shadow-pane);
+    white-space: normal;
+  }
+
+  .working-panel[hidden] {
+    display: none;
   }
 
   .working-text {
