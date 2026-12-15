@@ -74,6 +74,35 @@ export function createWorktree(
   };
 }
 
+const HEAD_STEP = "head";
+
+// A worker may commit, merge or amend on its own branch (for example after a person approved a
+// conflict resolution). Record the real tip so verification and approvals, which are bound to
+// tree.head, are redone for it instead of silently applying to the stale recorded commit.
+// Returns a problem when the worktree left its branch or dropped the base from its history.
+function syncHead(tree: Worktree, env: NodeJS.ProcessEnv): string | null {
+  const ref = git(tree.path, ["symbolic-ref", "-q", "HEAD"], env);
+  if (ref.status !== 0 || ref.stdout !== "refs/heads/" + tree.branch)
+    return `worktree is not on ${tree.branch}: ${ref.stdout || "detached HEAD"}`;
+  const actual = git(tree.path, ["rev-parse", "--verify", "HEAD^{commit}"], env);
+  if (actual.status !== 0 || !actual.stdout) return actual.stderr || "HEAD cannot be resolved";
+  const ancestor = (older: string) =>
+    git(tree.path, ["merge-base", "--is-ancestor", older, actual.stdout], env).status === 0;
+  if (actual.stdout !== tree.head) {
+    // Fast-forward: count the new first-parent commits. A rewrite (amend, reset, rebase) can drop
+    // recorded commits, so recount from the base.
+    const from = ancestor(tree.head) ? tree.head : tree.base;
+    const count = git(tree.path, ["rev-list", "--count", "--first-parent", `${from}..HEAD`], env);
+    const added = Number.parseInt(count.stdout, 10) || 0;
+    tree.commits = from === tree.head ? tree.commits + added : Math.max(added, 1);
+    tree.head = actual.stdout;
+  }
+  if (!ancestor(tree.base)) return `base ${tree.base} is no longer in the history of HEAD`;
+  // Only a problem found by this check is cleared here. Other failures stay until a commit.
+  if (tree.error?.startsWith(HEAD_STEP + ": ")) tree.error = null;
+  return null;
+}
+
 // Commits what the worker left in its worktree. A failure is recorded, never fatal to the turn.
 export function snapshot(
   record: SessionRecord,
@@ -85,6 +114,8 @@ export function snapshot(
   const fail = (step: string, result: { stderr: string }): void => {
     tree.error = `${step}: ${result.stderr.slice(-300)}`;
   };
+  const moved = syncHead(tree, env);
+  if (moved) return fail(HEAD_STEP, { stderr: moved });
   const merging = git(tree.path, ["rev-parse", "--verify", "MERGE_HEAD"], env).status === 0;
   if (merging && git(tree.path, ["diff", "--check"], env).stdout.includes("conflict marker"))
     return fail("merge", { stderr: "unresolved conflict markers" });
