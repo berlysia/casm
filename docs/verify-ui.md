@@ -17,7 +17,7 @@ casm project verify casm-ui --timeout 1800 --screenshot -- /bin/sh -ec '
   pnpm run build:web >&2
   pnpm run typecheck >&2
   pnpm run lint >&2
-  node --test --test-timeout=60000 test/project-auto-policy.test.ts test/web-decisions-api.test.ts test/project-cli-help.test.ts test/project-verify.test.ts test/project-diagnostics.test.ts test/web-model-content.test.ts test/web-model-status.test.ts test/web-model-timeline.test.ts test/web-server.test.ts test/web-css.test.ts test/project-state.test.ts test/progress.test.ts test/project-answer.test.ts test/project-watch.test.ts test/project-hub.test.ts test/project-review-thread.test.ts >&2
+  node --test --test-timeout=60000 test/project-auto-policy.test.ts test/web-decisions-api.test.ts test/project-cli-help.test.ts test/project-verify.test.ts test/project-diagnostics.test.ts test/web-model-content.test.ts test/web-model-status.test.ts test/web-model-timeline.test.ts test/web-server.test.ts test/web-css.test.ts test/project-state.test.ts test/progress.test.ts test/project-answer.test.ts test/project-watch.test.ts test/project-hub.test.ts test/project-review-thread.test.ts test/web-push.test.ts test/project-web-notify.test.ts >&2
   specs="test/web-ui/layout.spec.ts test/web-ui/rendering.spec.ts $(grep -l CASM_TEST_CHROMIUM test/web-ui/*.spec.ts)"
   pnpm run test:web $specs >&2
   node test/web-ui/verify-shot.ts
@@ -53,10 +53,10 @@ casm project verify casm-ui -- /bin/sh -ec 'pnpm install --frozen-lockfile && no
 - **worktree の外への書き込み**: 上のブラウザに加えて、pnpm の保管庫とキャッシュ、一時フォルダーに書き込みます。
 - **worktree の中への書き込み**: `node_modules`、`.web-dist`、`.tmp` に書き込みます。どれも Git の対象外です。
 - **納品時**: hub が casm の状態フォルダーに一時的な複製を作り、依存の導入からやり直します。複製は検査後に消えます。
-- **ポート**: `web-server.test.ts` と一部の画面テストが 127.0.0.1 のポートを一時的に開きます。
+- **ポート**: `web-server.test.ts`、`project-web-notify.test.ts` の `ntfySender` のテスト、一部の画面テストが 127.0.0.1 のポートを一時的に開きます。
 
 ## 最初の実行で確かめること
 
-- 1800 秒に収まるか。所要時間は測っていません。
+- 1800 秒に収まるか。全体の所要時間は測っていません。`node --test` の対象のうち `project-hub`・`project-review-thread`・`web-push`・`project-web-notify` の 4 本は、手元でまとめて約 11 秒でした（`project-hub` が約 10 秒で、ほかは並行して終わります）。
 - PNG が上限の 8 MiB に収まり、文字を読めるか。
 - 対象の画面テストが Chromium で通るか。
