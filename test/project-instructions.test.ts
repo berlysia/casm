@@ -5,12 +5,12 @@ import { test } from "node:test";
 import {
   MAX_PROJECT_INSTRUCTIONS,
   loadProjectInstructions,
-  takeUnseen,
 } from "../src/project/project-instructions.ts";
 import { readConfig, setInstructions } from "../src/project/store.ts";
 import { newThread } from "../src/project/thread.ts";
-import { resume, wait } from "../src/run.ts";
-import { projectBox } from "./project-helpers.ts";
+import { cancel, resume, start, wait } from "../src/run.ts";
+import { until } from "./helpers.ts";
+import { projectBox, settle } from "./project-helpers.ts";
 
 function writeCommon(home: string, lines: string[]): void {
   mkdirSync(join(home, ".config", "casm"), { recursive: true });
@@ -26,10 +26,10 @@ test("project instructions join the common list and the project's own, in that o
     setInstructions(box.dir, "demo", [own]);
     const fetcher = async (url: string): Promise<string> => `共通の指示 ${url}`;
     const loaded = (await loadProjectInstructions(box.dir, "demo", box.env, fetcher))!;
-    assert.match(loaded.text, /^\[casm project\] プロジェクトの指示。/);
-    const common = loaded.text.indexOf("共通の指示 https://example.test/common.md");
-    const project = loaded.text.indexOf("プロジェクトの指示\n</document>");
-    assert.ok(common > 0 && project > common, loaded.text);
+    assert.match(loaded, /^\[casm project\] プロジェクトの指示。/);
+    const common = loaded.indexOf("共通の指示 https://example.test/common.md");
+    const project = loaded.indexOf("プロジェクトの指示\n</document>");
+    assert.ok(common > 0 && project > common, loaded);
 
     setInstructions(box.dir, "demo", []);
     assert.equal(readConfig(box.dir, "demo").instructions, undefined);
@@ -50,11 +50,11 @@ test("a source that cannot be read falls back to its last copy and says so", asy
       return "版 1";
     };
     const first = (await loadProjectInstructions(box.dir, "demo", box.env, fetcher))!;
-    assert.doesNotMatch(first.text, /読めなかった/);
+    assert.doesNotMatch(first, /読めなかった/);
     online = false;
     const offline = (await loadProjectInstructions(box.dir, "demo", box.env, fetcher))!;
-    assert.match(offline.text, /版 1/);
-    assert.match(offline.text, /今回読めなかった。前回の写し/);
+    assert.match(offline, /版 1/);
+    assert.match(offline, /今回読めなかった。前回の写し/);
   } finally {
     box.cleanup();
   }
@@ -67,20 +67,8 @@ test("instructions past the size limit are left out with a note", async () => {
     writeFileSync(big, "あ".repeat(MAX_PROJECT_INSTRUCTIONS));
     setInstructions(box.dir, "demo", [big]);
     const loaded = (await loadProjectInstructions(box.dir, "demo", box.env))!;
-    assert.match(loaded.text, /バイトを超えたため載せていない/);
-    assert.ok(Buffer.byteLength(loaded.text) < 1000);
-  } finally {
-    box.cleanup();
-  }
-});
-
-test("takeUnseen reports each version once per session", () => {
-  const box = projectBox();
-  try {
-    assert.equal(takeUnseen(box.dir, "demo", "a", "h1"), true);
-    assert.equal(takeUnseen(box.dir, "demo", "a", "h1"), false);
-    assert.equal(takeUnseen(box.dir, "demo", "b", "h1"), true);
-    assert.equal(takeUnseen(box.dir, "demo", "a", "h2"), true);
+    assert.match(loaded, /バイトを超えたため載せていない/);
+    assert.ok(Buffer.byteLength(loaded) < 1000);
   } finally {
     box.cleanup();
   }
@@ -117,7 +105,7 @@ test("claude threads get the current instructions on every turn", async () => {
 });
 
 test("agy threads get the instructions again only when they changed", async () => {
-  const box = projectBox();
+  const box = projectBox({ CASM_LOCK_SETTLE_MS: "2000" });
   try {
     box.setResult("ok");
     const own = join(box.root, "own.md");
@@ -138,10 +126,147 @@ test("agy threads get the instructions again only when they changed", async () =
     writeFileSync(own, "版 2 の指示");
     await resume(created.handle, "changed", 30, box.env, box.dir);
     assert.match(argsOf(2), /版 2 の指示/);
+    assert.match(argsOf(2), /この worker はプロジェクトのスレッドである/);
+    setInstructions(box.dir, "demo", []);
+    await resume(created.handle, "removed", 30, box.env, box.dir);
+    assert.match(argsOf(3), /この worker はプロジェクトのスレッドである/);
+    assert.doesNotMatch(argsOf(3), /版 2 の指示/);
   } finally {
     box.cleanup();
   }
 });
+
+test("opencode redelivers the full role after a worker-only change without project sources", async () => {
+  const box = projectBox({ CASM_LOCK_SETTLE_MS: "2000" });
+  try {
+    box.setResult("ok");
+    const config = join(box.root, ".config", "casm");
+    mkdirSync(config, { recursive: true });
+    const role = join(config, "worker-instructions.md");
+    writeFileSync(role, "worker v1");
+    const created = await newThread(box.dir, box.env, {
+      project: "demo",
+      agent: "opencode",
+      model: "opencode-go/test",
+      brief: "x",
+      origin: "human",
+      mode: "read-only",
+    });
+    await settle(box.dir);
+    const prompt = (index: number): string => box.logs()[index]!.args.at(-1)!;
+    assert.match(prompt(0), /^worker v1\n\n\[casm project\]/);
+    writeFileSync(role, "worker v2");
+    await resume(created.handle, "changed", 30, box.env, box.dir);
+    assert.match(prompt(1), /^worker v2\n\n\[casm project\]/);
+    await resume(created.handle, "unchanged", 30, box.env, box.dir);
+    assert.doesNotMatch(prompt(2), /worker v2|\[casm project\]/);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("agy redelivers the coordinator role after a failed first turn", async () => {
+  const box = projectBox({ CASM_LOCK_SETTLE_MS: "2000" });
+  try {
+    box.setResult("ok");
+    const failed = await start(
+      {
+        agent: "agy",
+        prompt: "first",
+        cwd: box.repo,
+        project: { name: "demo", role: "coordinator", thread: "coord" },
+      },
+      { ...box.env, FAKE_AGY_EXIT: "1" },
+      box.dir,
+    );
+    assert.equal(failed.status, "failed");
+    const retry = await resume(failed.aliases[0]!, "retry", 30, box.env, box.dir);
+    assert.equal(retry.status, "done");
+    const prompts = box.logs().map((log) => log.args.at(-1)!);
+    assert.match(prompts[0]!, /このプロジェクトの調整役である/);
+    assert.equal(prompts[1], prompts[0]!.replace(/first$/, "retry"));
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("agy retries changed instructions after failure until a turn succeeds", async () => {
+  const box = projectBox({ CASM_LOCK_SETTLE_MS: "2000" });
+  try {
+    box.setResult("ok");
+    const own = join(box.root, "own.md");
+    writeFileSync(own, "version one");
+    setInstructions(box.dir, "demo", [own]);
+    const created = await newThread(box.dir, box.env, {
+      project: "demo",
+      agent: "agy",
+      brief: "x",
+      origin: "human",
+      mode: "read-only",
+    });
+    await settle(box.dir);
+    writeFileSync(own, "version two");
+    const fail = { ...box.env, FAKE_AGY_EXIT: "1" };
+    const failed = await resume(created.handle, "changed", 30, fail, box.dir);
+    assert.equal(failed.status, "failed");
+    const retry = await resume(created.handle, "retry", 30, box.env, box.dir);
+    assert.equal(retry.status, "done");
+    await resume(created.handle, "unchanged", 30, box.env, box.dir);
+    const prompts = box.logs().map((log) => log.args.at(-1)!);
+    for (const prompt of prompts.slice(1, 3)) {
+      assert.match(prompt, /この worker はプロジェクトのスレッドである/);
+      assert.match(prompt, /version two/);
+    }
+    assert.doesNotMatch(prompts[3]!, /version two|\[casm project\]/);
+  } finally {
+    box.cleanup();
+  }
+});
+
+for (const outcome of ["failure", "timeout", "interruption"] as const) {
+  test(`agy resends the current role after ${outcome} while delivering a change`, async () => {
+    const box = projectBox({ CASM_LOCK_SETTLE_MS: "2000" });
+    try {
+      box.setResult("ok");
+      const own = join(box.root, "own.md");
+      writeFileSync(own, "version A");
+      setInstructions(box.dir, "demo", [own]);
+      const { handle } = await newThread(box.dir, box.env, {
+        project: "demo",
+        agent: "agy",
+        brief: "first",
+        origin: "human",
+        mode: "read-only",
+      });
+      assert.equal((await wait(handle, 10, box.dir)).record.status, "done");
+      writeFileSync(own, "version B");
+      const hanging = { ...box.env, FAKE_AGY_HANG_AFTER_INIT: "1" };
+      if (outcome === "interruption") {
+        await resume(handle, "changed", 30, hanging, box.dir, undefined, true);
+        await until(() => box.logs().length === 2, 5000);
+        const stopped = await cancel(handle, box.env, box.dir, { interrupted: true });
+        assert.equal(stopped.status, "done");
+        assert.equal(stopped.reason, "interrupted");
+        assert.equal(stopped.deliveredRoleSha256, undefined);
+      } else {
+        const timeout = outcome === "timeout";
+        const env = timeout ? hanging : { ...box.env, FAKE_AGY_EXIT: "1" };
+        const failed = await resume(handle, "changed", timeout ? 1 : 30, env, box.dir);
+        assert.equal(failed.status, "failed");
+        if (timeout) assert.equal(failed.reason, "timeout");
+        writeFileSync(own, "version A");
+      }
+      assert.match(box.logs()[1]!.args.at(-1)!, /version B/);
+      const retry = await resume(handle, "retry", 30, box.env, box.dir);
+      assert.equal(retry.status, "done");
+      const prompt = box.logs()[2]!.args.at(-1)!;
+      assert.match(prompt, outcome === "interruption" ? /version B/ : /version A/);
+      assert.match(prompt, /この worker はプロジェクトのスレッドである/);
+    } finally {
+      box.cleanup();
+    }
+  });
+}
 
 test("project instructions is the person's to set; reading is open", async () => {
   const box = projectBox();
