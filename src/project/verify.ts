@@ -334,7 +334,13 @@ export function startVerifies(
 
 function finishedEvent(
   started: Event,
-  result: { ok: boolean; exitCode: number | null; reason: string | null; tail?: string },
+  result: {
+    ok: boolean;
+    exitCode: number | null;
+    reason: string | null;
+    tail?: string;
+    movedTo?: string | null;
+  },
 ) {
   return {
     kind: "verify.finished",
@@ -347,7 +353,22 @@ function finishedEvent(
     exitCode: result.exitCode,
     ...(result.reason === null ? {} : { reason: result.reason }),
     ...(result.tail === undefined ? {} : { tail: result.tail }),
+    ...(result.movedTo === undefined ? {} : { movedTo: result.movedTo }),
   };
+}
+
+// The branch moved under the check, so the result says nothing about either commit.
+// The next sweep sees a head it has not checked and starts the check again.
+function movedReason(from: unknown, to: string | null): string {
+  const short = (commit: unknown) => (typeof commit === "string" ? commit.slice(0, 7) : "不明");
+  return `検査中に作業枝が進みました（開始 ${short(from)} → 終了 ${short(to)}）。最新の作業枝は改めて検査します`;
+}
+
+// A finished check whose branch moved while it ran: not a verdict on the commit.
+export function movedDuringCheck(events: Event[], started: number): boolean {
+  return events.some(
+    (e) => e.kind === "verify.finished" && e.started === started && e.movedTo !== undefined,
+  );
 }
 
 // The detached child: waits for its verify.started line, runs the command in the worktree (its
@@ -380,26 +401,31 @@ export async function runVerify(dir: string, project: string, thread: string): P
 
 async function checkCommit(dir: string, project: string, started: Event, cwd: string) {
   const verify = verifyConfig(readConfig(dir, project));
-  if (
-    verify === null ||
-    started.commandKey !== verifyKey(verify) ||
-    headOf(cwd) !== started.commit
-  ) {
+  const before = headOf(cwd);
+  if (verify === null || started.commandKey !== verifyKey(verify) || before !== started.commit) {
+    const moved = verify !== null && started.commandKey === verifyKey(verify);
     appendEvents(dir, project, () => [
       finishedEvent(started, {
         ok: false,
         exitCode: null,
-        reason: "verify の設定または対象コミットが変わりました",
+        reason: moved
+          ? movedReason(started.commit, before)
+          : "verify の設定または対象コミットが変わりました",
+        ...(moved && { movedTo: before }),
       }),
     ]);
     return;
   }
   const result = await runVerifyCommand(verify, cwd);
-  const passed = result.exitCode === 0 && !result.reason && headOf(cwd) === started.commit;
+  const after = headOf(cwd);
+  const moved = after !== started.commit;
+  const passed = result.exitCode === 0 && !result.reason && !moved;
   appendEvents(dir, project, (events) => {
     if (events.some((e) => e.kind === "verify.finished" && e.started === started.seq)) return [];
     const current = verifyConfig(readConfig(dir, project));
-    let reason = result.reason;
+    let reason = moved
+      ? movedReason(started.commit, after) + (result.reason ? `\n${result.reason}` : "")
+      : result.reason;
     const additions: NewEvent[] = [];
     if (passed && (!current || verifyKey(current) !== started.commandKey))
       reason = "verify の設定が変わりました";
@@ -410,6 +436,7 @@ async function checkCommit(dir: string, project: string, started: Event, cwd: st
       exitCode: result.exitCode,
       reason,
       tail: result.out.slice(-TAIL),
+      ...(moved && { movedTo: after }),
     });
     if (!additions.length) return [finished];
     return [...additions, { ...finished, screenshot: additions[0]!.path }];

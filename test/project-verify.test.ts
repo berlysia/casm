@@ -145,6 +145,103 @@ test("a failing check keeps the end of its output and only wakes the worker", as
   }
 });
 
+test("a branch that moves during the check is recorded with a reason and checked again once", async () => {
+  const box = projectBox(IDENTITY);
+  const scratch = mkdtempSync(join(tmpdir(), "casm-moved-"));
+  try {
+    const marker = join(scratch, "moved");
+    // The first run commits in its worktree and exits 0; later runs only pass.
+    configure(box, {
+      command: node(
+        `const fs = require('node:fs');
+        if (!fs.existsSync(${JSON.stringify(marker)})) {
+          fs.writeFileSync(${JSON.stringify(marker)}, '');
+          require('node:child_process').execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '--allow-empty', '-qm', 'moved']);
+        }`,
+      ),
+    });
+    const thread = await readyThread(box);
+    const nth = async (n: number): Promise<Event> => {
+      for (let i = 0; i < 300; i++) {
+        const done = readEvents(box.dir, "demo").filter(
+          (e) => e.kind === "verify.finished" && e.about === thread,
+        );
+        if (done.length >= n) return done[n - 1]!;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw new Error("verify did not finish");
+    };
+    await runHub(box.dir, box.env, hubOnce);
+    const first = await nth(1);
+    const all = readEvents(box.dir, "demo");
+    const started = all.find((e) => e.seq === first.started)!;
+    assert.equal(first.ok, false);
+    assert.equal(first.exitCode, 0);
+    assert.equal(typeof first.movedTo, "string");
+    assert.notEqual(first.movedTo, started.commit);
+    assert.equal(first.screenshot, undefined);
+    const from = String(started.commit).slice(0, 7);
+    const to = String(first.movedTo).slice(0, 7);
+    assert.match(String(first.reason), new RegExp(`開始 ${from} → 終了 ${to}`));
+    const list = deriveAll(all, recordLookup(box.dir));
+    const views = new Map(list.map((v) => [v.thread, v]));
+    const body = eventBody(first, cardsOf(visible(all)), views, all);
+    assert.match(
+      body.text,
+      new RegExp(`失敗（exit 0、検査中に作業枝が進みました（開始 ${from} → 終了 ${to}）`),
+    );
+    // The next sweep checks the new head through the usual start.
+    await runHub(box.dir, box.env, hubOnce);
+    const second = await nth(2);
+    assert.equal(second.ok, true);
+    const events = readEvents(box.dir, "demo");
+    assert.equal(events.find((e) => e.seq === second.started)!.commit, first.movedTo);
+    assert.equal(verifyOf(events, thread)!.state, "passed");
+    // No third run on the same head, and the moved result never spent an automatic return.
+    await runHub(box.dir, box.env, hubOnce);
+    await settle(box.dir);
+    const latest = readEvents(box.dir, "demo");
+    assert.equal(latest.filter((e) => e.kind === "verify.started").length, 2);
+    assert.ok(!latest.some((e) => e.reviewReturn === true));
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+    box.cleanup();
+  }
+});
+
+test("a moved check left as the latest result goes to the coordinator, not back to the worker", () => {
+  const head = "a".repeat(40);
+  const events = [
+    { seq: 1, kind: "verify.started", about: "w", commit: head, commandKey: "k" },
+    {
+      seq: 2,
+      kind: "verify.finished",
+      about: "w",
+      started: 1,
+      ok: false,
+      exitCode: 0,
+      reason: "検査中に作業枝が進みました（開始 aaaaaaa → 終了 bbbbbbb）",
+      movedTo: "b".repeat(40),
+    },
+  ] as unknown as Event[];
+  const config = { verify: { command: ["k"] } } as unknown as ProjectConfig;
+  // verifyKey(["k"]) is the JSON of the command, so align the receipt with it.
+  (events[0] as { commandKey: string }).commandKey = JSON.stringify(["k"]);
+  const decision = reviewHook(
+    "",
+    "demo",
+    config,
+    events,
+    { thread: "w", casmId: "c", turns: 1 } as unknown as ThreadView,
+    { head, removed: false, error: null } as never,
+    {},
+  );
+  assert.deepEqual(decision, {
+    kind: "escalate",
+    reason: "検査中に作業枝が進みました（開始 aaaaaaa → 終了 bbbbbbb）",
+  });
+});
+
 test("a thread that read outside content is not run on the host", async () => {
   const box = projectBox();
   try {

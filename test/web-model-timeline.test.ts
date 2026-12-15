@@ -298,6 +298,12 @@ test("the coordinator shows verification outcomes with a link target and shows s
     event(3, "verify.finished", { about: "worker", ok: true }),
     event(4, "verify.finished", { about: "worker", ok: false, exitCode: 1 }),
     event(5, "verify.skipped", { about: "other" }),
+    event(6, "verify.finished", {
+      about: "worker",
+      ok: false,
+      exitCode: 0,
+      reason: "検査中に作業枝が進みました（開始 f922255 → 終了 71a59a9）",
+    }),
   ];
   const coord = view({ thread: "coord", role: "coordinator" });
   const inbox = { threads: [view({ createdSeq: null })] };
@@ -326,6 +332,14 @@ test("the coordinator shows verification outcomes with a link target and shows s
       text: "other の確認は未実行",
       tone: "failed",
       action: { kind: "thread", thread: "other", label: "other" },
+    },
+    {
+      kind: "divider",
+      seq: 6,
+      at,
+      text: "調査 の確認 失敗（exit 0）: 検査中に作業枝が進みました（開始 f922255 → 終了 71a59a9）",
+      tone: "failed",
+      action: { kind: "thread", thread: "worker", label: "調査" },
     },
   ]);
   assert.equal(coordinatorTimeline(inbox, data, true).items[0]?.kind, "log");
