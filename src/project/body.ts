@@ -266,6 +266,14 @@ export function eventBody(
   verify: string | null = null,
 ): Rendered {
   const head = `[seq ${event.seq}]`;
+  if (event.kind === "preview.finished") {
+    const result = event.ok ? "成功。添付画像を確認してください" : "失敗または見送り";
+    return {
+      text: head + " [casm hub] 作業途中の画面検査 " + result +
+        "\n" + quote(String(event.commit ?? "") + "\n" + String(event.reason ?? "")),
+      tainted: false,
+    };
+  }
   if (event.kind === "message") {
     const source =
       typeof event.replyTo === "number" ? all.find((e) => e.seq === event.replyTo) : undefined;
@@ -581,6 +589,11 @@ export function wakeBody(
   const rejectedLines =
     current && thread !== COORD && !reviewReturned ? turnRejectionLines(all, current) : [];
   const stoppedWithout = rejection && !current?.cards.some(isOpen);
+  // A thread learns its cards' numbers here, so it can take back one it no longer needs.
+  const ownCards =
+    current && thread !== COORD
+      ? current.cards.filter((card) => card.origin === "agent" && isOpen(card))
+      : [];
   const tainted = parts.some((part) => part.tainted);
   const body = {
     text: [
@@ -603,6 +616,12 @@ export function wakeBody(
               rejectedLines.length +
               " 件は受理されませんでした。受理済みの行は繰り返さず、必要な行だけを直して出し直してください。\n" +
               rejectedLines.map((text) => "- " + text).join("\n"),
+          ]
+        : []),
+      ...(ownCards.length
+        ? [
+            "[casm hub] 未回答の自分の問い（答えが要らなくなったら ask.withdraw で番号を書いて取り下げる）\n" +
+              ownCards.map((card) => quote(`${card.card} ${clip(card.question, 120)}`)).join("\n"),
           ]
         : []),
       ...(receipt
@@ -635,7 +654,7 @@ export function wakeBody(
 // outside the worktree so adding a Claude workspace never grants writes to the shelf.
 export function prepareAttachmentInput(
   dir: string,
-  record: Pick<SessionRecord, "agent" | "project" | "attachments">,
+  record: Pick<SessionRecord, "agent" | "project" | "attachments" | "previewImages">,
 ) {
   const lines: string[] = [];
   const files: string[] = [];
@@ -645,7 +664,8 @@ export function prepareAttachmentInput(
     if (directory) rmSync(directory, { recursive: true, force: true });
   };
   try {
-    const unique = new Map(record.attachments?.map((ref) => [ref.id, ref]));
+    const refs = [...(record.attachments ?? []), ...(record.previewImages ?? [])];
+    const unique = new Map(refs.map((ref) => [ref.id, ref] as const));
     for (const ref of unique.values()) {
       if (!record.project || ref.id !== ["human", "att", ref.sha256, basename(ref.id)].join("/"))
         throw failure(2, "Invalid delivery attachment");

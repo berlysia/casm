@@ -82,6 +82,7 @@ import { observedDelivery, resumeDeliveries } from "./delivery.ts";
 import { reviewEvents, reviewHook, returned } from "./review-hook.ts";
 import { coordinationCheck } from "./coordination.ts";
 import { missingRelays } from "./relay.ts";
+import { startPreviews } from "./preview.ts";
 import { startVerifies, verifyConfig, verifyOf } from "./verify.ts";
 import { collectClaims, retractStale, steerRunning } from "./steer.ts";
 
@@ -655,6 +656,9 @@ async function wake(
         false,
         undefined,
         attachments,
+        pending
+          .filter((e) => e.kind === "preview.finished" && e.origin === "hub" && e.thread === view.thread)
+          .flatMap((e) => e.attachments ?? []),
       );
     }
     append(dir, project, finishClaim(claim, true));
@@ -833,6 +837,12 @@ async function prepare(
         (view) => !unchanged.has(view.thread) && verifyCandidate(view, review.events),
       ),
     );
+    try {
+      startPreviews(dir, env, project, review.events);
+    } catch (error) {
+      // A preview queue error must not strand delivery reports or other workers.
+      options.report?.(project + " 途中検査: " + errorMessage(error as Error));
+    }
     reportAndClose(review.list, dir, project, config, env, ssh, unchanged);
     await interruptCoordinator(dir, project, env);
     {

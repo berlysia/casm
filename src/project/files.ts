@@ -15,6 +15,7 @@ import {
   readSync,
   rmSync,
   unlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -192,6 +193,26 @@ export function putVerifyScreenshot(
   };
 }
 
+// A preview is local to the requesting thread. Never replace a pre-existing shelf entry.
+export function putPreview(dir: string, project: string, started: Event, data: Buffer): NewEvent {
+  const thread = checkThread(String(started.thread), false);
+  const name = `preview-${started.seq}.png`;
+  if (data.length > FILE_BYTES || !rasterMime(name, data)) throw failure(2, "Invalid preview PNG");
+  inDirectory(projectPath(dir, project), ["files", thread], true, (parent) =>
+    writeFileSync(join(parent, name), data, { flag: "wx", mode: 0o600 }),
+  );
+  return {
+    kind: "file.put",
+    origin: "hub",
+    thread,
+    path: thread + "/" + name,
+    preview: started.seq,
+    commit: started.commit,
+    bytes: data.length,
+    sha256: createHash("sha256").update(data).digest("hex"),
+  };
+}
+
 // Returns the file.put event, or a rejection reason.
 export function putFromBranch(
   dir: string,
@@ -208,6 +229,7 @@ export function putFromBranch(
   // Reserve the thread-root entry even before capture, including directory creation
   // and case variants on case-insensitive filesystems.
   if (/^verify-[0-9]+\.png(?:\/|$)/i.test(target)) return "reserved verify screenshot path";
+  if (/^preview-[0-9]+\.png(?:\/|$)/i.test(target)) return "reserved preview screenshot path";
   const { repo, branch } = record.worktree;
   const tree = git(repo, ["ls-tree", branch, "--", source]);
   const entry = tree.stdout.toString().trim();
@@ -248,7 +270,12 @@ export function shelfPathOf(event: Event): string {
 }
 export function filesOf(events: Event[], thread: string): string[] {
   return [
-    ...new Set(events.filter((e) => e.kind === "file.put" && e.thread === thread).map(shelfPathOf)),
+    // Leave intermediate pictures on the shelf, outside delivery evidence and review reports.
+    ...new Set(
+      events
+        .filter((e) => e.kind === "file.put" && e.thread === thread && e.preview === undefined)
+        .map(shelfPathOf),
+    ),
   ];
 }
 const IMAGE = /\.(?:png|jpe?g|webp|gif)$/i;
@@ -259,7 +286,7 @@ export function reviewImages(events: Event[], taintByThread: Map<string, boolean
   const images: string[] = [];
   const skipped: string[] = [];
   for (const e of events.toReversed()) {
-    if (e.kind !== "file.put" || !e.thread || !taintByThread.has(e.thread)) continue;
+    if (e.kind !== "file.put" || e.preview !== undefined || !e.thread || !taintByThread.has(e.thread)) continue;
     const path = shelfPathOf(e);
     if (!IMAGE.test(path)) continue;
     if (taintByThread.get(e.thread)) {

@@ -1,5 +1,6 @@
 import { MessageAttachments } from "./Attachments.tsx";
 import { useQueryClient } from "@tanstack/react-query";
+import { useSearch } from "@tanstack/react-router";
 import {
   ArrowUpRight,
   Check,
@@ -11,15 +12,23 @@ import {
   FolderOpen,
   Loader2,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 import type { ThreadResponse } from "../types.ts";
 import { useOutgoingMessages, useQueueControl, useReply } from "./Composer.tsx";
 import { readingPosition, rememberRow } from "./ChatScroll.tsx";
 import { DeliveryApproval } from "./DeliveryApproval.tsx";
 import { SectionButton, ThreadProcessingBadge, ThreadStateBadge } from "./ThreadOperation.tsx";
-import { LiveOutput } from "./LiveOutput.tsx";
-import { SanitizedContent } from "./SanitizedContent.tsx";
+import { SanitizedContent, type LinkId } from "./SanitizedContent.tsx";
+import { idTargets, type IdTarget } from "./model/links.ts";
 import { useStatus } from "./Shell.tsx";
 import {
   actionError,
@@ -32,7 +41,7 @@ import {
 } from "./data.ts";
 import { cardNote, cardOptions, isCardAnswerable, isCoordinator } from "./model/cards.ts";
 import { needsAction, shortReason, type DeliveryDiagnostic } from "./model/diagnostics.ts";
-import { projectBase } from "./model/routes.ts";
+import { postHash, postSeq, projectBase } from "./model/routes.ts";
 import { chatTime, clip, formatTime } from "./model/text.ts";
 import {
   THREAD_CREATED_PREFIX,
@@ -129,12 +138,12 @@ function AnswerStatus({ item }: { item: Extract<ConversationItem, { kind: "answe
   const pending = owner.undelivered.some((e) => e.seq === seq);
   const delivered = diagnosticByThread.get(owner.thread)?.deliveredAt[seq];
   return (
-    <div className="msg-meta mt-1 max-w-full" role="status">
+    <div className="msg-meta answer-status mt-1 max-w-full" role="status">
       {pending ? <span>回答は配達待ち</span> : delivered && <span>回答を配達済み</span>}
       <ThreadLink
         id={owner.thread}
         label={owner.title || owner.thread}
-        className="min-w-0 max-w-full wrap-anywhere"
+        className="answer-status-title"
       />
       <ThreadStateBadge thread={owner} />
     </div>
@@ -223,6 +232,60 @@ function DividerText({ text, action }: { text: string; action: DividerAction | n
   );
 }
 
+// Thread and card ids in a post open what they name; an unanswered question says so.
+function useIdLinks(main: boolean): LinkId {
+  const { inbox, openThread, jumpCard } = useWorkspace();
+  // The workspace makes new functions on each render, and the inbox on each refresh. A post
+  // renders its text again only when a link in it would show something else.
+  const actions = useRef({ openThread, jumpCard });
+  useLayoutEffect(() => {
+    actions.current = { openThread, jumpCard };
+  });
+  const key = useMemo(() => idTargets(inbox.threads), [inbox.threads]);
+  const targets = useMemo(() => JSON.parse(key) as Record<string, IdTarget>, [key]);
+  return useCallback(
+    (id: string) => {
+      const target = Object.hasOwn(targets, id) ? targets[id]! : null;
+      if (!target) return null;
+      return {
+        label: target.label,
+        open: target.kind === "card" && target.open,
+        go: () =>
+          target.kind === "thread"
+            ? void actions.current.openThread(target.id)
+            : actions.current.jumpCard(target.id, !main),
+      };
+    },
+    [targets, main],
+  );
+}
+
+// The post's number; pressing it copies the address that opens this post and lights it up.
+function PostLink({ owner, seq }: { owner: string; seq: number }) {
+  const { project } = useWorkspace();
+  const say = useStatus();
+  const copy = async () => {
+    const url = new URL(postHash(project, owner, seq), window.location.href).href;
+    try {
+      await navigator.clipboard.writeText(url);
+      say(`投稿 #${seq} へのリンクをコピーしました`, "ok");
+    } catch {
+      say(`リンクをコピーできませんでした　${url}`, "error");
+    }
+  };
+  return (
+    <button
+      type="button"
+      className="post-link id-text"
+      title={`投稿 #${seq} へのリンクをコピー`}
+      aria-label={`投稿 #${seq} へのリンクをコピー`}
+      onClick={() => void copy()}
+    >
+      #{seq}
+    </button>
+  );
+}
+
 function MentionedThreads({ mentions }: { mentions: readonly ThreadMention[] }) {
   const { openThread } = useWorkspace();
   return mentions.map((m) => (
@@ -249,6 +312,7 @@ function Question({
   main: boolean;
 }) {
   const { archived, project, signing, setSigning, passkey, threadSwitching } = useWorkspace();
+  const linkId = useIdLinks(main);
   const [answering, setAnswering] = useState<number>();
   const { locked } = useThreadOperation(owner.thread);
   const say = useStatus();
@@ -320,7 +384,7 @@ function Question({
           </div>
           {main && !coordinator && <OpenThread id={owner.thread} />}
         </div>
-        <SanitizedContent className="card-question" text={card.question} />
+        <SanitizedContent className="card-question" text={card.question} linkId={linkId} />
         {note && (
           <p className={card.answered ? "card-note card-note-answered" : "card-note"}>{note}</p>
         )}
@@ -385,6 +449,8 @@ function MessageBubble({
   deliveredAt,
   recorded = false,
   onReply,
+  main = false,
+  permalink,
 }: {
   item: Partial<Extract<ConversationItem, { kind: "message" }>> & { text: string };
   children?: ReactNode;
@@ -393,7 +459,10 @@ function MessageBubble({
   deliveredAt?: string | undefined;
   recorded?: boolean;
   onReply?: (() => void) | undefined;
+  main?: boolean;
+  permalink?: ReactNode;
 }) {
+  const linkId = useIdLinks(main);
   const receiptAt =
     !undelivered && deliveredAt && (!queue || queue.deliveryState === "delivered")
       ? deliveredAt
@@ -419,12 +488,13 @@ function MessageBubble({
       </div>
       <div className="msg-content">
         <div className="msg-body">
-          {text && <SanitizedContent className="msg-bubble" text={text} />}
+          {text && <SanitizedContent className="msg-bubble" text={text} linkId={linkId} />}
           {!!attachments?.length && <MessageAttachments files={attachments} />}
         </div>
-        {(postedAt || hasStatus || onReply) && (
+        {(postedAt || hasStatus || onReply || permalink) && (
           <div className="msg-meta msg-footer">
             <Time at={postedAt} />
+            {permalink}
             {postedAt && hasStatus && <span aria-hidden="true">·</span>}
             {sending && (
               <span className="msg-flag msg-flag-sending" role="status">
@@ -462,18 +532,22 @@ function Row({
   main,
   controls,
   onReply,
+  permalink,
 }: {
   diagnostic: DeliveryDiagnostic;
   controls?: ReactNode;
   item: ConversationItem;
   main: boolean;
   onReply?: (() => void) | undefined;
+  permalink?: ReactNode;
 }) {
   switch (item.kind) {
     case "message":
       return (
         <MessageBubble
           item={item}
+          main={main}
+          permalink={permalink}
           onReply={onReply}
           reason={shortReason(diagnostic.block)}
           deliveredAt={
@@ -535,6 +609,7 @@ function Row({
           <div className={item.action?.kind === "thread" ? "sys-body sys-thread-row" : "sys-body"}>
             <DividerText text={item.text} action={item.action} />
             <Time at={item.at} />
+            {permalink}
             {item.action?.kind === "file" && <OpenShelfFile path={item.action.path} />}
             {item.action?.kind === "diff" && (
               <SectionButton variant="secondary" size="xs" section="diff">
@@ -563,7 +638,6 @@ export function Chat({
   main = false,
   writable = true,
   scrollPosition,
-  turn,
 }: {
   diagnostic: DeliveryDiagnostic;
   conversation: Conversation;
@@ -572,7 +646,6 @@ export function Chat({
   main?: boolean;
   writable?: boolean;
   scrollPosition?: ReturnType<typeof readingPosition>;
-  turn: number;
 }) {
   const {
     archived,
@@ -649,6 +722,65 @@ export function Chat({
     () => new Map(conversation.items.map((item) => [item.seq, item])),
     [conversation.items],
   );
+  // Brings a post of either conversation into view and lights it up, reading older pages first
+  // when it is not loaded yet.
+  async function reveal(owner: string, seq: number, older: boolean, what: string) {
+    const ownerDetail = owner === "coord" ? mainDetailShown : detailShown;
+    const key = threadQuery(project, owner, ownerDetail).queryKey;
+    try {
+      let before = older ? cache.getQueryData(key)?.olderBefore : null;
+      while (before && seq < before) {
+        await loadOlder(cache, project, owner, ownerDetail);
+        const next = cache.getQueryData(key)?.olderBefore;
+        if (next === before) break;
+        before = next;
+      }
+    } catch (error) {
+      say(`${what}を読み込めませんでした　` + errorText(error), "error");
+      return;
+    }
+    const pane = owner === "coord" ? "coord" : "thread";
+    flushSync(() => {
+      setTab(pane);
+      if (pane === "thread") setSection("chat");
+    });
+    positions.get(owner)?.reveal?.(seq);
+    const row = document.querySelector<HTMLElement>(
+      `.${pane === "coord" ? "pane-main" : "pane-sub"} [data-seq="${seq}"]`,
+    );
+    if (!row) {
+      say(`${what} #${seq} はこの会話に見つかりませんでした`, "error");
+      return;
+    }
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "center" });
+    // Stop following the newest post and keep this row in place. The scroll frame ignores its
+    // own scroll events while it restores a pane that was just shown, and would otherwise
+    // bring the conversation back to the end on the next frame.
+    const frame = row.closest<HTMLElement>(".chat-scroll");
+    if (frame) {
+      const reading = readingPosition(positions, owner);
+      reading.current = false;
+      rememberRow(frame, reading);
+    }
+    row.classList.add("quote-highlight");
+    setTimeout(() => row.classList.remove("quote-highlight"), 1600);
+  }
+  // A permanent address (?seq=) opens its post once, in the conversation it names.
+  const search = useSearch({ strict: false }) as Record<string, unknown>;
+  const linked = postSeq(search);
+  const arrived = useRef<string | null>(null);
+  const addressed = main ? !selected : selected === id;
+  useEffect(() => {
+    if (!linked || !addressed || arrived.current === `${id}:${linked}`) return;
+    arrived.current = `${id}:${linked}`;
+    void reveal(id, linked, true, "投稿");
+  });
+  // Posts and the hub's notices; cards carry their c- number instead.
+  const permalinkOf = (item: ConversationItem) =>
+    (item.kind === "message" || item.kind === "divider") && Number.isSafeInteger(item.seq) ? (
+      <PostLink owner={id} seq={item.seq} />
+    ) : undefined;
   const quote = (seq: number, side: "left" | "right") => {
     const target = bySeq.get(seq);
     const other = main ? selected : "coord";
@@ -668,35 +800,7 @@ export function Chat({
       <button
         type="button"
         className={side === "right" ? "quote-link quote-right" : "quote-link quote-left"}
-        onClick={async () => {
-          const ownerDetail = owner === "coord" ? mainDetailShown : detailShown;
-          const key = threadQuery(project, owner, ownerDetail).queryKey;
-          try {
-            let before = target ? null : cache.getQueryData(key)?.olderBefore;
-            while (before && seq < before) {
-              await loadOlder(cache, project, owner, ownerDetail);
-              const next = cache.getQueryData(key)?.olderBefore;
-              if (next === before) break;
-              before = next;
-            }
-          } catch (error) {
-            say("返信元を読み込めませんでした　" + errorText(error), "error");
-            return;
-          }
-          const pane = owner === "coord" ? "coord" : "thread";
-          flushSync(() => {
-            setTab(pane);
-            if (pane === "thread") setSection("chat");
-          });
-          positions.get(owner)?.reveal?.(seq);
-          const row = document.querySelector<HTMLElement>(
-            `.${pane === "coord" ? "pane-main" : "pane-sub"} [data-seq="${seq}"]`,
-          );
-          row?.focus({ preventScroll: true });
-          row?.scrollIntoView({ block: "center" });
-          row?.classList.add("quote-highlight");
-          setTimeout(() => row?.classList.remove("quote-highlight"), 1600);
-        }}
+        onClick={() => void reveal(owner, seq, !target, "返信元")}
       >
         <CornerDownRight className="size-3 shrink-0 text-[var(--accent-fg)]" aria-hidden="true" />
         <span className="font-semibold text-[var(--accent-fg)] shrink-0">返信元 #{seq}</span>
@@ -747,6 +851,7 @@ export function Chat({
             diagnostic={diagnostic}
             item={item}
             main={main}
+            permalink={permalinkOf(item)}
             controls={
               item.kind === "message" &&
               canReply &&
@@ -810,31 +915,6 @@ export function Chat({
         ) : (
           <p className="muted small">まだ会話はありません。</p>
         ))}
-      {conversation.working && (
-        <div className="working" role="status" aria-live="polite">
-          <div className="working-head">
-            <span className="working-dots" aria-hidden="true">
-              <span className="dot" />
-              <span className="dot" />
-              <span className="dot" />
-            </span>
-            <span className="working-text">{main && "調整役が"}作業中…</span>
-          </div>
-          <LiveOutput key={`${thread ?? "coord"}-${turn}`} thread={thread ?? "coord"} />
-          {!!conversation.progress?.length && (
-            <ul className="progress-list">
-              {conversation.progress.map((step, i) => (
-                <li key={i} className={`progress-item progress-${step.status || "todo"}`}>
-                  <span className="progress-mark">
-                    {step.status === "done" ? "✓" : step.status === "doing" ? "▶" : "○"}
-                  </span>
-                  <span>{step.text}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
     </div>
   );
 }

@@ -21,7 +21,7 @@ import { repoGit } from "./git.ts";
 import { acquireLock, errorMessage, keyedLockHeld } from "../state.ts";
 import type { SessionRecord } from "../state.ts";
 import { failedTurnProblem, recordLookup } from "./thread.ts";
-import { currentSession, deriveThread, isBlocking, visible } from "./derive.ts";
+import { cardsOf, currentSession, deriveThread, isBlocking, isOpen, visible } from "./derive.ts";
 import { putFromBranch, reviewImages, snapshotAttachments } from "./files.ts";
 import { MAX_ATTACHMENTS } from "./types.ts";
 import { PREFIX, read, splitLines } from "./protocol.ts";
@@ -202,6 +202,21 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
       // Without the flag the thread goes on with the recommended option and the person may
       // overturn it later; only a step that cannot be undone waits for the answer.
       return { kind, ...common, ...fields, irreversible: fields.irreversible === true };
+    case "ask.withdraw": {
+      // Only the writer's own open question; another thread's card, the coordinator's (for a
+      // thread), and the hub's gates stay. An answer recorded first wins over the withdrawal.
+      const card = cardsOf(visible(events)).get(String(fields.card));
+      if (card?.thread !== self || card.origin !== "agent") return "not your open card";
+      if (card.answered !== null) return "card already answered";
+      if (!isOpen(card)) return "not your open card";
+      return {
+        kind: "card.withdrawn",
+        origin: "agent",
+        ...base(context),
+        card: card.card,
+        reason: fields.reason,
+      };
+    }
     case "post":
     case "progress":
     case "state":
@@ -540,8 +555,28 @@ function eventsFor(
       defer?.push(proto);
       continue;
     }
-    if (defer && proto.kind === "file.put") {
+    if (defer && (proto.kind === "file.put" || proto.kind === "preview.request")) {
       defer.push(proto);
+      continue;
+    }
+    if (proto.kind === "preview.request") {
+      const { record } = context;
+      const thread = record.project!.thread;
+      if (record.mode !== "worktree" || !record.worktree || record.agent === "claude-cloud") {
+        out.push(rejectOperation(context, proto, "途中撮影はローカルの worktree 専用です"));
+        continue;
+      }
+      if (out.some((e) => e.kind === "preview.requested")) continue;
+      const previous = events.findLast((e) => e.thread === thread && e.kind === "preview.requested");
+      if (previous && !events.some((e) => e.kind === "preview.finished" && e.request === previous.seq))
+        continue;
+      out.push({
+        ...base(context),
+        kind: "preview.requested",
+        origin: "agent",
+        commit: record.worktree.error ? null : record.worktree.head,
+        setting: events.findLast((e) => e.kind === "verify.changed")?.seq ?? null,
+      });
       continue;
     }
     if (proto.kind === "message.reroute" || proto.kind === "message.withdraw") {

@@ -95,6 +95,7 @@ export function explainRejection(reason: string): string | null {
       "not a string": `${field} は文字列で書いてください。`,
       "thread id": `${field} には t- と 16 進数 8 桁のスレッドの識別子（例 t-0123abcd）を書いてください。`,
       "thread ids (1-8)": `${field} にはスレッドの識別子（例 t-0123abcd）を 1〜8 件並べてください。`,
+      "card id": `${field} には c- と seq 番号のカードの識別子（例 c-123）を書いてください。`,
       slug: `${field} は英小文字・数字・ハイフンで 1〜40 文字にし、先頭は英小文字か数字にしてください。`,
       boolean: `${field} には true か false を書いてください（引用符で囲まない）。`,
       "positive integer": `${field} には 1 以上の整数（seq 番号）を書いてください。`,
@@ -144,6 +145,10 @@ export function explainRejection(reason: string): string | null {
     "no link to that thread":
       "依存でつながっていないスレッドには送れません。必要なら調整役への報告（post）に書いてください。",
     "unknown proposal": "その seq 番号の記憶の提案が見つかりません。",
+    "not your open card":
+      "取り下げられるのは、自分で出した未回答のカードだけです。ほかのスレッド・調整役・hub のカードは取り下げられません。届いた「未回答の自分の問い」の番号を確かめてください。",
+    "card already answered":
+      "そのカードには人が先に答えています。答えは取り消せないので取り下げず、届いた答えに従ってください。",
     "named agent needs routeReason":
       '担当を名指しするときは、名指しした理由を "routeReason" に 1 行（1〜200 文字）で書いてください。理由がなければ "agent":"auto" と "work"・"size" で頼んでください。',
   };
