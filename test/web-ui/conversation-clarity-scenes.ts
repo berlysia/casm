@@ -205,6 +205,25 @@ export const scenes: Scene[] = [
     },
   },
   {
+    label: "360px　調整役の会話欄と1行の見出し",
+    width: 360,
+    height: 780,
+    take: async (page) => {
+      const pane = mainPane(page);
+      const head = pane.locator(".pane-head");
+      const detail = pane.getByRole("checkbox", { name: "詳細ログを表示", exact: true });
+      await expect(detail).toBeVisible();
+      await expect(detail).toHaveAccessibleName("詳細ログを表示");
+      expect((await head.boundingBox())!.height).toBeLessThanOrEqual(44);
+      expect(await head.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const box = (await pane.boundingBox())!;
+      expect([box.x, box.width]).toEqual([0, 360]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+      // The first screen, as a phone shows it, so the gain in height stays visible.
+      return page.screenshot();
+    },
+  },
+  {
     label: "1440px　作業開始と納品前確認の申請受理・拒否",
     width: 1440,
     height: 844,
