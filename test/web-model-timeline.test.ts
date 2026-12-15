@@ -221,6 +221,25 @@ test("both conversations identify human, vouched proxy and relayed messages", ()
   }
 });
 
+test("an answer in the person's own words shows the words, alone or after the option", () => {
+  const words = card(3, { answered: { option: null, label: null, text: "別の形で", seq: 9, at } });
+  const supplement = card(4, {
+    answered: { option: 1, label: "続ける", text: "補足", seq: 11, at },
+  });
+  const events = [
+    event(3, "ask"),
+    event(4, "ask"),
+    event(9, "card.answered", { card: "c-3", text: "別の形で" }),
+    event(11, "card.answered", { card: "c-4", option: 1, label: "続ける", text: "補足" }),
+  ];
+  const result = threadTimeline({ events, view: view({ cards: [words, supplement] }) });
+  const answers = result.items.filter((item) => item.kind === "answer");
+  assert.deepEqual(
+    answers.map((item) => item.kind === "answer" && item.text),
+    ["別の形で", "1. 続ける\n補足"],
+  );
+});
+
 test("the thread keeps event order and shows a pending answer after its bubble", () => {
   const answer = event(9, "card.answered", { card: "c-3", option: 1, label: "続ける" });
   const answered = card(3, { answered: { option: 1, label: "続ける", seq: 9, at } });
@@ -298,6 +317,12 @@ test("the coordinator shows verification outcomes with a link target and shows s
     event(3, "verify.finished", { about: "worker", ok: true }),
     event(4, "verify.finished", { about: "worker", ok: false, exitCode: 1 }),
     event(5, "verify.skipped", { about: "other" }),
+    event(6, "verify.finished", {
+      about: "worker",
+      ok: false,
+      exitCode: 0,
+      reason: "検査中に作業枝が進みました（開始 f922255 → 終了 71a59a9）",
+    }),
   ];
   const coord = view({ thread: "coord", role: "coordinator" });
   const inbox = { threads: [view({ createdSeq: null })] };
@@ -326,6 +351,14 @@ test("the coordinator shows verification outcomes with a link target and shows s
       text: "other の確認は未実行",
       tone: "failed",
       action: { kind: "thread", thread: "other", label: "other" },
+    },
+    {
+      kind: "divider",
+      seq: 6,
+      at,
+      text: "調査 の確認 失敗（exit 0）: 検査中に作業枝が進みました（開始 f922255 → 終了 71a59a9）",
+      tone: "failed",
+      action: { kind: "thread", thread: "worker", label: "調査" },
     },
   ]);
   assert.equal(coordinatorTimeline(inbox, data, true).items[0]?.kind, "log");
@@ -397,7 +430,8 @@ test("no conversation shows a ledger event by its internal name", () => {
   // The ledger records these for one side only: a worker's lifecycle, and the coordinator's
   // own lifecycle, requests and checks of branches.
   const workerOnly = /^thread\.(reviewed|failed|closed|paused)$/;
-  const coordinatorOnly = /^(coordinator\.|verify\.|thread\.(requested|refused)$|review\.images\.skipped$)/;
+  const coordinatorOnly =
+    /^(coordinator\.|verify\.|thread\.(requested|refused)$|review\.images\.skipped$)/;
   for (const kind of new Set([...KNOWN, "verify.changed"]))
     for (const result of [
       !coordinatorOnly.test(kind) &&
@@ -604,13 +638,19 @@ test("only the requester sees the preview and its image, without a second shelf 
   assert.equal(result.replyable, false);
   const coord = view({ thread: "coord", role: "coordinator" });
   for (const detail of [false, true])
-    assert.deepEqual(coordinatorTimeline({ threads: [] }, { view: coord, events }, detail).items, []);
+    assert.deepEqual(
+      coordinatorTimeline({ threads: [] }, { view: coord, events }, detail).items,
+      [],
+    );
 });
 
 test("the requester sees a bounded explanation when a preview fails or is skipped", () => {
   const events = [
     event(1, "preview.finished", { ok: false, reason: "幅が超過しました\n" + "x".repeat(4000) }),
-    event(2, "preview.finished", { ok: false, reason: "外部資料を参照した案件は途中撮影できません" }),
+    event(2, "preview.finished", {
+      ok: false,
+      reason: "外部資料を参照した案件は途中撮影できません",
+    }),
   ];
   const [failure, skipped] = threadTimeline({ view: view(), events }).items;
   assert.ok(failure?.kind === "divider" && failure.text.includes("幅が超過しました"));
