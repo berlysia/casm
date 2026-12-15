@@ -1,4 +1,4 @@
-import { externalSender } from "../../../message-source.ts";
+import { externalSender, isNotice } from "../../../message-source.ts";
 import {
   holdSource,
   coordinatorRejection,
@@ -216,7 +216,7 @@ function isQueueMessage(event: Event): event is QueueMessage {
   return event.kind === "message" && typeof event.canWithdraw === "boolean";
 }
 
-function messageItem(event: Event, pending: ReadonlySet<number>): ConversationItem {
+function messageItem(event: Event, pending: ReadonlySet<number>, closed = false): ConversationItem {
   if (event.deliveryState === "withdrawn")
     return {
       ...logItem(event),
@@ -228,6 +228,12 @@ function messageItem(event: Event, pending: ReadonlySet<number>): ConversationIt
   const undelivered = isQueueMessage(event)
     ? event.deliveryState === "queued"
     : pending.has(event.seq);
+  if (isNotice(event)) {
+    const status = undelivered || event.deliveryState === "redelivering"
+      ? closed ? "（未読のまま終了）" : "（次の再開時に配達・納品は止めません）"
+      : "";
+    return message(event, "調整役からの参考連絡" + status, "left", "relay");
+  }
   if (event.origin === "human") return message(event, "あなた", "right", null, undelivered);
   if (event.origin === "agent" && event.vouched === true)
     return message(event, externalSender(event.from), "right", "proxy", undelivered);
@@ -616,7 +622,7 @@ function threadEvent(
       return items;
     }
     case "message":
-      return [messageItem(event, pending)];
+      return [messageItem(event, pending, view.state === "done")];
     case "post":
     case "reply":
       return [message(event, agentName)];
@@ -690,6 +696,7 @@ export function threadTimeline(
   showDetail = false,
 ): Conversation {
   const pending = new Set((view.undelivered ?? []).map((e) => e.seq));
+  for (const notice of view.notices ?? []) pending.add(notice.seq);
   const cards = new Map((view.cards ?? []).map((card) => [card.card, card]));
   const items = (Array.isArray(events) ? events : []).flatMap((e) =>
     threadEvent(e, view, cards, pending),

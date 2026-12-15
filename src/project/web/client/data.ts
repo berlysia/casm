@@ -157,10 +157,10 @@ export function threadQuery(p: string, id: string, detail = false) {
       const events = delta ? [...current.events, ...fresh.events] : fresh.events;
       // A reconnect can miss the cooldown ending without any new ledger event.
       const waiting =
-        fresh.view.undelivered?.filter(
+        (fresh.view.undelivered ?? []).concat(fresh.view.notices ?? []).filter(
           (event): event is QueueMessage =>
             event.kind === "message" && typeof event.canWithdraw === "boolean",
-        ) ?? [];
+        );
       return {
         ...fresh,
         events: mergeMessages(events, [...waiting, ...(fresh.queueUpdates ?? []), ...updates]),

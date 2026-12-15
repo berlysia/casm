@@ -188,6 +188,7 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
   "thread.send": {
     roles: ["coordinator"],
     fields: {
+      notice: { type: "boolean", optional: true },
       thread: { type: "thread" },
       files: { type: "files", optional: true },
       text: { type: "text", min: 1, max: 8000, newline: true },
@@ -232,6 +233,8 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
     return String(checks).trim() ? null : "bad checks: blank";
   },
   "hold.request": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),
+  "thread.send": ({ notice, files }) =>
+    notice === true && files !== undefined ? "参考連絡に files は付けられません。通常の依頼で送ってください" : null,
   "thread.new": ({ routeReason }) =>
     routeReason === undefined || String(routeReason).trim() ? null : "bad routeReason: blank",
   "thread.close": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),

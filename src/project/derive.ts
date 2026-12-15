@@ -8,6 +8,7 @@ import {
   threadDisplay,
   turnRejection,
 } from "./thread-state.ts";
+import { isNotice } from "./message-source.ts";
 import { queueIndex } from "./queue-state.ts";
 import {
   approvedDelivery,
@@ -457,7 +458,10 @@ function baseView(
             !(e.kind === "message" && refused.has(e.seq)),
         )
         .map((e) => (queue.promoted.has(e.seq) ? { ...e, interrupt: true } : e));
-  const undelivered = thread === COORD ? withoutIdleRelays(pending, events) : pending;
+  const notices = thread === COORD ? [] : pending.filter(isNotice);
+  const undelivered = thread === COORD
+    ? withoutIdleRelays(pending, events)
+    : notices.length ? pending.filter((e) => !isNotice(e)) : pending;
   let waitFor: string | undefined;
   let state: ThreadState;
   let reason: string | null = null;
@@ -570,6 +574,7 @@ function baseView(
     progress: (progress?.items as { text: string; status: string }[]) ?? null,
     cards: myCards,
     undelivered,
+    ...(notices.length && { notices }),
     ...(waitFor && { waitFor }),
     ...(notice && { readNotice: notice }),
     ...(receivedAnswer && { receivedAnswer }),

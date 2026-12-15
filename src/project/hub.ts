@@ -506,7 +506,8 @@ function queueWakes(
       priority: priorityOf(view.thread, pending),
       at: pending[0]!.at,
       interrupt: pending.some((e) => e.interrupt === true),
-      run: (slot) => wake(dir, env, project, config, view, pending, slot),
+      // Notices ride along without changing the priority, age or attachment budget of a wake.
+      run: (slot) => wake(dir, env, project, config, view, pending.concat(view.notices ?? []), slot),
     });
   }
 }

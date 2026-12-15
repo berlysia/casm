@@ -121,7 +121,9 @@ export type ThreadView = {
   lastPost: string | null;
   progress: { text: string; status: string }[] | null;
   cards: Card[];
+  // Only actionable input can wake a worker or hold a delivery.
   undelivered: Event[];
+  notices?: Event[];
   rejected: number;
   tainted: boolean;
   deliveryHold?: { seq: number; at: string; origin: Origin; from?: string; reason: string | null } | null;
