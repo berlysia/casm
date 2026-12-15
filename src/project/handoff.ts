@@ -10,35 +10,13 @@ import {
 } from "./derive.ts";
 import { approvedDelivery } from "./delivery-state.ts";
 import { repoGit, resumeLocationProblem } from "./git.ts";
+import { handoffs } from "./handoff-links.ts";
 import { queueIndex } from "./queue-state.ts";
 import { COORD, type Event } from "./store.ts";
 import { recordLookup } from "./thread.ts";
 import { verifyOf } from "./verify.ts";
 
-// thread.requested already has a durable identity across routing, approval and retries.
-// A rerouted message only transfers that message, never the original assignment.
-export function handoffs(events: Event[]) {
-  const links = new Map<string, { to: string | null; seq: number }>();
-  for (const e of visible(events)) {
-    if (e.origin !== "agent") continue;
-    if (e.kind === "thread.handoff" && e.thread && e.from === COORD && typeof e.to === "string")
-      links.set(e.thread, { to: e.to, seq: e.seq });
-    if (e.kind === "thread.requested" && e.thread === COORD && typeof e.handoffFrom === "string") {
-      if (events.some((r) => r.kind === "thread.refused" && r.about === e.seq)) {
-        links.delete(e.handoffFrom);
-        continue;
-      }
-      const created = events.filter(
-        (r) => r.kind === "thread.created" && r.requestSeq === e.seq && r.seq > e.seq,
-      );
-      links.set(e.handoffFrom, {
-        to: created.length === 1 ? (created[0]!.thread ?? null) : null,
-        seq: e.seq,
-      });
-    }
-  }
-  return links;
-}
+export { handoffs };
 
 export function linkProblem(
   events: Event[],
@@ -271,6 +249,45 @@ export function handoffProblem(
   return "引き継ぎ元を確認できません";
 }
 
+// What the coordinator does next for each reason a handoff close cannot happen yet.
+const HANDOFF_NEXT: [RegExp, string][] = [
+  [
+    /引き継ぎ元と先の対応が記録されていません$/,
+    '先に {"kind":"thread.handoff","thread":"元","to":"先"} で組を記録する（新しく立てるなら thread.new に handoffFrom を付ける）',
+  ],
+  [/引き継ぎ先を起票中です$/, "引き継ぎ先の起票が終わるのを待つ"],
+  [
+    /元は調整役待ちではありません$/,
+    'thread.send で元に、作業枝を変更なしのまま {"kind":"state","state":"blocked","waitFor":"coordinator","reason":"引き継ぎ先に任せた"} で止まるよう頼み、停止の報告を待つ',
+  ],
+  [
+    /元が再開されました。対応を再確認してください$/,
+    "元の最新の報告を確かめ、引き継ぐなら thread.handoff で組を記録し直す",
+  ],
+  [/引き継ぎ先が未完了です$/, "引き継ぎ先が人の承認で完了（done）になるのを待つ"],
+  [
+    /引き継ぎ先の(完了|成果の完了)を確認できません$/,
+    "引き継ぎ先が人の承認で採用されて既定の枝に取り込まれた後でなければ閉じられない。破棄された・調整役が閉じた先なら、別の引き継ぎ先を立てる",
+  ],
+  [
+    /(作業枝|作業ツリー)に変更が残っています$/,
+    "変更が残る元は引き継ぎ済みでは閉じられない。元に review_ready で納品させるか、変更の扱いを人に判断してもらう",
+  ],
+  [/元を after で待つ依頼があります$/, "after で元を待つ依頼の扱いが決まるまで閉じない"],
+  [/に未回答のカードがあります$/, "人の回答を待つ"],
+  [
+    /に未配達の入力があります$/,
+    "配達を待つか、自分が送った発言なら message.withdraw か message.reroute で片付ける",
+  ],
+  [/(は配達中です|は起動中です|は検査中です)$/, "終わるのを待ってから出し直す"],
+  [/元は納品前確認または納品処理中です$/, "納品の扱いが決まるまで閉じない"],
+];
+
+export function handoffNext(problem: string) {
+  const next = HANDOFF_NEXT.find(([pattern]) => pattern.test(problem))?.[1];
+  return next ? problem + "。次の一手: " + next + "。" : problem;
+}
+
 export function checkHandoff(
   dir: string,
   project: string,
@@ -310,7 +327,13 @@ export function handoffSummary(dir: string, project: string, events: Event[]) {
         " → " +
         (to ?? "未定") +
         "　" +
-        (reason ?? "元を引き継ぎ済みとして終了できます"),
+        (reason
+          ? handoffNext(reason)
+          : '元を引き継ぎ済みとして終了できます。{"kind":"thread.close","thread":"' +
+            thread +
+            '","handedTo":"' +
+            to +
+            '","reason":"受け取った成果"} を出す'),
     );
   }
   return lines;

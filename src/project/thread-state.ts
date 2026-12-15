@@ -50,9 +50,103 @@ const askErrors = new Map([
   ["bad question", "質問文は1〜300文字で入力する必要があります。"],
   ["missing question", "質問文がありません。"],
   ["bad options", "選択肢は2〜4件で、各項目に名前（1〜40文字）と説明（1〜200文字）が必要です。"],
-  ["bad recommended", "推奨する選択肢の番号が正しくありません。"],
-  ["label carries a hub mark", "選択肢にシステム専用の印が含まれています。"],
+  [
+    "bad recommended",
+    "recommended には、0 から数えた選択肢の番号（選択肢の数より小さい整数）を書いてください。",
+  ],
+  [
+    "label carries a hub mark",
+    "選択肢の名前に「（推奨）」「（閉じた）」は書けません。名前から外し、推奨は recommended の番号だけで示してください。",
+  ],
 ]);
+
+// The JSON key is shown as written only when it looks like a key; anything else may be
+// private text or terminal controls.
+function keyName(raw: string) {
+  return /^[A-Za-z][A-Za-z0-9_.-]{0,40}$/.test(raw) ? "「" + raw + "」" : "";
+}
+
+// Turns a rejection reason from protocol.ts (or ingest) into what to fix and how.
+// Returns null for reasons it does not know, so callers keep their own fallback.
+export function explainRejection(reason: string): string | null {
+  const code = reason
+    .replace(/^(?:ask|thread\.close): /, "")
+    .replace(/^question length (\d+) /, "bad question: length $1 ");
+  const ask = askErrors.get(code);
+  if (ask) return ask;
+  let m = /^bad ([\w.]+): (?:length (\d+)|(\d+) bytes) \((\d+)-(\d+)\)$/.exec(code);
+  if (m) {
+    const [, name, chars, bytes, min, max] = m;
+    const unit = chars === undefined ? "バイト（UTF-8）" : "文字";
+    const size = Number(chars ?? bytes);
+    if (size === 0) return `"${name}" が空です。${min}〜${max}${unit}で書いてください。`;
+    return size < Number(min)
+      ? `"${name}" は${size}${unit}で、下限の${min}${unit}に足りません。${min}〜${max}${unit}で書いてください。`
+      : `"${name}" は${size}${unit}で、上限の${max}${unit}を超えています。${max}${unit}以内に縮めてください。`;
+  }
+  m = /^bad ([\w.]+): (.+)$/.exec(code);
+  if (m) {
+    const [, name, rule] = m;
+    const field = `"${name}"`;
+    const oneOf = /^one of (.+)$/.exec(rule!);
+    if (oneOf) return `${field} には ${oneOf[1]!.split("|").join("・")} のいずれかを書いてください。`;
+    const rules: Record<string, string> = {
+      blank: `${field} が空白だけです。内容を書いてください。`,
+      "not a string": `${field} は文字列で書いてください。`,
+      "thread id": `${field} には t- と 16 進数 8 桁のスレッドの識別子（例 t-0123abcd）を書いてください。`,
+      "thread ids (1-8)": `${field} にはスレッドの識別子（例 t-0123abcd）を 1〜8 件並べてください。`,
+      slug: `${field} は英小文字・数字・ハイフンで 1〜40 文字にし、先頭は英小文字か数字にしてください。`,
+      boolean: `${field} には true か false を書いてください（引用符で囲まない）。`,
+      "positive integer": `${field} には 1 以上の整数（seq 番号）を書いてください。`,
+      "positive integers": `${field} には重複のない 1 以上の整数（seq 番号）を 1 件以上並べてください。`,
+      "relative paths": `${field} にはリポジトリ相対のファイル名を 1〜100 件並べてください。各 500 文字までで、空の区切り・「.」「..」・改行は使えません。`,
+      "full commit hash": `${field} には英小文字 16 進数で 40 桁か 64 桁の、省略しないコミットハッシュを書いてください。`,
+    };
+    if (rules[rule!]) return rules[rule!]!;
+    const files = /^shelf paths \(max (\d+)\)$/.exec(rule!);
+    if (files) return `${field} には重複のない棚相対パスを ${files[1]} 件まで並べてください。`;
+  }
+  m = /^(forbidden character|newline not allowed)(?: in ([\w.]+))?$/.exec(code);
+  if (m) {
+    const where = m[2] ? `"${m[2]}" ` : "";
+    return m[1] === "forbidden character"
+      ? `${where}に使えない文字（制御文字・ゼロ幅文字・双方向の書式制御文字など）が含まれています。取り除いてください。`
+      : `${where}には改行を入れられません。1 行にしてください。`;
+  }
+  m = /^missing ([\w.]+)$/.exec(code);
+  if (m) return `必須の "${m[1]}" がありません。`;
+  m = /^unknown key (.*)$/.exec(code);
+  if (m) return `未対応の項目${keyName(m[1]!)}が含まれています。取り除いてください。`;
+  m = /^([\w.]+) is not allowed for a (thread|coordinator)$/.exec(code);
+  if (m)
+    return `"${m[1]}" は${m[2] === "thread" ? "作業スレッド" : "調整役"}では使えません。役割文の一覧にある kind を使ってください。`;
+  m = /^more than (\d+) (lines|bytes) in one turn$/.exec(code);
+  if (m)
+    return m[2] === "lines"
+      ? `1 ターンに書ける @casm 行は ${m[1]} 行までです。超えた行は受理していません。必要な行だけを次のターンで出し直してください。`
+      : `1 ターンの @casm 行は合計 ${m[1]} バイトまでです。超えた行は受理していません。次のターンで出し直してください。`;
+  const fixed: Record<string, string> = {
+    "not JSON":
+      "@casm の後ろを JSON として読み取れません。引用符やエスケープを確かめ、改行を入れずに 1 行に収めてください。",
+    "not an object": "@casm の後ろには JSON のオブジェクト（{ … }）を 1 つだけ書いてください。",
+    "unknown kind": '"kind" が未対応の種類です。役割文の一覧にある kind を使ってください。',
+    "bad waitFor":
+      '"waitFor" は state が blocked のときだけ書けます。human・coordinator・hub・external・unknown か、t- で始まるスレッドの識別子を書いてください。',
+    "bad items":
+      '"items" は 1〜30 件で、各項目に "text"（1〜200 文字）と "status"（done・doing・todo のいずれか）が必要です。',
+    "stale session": "古いセッションからの行のため受理していません。",
+    "stale review head":
+      '"head" が未納品の残作業にある最新の作業コミットと一致しません。最新の head を省略せずに書き、確認し直してから出し直してください。',
+    "thread not ready":
+      "このスレッドはまだ納品案を確認できる段階にありません。review_ready の報告と検査の結果が届き、納品の段階が承認待ちになってから出し直してください。",
+    "unknown replyTo": '"replyTo" に一致する人の発言が見つかりません。seq 番号を確かめてください。',
+    "send to self": "自分宛てには送れません。宛先を確かめてください。",
+    "no link to that thread":
+      "依存でつながっていないスレッドには送れません。必要なら調整役への報告（post）に書いてください。",
+    "unknown proposal": "その seq 番号の記憶の提案が見つかりません。",
+  };
+  return fixed[code] ?? null;
+}
 
 export const requestLabels = {
   ssh_locked: "SSH 鍵の解錠待ち",
@@ -88,7 +182,9 @@ export function coordinatorRejection(
       ? target + "追加の依頼"
       : event.action === "thread.new"
         ? "スレッドの作成"
-        : "調整役の指示";
+        : typeof event.action === "string" && /^[a-z.]{1,40}$/.test(event.action)
+          ? "調整役の " + event.action + " の指示"
+          : "調整役の指示";
   const hints: Record<string, string> = {
     "not JSON": "JSON を読み取れません。引用符や改行を確認し、1 行に収めてください。",
     "misplaced prefix": "行頭に @casm と半角空白を置いてください。",
@@ -100,11 +196,9 @@ export function coordinatorRejection(
     "auto needs work and size": "自動選択には作業の種類と規模を指定してください。",
     "agent not allowed": "プロジェクトで使える担当を指定してください。",
   };
-  const detail = reason.startsWith("unknown key ")
-    ? "未対応の項目を取り除いてください。"
-    : Object.hasOwn(hints, reason)
-      ? hints[reason]!
-      : reason.slice(0, 500);
+  const detail = Object.hasOwn(hints, reason)
+    ? hints[reason]!
+    : (explainRejection(reason) ?? reason.slice(0, 500));
   const pending = coord?.undelivered.some((item) => item.seq === event.seq);
   const next =
     pending && block?.needsHuman
@@ -120,6 +214,17 @@ export function coordinatorRejection(
   return operation + "は受理されませんでした。" + detail.replace(/。?$/, "。") + followup;
 }
 
+// Reasons from the hub's own checks after parsing are already Japanese sentences.
+export function rejectionDetail(reason: string) {
+  const code = reason.replace(/^ask: /, "");
+  return (
+    explainRejection(code) ??
+    (/[^\p{ASCII}]/u.test(code)
+      ? code.slice(0, 300).replace(/。?$/, "。")
+      : "書式を確認してください（" + code.slice(0, 200) + "）。")
+  );
+}
+
 export function rejectionNotice(reason: string) {
   const code = reason.replace(/^ask: /, "");
   const length = /^question length (\d+) \((\d+)-(\d+)\)$/.exec(code);
@@ -129,19 +234,34 @@ export function rejectionNotice(reason: string) {
       text: `質問カードが届いていません。質問文は${length[1]}文字で、${length[1] === "0" ? "下限の" + length[2] + "文字に達していません" : "上限の" + length[3] + "文字を超えています"}。`,
     };
   const ask = reason.startsWith("ask: ") || askErrors.has(code);
-  const detail =
-    askErrors.get(code) ??
-    (code === "newline not allowed"
-      ? "改行は使えません。"
-      : code === "forbidden character"
-        ? "使用できない文字が含まれています。"
-        : code.startsWith("unknown key")
-          ? "未対応の項目が含まれています。"
-          : "書式を確認してください。");
+  const detail = rejectionDetail(reason);
   return {
     ask,
     text: (ask ? "質問カードが届いていません。" : "指示の一部が受理されませんでした。") + detail,
   };
+}
+
+// One line per rejected @casm line of the thread's last finished turn, each saying what to fix.
+export function turnRejectionLines(
+  events: Event[],
+  view: Pick<ThreadView, "thread" | "casmId" | "turns">,
+): string[] {
+  const lines = events
+    .filter(
+      (e) =>
+        e.kind === "protocol.rejected" &&
+        e.thread === view.thread &&
+        e.casmId === view.casmId &&
+        e.turn === view.turns &&
+        e.feedback !== true &&
+        typeof e.reason === "string",
+    )
+    .map((e) => {
+      const reason = String(e.reason);
+      const notice = rejectionNotice(reason);
+      return (notice.ask ? "質問カード（ask）: " : "") + rejectionDetail(reason);
+    });
+  return [...new Set(lines)];
 }
 
 export function turnRejection(events: Event[], thread: string, casmId: unknown, turn: unknown) {

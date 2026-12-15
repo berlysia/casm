@@ -147,7 +147,16 @@ test("repeated coordinator rejections alone cannot drive a wake loop or strand l
   say(box.dir, "demo", "開始", {}, human, false);
   assert.equal(await cycle(), 1);
   assert.equal(await cycle(), 1);
-  assert.match(prompts(box).at(-1)!, /state is not allowed for a coordinator/);
+  // The recorded reason stays a code; the prompt carries its Japanese explanation.
+  assert.ok(
+    readEvents(box.dir, "demo").some(
+      (e) =>
+        e.kind === "protocol.rejected" &&
+        e.feedback === true &&
+        e.reason === "state is not allowed for a coordinator",
+    ),
+  );
+  assert.match(prompts(box).at(-1)!, /"state" は調整役では使えません/);
   assert.equal(await cycle(), 0);
   assert.equal(threadView(box.dir, "demo", "coord").undelivered.length, 1);
   const block = diagnoseProject(
