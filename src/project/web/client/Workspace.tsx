@@ -1,5 +1,5 @@
 import { MessagesSquare, ListTree, MessageSquare } from "lucide-react";
-import { AsyncButton, Button, Icon } from "./ui/index.tsx";
+import { AsyncButton, Button, Icon, Phrases } from "./ui/index.tsx";
 import { diagnosticFor } from "./model/diagnostics.ts";
 import { Composer, DraftProvider } from "./Composer.tsx";
 import { flushSync } from "react-dom";
@@ -317,7 +317,7 @@ export function Workspace({
                     {"prefix" in t && t.prefix && (
                       <span className="max-[440px]:sr-only">{t.prefix}</span>
                     )}
-                    {t.label}
+                    {t.id === "thread" ? <Phrases text={t.label} /> : t.label}
                   </span>
                   {"count" in t && (
                     <span className="tab-badge" hidden={!t.count}>

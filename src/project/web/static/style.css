@@ -631,6 +631,14 @@
     white-space: nowrap;
   }
 
+  /* Wraps only between the parts that ui/index.tsx marks, and inside a part only when it is
+     wider than the line. */
+  .name-parts,
+  .phrases {
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+
   /* Keeps a thread or card id such as t-0123abcd from breaking after its hyphen. */
   .id-text,
   .marks > .id-text {
@@ -3211,14 +3219,17 @@ button[aria-busy="true"]:disabled {
     max-width: none;
   }
 
-  /* Project names have no spaces and reach 40 characters; show them whole over two lines. */
+  /* Project names have no spaces and reach 40 characters; show them whole. They wrap after a
+     - _ . or /, so the longest names take a third line rather than a word split in two. */
   .where > :nth-child(2) {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
     white-space: normal;
-    /* Breaking only at hyphens leaves gaps that push a long name onto a third line. */
-    word-break: break-all;
+  }
+
+  /* The topbar grows only when a name needs a third line. */
+  .topbar {
+    height: auto;
+    min-height: 3.25rem;
+    padding-block: 0.3rem;
   }
 
   .ws-grid {

@@ -17,6 +17,8 @@ import {
   clip,
   formatTime,
   isMarkdownLinkAllowed,
+  nameParts,
+  phrases,
   splitIds,
 } from "../src/project/web/client/model/text.ts";
 
@@ -30,6 +32,33 @@ test("thread and card ids are separated from the text around them", () => {
   ]);
   for (const text of ["", "at-0123abcd", "t-0123abcdef", "pnpm-12", "t-short"])
     assert.deepEqual(splitIds(text), [text]);
+});
+
+test("a project name wraps only after its separators", () => {
+  assert.deepEqual(nameParts("customer-support-knowledge-base-renewal2"), [
+    "customer-",
+    "support-",
+    "knowledge-",
+    "base-",
+    "renewal2",
+  ]);
+  assert.deepEqual(nameParts("my_app.v2/web-"), ["my_", "app.", "v2/", "web-"]);
+  assert.deepEqual(nameParts("casmui"), ["casmui"]);
+});
+
+test("japanese text splits into phrases that keep their kana, brackets and ids", () => {
+  assert.deepEqual(phrases("比較結果の整理と報告書の下書き"), [
+    "比較",
+    "結果の",
+    "整理と",
+    "報告書の",
+    "下書き",
+  ]);
+  for (const text of ["比較結果の整理と報告書の下書き", "（作業中）", "t-0123abcd の確認", ""]) {
+    assert.equal(phrases(text).join(""), text);
+  }
+  assert.ok(phrases("t-0123abcd の確認").some((part) => part.startsWith("t-0123abcd")));
+  assert.ok(phrases("下書き（作業中）").every((part) => !part.endsWith("（")));
 });
 
 test("home, project and thread hashes encode their segments", () => {

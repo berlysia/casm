@@ -1,8 +1,8 @@
 import { holdSource } from "../../thread-state.ts";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { needsAction, shortReason } from "./model/diagnostics.ts";
 import { BookOpen, FolderOpen, ListTree } from "lucide-react";
-import { AsyncButton, Badge, IdText, StateBadge } from "./ui/index.tsx";
+import { AsyncButton, Badge, IdText, Phrases, StateBadge } from "./ui/index.tsx";
 import type { ThreadView } from "../../types.ts";
 import { AgentModel } from "./Models.tsx";
 import { useLibrary, useLibraryCounts } from "./Library.tsx";
@@ -40,25 +40,33 @@ function ThreadRow({ t }: { t: ThreadView }) {
   const { label } = useThreadOperation(t.thread);
   const cards = openCardsOf(t).length;
   const { block, display, verifyState, undelivered } = diagnosticByThread.get(t.thread)!;
+  // A title wraps between its phrases and its state stays whole, so a narrow row never shows
+  // 「（作」 at the end of one line and 「業中）」 at the start of the next.
+  const waits = block?.kind === "waiting_after" && (
+    <>
+      {"先行スレッド待ち　"}
+      {block.dependencies.map((d, i) => {
+        const state = diagnosticByThread.get(d.thread)?.display.state ?? d.state;
+        return (
+          <Fragment key={d.thread}>
+            {i > 0 && "、"}
+            {d.title ? <Phrases text={d.title} /> : <IdText text={d.thread} />}
+            <wbr />
+            <span className="whitespace-nowrap">（{displayLabel(state)}）</span>
+          </Fragment>
+        );
+      })}
+    </>
+  );
   const hint =
-    block?.kind === "waiting_after"
-      ? "先行スレッド待ち　" +
-        block.dependencies
-          .map((d) => {
-            const state = diagnosticByThread.get(d.thread)?.display.state ?? d.state;
-            return `${d.title || d.thread}（${displayLabel(state)}）`;
-          })
-          .join("、")
-      : [
-          block && shortReason(block),
-          (display.passiveWait ||
-            display.state === "no_question" ||
-            display.read ||
-            display.answer) &&
-            display.summary,
-        ]
-          .filter(Boolean)
-          .join(" · ");
+    !waits &&
+    [
+      block && shortReason(block),
+      (display.passiveWait || display.state === "no_question" || display.read || display.answer) &&
+        display.summary,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   const attention = awaitsPerson(display) || !!needsAction(block, diagnostics);
   const selected = requestedThread === t.thread;
   return (
@@ -106,7 +114,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
         {(t.state === "failed" || t.state === "paused") && t.reason && (
           <div className="thread-row-reason">理由　{clip(t.reason, 90)}</div>
         )}
-        {(hint || undelivered.total > 0 || verifyState === "running") && (
+        {(waits || hint || undelivered.total > 0 || verifyState === "running") && (
           <div
             className="thread-row-hint"
             data-guidance={
@@ -121,15 +129,18 @@ function ThreadRow({ t }: { t: ThreadView }) {
               !!needsAction(block, diagnostics)
             }
           >
-            <IdText
-              text={[
-                undelivered.total > 0 && `届け待ち ${undelivered.total} 件`,
-                hint,
-                verifyState === "running" && block?.kind !== "verify_running" && "verify 実行中",
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            />
+            {[
+              undelivered.total > 0 && `届け待ち ${undelivered.total} 件`,
+              waits || hint,
+              verifyState === "running" && block?.kind !== "verify_running" && "verify 実行中",
+            ]
+              .filter(Boolean)
+              .map((part, i) => (
+                <Fragment key={i}>
+                  {i > 0 && " · "}
+                  {typeof part === "string" ? <IdText text={part} /> : part}
+                </Fragment>
+              ))}
           </div>
         )}
         {t.lastPost && (
