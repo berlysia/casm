@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, ChevronDown, Settings2 } from "lucide-react";
+import { CheckCircle2, ChevronDown, FolderOpen, Settings2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   describePlan,
@@ -27,6 +27,8 @@ import { DecisionPolicy } from "./DecisionPolicy.tsx";
 import { cardOptions, takesText } from "./model/cards.ts";
 import { CardWords, cardWords } from "./CardWords.tsx";
 import { projectBase, projectHash, threadHash } from "./model/routes.ts";
+import { shelfName } from "./model/shelf.ts";
+import { ShelfSlides, Thumbnail } from "./ShelfSlides.tsx";
 import { Shell } from "./Shell.tsx";
 import { Badge, Button } from "./ui/index.tsx";
 
@@ -172,7 +174,21 @@ function DecisionList({
                     >
                       {labels[item.kind]}
                     </Badge>
-                    <span>{item.title}</span>
+                    <span className="decision-title">{item.title}</span>
+                    {/* The same id badges as the cards in the conversation. */}
+                    {item.thread &&
+                      item.thread !== "coord" &&
+                      item.title &&
+                      item.title !== item.thread && (
+                        <Badge tone="subtle" className="id-text">
+                          {item.thread}
+                        </Badge>
+                      )}
+                    {item.kind === "ask" && (
+                      <Badge tone="subtle" className="id-text">
+                        {item.card.card}
+                      </Badge>
+                    )}
                   </span>
                   <span className="decision-question">
                     {busy
@@ -254,6 +270,9 @@ function DecisionDetail({
           run={run}
         />
       )}
+      {item.kind === "delivery" && thread && !!item.images?.length && (
+        <DecisionShots project={project} thread={thread} images={item.images} />
+      )}
       {item.kind === "delivery" && thread && item.stage !== "conflict" && (
         <DecisionDelivery
           key={hubDelivery ? "hub" : thread}
@@ -331,6 +350,58 @@ function DecisionAnswer({
         />
       )}
     </>
+  );
+}
+
+// The card shows the newest few; the slides step through every image of the thread.
+const SHOWN = 4;
+
+function DecisionShots({
+  project,
+  thread,
+  images,
+}: {
+  project: string;
+  thread: string;
+  images: string[];
+}) {
+  const [selected, select] = useState<string | null>(null);
+  const rest = images.length - SHOWN;
+  return (
+    <section className="decision-shots" aria-label="棚の画像">
+      <p className="decision-shots-title">
+        <FolderOpen size={14} aria-hidden="true" />
+        棚の画像（{images.length} 件・新しい順）
+      </p>
+      <div className="decision-shot-grid">
+        {images.slice(0, SHOWN).map((path, i) => (
+          <button
+            type="button"
+            className="shot"
+            key={path}
+            aria-haspopup="dialog"
+            aria-label={`${shelfName(path)} を拡大`}
+            onClick={() => select(path)}
+          >
+            <Thumbnail project={project} path={path} />
+            <span className="shot-name small">
+              {i === 0 && <Badge tone="teal">最新</Badge>}
+              <span className="decision-shot-file">{shelfName(path)}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+      {rest > 0 && <p className="decision-shots-more">ほか {rest} 件は拡大表示の中で送れます</p>}
+      {selected && images.includes(selected) && (
+        <ShelfSlides
+          project={project}
+          thread={thread}
+          paths={images}
+          initialPath={selected}
+          onClose={() => select(null)}
+        />
+      )}
+    </section>
   );
 }
 

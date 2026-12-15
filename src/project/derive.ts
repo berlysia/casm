@@ -10,6 +10,7 @@ import {
   pendingInputReason,
 } from "./delivery-state.ts";
 import { createHash } from "node:crypto";
+import { filesOf } from "./files.ts";
 import type { SessionRecord } from "../state.ts";
 import { COORD, LEDGER_VERSION } from "./store.ts";
 import type { AutonomyPolicy } from "./store.ts";
@@ -684,6 +685,7 @@ export function deliveryAutomation(
   return { state: "waiting" };
 }
 
+const IMAGE = /\.(?:png|jpe?g|webp|gif)$/i;
 export function decisionsOf(
   events: Event[],
   views: ThreadView[],
@@ -728,9 +730,14 @@ export function decisionsOf(
         delivery.reason ??
         (view.deliveryHold && automaticBlock(view)) ??
         (policy.delivery.mode === "auto" && gate ? String(gate.reason) : delivery.next);
+      // filesOf leaves out what must not stand as delivery evidence, like in-progress previews.
+      const images = filesOf(events, thread)
+        .filter((path) => IMAGE.test(path))
+        .toReversed();
       items.push({
         kind: "delivery",
         ...(delivery.review && { review: delivery.review }),
+        ...(images.length > 0 && { images }),
         id: "delivery:" + thread,
         thread,
         title,

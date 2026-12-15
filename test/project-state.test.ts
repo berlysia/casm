@@ -590,9 +590,9 @@ test("words beside the recommended option still reach the thread and the coordin
     pending.map((e) => e.kind),
     ["card.answered"],
   );
-  const card = cardsOf(w.events).get(w.id)!;
+  const written = cardsOf(w.events).get(w.id)!;
   assert.deepEqual(
-    [card.answered?.option, card.answered?.label, card.answered?.text],
+    [written.answered?.option, written.answered?.label, written.answered?.text],
     [1, "a", "ただしテストは後回しでよい"],
   );
   const views = new Map(deriveAll(w.events, w.lookup).map((v) => [v.thread, v]));
@@ -617,8 +617,8 @@ test("words alone answer a card without an option", () => {
     pending.map((e) => [e.kind, e.option, e.label, e.text]),
     [["card.answered", undefined, undefined, "どちらでもなく、まず原因を調べてほしい"]],
   );
-  const card = cardsOf(w.events).get(w.id)!;
-  assert.deepEqual([card.answered?.option, card.answered?.label], [null, null]);
+  const written = cardsOf(w.events).get(w.id)!;
+  assert.deepEqual([written.answered?.option, written.answered?.label], [null, null]);
   const views = new Map(deriveAll(w.events, w.lookup).map((v) => [v.thread, v]));
   const toThread = wakeBody("demo", T, pending, cardsOf(w.events), views, w.events).text;
   assert.match(

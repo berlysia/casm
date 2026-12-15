@@ -77,7 +77,7 @@ export function handleLine(
       return `発言できなかった: ${(error as Error).message}`;
     }
   }
-  if (words.length < 2 || !/^c-/.test(words[0]!)) return `分からない入力: ${line.trim()}`;
+  if (words.length < 2 || !words[0]!.startsWith("c-")) return `分からない入力: ${line.trim()}`;
   // Whatever follows the card and the number is the person's own words, spaces and all.
   const rest = input.slice(words[0]!.length).trimStart().slice(words[1]!.length).trim();
   const choice = words[1] === "-" ? null : words[1]!;
