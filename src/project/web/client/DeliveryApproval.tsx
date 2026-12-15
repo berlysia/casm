@@ -84,16 +84,31 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
         </div>
       </div>
     );
-  // One line with the approval button; the reason, the review and the plan open below it. The
-  // button stays the same node from the first press to the approval, so it never moves.
+  // Keep the same button from preview to approval as details expand below it.
   const expanded = open || !!plan;
   return (
     <div className="msg msg-left msg-card" data-card={`delivery:${owner.thread}`}>
       <Card className="card-delivery card-delivery-compact">
         <div className="delivery-row">
-          <strong className="card-owner" title={name}>
-            {name}
-          </strong>
+          <div className="delivery-thread">
+            {owner.title && owner.title !== owner.thread && (
+              <strong className="card-owner" title={name}>
+                {name}
+              </strong>
+            )}
+            <AsyncButton
+              variant="ghost"
+              size="xs"
+              className="btn-open-thread id-text"
+              aria-label="スレッドを開く"
+              aria-description={owner.thread}
+              title={name}
+              onClick={() => openThread(owner.thread)}
+            >
+              {owner.thread}
+              <ArrowUpRight className="size-3" aria-hidden="true" />
+            </AsyncButton>
+          </div>
           {label ? (
             <ThreadProcessingBadge id={owner.thread} />
           ) : (
@@ -115,16 +130,6 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
             <ChevronRight className="size-3" aria-hidden="true" />
             <span>詳細</span>
           </Button>
-          <AsyncButton
-            variant="ghost"
-            size="xs"
-            className="btn-open-thread"
-            aria-label="スレッドを開く"
-            title="スレッドを開く"
-            onClick={() => openThread(owner.thread)}
-          >
-            <ArrowUpRight className="size-3" aria-hidden="true" />
-          </AsyncButton>
           <DeliveryPlanButton
             plan={plan}
             size="xs"
@@ -140,14 +145,11 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
           />
         </div>
         <div id={bodyId} className="delivery-row-body" hidden={!expanded}>
-          <div className="marks">
-            {owner.title && owner.title !== owner.thread && (
-              <Badge tone="subtle" className="id-text">
-                {owner.thread}
-              </Badge>
-            )}
-            {!label && <ThreadStateBadge thread={owner} />}
-          </div>
+          {!label && (
+            <div className="marks">
+              <ThreadStateBadge thread={owner} />
+            </div>
+          )}
           {(!label || delivery) && (
             <p className="card-question">
               {delivery ? delivery.label : `${name} の作業枝 ${owner.branch} を納品しますか。`}
