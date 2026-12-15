@@ -39,6 +39,8 @@ const INTERNAL_EVENTS = new Set([
   "state",
   "card.answered",
   "card.relayed",
+  // Only the coordinator takes back its own question; its conversation says so.
+  "card.withdrawn",
   "compact.started",
   "coordination.check",
   "thread.linked",
@@ -456,6 +458,11 @@ function coordinatorEvent(
     case "ask":
       // The inbox supplies cards together with the owner's current state.
       return null;
+    case "card.withdrawn":
+      return divider(
+        event,
+        `調整役が質問 ${String(event.card)} を取り下げました${reasonSuffix(event)}`,
+      );
     case "verify.finished":
     case "verify.skipped": {
       const thread = String(event.about);
