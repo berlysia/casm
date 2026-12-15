@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { wakeBody } from "../src/project/body.ts";
+import { deriveThread } from "../src/project/derive.ts";
+import { runHub } from "../src/project/hub.ts";
+import { ingestLive, ingestTurn, type LiveLines } from "../src/project/ingest.ts";
+import { append, readEvents } from "../src/project/store.ts";
+import { newThread } from "../src/project/thread.ts";
+import { requireRecord } from "../src/run.ts";
+import { parentRecord } from "./helpers.ts";
+import { hubOnce, projectBox, settle } from "./project-helpers.ts";
+
+const line = (value: object) => "@casm " + JSON.stringify(value);
+const post = (text: string) => line({ kind: "post", text });
+const blocked = (reason: string) =>
+  line({ kind: "state", state: "blocked", waitFor: "human", reason });
+const ready = line({ kind: "state", state: "review_ready", reason: "実装済み" });
+const ask = line({
+  kind: "ask",
+  question: "進めますか",
+  options: [
+    { label: "はい", consequence: "進む" },
+    { label: "いいえ", consequence: "止まる" },
+  ],
+  recommended: 0,
+});
+
+function fixture(t: TestContext) {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const { dir } = box;
+  const handle = parentRecord(dir, null);
+  const record = requireRecord(dir, handle);
+  const thread = "t-00000001";
+  record.project = { name: "demo", role: "thread", thread };
+  append(dir, "demo", {
+    kind: "thread.created",
+    origin: "hub",
+    thread,
+    handle,
+    casmId: record.casmId,
+  });
+  const live: LiveLines = new Map();
+  const budget = { lines: 0, bytes: 0 };
+  const stream = (text: string, root = dir) => ingestLive(root, record, text, false, budget, live);
+  function finish(text: string) {
+    assert.ok(ingestTurn(dir, record, text, "done", null, false, { live, budget }).ok);
+    const all = readEvents(dir, "demo");
+    const view = deriveThread(all, thread, () => record);
+    const views = new Map([[thread, view]]);
+    const wake = wakeBody("demo", thread, view.undelivered, new Map(), views, all);
+    return { all, view, body: wake.text };
+  }
+  return { stream, finish, dir, thread };
+}
+
+test("a live wait report followed by review_ready prompts the worker without rejection", (t) => {
+  const { stream, finish } = fixture(t);
+  assert.ok(stream(post("カードの答え待ちです。推奨案で進めます。")));
+  const { view, body } = finish(ready);
+  assert.equal(view.undelivered.length, 1);
+  assert.equal(view.rejected, 0);
+  assert.match(body, /未回答の質問カード.*ask/);
+});
+
+test("hub wakes Codex once even if it repeats the same wait report", async (t) => {
+  const box = projectBox({
+    FAKE_EVENTS: JSON.stringify([
+      { type: "item.completed", item: { type: "agent_message", text: post("カードの答え待ち") } },
+    ]),
+  });
+  t.after(box.cleanup);
+  box.setResult(ready);
+  await newThread(box.dir, box.env, {
+    project: "demo",
+    agent: "codex",
+    brief: "x",
+    origin: "human",
+    mode: "read-only",
+  });
+  await settle(box.dir);
+  assert.deepEqual(await runHub(box.dir, box.env, hubOnce), { woke: 1 });
+  await settle(box.dir);
+  assert.match(box.logs().at(-1)!.args.at(-1)!, /\[casm hub\] 回答待ち.*未回答の質問カード.*ask/);
+  assert.deepEqual(await runHub(box.dir, box.env, hubOnce), { woke: 0 });
+});
+
+for (const reason of ["質問カードの回答を待っています", "本人の回答待ち", "カード2件の返答待ち"]) {
+  test("detects a blocked wait without an open question: " + reason, (t) => {
+    const { finish } = fixture(t);
+    assert.match(finish(blocked(reason)).body, /未回答の質問カード.*ask/);
+  });
+}
+
+test("a later question in the same turn satisfies a live wait report", (t) => {
+  const { stream, finish } = fixture(t);
+  assert.ok(stream(post("カードの回答待ち")));
+  const { view } = finish(ask);
+  assert.equal(view.cards.length, 1);
+  assert.equal(view.undelivered.length, 0);
+});
+
+test("another worker's question and a hub card do not mask a missing question", (t) => {
+  const { dir, thread, finish } = fixture(t);
+  const question = JSON.parse(ask.slice(6));
+  append(dir, "demo", { ...question, thread: "t-00000002", origin: "agent" });
+  append(dir, "demo", { ...question, thread, origin: "hub" });
+  assert.match(finish(blocked("回答待ち")).body, /未回答の質問カード.*ask/);
+});
+
+test("an answer after the wait report resolves it before turn end", (t) => {
+  const { dir, thread, stream, finish } = fixture(t);
+  assert.ok(stream(ask + "\n" + post("カードの回答待ち")));
+  const question = readEvents(dir, "demo").find((e) => e.kind === "ask")!;
+  append(dir, "demo", {
+    kind: "card.answered",
+    origin: "human",
+    thread,
+    card: `c-${question.seq}`,
+    option: 1,
+  });
+  assert.doesNotMatch(finish(ready).body, /未回答の質問カード.*ask/);
+});
+
+test("settings, negation, past waits, quotations and another worker's cards do not wake the worker", (t) => {
+  const { finish } = fixture(t);
+  const { view } = finish([
+    post("カードの回答待ちではありません。"),
+    post("カードの回答待ちでしたが、解決しました。"),
+    post("「カードの答え待ち」と表示します。"),
+    post("別の担当がカードの回答を待っています。"),
+    blocked("本人の設定待ち"),
+  ].join("\n"));
+  assert.equal(view.undelivered.length, 0);
+});
+
+test("a failed live append leaves a rejection only for lines missing from the final answer", (t) => {
+  const { stream, finish, dir } = fixture(t);
+  const echo = post("再掲");
+  assert.equal(stream([ask, echo].join("\n"), join(dir, "unavailable")), false);
+  const { all, body } = finish(echo);
+  assert.equal(all.filter((e) => e.kind === "post").length, 1);
+  assert.equal(all.filter((e) => e.kind === "ask").length, 0);
+  const rejected = all.filter((e) => e.kind === "protocol.rejected");
+  assert.equal(rejected.length, 1);
+  assert.equal(rejected[0]!.bytes, Buffer.byteLength(ask));
+  assert.doesNotMatch(JSON.stringify(rejected), /進めますか/);
+  assert.match(body, /質問カード（ask）.*途中.*最終回答/);
+});
+
+test("a report can mention sending cards and waiting in separate sentences", (t) => {
+  const { finish } = fixture(t);
+  const { body } = finish(post("質問カードを2件出しました。本人の回答待ちです。"));
+  assert.match(body, /未回答の質問カード.*ask/);
+});
+
+test("a closed question from before the report cannot mask a new wait", (t) => {
+  const { dir, thread, stream, finish } = fixture(t);
+  assert.ok(stream(ask));
+  const question = readEvents(dir, "demo").find((e) => e.kind === "ask")!;
+  append(dir, "demo", {
+    kind: "card.withdrawn",
+    origin: "agent",
+    thread,
+    card: `c-${question.seq}`,
+  });
+  assert.match(finish(blocked("回答待ち")).body, /未回答の質問カード.*ask/);
+});
+
+test("each final echo recovers only one failed live occurrence", (t) => {
+  const { stream, finish, dir } = fixture(t);
+  const repeated = post("繰り返し");
+  assert.ok(stream(repeated));
+  const twice = repeated + "\n" + repeated;
+  assert.equal(stream(twice, join(dir, "unavailable")), false);
+  const { all } = finish(twice);
+  assert.equal(all.filter((e) => e.kind === "post").length, 2);
+  assert.equal(all.filter((e) => e.kind === "protocol.rejected").length, 1);
+});
