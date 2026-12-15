@@ -23,6 +23,18 @@ CI は Ubuntu と macOS で固定した lockfile から導入し、型検査・l
 | `CASM_KILL_GRACE_MS`     | SIGTERM から SIGKILL まで5000ミリ秒待ちます。    |
 | `CASM_SEND_TIMEOUT_MS`   | live 送信を10000ミリ秒待ちます。                 |
 
+### macOS の sandbox で対象を絞ってテストする
+
+次の例は依存を導入していない作業場所でも実行できます。先にロックの競合と回収を実際の子プロセスで確かめます。
+
+```sh
+mkdir -p .tmp
+TMPDIR="$PWD/.tmp" node --test --test-name-pattern='lock|live owner' test/state.test.ts test/project-watch.test.ts
+TMPDIR="$PWD/.tmp" node --import ./test/sandbox-process.ts --test --test-timeout=60000 test/project-verify.test.ts test/project-auto-policy.test.ts test/project-reroute.test.ts
+```
+
+2 番目のコマンドは、macOS が `/bin/ps` の起動を拒んだ場合だけ、偽の worker などの開始時刻と状態を調べる呼び出しをモックに差し替えます。PID の存在を確認し、同じ PID には同じ開始時刻を返します。PID の再利用やゾンビは区別できません。プロセスの識別や停止を検証するテスト、ホスト検査、実際のセッションにはこのモックを使いません。
+
 ### コマンドが黙らない規則
 
 人が打ったコマンドが黙ったまま動き続け、生きているのか分からない状態を作らないための規則です。
