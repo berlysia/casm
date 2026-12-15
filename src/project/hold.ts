@@ -61,6 +61,28 @@ export function holdEvents(
   return out;
 }
 
+// A thread that takes over another's work starts with the source's latest hold, read when the
+// thread is created and recorded under the name of whoever set it. Called under the project lock.
+export function inheritHold(
+  events: Event[],
+  thread: string,
+  source: string | undefined,
+): NewEvent | undefined {
+  if (source === undefined) return;
+  const last = events.findLast((e) => e.thread === source && e.kind === "delivery.hold");
+  if (last?.hold !== true) return;
+  return {
+    ...(last.origin === "human"
+      ? { origin: "human", assurance: last.assurance }
+      : { origin: "agent", from: COORD }),
+    kind: "delivery.hold",
+    thread,
+    hold: true,
+    reason: typeof last.reason === "string" ? last.reason : undefined,
+    inheritedFrom: { thread: source, seq: last.seq },
+  };
+}
+
 function checkOpen(events: Event[], thread: string) {
   checkThread(thread, false);
   if (

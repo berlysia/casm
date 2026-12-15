@@ -1,4 +1,4 @@
-import { holdReason } from "./hold.ts";
+import { holdReason, inheritHold } from "./hold.ts";
 import { requireHoldSupport } from "./runtime.ts";
 import type { Attachment } from "./types.ts";
 import { projectMessages } from "./queue-view.ts";
@@ -122,6 +122,8 @@ export function allThreads(
 export type NewThreadOptions = {
   hold?: boolean;
   holdReason?: unknown;
+  // The thread whose work this one takes over; its hold wins over `hold` (see inheritHold).
+  holdFrom?: string | undefined;
   casmId?: string;
   project: string;
   agent: string;
@@ -229,7 +231,9 @@ export async function newThread(
             }),
       };
       const holds: NewEvent[] = [];
-      if (options.hold) {
+      const inherited = inheritHold(events, thread, options.holdFrom);
+      if (inherited) holds.push(inherited);
+      else if (options.hold) {
         const coord = options.origin === "hub" && options.from === COORD;
         if (!coord && options.origin !== "human") throw failure(2, "本人と調整役だけが指定できます");
         if (!coord) requireHoldSupport(dir);
