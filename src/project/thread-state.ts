@@ -136,6 +136,8 @@ export function explainRejection(reason: string): string | null {
       ? `1 ターンに書ける @casm 行は ${m[1]} 行までです。超えた行は受理していません。必要な行だけを次のターンで出し直してください。`
       : `1 ターンの @casm 行は合計 ${m[1]} バイトまでです。超えた行は受理していません。次のターンで出し直してください。`;
   const fixed: Record<string, string> = {
+    "live ingest failed":
+      "途中の発言の記録に失敗し、最終回答にも同じ行がありませんでした。必要な行を最終回答に書き直してください。",
     "not JSON":
       "@casm の後ろを JSON として読み取れません。引用符やエスケープを確かめ、改行を入れずに 1 行に収めてください。",
     "not an object": "@casm の後ろには JSON のオブジェクト（{ … }）を 1 つだけ書いてください。",

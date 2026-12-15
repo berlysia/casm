@@ -36,7 +36,7 @@ import type { Event, NewEvent } from "./store.ts";
 export type IngestResult = { result: string | null; note: string | null; ok: boolean };
 // Lines (trimmed) already taken during the turn, with how many times each was seen.
 // Valid puts reserve their budget live, even when absent from the final result.
-export type LiveLines = Map<string, number> & { deferred?: Proto[] };
+export type LiveLines = Map<string, number> & { deferred?: Proto[]; failed?: string[] };
 type Context = {
   dir: string;
   record: SessionRecord;
@@ -754,8 +754,7 @@ function contextOf(
   };
 }
 
-// Lines seen while the turn runs. Returns whether the ledger took them; on failure the lines stay
-// for the final read, which reports the failure.
+// A failed append can be recovered only if the final answer repeats the line.
 export function ingestLive(
   dir: string,
   record: SessionRecord,
@@ -781,9 +780,36 @@ export function ingestLive(
     for (const line of candidates) live.set(line, (live.get(line) ?? 0) + 1);
     return true;
   } catch {
+    for (const line of candidates) (live.failed ??= []).push(line);
     return false;
   }
 }
+
+// Match echoes by occurrence, after successful live writes have had first claim.
+// Never replay a missing action: the failed write may already have had side effects.
+function failedLiveLines(failed: string[], remaining: string) {
+  const echoes = new Map<string, number>();
+  for (const raw of splitLines(remaining)) {
+    const line = raw.trim();
+    if (line.startsWith(PREFIX)) echoes.set(line, (echoes.get(line) ?? 0) + 1);
+  }
+  return failed.flatMap((line) => {
+    const count = echoes.get(line) ?? 0;
+    if (count) {
+      echoes.set(line, count - 1);
+      return [];
+    }
+    let ask = false;
+    try {
+      ask = JSON.parse(line.slice(PREFIX.length))?.kind === "ask";
+    } catch {
+      // Invalid JSON was also lost before validation.
+    }
+    const reason = ask ? "ask: live ingest failed" : "live ingest failed";
+    return [{ reason, bytes: Buffer.byteLength(line) }];
+  });
+}
+
 // Removes the candidate lines already taken live (each occurrence once).
 function withoutLive(text: string, live: LiveLines): string {
   const left = new Map(live);
@@ -806,6 +832,60 @@ export function snapshotLines(text: string | null, budget: Budget, live: LiveLin
   );
 }
 
+// A statement of a current wait is a hint, never a protocol error or a new question.
+// Restrict it to the worker's own report, not quotes or arbitrary mentions of cards.
+function reportsCardWait(event: NewEvent): boolean {
+  const text = event.kind === "post" ? event.text : event.kind === "state" ? event.reason : null;
+  if (typeof text !== "string") return false;
+  const human = event.state === "blocked" && event.waitFor === "human";
+  const sent = /(?:質問カード|カード|ask)を(?:\s*[0-9０-９]+\s*件)?(?:出し|送り|送信し)/u.test(text);
+  return text.split(/[。！？\n、]/u).some((part) => {
+    const clause = part.trim().replace(/^(?:現在は?|引き続き|私は|こちらは)\s*/u, "");
+    const target =
+      /^(?:質問カード|カード|ask)(?:\s*[0-9０-９]+\s*件)?(?:への|の|に対する)?\s*/u;
+    if (!target.test(clause) && !human && !sent) return false;
+    const rest = clause.replace(target, "").replace(/^(?:本人|ユーザー)(?:から)?の/u, "");
+    return /^(?:答え|回答|返答|返事)(?:待ち(?:です|のまま)?|を待(?:っています|っている|ちます|つ))$/u.test(
+      rest,
+    );
+  });
+}
+
+function missingCardNotice(context: Context, events: Event[], pending: NewEvent[]): NewEvent[] {
+  const { thread, role } = context.record.project!;
+  if (role !== "thread") return [];
+  const mine = (e: NewEvent) => e.thread === thread && e.casmId === context.record.casmId;
+  const waiting = (e: NewEvent) =>
+    mine(e) && e.turn === context.turn && e.origin === "agent" && reportsCardWait(e);
+  const seq = events.at(-1)?.seq ?? 0;
+  const index = pending.findLastIndex(waiting);
+  const report = index >= 0 ? seq + index + 1 : events.findLast(waiting)?.seq;
+  if (report === undefined) return [];
+  // Do not start an autonomous wake loop if the worker repeats its report.
+  if (events.some((e) => mine(e) && e.cardWaitNotice === true && e.turn === context.turn - 1))
+    return [];
+  const at = new Date().toISOString();
+  const all = events.concat(
+    pending.map((e, i) => ({ ...e, v: LEDGER_VERSION, seq: seq + i + 1, at })),
+  );
+  for (const card of cardsOf(visible(all)).values()) {
+    if (card.thread !== thread || card.origin !== "agent") continue;
+    if (isOpen(card) || (card.answered?.seq ?? 0) > report || (card.withdrawn ?? 0) > report)
+      return [];
+  }
+  return [
+    {
+      kind: "message",
+      origin: "hub",
+      ...base(context),
+      from: "hub",
+      cardWaitNotice: true,
+      text: "回答待ちとの報告がありましたが、ターン終了時にこのスレッドが出した未回答の質問カードはありません。回答や取り下げが済んでいないか確かめ、まだ質問が必要なら ask を出してください。",
+      tainted: context.tainted,
+    },
+  ];
+}
+
 export function ingestTurn(
   dir: string,
   record: SessionRecord,
@@ -825,6 +905,8 @@ export function ingestTurn(
   const remaining =
     status === "interrupted" ? "" : withoutLive(text ?? "", options.live ?? new Map());
   const parsed = read(remaining, binding.role, options.budget ?? { lines: 0, bytes: 0 });
+  if (options.live?.failed)
+    parsed.rejected.push(...failedLiveLines(options.live.failed, remaining));
   // After snapshot, replay validated puts with the final taint and session checks.
   // withoutLive removed any echoes, and read already charged the live budget.
   const deferred = options.live?.deferred;
@@ -836,8 +918,10 @@ export function ingestTurn(
     const context = contextOf(dir, record, tainted, options.direct);
     appendTurn(context, (events) => {
       if (stale(events, record)) return eventsFor(context, events, parsed);
+      const pending = eventsFor(context, events, parsed);
       return [
-        ...eventsFor(context, events, parsed),
+        ...pending,
+        ...(status === "done" ? missingCardNotice(context, events, pending) : []),
         {
           kind: "turn.finished",
           origin: "hub",
