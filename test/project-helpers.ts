@@ -5,7 +5,9 @@ import type { Socket } from "node:net";
 import { duplexPair } from "node:stream";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { initProject } from "../src/project/store.ts";
+import { initProject, listProjects, readEvents } from "../src/project/store.ts";
+import { signalGroup } from "../src/proc.ts";
+import { processMatches } from "../src/state.ts";
 import { initGitRepo, sandbox } from "./helpers.ts";
 
 export function projectBox(
@@ -25,7 +27,35 @@ export function projectBox(
   const resultFile = join(box.root, "result.txt");
   const setResult = (text: string): void => writeFileSync(resultFile, text);
   const env: NodeJS.ProcessEnv = { ...box.env, FAKE_RESULT_FILE: resultFile };
-  return { ...box, repo, resultFile, setResult, env };
+  // A check runner records verify.finished before it drops the ledger lock and exits. On a loaded
+  // host it can still be writing in the box while cleanup removes it (ENOTEMPTY), so stop it first.
+  const cleanup = (): void => {
+    try {
+      const runners: { pid: number; start: string }[] = [];
+      for (const name of listProjects(box.dir, "all")) {
+        let events: ReturnType<typeof readEvents>;
+        try {
+          events = readEvents(box.dir, name);
+        } catch {
+          continue; // A test may leave a project without a readable ledger.
+        }
+        for (const e of events)
+          if (
+            e.kind === "verify.started" &&
+            typeof e.pid === "number" &&
+            typeof e.pidStart === "string"
+          )
+            runners.push({ pid: e.pid, start: e.pidStart });
+      }
+      const alive = runners.filter((r) => processMatches(r.pid, r.start));
+      for (const r of alive) signalGroup(r.pid, "SIGKILL");
+      const deadline = Date.now() + 2000;
+      while (alive.some((r) => processMatches(r.pid, r.start)) && Date.now() < deadline);
+    } finally {
+      box.cleanup();
+    }
+  };
+  return { ...box, repo, resultFile, setResult, env, cleanup };
 }
 export const human = { stdin: true, stderr: true };
 export const noTty = { stdin: false, stderr: false };
