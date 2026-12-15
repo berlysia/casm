@@ -5,6 +5,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { getAdapter } from "../adapters/index.ts";
+import { writeConfined } from "../proc.ts";
 import type { ProjectConfig } from "./store.ts";
 
 export type Routed =
@@ -21,11 +23,18 @@ const AGENT_MARKERS = /^(CASM_SELF|CASM_PARENT|CASM_DEPTH|CASM_PROJECT_TAINTED)$
 function childEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(env).filter(([key]) => !AGENT_MARKERS.test(key)));
 }
-export function defaultAgent(config: ProjectConfig): string {
+export function defaultAgent(
+  config: ProjectConfig,
+  agents: readonly string[] = config.agents,
+): string {
   const chosen = config.defaultAgent;
-  return chosen !== undefined && (config.agents as string[]).includes(chosen)
-    ? chosen
-    : config.agents[0]!;
+  return chosen !== undefined && agents.includes(chosen) ? chosen : agents[0]!;
+}
+// Whether the agent can take a thread that writes on this host: claude-cloud writes on its own
+// cloud branch; a local agent needs its write sandbox checked on this OS (the same table
+// verifyWriteConfined reads when the worker starts, so a routed thread is not refused there).
+export function canWrite(agent: string, platform: string = process.platform): boolean {
+  return agent === "claude-cloud" || writeConfined(getAdapter(agent), platform);
 }
 function run(
   command: string[],
@@ -61,14 +70,28 @@ function userRouter(env: NodeJS.ProcessEnv): ProjectConfig["router"] {
   return isAbsolute(path) && existsSync(path) ? { command: [path] } : undefined;
 }
 
+// A request that writes (a worktree thread) offers the router only the agents that can write
+// here; when none can, the project's default agent is kept and its start fails as before.
 export function route(
   config: ProjectConfig,
   request: { kind: string; size: string; title: string },
   env: NodeJS.ProcessEnv,
+  write = false,
+  platform: string = process.platform,
 ): Routed {
   const router = config.router ?? userRouter(env);
+  const writers = write ? config.agents.filter((agent) => canWrite(agent, platform)) : [];
+  if (write && writers.length === 0)
+    return {
+      agent: defaultAgent(config),
+      model: null,
+      effort: null,
+      by: "default",
+      reason: `no agent can write on ${platform}`,
+    };
+  const agents: readonly string[] = write ? writers : config.agents;
   const fallback = (reason: string): Routed => ({
-    agent: defaultAgent(config),
+    agent: defaultAgent(config, agents),
     model: null,
     effort: null,
     by: "default",
@@ -78,7 +101,7 @@ export function route(
   const timeout = Math.min(Math.max(router.timeoutSec ?? 20, 1), 120);
   const out = run(
     router.command,
-    { v: 1, ...request, agents: config.agents },
+    { v: 1, ...request, agents },
     config.repo,
     timeout,
     env,
@@ -93,8 +116,12 @@ export function route(
   if (value?.v !== 1) return fallback("router output has no v: 1");
   if (value.wait === true)
     return { wait: true, until: typeof value.until === "string" ? value.until : null };
-  if (typeof value.agent !== "string" || !(config.agents as string[]).includes(value.agent))
-    return fallback("router chose an agent outside the project's list");
+  if (typeof value.agent !== "string" || !agents.includes(value.agent))
+    return fallback(
+      (config.agents as string[]).includes(value.agent as string)
+        ? "router chose an agent that cannot write here"
+        : "router chose an agent outside the project's list",
+    );
   const text = (key: string): string | null =>
     typeof value[key] === "string" && /^[A-Za-z0-9._:/#-]{1,80}$/.test(value[key] as string)
       ? (value[key] as string)

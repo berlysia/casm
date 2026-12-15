@@ -387,6 +387,8 @@ export async function processRequests(
             title: String(request.title),
           },
           env,
+          // The thread opens in a worktree (below) unless asked read-only, so it writes.
+          request.mode !== "read-only",
         );
         if ("wait" in outcome) {
           refuse(dir, project, request.seq, "wait");
