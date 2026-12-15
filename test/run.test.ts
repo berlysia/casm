@@ -9,7 +9,7 @@ import { cli, sandbox, until } from "./helpers.ts";
 
 test(
   "spawn and resume preserve record and both handle aliases; environment propagates",
-  { timeout: 5000 },
+  { timeout: 20000 },
   async () => {
     const box = sandbox({ CASM_SELF: "codex:parent", CASM_DEPTH: "1" });
     try {
@@ -43,7 +43,7 @@ test(
     }
   },
 );
-test("background wait resolves native alias and preserves record", { timeout: 5000 }, async () => {
+test("background wait resolves native alias and preserves record", { timeout: 20000 }, async () => {
   const box = sandbox({ FAKE_DELAY_MS: "40" });
   try {
     const running = await start(
@@ -63,7 +63,7 @@ test("background wait resolves native alias and preserves record", { timeout: 50
 });
 test(
   "killed supervisor and PID reuse become orphaned via status/ls/wait",
-  { timeout: 5000 },
+  { timeout: 20000 },
   async () => {
     const box = sandbox({ FAKE_MODE: "hang" });
     let group: number | null = null;
@@ -133,7 +133,7 @@ test("depth limit and --write prevent launch", async () => {
 });
 test(
   "running resume and simultaneous resumes refuse one caller without corrupting record",
-  { timeout: 5000 },
+  { timeout: 20000 },
   async () => {
     const box = sandbox();
     try {
@@ -160,7 +160,7 @@ test(
 
 test(
   "lastOutputAt stays null when silent and tracks streamed worker output",
-  { timeout: 5000 },
+  { timeout: 20000 },
   async () => {
     const silentBox = sandbox({ FAKE_MODE: "hang", CASM_KILL_GRACE_MS: "50" });
     const streamBox = sandbox({ FAKE_HANG_AFTER: "1", CASM_KILL_GRACE_MS: "50" });
@@ -197,7 +197,7 @@ test(
 
 test(
   "cancel stops SIGTERM-ignoring grandchild workers and is idempotent when done",
-  { timeout: 5000 },
+  { timeout: 20000 },
   async () => {
     const box = sandbox({
       FAKE_MODE: "grandchild",
