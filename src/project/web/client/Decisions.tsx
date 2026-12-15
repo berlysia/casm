@@ -206,7 +206,9 @@ function DecisionList({
                       : item.id +
                         item.stage +
                         item.reason +
-                        (item.kind === "delivery" ? item.review?.head : "")
+                        (item.kind === "delivery"
+                          ? (item.review?.originalHead ?? item.review?.head)
+                          : "")
                   }
                   project={project}
                   item={item}
@@ -310,7 +312,11 @@ function DecisionDelivery({
       await run("preview", async (signal) => {
         const result = await api<ChallengeResponse>(base + "/close-challenge", body, signal);
         if (!result.plan) throw new Error("納品案を取得できません");
-        if (reviewedHead && reviewedHead !== result.plan.head)
+        if (
+          reviewedHead &&
+          reviewedHead !== result.plan.head &&
+          !result.syncedHeads?.includes(reviewedHead)
+        )
           throw new Error("作業枝が更新されました。調整役の再確認を待っています。");
         setPlan(result.plan);
       });

@@ -42,9 +42,12 @@ export function rememberRow(el: HTMLElement, position: ReadingPosition) {
 export function ChatScroll({
   children,
   position,
+  footer,
 }: {
   children: ReactNode;
   position: ReadingPosition;
+  // Kept outside the scroll frame, between the conversation and the composer.
+  footer?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [away, setAway] = useState(!position.current);
@@ -156,6 +159,7 @@ export function ChatScroll({
           </button>
         </div>
       )}
+      {footer}
     </>
   );
 }

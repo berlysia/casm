@@ -5,6 +5,7 @@ import { queueIndex } from "./queue-state.ts";
 import {
   approvedDelivery,
   deliveryState,
+  reviewChains,
   clearedDeliveryBlock,
   pendingInputReason,
 } from "./delivery-state.ts";
@@ -413,6 +414,8 @@ function baseView(
         checking.set(event.seq, event.about);
       if (event.kind === "verify.finished") checking.delete(event.started as number);
     }
+  const quiet = new Set<number>();
+  if (thread === COORD) reviewChains(events, quiet);
   const awaitingCheck = new Set(checking.values());
   const relays = relaysOf(events);
   const pending = closed
@@ -421,6 +424,7 @@ function baseView(
         .filter(
           (e) =>
             deliverable(e, thread, cards) &&
+            !quiet.has(e.seq) &&
             !delivered.has(e.seq) &&
             !(e.kind === "card.relayed" && relays.get(e.card) !== e) &&
             !(e.holdForReview === true && !released.has(e.seq)) &&
@@ -518,7 +522,7 @@ function baseView(
       : (mine.findLast((e) => e.kind === "thread.base") ?? created);
   return {
     thread,
-    delivery: deliveryState(mine, record, state, undelivered.length > 0),
+    delivery: deliveryState(mine, record, state, undelivered.length > 0, events),
     role: created?.role === "coordinator" || thread === COORD ? "coordinator" : "thread",
     title: (created?.title as string) ?? (thread === COORD ? "調整役" : thread),
     agent: (session?.agent as string) ?? (created?.agent as string) ?? "",

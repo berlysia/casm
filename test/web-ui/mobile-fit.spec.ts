@@ -596,7 +596,7 @@ for (const width of [320, 390, 900]) {
       }),
     );
     await page.goto(workspace);
-    const live = page.locator(".working");
+    const live = page.locator(".pane-main .live-progress");
     await expect(live.getByRole("heading", { name: "変更内容" })).toBeVisible();
     await horizontalScroll(live.locator("pre").first());
     await horizontalScroll(live.locator(".md-table-scroll"));
@@ -605,8 +605,8 @@ for (const width of [320, 390, 900]) {
       await live.locator(".msg-bubble").scrollIntoViewIfNeeded();
       await capture(page, "overflow-chat-390");
     }
-    await live.getByText("作業ログ", { exact: true }).click();
-    await expect(live.locator(".working-panel pre")).toHaveText(url);
+    await page.locator(".pane-main .working-toggle").click();
+    await expect(page.locator(".pane-main .working-panel pre")).toHaveText(url);
     await fits(page, "展開した作業ログ");
   });
 }

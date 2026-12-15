@@ -124,7 +124,9 @@ export function pick(project: string, events: Event[], after: number): Notice[] 
 
 // Old cursors used the id alone. Learn the first head without repeating that notice.
 function decisionKey(item: Decision): string {
-  return item.kind === "delivery" && item.review ? `${item.id}@${item.review.head}` : item.id;
+  return item.kind === "delivery" && item.review
+    ? `${item.id}@${item.review.originalHead ?? item.review.head}`
+    : item.id;
 }
 
 // Decision queue items that were not there before. Cards, SSH and the threads that already have
@@ -217,7 +219,7 @@ function decisionContext(dir: string, project: string, events: Event[], after: n
     }
     return causes.get(thread);
   }
-  return { items, automatic, causes, causeOf };
+  return { items, automatic, causes, causeOf, byThread };
 }
 
 export function noticeBody(notice: Notice): string {
@@ -406,7 +408,7 @@ function takeNotices(dir: string, project: string, now: number): Notice[] {
         if (notices.length) writeState(dir, state);
         return notices;
       }
-      const { items, automatic, causes, causeOf } = decisionContext(
+      const { items, automatic, causes, causeOf, byThread } = decisionContext(
         dir,
         project,
         events,
@@ -427,6 +429,17 @@ function takeNotices(dir: string, project: string, now: number): Notice[] {
         for (const id of position.decisions ?? [])
           if (id === `stop:${item.thread}` || id.split("@")[0] === `delivery:${item.thread}`)
             ids.push(id);
+      }
+      // An in-progress base update temporarily removes the approval from the queue.
+      for (const id of position.decisions ?? []) {
+        const [key] = id.split("@");
+        if (!key?.startsWith("delivery:") || ids.includes(id)) continue;
+        const delivery = byThread.get(key.slice("delivery:".length))?.delivery;
+        if (
+          delivery?.stage === "updating" ||
+          (delivery?.stage === "review" && delivery.syncedHeads && !delivery.reason)
+        )
+          ids.push(id);
       }
       position.decisions = ids;
       position.causes ??= {};

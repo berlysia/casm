@@ -81,7 +81,7 @@ for (const [width, height] of [
     await expect(pane.locator(".working .live-progress")).toHaveCount(0);
     await expect(pane.getByText("@casm", { exact: false })).toHaveCount(0);
     await expect(rendered).toHaveCount(1);
-    await log.locator("summary").click();
+    await pane.locator(".working-toggle").click();
     await expect(log.getByText("再起動の条件を確認する")).toBeInViewport();
     await expect(log.getByText("git status --short")).toBeInViewport();
     await expect(bubble).toBeInViewport();
