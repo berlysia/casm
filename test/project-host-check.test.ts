@@ -22,8 +22,13 @@ import {
   type Event,
 } from "../src/project/store.ts";
 import { allThreads, newThread, threadView } from "../src/project/thread.ts";
-import { verifyOf, verifyWaitOf } from "../src/project/verify.ts";
-import { processStart } from "../src/state.ts";
+import { verifyOf, verifyPriorityOf, verifyWaitOf } from "../src/project/verify.ts";
+import { deliverySummary } from "../src/project/coordinator.ts";
+import { ingestTurn } from "../src/project/ingest.ts";
+import { check } from "../src/project/protocol.ts";
+import { requireRecord } from "../src/run.ts";
+import { processStart, saveRecord } from "../src/state.ts";
+import { parentRecord } from "./helpers.ts";
 import { hubOnce, projectBox, settle } from "./project-helpers.ts";
 
 const IDENTITY = {
@@ -175,5 +180,161 @@ test("a delivery check does not start while a preview runs in another project", 
     assert.equal(hostCheckGate(box.dir, key, "approved"), null);
   } finally {
     box.cleanup();
+  }
+});
+
+test("a waiter that stopped asking keeps its ledger place; the coordinator's pick goes after approved", () => {
+  resetHostCheckQueue();
+  const box = projectBox();
+  try {
+    const dir = box.dir;
+    const early = hostCheckKey(dir, "demo", "t-a", "review");
+    const late = hostCheckKey(dir, "other", "t-b", "review");
+    // t-a went back to work for longer than the hub remembers; t-b asked meanwhile.
+    assert.equal(hostCheckGate(dir, early, "review", 1000), null);
+    assert.equal(hostCheckGate(dir, late, "review", 200_000, { since: 50_000 }), null);
+    // t-a asks again: its wait opened at 1000 in the ledger, so it goes first.
+    assert.equal(hostCheckGate(dir, early, "review", 200_001, { since: 1000 }), null);
+    assert.equal(hostCheckGate(dir, late, "review", 200_002, { since: 50_000 }), HOST_CHECK_WAIT);
+    // The coordinator moves t-b to the front.
+    assert.equal(
+      hostCheckGate(dir, late, "review", 200_003, { since: 50_000, first: 199_000 }),
+      null,
+    );
+    assert.equal(hostCheckGate(dir, early, "review", 200_004, { since: 1000 }), HOST_CHECK_WAIT);
+    // An approved delivery still goes before the pick; a preview cannot be picked.
+    const approved = hostCheckKey(dir, "demo", "t-c", "approved");
+    assert.equal(hostCheckGate(dir, approved, "approved", 200_005, { since: 200_005 }), null);
+    assert.equal(
+      hostCheckGate(dir, late, "review", 200_006, { since: 50_000, first: 199_000 }),
+      HOST_CHECK_WAIT,
+    );
+    const preview = hostCheckKey(dir, "demo", "t-d", "preview");
+    hostCheckStarted(approved);
+    assert.equal(hostCheckGate(dir, preview, "preview", 200_007, { first: 0 }), HOST_CHECK_WAIT);
+    // Two picks in different projects: the earlier pick first.
+    const other = hostCheckKey(dir, "third", "t-e", "review");
+    assert.equal(
+      hostCheckGate(dir, other, "review", 200_008, { since: 0, first: 199_500 }),
+      HOST_CHECK_WAIT,
+    );
+    assert.equal(
+      hostCheckGate(dir, late, "review", 200_009, { since: 50_000, first: 199_000 }),
+      null,
+    );
+  } finally {
+    box.cleanup();
+  }
+});
+
+// A demo thread that is review_ready while another project's check holds the slot, with its
+// wait recorded in the ledger.
+async function waitingThread(box: ReturnType<typeof projectBox>) {
+  const path = join(projectPath(box.dir, "demo"), "project.json");
+  writeFileSync(
+    path,
+    JSON.stringify({
+      ...JSON.parse(readFileSync(path, "utf8")),
+      verify: { command: [process.execPath, "-e", "process.stdout.write('ok')"] },
+    }),
+  );
+  box.setResult('終えた\n@casm {"kind":"state","state":"review_ready"}');
+  const { thread } = await newThread(
+    box.dir,
+    { ...box.env, ...IDENTITY, FAKE_WRITE: "out.txt" },
+    { project: "demo", agent: "codex", brief: "書いて", origin: "human", mode: "worktree" },
+  );
+  await settle(box.dir);
+  const busy = occupy(box.dir, box.repo);
+  await runHub(box.dir, box.env, hubOnce);
+  assert.equal(verifyWaitOf(readEvents(box.dir, "demo"), thread)?.reason, HOST_CHECK_WAIT);
+  return { thread, busy };
+}
+
+async function waitStarted(dir: string, thread: string) {
+  for (let i = 0; i < 300 && verifyOf(readEvents(dir, "demo"), thread) === null; i++)
+    await delay(20);
+  return verifyOf(readEvents(dir, "demo"), thread);
+}
+
+test("a review check forgotten by the hub takes its ledger place back from a later waiter", async () => {
+  resetHostCheckQueue();
+  const box = projectBox();
+  try {
+    const { thread, busy } = await waitingThread(box);
+    // The hub forgot the waiter (it went back to work, or the hub restarted), and another
+    // project's check began waiting after it.
+    resetHostCheckQueue();
+    const later = hostCheckKey(box.dir, "other", "t-later", "review");
+    assert.equal(hostCheckGate(box.dir, later, "review"), HOST_CHECK_WAIT);
+    release(box.dir, busy);
+    await runHub(box.dir, box.env, hubOnce);
+    assert.notEqual(await waitStarted(box.dir, thread), null);
+    // One wait record for the whole wait.
+    const events = readEvents(box.dir, "demo");
+    assert.equal(events.filter((e) => e.kind === "verify.waiting").length, 1);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("the coordinator moves one review check to the front with a reason", async (t) => {
+  resetHostCheckQueue();
+  const box = projectBox();
+  t.after(box.cleanup);
+  const { dir } = box;
+  const { thread, busy } = await waitingThread(box);
+  const handle = parentRecord(dir, null);
+  const coord = requireRecord(dir, handle);
+  coord.project = { name: "demo", thread: "coord", role: "coordinator" };
+  coord.nativeId = coord.casmId;
+  coord.cwd = box.repo;
+  append(dir, "demo", {
+    kind: "thread.created",
+    origin: "hub",
+    thread: "coord",
+    role: "coordinator",
+    handle,
+    casmId: coord.casmId,
+  });
+  saveRecord(dir, coord);
+  const run = (...protos: object[]) => {
+    const from = readEvents(dir, "demo").at(-1)!.seq;
+    assert.ok(
+      ingestTurn(
+        dir,
+        coord,
+        protos.map((p) => "@casm " + JSON.stringify(p)).join("\n"),
+        "done",
+        null,
+        false,
+      ).ok,
+    );
+    return readEvents(dir, "demo").filter(
+      (e) => e.seq > from && (e.kind === "protocol.rejected" || e.kind === "verify.prioritize"),
+    );
+  };
+  assert.equal(typeof check({ kind: "verify.prioritize", thread, reason: " " }, "coordinator"), "string");
+  assert.equal(typeof check({ kind: "verify.prioritize", thread, reason: "急ぎ" }, "thread"), "string");
+  const [unknown] = run({ kind: "verify.prioritize", thread: "t-00000000", reason: "急ぎ" });
+  assert.equal(unknown?.kind, "protocol.rejected");
+  // An earlier waiter elsewhere would go first.
+  const earlier = hostCheckKey(dir, "other", "t-earlier", "review");
+  assert.equal(hostCheckGate(dir, earlier, "review", Date.now(), { since: 0 }), HOST_CHECK_WAIT);
+  const [picked] = run({ kind: "verify.prioritize", thread, reason: "本人が急いでいる" });
+  assert.equal(picked?.kind, "verify.prioritize");
+  assert.equal(picked?.reason, "本人が急いでいる");
+  let events = readEvents(dir, "demo");
+  assert.equal(verifyPriorityOf(events)?.thread, thread);
+  assert.match(deliverySummary(dir, "demo"), new RegExp(`${thread} ホスト検査の順番待ち.* 先頭に回し中`));
+  release(dir, busy);
+  await runHub(dir, box.env, hubOnce);
+  assert.notEqual(await waitStarted(dir, thread), null);
+  // The pick ends once its check starts, and a running check cannot be picked.
+  events = readEvents(dir, "demo");
+  assert.equal(verifyPriorityOf(events), null);
+  if (verifyOf(events, thread)?.state === "running") {
+    const [busyPick] = run({ kind: "verify.prioritize", thread, reason: "急ぎ" });
+    assert.equal(busyPick?.kind, "protocol.rejected");
   }
 });

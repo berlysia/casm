@@ -429,9 +429,9 @@ test("no conversation shows a ledger event by its internal name", () => {
   const coord = view({ thread: "coord", role: "coordinator" });
   // The ledger records these for one side only: a worker's lifecycle, and the coordinator's
   // own lifecycle, requests and checks of branches.
-  const workerOnly = /^thread\.(reviewed|failed|closed|paused)$/;
+  const workerOnly = /^(thread\.(reviewed|failed|closed|paused)|verify\.prioritize)$/;
   const coordinatorOnly =
-    /^(coordinator\.|verify\.|thread\.(requested|refused)$|review\.images\.skipped$)/;
+    /^(coordinator\.|verify\.(?!prioritize$)|thread\.(requested|refused)$|review\.images\.skipped$)/;
   for (const kind of new Set([...KNOWN, "verify.changed"]))
     for (const result of [
       !coordinatorOnly.test(kind) &&

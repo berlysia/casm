@@ -67,6 +67,7 @@ export const KNOWN = new Set([
   "project.archived",
   "project.unarchived",
   "thread.reviewed",
+  "verify.prioritize",
   "thread.created",
   "thread.deferred",
   "thread.started",

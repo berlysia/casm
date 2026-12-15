@@ -333,6 +333,33 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         checks: fields.checks,
       };
     }
+    case "verify.prioritize": {
+      if (self !== COORD || context.record.project!.role !== "coordinator") return "調整役専用です";
+      const thread = String(fields.thread);
+      const problem = threadProblem(events, thread);
+      if (problem) return problem;
+      if (!readConfig(context.dir, context.record.project!.name).verify)
+        return "ホスト検査が未設定です";
+      if (approvedDelivery(events, thread)) return "承認済みの納品の検査はすでに先に進みます";
+      const lookup = recordLookup(context.dir);
+      const view = deriveThread(events, thread, lookup);
+      if (!view.casmId || !lookup(view.casmId)?.worktree) return "作業枝のないスレッドです";
+      const started = events.findLast((e) => e.kind === "verify.started" && e.about === thread);
+      if (
+        started &&
+        !events.some((e) => e.kind === "verify.finished" && e.started === started.seq)
+      )
+        return "このスレッドの検査はすでに動いています";
+      return {
+        kind,
+        origin: "agent",
+        thread,
+        from: COORD,
+        casmId: context.record.casmId,
+        turn: context.turn,
+        reason: fields.reason,
+      };
+    }
     case "thread.send": {
       if (approvedDelivery(events, String(fields.thread)))
         return "納品中です。別スレッドを起票してください";
