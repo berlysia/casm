@@ -56,14 +56,21 @@ async function open(box: Box, mode: "read-only" | "worktree", file?: string) {
   return created;
 }
 
-test("successful read-only turns auto close while unchanged worktrees await cleanup", async () => {
+test("successful read-only turns and unchanged worktrees both auto close", async () => {
   const box = fixture();
   try {
     const a = await open(box, "read-only");
     box.setResult('@casm {"kind":"state","state":"review_ready"}');
     const b = await open(box, "worktree");
     await sweep(box.dir, box.env, "demo", hubOnce);
-    assert.equal(threadView(box.dir, "demo", b.thread).delivery?.stage, "review");
+    assert.equal(threadView(box.dir, "demo", b.thread).state, "done");
+    {
+      const events = readEvents(box.dir, "demo");
+      const closed = events.find((e) => e.kind === "thread.closed" && e.thread === b.thread)!;
+      assert.equal(closed.auto, true);
+      assert.equal(closed.unchanged, true);
+      assert.equal(closed.verdict, undefined);
+    }
     {
       const { thread } = a;
       const events = readEvents(box.dir, "demo");
@@ -87,9 +94,11 @@ test("a successful verification leaves cleanup awaiting approval", async () => {
     box.setResult(
       `@casm ${JSON.stringify({ kind: "post", text: change })}\n@casm {"kind":"state","state":"review_ready"}`,
     );
-    const { thread, casmId } = await open(box, "worktree");
+    // A commit on the branch keeps the thread on the approval path rather than the unchanged close.
+    const { thread, casmId } = await open(box, "worktree", "feature");
     const tree = readRecord(box.dir, casmId).worktree!;
     const commit = tree.head;
+    assert.notEqual(commit, tree.base);
     setVerify(box.dir, "demo", { command: ["true"] });
     const started = append(box.dir, "demo", {
       kind: "verify.started",

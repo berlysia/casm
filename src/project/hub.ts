@@ -200,17 +200,40 @@ function readyAgain(events: Event[], view: ThreadView): boolean {
   );
 }
 
+// A read request this session sent to the coordinator that no grant, denial, revocation or
+// withdrawal has answered yet.
+function waitingRead(events: Event[], view: ThreadView): boolean {
+  const withdrawn = queueIndex(events).withdrawn;
+  return events.some(
+    (request) =>
+      request.kind === "message" &&
+      request.readAction === "request" &&
+      request.thread === COORD &&
+      request.from === view.thread &&
+      request.casmId === view.casmId &&
+      !withdrawn.has(request.seq) &&
+      !events.some(
+        (d) =>
+          d.thread === view.thread &&
+          d.readAction !== undefined &&
+          (d.readRequest === request.seq ||
+            (d.readAction === "revoke" && d.seq > request.seq && d.readPath === request.readPath)),
+      ),
+  );
+}
+
 // What the ledger alone must show before an unchanged branch closes on its report. Checked again
 // under the project lock, so a hold or approval written in between keeps the thread open.
-// Not here: a hold, an approved delivery, or a thread that is not a review while another thread
-// waits on it with after (that one may expect code). Open cards and undelivered input stop
-// automaticClose.
+// Not here: a hold, an approved delivery, a running verify, a read request still waiting for the
+// coordinator, or a thread that is not a review while another thread waits on it with after (that
+// one may expect code). Open cards and undelivered input stop automaticClose.
 function closesUnchanged(events: Event[], view: ThreadView): boolean {
   if (view.thread === COORD || !view.casmId) return false;
   if (view.state !== "review_ready" && !readyAgain(events, view)) return false;
   const created = events.find((e) => e.kind === "thread.created" && e.thread === view.thread);
   if (created?.mode !== "worktree" || view.handedTo || view.closedFailed) return false;
   if (approvedDelivery(events, view.thread) || view.deliveryHold) return false;
+  if (verifyOf(events, view.thread)?.state === "running" || waitingRead(events, view)) return false;
   const request =
     typeof created.requestSeq === "number"
       ? events.find((e) => e.seq === created.requestSeq && isThreadRequest(e))
