@@ -33,7 +33,9 @@ import { Shell } from "./Shell.tsx";
 import { Badge, Button } from "./ui/index.tsx";
 
 const labels = { ask: "質問", delivery: "納品の承認", stop: "要確認の停止" } as const;
-const recheckNote = "作業枝が更新されたため、調整役が確認中です。終わったら承認できます";
+// Only until the list refreshes; the server says the same in its own words (recheckReason).
+const recheckNote =
+  "作業枝が更新されたため、調整役が確認中です。調整役の確認が終わると、承認できるかが決まります";
 
 export function DecisionsScreen({
   project,
@@ -282,7 +284,8 @@ function DecisionDetail({
       )}
       {item.kind === "delivery" && thread && item.stage !== "conflict" && (
         <DecisionDelivery
-          key={hubDelivery ? "hub" : thread}
+          // A new review or a recheck starts over: no plan or note from the earlier head stays.
+          key={[hubDelivery ? "hub" : thread, item.review?.head, !!item.recheck].join(":")}
           project={project}
           thread={thread}
           disabled={disabled || !!hubDelivery || !!item.recheck}
@@ -454,7 +457,7 @@ function DecisionDelivery({
             !result.syncedHeads?.includes(reviewedHead)
           ) {
             // The refreshed list keeps this item in place with the coordinator's recheck.
-            setProblem({ text: recheckNote, waiting: true });
+            setProblem({ text: result.recheck ?? recheckNote, waiting: true });
             return;
           }
           setPlan(result.plan);

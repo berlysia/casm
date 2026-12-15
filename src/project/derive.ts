@@ -1,12 +1,6 @@
 // casm project: thread and card state, derived from the ledger and each thread's casm record.
 // Nothing here writes; the hub and the CLI act on what this returns.
-import {
-  holdLabel,
-  resolveWait,
-  readNotice,
-  threadDisplay,
-  turnRejection,
-} from "./thread-state.ts";
+import { holdLabel, resolveWait, readNotice, threadDisplay, turnRejection } from "./thread-state.ts";
 import { independentReview, independentReviewLabel } from "./independent-review.ts";
 import { queueIndex } from "./queue-state.ts";
 import {
@@ -615,16 +609,15 @@ function baseView(
         e.inherited === true ||
         (e.tainted === true && ["message", "thread.created", "thread.deferred"].includes(e.kind)),
     ),
-    deliveryHold:
-      hold?.hold === true
-        ? {
-            seq: hold.seq,
-            at: hold.at,
-            origin: hold.origin,
-            ...(typeof hold.from === "string" && { from: hold.from }),
-            reason: typeof hold.reason === "string" ? hold.reason : null,
-          }
-        : null,
+    deliveryHold: hold?.hold === true
+      ? {
+          seq: hold.seq,
+          at: hold.at,
+          origin: hold.origin,
+          ...(typeof hold.from === "string" && { from: hold.from }),
+          reason: typeof hold.reason === "string" ? hold.reason : null,
+        }
+      : null,
     directTainted: provenance.some(
       (e) =>
         e.taintSource === "direct" ||
@@ -666,13 +659,7 @@ export function deliveryGate(
   const last = events.findLast(
     (e) =>
       e.thread === thread &&
-      [
-        "delivery.hold",
-        "delivery.gate",
-        "delivery.progress",
-        "delivery.approved",
-        "thread.closed",
-      ].includes(e.kind),
+      ["delivery.hold", "delivery.gate", "delivery.progress", "delivery.approved", "thread.closed"].includes(e.kind),
   );
   return last?.kind === "delivery.gate" && !clearedDeliveryBlock(events, last, pending)
     ? last
@@ -722,6 +709,18 @@ export function deliveryAutomation(
   const gate = deliveryGate(events, thread, view.undelivered.length > 0);
   if (gate && !verifying) return excluded(String(gate.reason));
   return { state: "waiting" };
+}
+
+// A recheck is shown only where the approval itself would be: a ready thread the person
+// approves (manual policy, a hold, or a gate). The hub takes the rest in by itself.
+export function awaitsRecheck(view: ThreadView, policy: AutonomyPolicy, gate: unknown) {
+  const { delivery } = view;
+  return (
+    !!delivery?.recheck &&
+    delivery.stage === "review" &&
+    view.state === "review_ready" &&
+    (policy.delivery.mode === "manual" || !!view.deliveryHold || !!gate)
+  );
 }
 
 const IMAGE = /\.(?:png|jpe?g|webp|gif)$/i;
@@ -789,12 +788,7 @@ export function decisionsOf(
         reason,
         stage: delivery.stage,
       });
-    } else if (
-      delivery?.recheck &&
-      delivery.stage === "review" &&
-      view.state === "review_ready" &&
-      (policy.delivery.mode === "manual" || view.deliveryHold || gate)
-    ) {
+    } else if (awaitsRecheck(view, policy, gate)) {
       // An approval that went back to the coordinator keeps its place, so pressing its button
       // never makes it vanish; it says why it cannot be approved and stays out of the counts.
       items.push({
@@ -802,9 +796,9 @@ export function decisionsOf(
         id: "delivery:" + thread,
         thread,
         title,
-        reason: delivery.recheck,
-        stage: delivery.stage,
-        recheck: delivery.recheck,
+        reason: delivery!.recheck!,
+        stage: delivery!.stage,
+        recheck: delivery!.recheck!,
       });
     } else if (
       view.state === "failed" ||

@@ -206,6 +206,8 @@ export type ThreadResponse = HistoryPage & {
 export type CredentialDescriptor = { type: "public-key"; id: string };
 export type ChallengeResponse = {
   syncedHeads?: string[];
+  // The coordinator checks the branch again: why, in the words of the decision list.
+  recheck?: string;
   plan?: DeliveryPlan;
   challenge: string;
   rpId: string;

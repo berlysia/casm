@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deliveryState } from "../src/project/delivery-state.ts";
-import { decisionsOf } from "../src/project/derive.ts";
+import { awaitsRecheck, decisionsOf } from "../src/project/derive.ts";
 import type { AutonomyPolicy } from "../src/project/store.ts";
 import type { Event, ThreadView } from "../src/project/types.ts";
 import type { SessionRecord } from "../src/state.ts";
@@ -55,7 +55,8 @@ test("an approval stays in place while the coordinator checks a main sync", () =
     }),
   ];
   const { view, result } = queue(events, synced);
-  const text = "main を取り込んだため、調整役が確認中です。終わったら承認できます";
+  const text =
+    "main を取り込んだため、調整役が確認中です。調整役の確認が終わると、承認できるかが決まります";
   assert.equal(view.delivery?.recheck, text);
   const [item] = result.items;
   assert.equal(item?.id, before.result.items[0]?.id);
@@ -71,7 +72,7 @@ test("the reason follows what moved the branch", () => {
   const moved = queue([review, turn(2)], synced);
   assert.equal(
     moved.view.delivery?.recheck,
-    "作業枝が更新されたため、調整役が確認中です。終わったら承認できます",
+    "作業枝が更新されたため、調整役が確認中です。調整役の確認が終わると、承認できるかが決まります",
   );
   const conflict = event(3, "delivery.progress", {
     thread: id,
@@ -82,7 +83,7 @@ test("the reason follows what moved the branch", () => {
   const resolved = queue([review, updating, conflict, turn(4)], synced);
   assert.equal(
     resolved.view.delivery?.recheck,
-    "main との衝突を解消したため、調整役が確認中です。終わったら承認できます",
+    "main との衝突を解消したため、調整役が確認中です。調整役の確認が終わると、承認できるかが決まります",
   );
   const approved = event(3, "delivery.approved", { thread: id, origin: "hub", plan: {} });
   const invalidated = event(4, "delivery.progress", {
@@ -99,7 +100,7 @@ test("the reason follows what moved the branch", () => {
   const back = queue([review, updating, approved, invalidated, turn(5)], synced);
   assert.equal(
     back.view.delivery?.recheck,
-    "取り込みで承認した変更と違いが出たため、調整役が確認中です。終わったら承認できます",
+    "取り込みで承認した変更と違いが出たため、調整役が確認中です。調整役の確認が終わると、承認できるかが決まります",
   );
   assert.equal(back.result.counts.rechecking, 1);
 });
@@ -108,4 +109,21 @@ test("a branch nobody reviewed yet stays out of the queue", () => {
   const { view, result } = queue([], reviewed);
   assert.equal(view.delivery?.recheck, undefined);
   assert.equal(result.items.length, 0);
+});
+
+test("a recheck shows only where the person would approve; the hub takes the rest", () => {
+  const turn = event(3, "turn.finished", { thread: id, origin: "hub", status: "done" });
+  const moved = queue([review, turn], synced).view;
+  assert.ok(moved.delivery?.recheck);
+  const auto: AutonomyPolicy = { ...policy, delivery: { mode: "auto" } };
+  assert.equal(awaitsRecheck(moved, policy, undefined), true);
+  assert.equal(awaitsRecheck(moved, auto, undefined), false);
+  assert.equal(awaitsRecheck(moved, auto, { reason: "保護パスに変更があります" }), true);
+  const held = {
+    ...moved,
+    deliveryHold: { seq: 1, at: "", origin: "human" as const, reason: null },
+  };
+  assert.equal(awaitsRecheck(held, auto, undefined), true);
+  assert.equal(awaitsRecheck({ ...moved, state: "working" }, policy, undefined), false);
+  assert.equal(decisionsOf([review, turn], [moved], auto).items.length, 0);
 });

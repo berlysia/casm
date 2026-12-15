@@ -1633,13 +1633,7 @@ export function resumeDeliveries(
         view.delivery?.stage === "review" &&
         verifyOf(events, view.thread)?.state !== "running"
       ) {
-        const key =
-          dir +
-          "/" +
-          project +
-          "/" +
-          view.thread +
-          "/prepare" +
+        const key = dir + "/" + project + "/" + view.thread + "/prepare" +
           (view.deliveryHold ? "/" + view.deliveryHold.seq + "/" + view.turns : "");
         if (waiting || (auditedAt.get(key) ?? 0) + 60_000 < Date.now()) {
           auditedAt.set(key, Date.now());

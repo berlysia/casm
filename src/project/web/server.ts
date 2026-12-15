@@ -48,7 +48,14 @@ import { deleteTopic, topicSnapshot, topicEntries } from "../memory.ts";
 import { verifyConfig, verifyOf, verifyWaitOf } from "../verify.ts";
 import { projectDiagnostics } from "../diagnostics.ts";
 import { recordRenew } from "../coordinator.ts";
-import { decisionsOf, deliveryAutomation, isOpen, takesText } from "../derive.ts";
+import {
+  awaitsRecheck,
+  decisionsOf,
+  deliveryAutomation,
+  deliveryGate,
+  isOpen,
+  takesText,
+} from "../derive.ts";
 import { inboxJson, threadEvents, threadListJson } from "../render.ts";
 import { cliDefault, listModels } from "../../models.ts";
 import { getAdapter } from "../../adapters/index.ts";
@@ -743,9 +750,20 @@ export async function createWebHandler(
         const metadata = readConfig(dir, p);
         const all = readEvents(dir, p);
         const threads = allThreads(dir, p, all);
-        const mode = policyOf(metadata).delivery.mode;
+        const policy = policyOf(metadata);
+        const mode = policy.delivery.mode;
         const authorized = autoAuthorized(metadata, all);
         for (const view of threads) {
+          // The conversation shows a recheck exactly where the decision list does.
+          if (
+            view.delivery?.recheck &&
+            !awaitsRecheck(
+              view,
+              policy,
+              deliveryGate(all, view.thread, view.undelivered.length > 0),
+            )
+          )
+            delete view.delivery.recheck;
           if (!view.delivery || metadata.archivedAt) continue;
           view.delivery.automation = deliveryAutomation(
             all,
@@ -1182,6 +1200,7 @@ export async function createWebHandler(
           return {
             ...(delivery?.head === plan.head &&
               delivery.syncedHeads && { syncedHeads: delivery.syncedHeads }),
+            ...(delivery?.recheck && { recheck: delivery.recheck }),
             ...issue({ kind: "close", project: p, thread: thread!, verdict: "adopted", plan }),
             plan,
           };

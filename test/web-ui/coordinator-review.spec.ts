@@ -130,7 +130,8 @@ for (const width of [1440, 390])
     update("changed");
     await page.reload();
     // The approval keeps its place, says why it cannot be given now, and leaves the count.
-    const recheck = "作業枝が更新されたため、調整役が確認中です。終わったら承認できます";
+    const recheck =
+      "作業枝が更新されたため、調整役が確認中です。調整役の確認が終わると、承認できるかが決まります";
     const list = page.locator(".decision-list");
     await expect(list).toContainText("確認待ち");
     await expect(list.getByRole("status").filter({ hasText: recheck })).toBeVisible();

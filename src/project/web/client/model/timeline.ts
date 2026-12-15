@@ -473,7 +473,8 @@ function coordinatorEvent(
       return null;
     case "card.withdrawn": {
       const owner = String(event.thread ?? "");
-      const name = owner === "coord" ? "調整役" : owners.get(owner)?.title || owner || "スレッド";
+      const name =
+        owner === "coord" ? "調整役" : owners.get(owner)?.title || owner || "スレッド";
       return divider(
         event,
         `${name}が質問 ${String(event.card)} を取り下げました${reasonSuffix(event)}`,
@@ -572,6 +573,7 @@ export function coordinatorTimeline(
       awaitsDeliveryApproval(owner) ||
       owner.delivery?.owner === "hub" ||
       // Back with the coordinator: the card stays and says why it cannot be approved yet.
+      // The inbox keeps recheck only where the decision list shows it (awaitsRecheck).
       (owner.role === "thread" && !!owner.branch && !!owner.delivery?.recheck) ||
       (owner.delivery?.automation?.state === "waiting" && !!owner.delivery.review),
   );
@@ -649,7 +651,9 @@ function threadEvent(
       return items;
     }
     case "card.withdrawn":
-      return [divider(event, `質問 ${String(event.card)} を取り下げました${reasonSuffix(event)}`)];
+      return [
+        divider(event, `質問 ${String(event.card)} を取り下げました${reasonSuffix(event)}`),
+      ];
     case "report": {
       const state = String(event.state ?? "");
       if (!REPORT_DIVIDER_STATES.has(state)) return [logItem(event)];

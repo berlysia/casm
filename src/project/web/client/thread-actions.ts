@@ -59,10 +59,12 @@ export function useThreadClose(id: string, switching = false, name?: string) {
 }
 
 type PreviewedPlan = { plan: DeliveryPlan; targetRef: ThreadView["targetRef"] };
-type PlanNote = { problem: PlanProblem | null; retrying: boolean };
+// situation: what the thread looked like once the failed request settled. The note stays only
+// while it still describes that.
+type PlanNote = { problem: PlanProblem | null; retrying: boolean; situation?: string };
 
 export function useDeliveryPlan(
-  view: Pick<ThreadView, "thread" | "branch" | "targetRef" | "delivery">,
+  view: Pick<ThreadView, "thread" | "branch" | "targetRef" | "delivery" | "state">,
   detailVerifyState?: VerifyView["state"],
 ) {
   const { project, diagnostics, runThreadAction } = useWorkspace();
@@ -75,7 +77,19 @@ export function useDeliveryPlan(
   // Shared the same way, so the card in the conversation and the thread's tab say the same.
   const noteKey = [...projectKey(project), "delivery-plan-note", thread] as const;
   const { data: note } = useQuery<PlanNote | null>({ queryKey: noteKey, queryFn: skipToken });
-  const problem = note?.problem ?? null;
+  // Only what the conversation card and the thread's tab read alike, so both keep one note.
+  const situation = JSON.stringify([
+    view.state,
+    view.delivery?.head,
+    view.delivery?.stage,
+    view.delivery?.owner,
+    view.delivery?.reason,
+    diagnostics?.threads[thread]?.verifyState,
+  ]);
+  const problem =
+    note?.problem && (note.situation === undefined || note.situation === situation)
+      ? note.problem
+      : null;
   const retrying = !!note?.retrying;
   const setProblem = (value: PlanProblem | null) =>
     cache.setQueryData<PlanNote>(noteKey, { problem: value, retrying: false });
@@ -100,6 +114,13 @@ export function useDeliveryPlan(
       );
     }
   }, [cache, project, thread, obsolete, previewed]);
+  // Mark the situation once the request and the refresh after it are done; a later change in
+  // it retires the note without another press.
+  useEffect(() => {
+    if (!note?.problem || action) return;
+    if (note.situation === undefined) cache.setQueryData<PlanNote>(noteKey, { ...note, situation });
+    else if (note.situation !== situation) cache.setQueryData<PlanNote | null>(noteKey, null);
+  }, [cache, note, action, situation]);
   // Publish the first plan together with its enabled approval after the refetch.
   const plan = obsolete || action === "preview" ? undefined : previewed?.plan;
   const verifying =

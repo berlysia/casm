@@ -161,8 +161,10 @@ export function recheckReason(mine: Event[], after: number): string {
         : cause?.kind === "thread.target" || cause?.kind === "thread.base"
           ? "納品先が変わったため"
           : "作業枝が更新されたため";
-  return why + "、調整役が確認中です。終わったら承認できます";
+  // The coordinator may also send it back, so the outlook promises no approval.
+  return why + "、調整役が確認中です。" + recheckOutlook;
 }
+export const recheckOutlook = "調整役の確認が終わると、承認できるかが決まります";
 
 function stageOf(
   mine: Event[],

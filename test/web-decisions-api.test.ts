@@ -249,6 +249,10 @@ test("manual delivery is visible from coordinator review until the signed plan i
     const inbox = await webJson(server, "/api/p/demo/inbox");
     return inbox.threads.find((v: { thread: string }) => v.thread === w.thread).delivery.automation;
   }
+  async function recheck(): Promise<string | undefined> {
+    const inbox = await webJson(server, "/api/p/demo/inbox");
+    return inbox.threads.find((v: { thread: string }) => v.thread === w.thread).delivery.recheck;
+  }
   assert.deepEqual(await automation(), { state: "manual" });
   const coord = findRecord(w.dir, parentRecord(w.dir, null))!;
   coord.project = { name: "demo", role: "coordinator", thread: "coord" };
@@ -303,7 +307,13 @@ test("manual delivery is visible from coordinator review until the signed plan i
   const changed = readRecord(w.dir, w.casmId);
   changed.worktree!.head = "b".repeat(40);
   saveRecord(w.dir, changed);
-  assert.equal((await webJson(server, path)).counts.delivery, 0);
+  const moved = await webJson(server, path);
+  assert.equal(moved.counts.delivery, 0);
+  // The approval stays in its place, out of the counts, with why it cannot be given now.
+  assert.equal(moved.counts.rechecking, 1);
+  assert.equal(moved.items[0].id, "delivery:" + w.thread);
+  assert.match(moved.items[0].recheck, /調整役が確認中です/);
+  assert.equal(await recheck(), moved.items[0].recheck);
   assert.match(w.view().delivery!.label, /再確認待ち/);
   assert.equal(w.view().delivery!.review, undefined);
   changed.worktree!.head = head;
@@ -319,9 +329,24 @@ test("manual delivery is visible from coordinator review until the signed plan i
     { ...config, policyRevision: config.policyRevision ?? 0 },
   );
   assert.deepEqual(await automation(), { state: "waiting" });
+  // The hub takes this one in by itself: neither the list nor the conversation shows a recheck.
+  const moveHead = (to: string) => {
+    const record = readRecord(w.dir, w.casmId);
+    record.worktree!.head = to;
+    saveRecord(w.dir, record);
+  };
+  moveHead("b".repeat(40));
+  assert.equal((await webJson(server, path)).items.length, 0);
+  assert.equal(await recheck(), undefined);
+  moveHead(head);
   const reason = "保護パスに変更があります";
   append(w.dir, "demo", { kind: "delivery.gate", origin: "hub", thread: w.thread, reason });
   assert.deepEqual(await automation(), { state: "excluded", reason });
+  // A gate leaves the approval to the person, so both show the recheck again.
+  moveHead("b".repeat(40));
+  assert.equal((await webJson(server, path)).counts.rechecking, 1);
+  assert.match((await recheck()) ?? "", /調整役が確認中です/);
+  moveHead(head);
   assert.equal((await webJson(server, path)).items[0].reason, reason);
   const plan = w.plan();
   w.approve(plan.id);
@@ -342,32 +367,16 @@ test("coordinator can request hold at creation and later, but cannot release it"
   const thread = "t-12345678";
   add({ thread, awaitingBase: true });
   const send = (fields: object) =>
-    ingestLive(
-      box.dir,
-      coord,
-      "@casm " + JSON.stringify(fields),
-      false,
-      { bytes: 0, lines: 0 },
-      new Map(),
-    );
+    ingestLive(box.dir, coord, "@casm " + JSON.stringify(fields), false, { bytes: 0, lines: 0 }, new Map());
   assert.ok(send({ kind: "thread.hold", thread, reason: "既存" }));
   assert.equal(threadView(box.dir, "demo", thread).deliveryHold?.reason, "既存");
   assert.ok(send({ kind: "thread.hold", thread, hold: false }));
   assert.equal(readEvents(box.dir, "demo").at(-1)?.kind, "protocol.rejected");
   assert.equal(threadView(box.dir, "demo", thread).deliveryHold?.reason, "既存");
-  assert.ok(
-    send({
-      kind: "thread.new",
-      routeReason: "テスト",
-      title: "新規",
-      brief: "作業",
-      agent: "codex",
-      mode: "read-only",
-      after: [thread],
-      hold: true,
-      holdReason: "起票時",
-    }),
-  );
+  assert.ok(send({
+    kind: "thread.new", routeReason: "テスト", title: "新規", brief: "作業", agent: "codex",
+    mode: "read-only", after: [thread], hold: true, holdReason: "起票時",
+  }));
   assert.equal(await processRequests(box.dir, box.env, "demo", readConfig(box.dir, "demo")), 1);
   const events = readEvents(box.dir, "demo");
   const created = events.findLast((e) => e.kind === "thread.created")!;
