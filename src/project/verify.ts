@@ -4,6 +4,7 @@
 // the host, outside the worker sandbox, so direct external reads require approval.
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { approvedDelivery } from "./delivery-state.ts";
 import { FILE_BYTES, putVerifyScreenshot, rasterMime } from "./files.ts";
@@ -364,7 +365,7 @@ export async function runVerify(dir: string, project: string, thread: string): P
   let checkout: string | undefined;
   try {
     if (started.approval !== undefined) {
-      checkout = mkdtempSync(join(dir, "verify-"));
+      checkout = mkdtempSync(join(tmpdir(), "casm-verify-"));
       git(process.cwd(), ["clone", "--shared", "--no-checkout", "--", process.cwd(), checkout]);
       git(checkout, ["checkout", "--detach", String(started.commit)]);
     }
@@ -416,7 +417,8 @@ async function checkCommit(dir: string, project: string, started: Event, cwd: st
   });
 }
 
-export async function runVerifyCommand(verify: VerifyConfig, cwd: string) {
+// An aborted signal kills the whole process group; its reason becomes the result's reason.
+export async function runVerifyCommand(verify: VerifyConfig, cwd: string, signal?: AbortSignal) {
   const timeoutMs = Math.min(Math.max(verify.timeoutSec ?? DEFAULT_TIMEOUT_SEC, 1), 7200) * 1000;
   const chunks: Buffer[] = [];
   let bytes = 0;
@@ -442,20 +444,29 @@ export async function runVerifyCommand(verify: VerifyConfig, cwd: string) {
         });
       } else child.stdout?.on("data", keep);
       child.stderr?.on("data", keep);
-      const timer = setTimeout(() => {
+      const stop = (reason: string): void => {
         try {
           process.kill(-child.pid!, "SIGKILL");
         } catch {
           // already gone
         }
-        resolve({ exitCode: null, reason: `timed out after ${timeoutMs / 1000}s`, out });
-      }, timeoutMs);
+        resolve({ exitCode: null, reason, out });
+      };
+      const timer = setTimeout(() => stop(`timed out after ${timeoutMs / 1000}s`), timeoutMs);
+      const abort = (): void => {
+        clearTimeout(timer);
+        stop(String(signal?.reason ?? "aborted"));
+      };
+      if (signal?.aborted) abort();
+      else signal?.addEventListener("abort", abort, { once: true });
       child.once("error", (error) => {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
         resolve({ exitCode: null, reason: errorMessage(error), out });
       });
       child.once("close", (code) => {
         clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
         resolve({ exitCode: code, reason: null, out });
       });
     },

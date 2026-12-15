@@ -2,6 +2,7 @@
 // satisfies a delivery check, including a check after a mechanical base sync.
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { cliPath } from "../proc.ts";
@@ -25,6 +26,8 @@ import {
 } from "./store.ts";
 import { recordLookup } from "./thread.ts";
 import { runVerifyCommand, verifyKey } from "./verify.ts";
+
+const WATCH_MS = 1000;
 
 function permitted(dir: string, project: string, events: Event[], request: Event) {
   const configured = readConfig(dir, project).verify;
@@ -82,6 +85,30 @@ function result(request: Event, reason: string, ok = false): NewEvent {
 function pending(events: Event[]) {
   const done = new Set(events.filter((e) => e.kind === "preview.finished").map((e) => e.request));
   return events.filter((e) => e.kind === "preview.requested" && !done.has(e.seq));
+}
+
+// The result would be discarded once the request stops being permitted (an external-read
+// mark, a settings change, a moved head), so stop the command instead of letting it run on.
+function watch(dir: string, project: string, request: Event) {
+  const controller = new AbortController();
+  const timer = setInterval(() => {
+    let reason: string | undefined;
+    try {
+      const latest = readEvents(dir, project);
+      if (!pending(latest).some((e) => e.seq === request.seq)) reason = "途中検査が取り消されました";
+      else {
+        const target = permitted(dir, project, latest, request);
+        if (typeof target === "string") reason = target;
+      }
+    } catch {
+      // A failed read is retried on the next tick; the final check still guards the result.
+    }
+    if (reason === undefined) return;
+    clearInterval(timer);
+    controller.abort(reason);
+  }, WATCH_MS);
+  timer.unref();
+  return { signal: controller.signal, close: () => clearInterval(timer) };
 }
 
 function busy(dir: string) {
@@ -172,7 +199,7 @@ export async function runPreview(
     let image: Buffer | undefined;
     let reason = "";
     try {
-      checkout = mkdtempSync(join(dir, "preview-"));
+      checkout = mkdtempSync(join(tmpdir(), "casm-preview-"));
       const env = { ...process.env, GIT_NO_REPLACE_OBJECTS: "1" };
       git(process.cwd(), ["clone", "--shared", "--no-checkout", "--", process.cwd(), checkout], env);
       git(checkout, ["checkout", "--detach", String(started.commit)], env);
@@ -184,7 +211,10 @@ export async function runPreview(
           git(target.tree.path, ["rev-parse", "HEAD"], env) !== started.commit ||
           git(checkout, ["rev-parse", "HEAD"], env) !== started.commit)
         throw new Error("検査設定または作業枝が変わりました");
-      const checked = await runVerifyCommand(target.verify, checkout);
+      const watcher = watch(dir, project, request);
+      const checked = await runVerifyCommand(target.verify, checkout, watcher.signal).finally(
+        watcher.close,
+      );
       if (git(checkout, ["rev-parse", "HEAD"], env) !== started.commit)
         throw new Error("検査中にコミットが変わりました");
       image = checked.image;
