@@ -3311,8 +3311,10 @@ button[aria-busy="true"]:disabled {
     font-size: 0.74rem;
     line-height: 1.2;
   }
+  /* The header takes a third line for a long name, so the menu starts at its measured end. */
   .system-actions {
-    top: 3.25rem;
+    top: calc(var(--header-bottom, 3.25rem) + 0.35rem);
+    max-height: calc(100dvh - var(--header-bottom, 3.25rem) - 0.85rem);
   }
   .static-update-label {
     display: none;
