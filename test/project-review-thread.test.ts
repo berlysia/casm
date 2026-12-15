@@ -39,7 +39,16 @@ function coordinator(dir: string) {
 
 function shelve(dir: string, about: string, origin: "hub" | "agent", tainted?: boolean) {
   const seq = readEvents(dir, "demo").length + 100;
-  const put = putVerifyScreenshot(dir, "demo", { seq, about, commit: "c" } as Event, PNG);
+  const started: Event = {
+    v: 1,
+    seq,
+    at: new Date().toISOString(),
+    kind: "verify.started",
+    origin: "hub",
+    about,
+    commit: "c",
+  };
+  const put = putVerifyScreenshot(dir, "demo", started, PNG);
   return append(dir, "demo", {
     ...put,
     origin,
