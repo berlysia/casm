@@ -134,6 +134,20 @@ export function retryAsked(view: ThreadView, events: Event[]): boolean {
   );
 }
 
+// A report whose issue was the failed check it rests on, answered by a retry of that very
+// failure that then passed on the current head. Delivery preparation need not wait for the
+// thread to report again: the branch is the same and the check now passes.
+export function retryCleared(events: Event[], view: ThreadView, report: Event): boolean {
+  const check = verifyOf(events, view.thread);
+  if (check?.state !== "passed" || check.commit !== view.delivery?.head) return false;
+  const finished = events.find((e) => e.seq === check.seq);
+  const retry =
+    typeof finished?.retry === "number"
+      ? events.find((e) => e.seq === finished.retry && e.kind === "verify.retry")
+      : undefined;
+  return retry !== undefined && retry.seq > report.seq && retry.failed === report.verifySeq;
+}
+
 // Whether the coordinator may ask for one more check of head. Only a finished failure of the
 // latest review check, on the thread's current head and the current command, once per commit
 // and command. A check that needs the person's approval (external material) is never retried.

@@ -4,17 +4,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { eventBody } from "../src/project/body.ts";
-import { cardsOf, deriveAll, visible } from "../src/project/derive.ts";
-import { runHub } from "../src/project/hub.ts";
+import { cardsOf, deriveAll, reviewReport, visible } from "../src/project/derive.ts";
+import { deliveryCandidate, runHub } from "../src/project/hub.ts";
 import { ingestTurn } from "../src/project/ingest.ts";
 import { check } from "../src/project/protocol.ts";
 import { reviewEvents, reviewHook } from "../src/project/review-hook.ts";
-import { append, projectPath, readEvents } from "../src/project/store.ts";
+import { append, projectPath, readConfig, readEvents } from "../src/project/store.ts";
 import type { Event, ProjectConfig } from "../src/project/store.ts";
 import { coordinatorRejection } from "../src/project/thread-state.ts";
 import { newThread, recordLookup, threadView } from "../src/project/thread.ts";
 import type { ThreadView } from "../src/project/types.ts";
-import { pendingRetry, retryProblem, verifyKey, verifyOf } from "../src/project/verify.ts";
+import {
+  pendingRetry,
+  retryCleared,
+  retryProblem,
+  verifyKey,
+  verifyOf,
+} from "../src/project/verify.ts";
 import { requireRecord } from "../src/run.ts";
 import { readRecord, saveRecord } from "../src/state.ts";
 import { parentRecord } from "./helpers.ts";
@@ -192,6 +198,58 @@ test("the same failed result never returns the thread twice; the coordinator dec
   ] as unknown as Event[];
   const third = reviewHook("", "demo", CONFIG, rechecked, view({ turns: 2 }), tree, {});
   assert.equal(third.kind, "return");
+  // The turn's other problems go to the coordinator with the repeated result.
+  const rejected = [
+    ...later,
+    {
+      seq: 4,
+      kind: "protocol.rejected",
+      thread: "t-00000001",
+      casmId: "c",
+      turn: 2,
+      reason: "unknown kind",
+    },
+  ] as unknown as Event[];
+  const both = reviewHook("", "demo", CONFIG, rejected, view({ turns: 2 }), tree, {});
+  assert.equal(both.kind, "escalate");
+  assert.match((both as { reason: string }).reason, /同じ検査結果ですでに一度差し戻しました/);
+  assert.match((both as { reason: string }).reason, /verify 失敗（exit null） timed out/);
+  assert.match((both as { reason: string }).reason, /指示行の拒否: unknown kind/);
+});
+
+test("a passing retry of the failure a report rests on lets delivery preparation go on", () => {
+  // The report escalated the failed check (seq 2); the coordinator then asked for a retry.
+  const report = { seq: 3, kind: "report", verifySeq: 2, reviewIssue: "同じ検査結果" } as Event;
+  const after = (ok: boolean, failed = 2) =>
+    [
+      ...failedCheck(),
+      report,
+      { ...retried(4), failed },
+      {
+        seq: 5,
+        kind: "verify.started",
+        about: "t-00000001",
+        commit: HEAD,
+        commandKey: KEY,
+        retry: 4,
+      },
+      { seq: 6, kind: "verify.finished", about: "t-00000001", started: 5, retry: 4, ok },
+    ] as unknown as Event[];
+  const ready = view({ delivery: { head: HEAD } as ThreadView["delivery"] });
+  assert.equal(retryCleared(after(true), ready, report), true);
+  // Still failing, a retry of another failure, or a branch that moved on: keep waiting.
+  assert.equal(retryCleared(after(false), ready, report), false);
+  assert.equal(retryCleared(after(true, 99), ready, report), false);
+  const moved = view({ delivery: { head: "b".repeat(40) } as ThreadView["delivery"] });
+  assert.equal(retryCleared(after(true), moved, report), false);
+  // A plain pass (no retry) after the report is the usual path, not this one.
+  const plain = [
+    ...failedCheck(),
+    report,
+    { seq: 5, kind: "verify.started", about: "t-00000001", commit: HEAD, commandKey: KEY },
+    { seq: 6, kind: "verify.finished", about: "t-00000001", started: 5, ok: true },
+  ] as unknown as Event[];
+  assert.equal(retryCleared(plain, ready, report), false);
 });
 
 function configure(box: ReturnType<typeof projectBox>, verify: unknown): void {
@@ -310,6 +368,15 @@ test("a flaky failure is returned once, then retried on the coordinator's word a
     assert.match(body.text, /: 通過/);
     assert.match(body.text, /同じコミットのやり直し。理由: 時間切れで変更と無関係/);
     assert.match(body.text, new RegExp(`前回の検査（seq ${first.seq}）は失敗（exit 1`));
+    // Manual delivery: the review report still carries the repeated-result issue, yet the
+    // passing retry of that very failure lets the hub prepare the delivery without a new report.
+    const ready = list.find((v) => v.thread === thread)!;
+    assert.equal(ready.state, "review_ready");
+    assert.equal(ready.delivery?.stage, "review");
+    assert.equal(typeof reviewReport(events, ready)?.reviewIssue, "string");
+    assert.equal(deliveryCandidate(ready, events, readConfig(box.dir, "demo")), true);
+    const before = events.filter((e) => e.seq < second.seq);
+    assert.equal(deliveryCandidate(ready, before, readConfig(box.dir, "demo")), false);
     // No third run on the same head.
     await runHub(box.dir, box.env, hubOnce);
     await settle(box.dir);

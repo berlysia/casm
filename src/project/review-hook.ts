@@ -61,6 +61,7 @@ export function reviewHook(
   const verify = verifyConfig(config);
   let captureDeferred = false;
   let docsOnly: boolean | undefined;
+  let repeated = false;
   if (tree && verify && !tree.removed) {
     const check = verifyOf(events, thread);
     const run = events.findLast(
@@ -82,8 +83,9 @@ export function reviewHook(
     if (check.state === "failed" && movedDuringCheck(events, run.seq))
       return { kind: "escalate", reason: check.reason ?? "検査中に作業枝が進みました" };
     // The branch is unchanged and so is the result: another return would repeat the same words.
-    // The coordinator decides whether to retry the check or what to ask the thread.
-    if (
+    // The coordinator decides whether to retry the check or what to ask the thread; the turn's
+    // other problems still go with it.
+    repeated =
       check.state === "failed" &&
       events.some(
         (e) =>
@@ -92,15 +94,7 @@ export function reviewHook(
           e.reviewReturn === true &&
           e.thread === thread &&
           e.verifySeq === check.seq,
-      )
-    )
-      return {
-        kind: "escalate",
-        reason:
-          "同じ検査結果ですでに一度差し戻しました。作業枝は変わっていません。" +
-          "枝の変更と関係ない失敗なら検査のやり直し（verify.retry）を、そうでなければ担当への直しの依頼を判断してください。\n" +
-          `verify 失敗（exit ${check.exitCode}） ${check.reason ?? ""}`,
-      };
+      );
     if (check.state === "failed")
       problems.push(
         `verify 失敗（exit ${check.exitCode}） ${check.reason ?? ""}\n${check.tail?.slice(-1500) ?? ""}`,
@@ -140,7 +134,7 @@ export function reviewHook(
       const conflicts = mergeConflicts(tree.repo, fork, base, tree.head, env);
       if (conflicts) {
         problems.push(`${target}（${base}）との衝突: ${conflicts.join(", ").slice(0, 1500)}`);
-        if (target === "refs/heads/" + branch)
+        if (target === "refs/heads/" + branch && !repeated)
           return {
             kind: "return",
             reason: problems.join("\n"),
@@ -156,6 +150,16 @@ export function reviewHook(
       return { kind: "escalate", reason: "取り込み先との差分または棚画像を確認できません" };
     }
   }
+  if (repeated)
+    return {
+      kind: "escalate",
+      reason: [
+        "同じ検査結果ですでに一度差し戻しました。作業枝は変わっていません。" +
+          "枝の変更と関係ない失敗なら検査のやり直し（verify.retry）を、そうでなければ担当への直しの依頼を判断してください。",
+        ...problems,
+      ].join("\n"),
+      docsOnly,
+    };
   if (problems.length) return { kind: "return", reason: problems.join("\n"), docsOnly };
   if (captureDeferred)
     return {
