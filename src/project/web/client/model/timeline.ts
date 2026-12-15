@@ -127,7 +127,9 @@ export function eventSummary(event: Event): string {
         .join(" / "),
     );
   } else if (event.kind === "card.answered") {
-    parts.push(`${event.card ?? ""}: ${event.option}. ${event.label ?? ""}`);
+    parts.push(
+      `${event.card ?? ""}: ${typeof event.option === "number" ? `${event.option}. ${event.label ?? ""}` : "文で回答"}${typeof event.text === "string" ? `　${clip(event.text, 200)}` : ""}`,
+    );
   } else {
     const body = event.text ?? event.question ?? event.reason ?? event.title ?? event.state ?? "";
     if (body) parts.push(clip(body, 200));
@@ -250,7 +252,10 @@ function answerItem(
     seq: answer.seq,
     at: answer.at,
     question: clip(card.question, 80),
-    text: `${answer.option}. ${answer.label}`,
+    text:
+      answer.option === null
+        ? (answer.text ?? "")
+        : `${answer.option}. ${answer.label}${answer.text ? `\n${answer.text}` : ""}`,
   };
 }
 
@@ -389,6 +394,7 @@ function coordinatorEvent(
     case "preview.requested":
     case "preview.started":
     case "preview.finished":
+    case "preview.waiting":
       return null;
     case "file.put":
       return event.preview === undefined ? notice(event) : null;
@@ -487,6 +493,7 @@ function coordinatorEvent(
       return divider(event, text, "failed", action);
     }
     case "verify.started":
+    case "verify.waiting":
       return logItem(event);
   }
   return INTERNAL_EVENTS.has(event.kind) ? logItem(event) : notice(event);
@@ -599,6 +606,8 @@ function threadEvent(
   switch (event.kind) {
     case "preview.requested":
       return [divider(event, "画面の撮影を依頼しました")];
+    case "preview.waiting":
+      return [divider(event, "ほかの検査が終わるまで、画面の検査の開始を待っています", "pending")];
     case "preview.started":
       return [divider(event, "画面の検査を開始しました。撮影結果を待っています", "pending")];
     case "preview.finished":

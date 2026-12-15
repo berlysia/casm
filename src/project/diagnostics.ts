@@ -21,7 +21,7 @@ import type { ProjectConfig } from "./store.ts";
 import type { RecordLookup } from "./derive.ts";
 import { failedTurnProblem, recordLookup } from "./thread.ts";
 import type { Event, ThreadView } from "./types.ts";
-import { verifyOf } from "./verify.ts";
+import { verifyOf, verifyWaitOf } from "./verify.ts";
 import type {
   DiagnosticBlock,
   DiagnosticsResponse,
@@ -478,6 +478,18 @@ function blockFor(
       action: "wait",
       summary: "スレッドの変更を検証中です",
       resolution: "検証結果が届くまでお待ちください。",
+    };
+  if (
+    detail.verifyState !== "running" &&
+    verifyWaitOf(context.events, view.thread) &&
+    verifyCandidate(view, context.events)
+  )
+    return {
+      kind: "verify_waiting",
+      needsHuman: false,
+      action: "wait",
+      summary: "ほかの検査が終わるまで、この検査の開始を待っています",
+      resolution: "ホスト全体で検査と撮影は同時に 1 件です。順番が来ると Hub が始めます。",
     };
   if (coord && wake !== "ready" && requests.length)
     return {

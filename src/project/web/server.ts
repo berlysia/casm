@@ -36,6 +36,7 @@ import {
   stageAttachment,
 } from "../files.ts";
 import {
+  checkAnswerText,
   checkClose,
   findCard,
   recordAnswer,
@@ -44,10 +45,10 @@ import {
   recordTarget,
 } from "../human.ts";
 import { deleteTopic, topicSnapshot, topicEntries } from "../memory.ts";
-import { verifyConfig, verifyOf } from "../verify.ts";
+import { verifyConfig, verifyOf, verifyWaitOf } from "../verify.ts";
 import { projectDiagnostics } from "../diagnostics.ts";
 import { recordRenew } from "../coordinator.ts";
-import { decisionsOf, deliveryAutomation, isOpen } from "../derive.ts";
+import { decisionsOf, deliveryAutomation, isOpen, takesText } from "../derive.ts";
 import { inboxJson, threadEvents, threadListJson } from "../render.ts";
 import { cliDefault, listModels } from "../../models.ts";
 import { getAdapter } from "../../adapters/index.ts";
@@ -218,6 +219,18 @@ function messageOptions(body: Json, coord = false) {
     ...(body.attachments === undefined ? {} : { attachments: attachmentIds(body.attachments) }),
     interrupt: coord && body.interrupt === true,
   };
+}
+
+// What a card answer carries: an option, the person's own words, or both (one at the least).
+function cardReply(body: Json): { option: number | null; text: string | null } {
+  const { option, text } = body;
+  if (option != null && (typeof option !== "number" || !Number.isInteger(option) || option < 1))
+    throw failure(2, "option must be a number from 1");
+  if (text != null && typeof text !== "string") throw failure(2, "text must be a string");
+  const words = typeof text === "string" && text !== "" ? checkAnswerText(text) : null;
+  const chosen = typeof option === "number" ? option : null;
+  if (chosen === null && words === null) throw failure(2, "Answer with an option or text");
+  return { option: chosen, text: words };
 }
 
 export async function createWebHandler(
@@ -803,6 +816,7 @@ export async function createWebHandler(
           diff: await threadDiff(dir, view),
           // The hub's check of the branch, and the pictures the thread put on the shelf.
           verify: verifyOf(all, thread!),
+          verifyWaiting: (verifyWaitOf(all, thread!)?.reason as string | undefined) ?? null,
           verifyCommand: verifyConfig(readConfig(dir, p))?.command.join(" ") ?? null,
           images: filesOf(all, thread!).filter((path) => IMAGE.test(path)),
         };
@@ -1079,15 +1093,17 @@ export async function createWebHandler(
         const p = project(name!);
         checkCard(cardId!);
         const card = findCard(readEvents(dir, p), cardId!);
-        const option = body.option;
-        if (typeof option !== "number" || !Number.isInteger(option) || option < 1)
-          throw failure(2, "option must be a number from 1");
-        if (option > card.options.length) throw failure(2, `Option out of range: ${option}`);
+        const { option, text } = cardReply(body);
+        if (option !== null && option > card.options.length)
+          throw failure(2, `Option out of range: ${option}`);
+        if (text !== null && !takesText(card))
+          throw failure(2, "This card takes an option number only");
         const challenge = challenges.issue({
           kind: "card",
           project: p,
           card: cardId!,
           option,
+          text,
           cardSha256: card.cardSha256,
         });
         return { challenge, rpId: config.host, allowCredentials: allowCredentials() };
@@ -1102,20 +1118,19 @@ export async function createWebHandler(
         // A card about a step that can be undone is answered like a message: the tailnet login
         // is enough. Only an irreversible one needs the passkey.
         if (body.credential === undefined) {
-          const option = body.option;
-          if (typeof option !== "number" || !Number.isInteger(option) || option < 1)
-            throw failure(2, "option must be a number from 1");
+          const { option, text } = cardReply(body);
           return recordAnswer(
             dir,
             p,
             cardId!,
-            String(option),
+            option === null ? null : String(option),
             { assurance: "tailnet", by: login },
             (card) => {
               if (card.irreversible) throw failure(2, "This card needs a passkey");
               if (body.cardSha256 !== undefined && body.cardSha256 !== card.cardSha256)
                 throw failure(2, "The card changed; answer again");
             },
+            text,
           );
         }
         const { bound, challenge, proof } = approve(body, "card");
@@ -1125,13 +1140,15 @@ export async function createWebHandler(
           dir,
           p,
           cardId!,
-          String(bound.option),
+          bound.option === null ? null : String(bound.option),
           { assurance: "passkey", by: login, ...proof },
           (card) => {
             if (card.cardSha256 !== bound.cardSha256)
               throw failure(2, "The card changed after the challenge; answer again");
             if (!challenges.consume(challenge)) throw failure(2, "The challenge was already used");
           },
+          // Older challenges bound no words.
+          bound.text ?? null,
         );
       },
     },
