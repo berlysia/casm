@@ -32,6 +32,12 @@ function overturn(card: Card | undefined): string {
   const label = card.options[card.recommended]?.label ?? "";
   return `。推奨の「${label}」で進めた分を、この答えに合わせてやり直す`;
 }
+// The recommended option with words beside it: what the thread went on with stands, and the
+// words say what to change in it.
+function amend(card: Card | undefined, option: unknown): string {
+  if (card?.proceeding !== true || option !== (card.recommended ?? -1) + 1) return overturn(card);
+  return "。推奨どおりなので進めた分は保ち、添えた文に合わせて直す";
+}
 export function quote(text: string): string {
   return splitLines(text)
     .map((line) => `> ${line}`)
@@ -125,13 +131,16 @@ function cardLines(card: Card): string {
 // What the person chose on a card, with the messages they sent to its thread in reply to it.
 // A message sent on their behalf is no part of their answer; only the thread gets it.
 export function answerLines(card: Card, all: Event[], max = 8000): string {
-  const { seq, option, label } = card.answered!;
+  const { seq, option, label, text } = card.answered!;
   const { withdrawn } = queueIndex(visible(all));
-  const consequence = card.options[option - 1]?.consequence;
+  const consequence = option === null ? undefined : card.options[option - 1]?.consequence;
   return quote(
     [
       `質問: ${clip(card.question, max)}`,
-      `答え: ${option}. ${label}${consequence ? ` — ${clip(consequence, max)}` : ""}`,
+      option === null
+        ? "答え: 選択肢を選ばず、文で答えた"
+        : `答え: ${option}. ${label}${consequence ? ` — ${clip(consequence, max)}` : ""}`,
+      ...(text === undefined ? [] : [`答えの文（人の発言）: ${clip(text, max)}`]),
       ...all
         .filter(
           (e) =>
@@ -147,9 +156,9 @@ export function answerLines(card: Card, all: Event[], max = 8000): string {
 }
 // Where else the answer went, so the coordinator neither repeats it to the thread nor drops it.
 function answerRoute(card: Card, about: ThreadView | undefined, all: Event[]): string {
-  const { seq, option } = card.answered!;
+  const { seq, option, text } = card.answered!;
   if (queueIndex(visible(all)).delivered.has(seq)) return "スレッドにも届いている。";
-  if (confirmsProceeding(card, option))
+  if (confirmsProceeding(card, option, text))
     return "スレッドが進めた推奨案と同じなので、スレッドには届けていない。";
   if (about?.state === "done" || about?.state === "failed")
     return `スレッドは${about.state === "done" ? "完了" : "失敗"}していて答えを受け取っていない。続きが要るかを調整役が判断する${overturn(card) || "。"}`;
@@ -303,8 +312,19 @@ export function eventBody(
   }
   if (event.kind === "card.answered") {
     const card = cards.get(event.card as string);
+    const asked = card === undefined ? "" : `（問い: ${card.question}）`;
+    // The person's own words on the card: theirs as much as a message they sent.
+    const words =
+      typeof event.text === "string" && event.text !== ""
+        ? `\n人の答えの文（人の発言として扱う）:\n${quote(event.text)}`
+        : "";
+    if (typeof event.option !== "number")
+      return {
+        text: `${head} [casm hub] カード ${String(event.card)} に人が選択肢を選ばず、文で答えた${overturn(card)}${asked ? `\n${quote(asked.slice(1, -1))}` : ""}${words}`,
+        tainted: card?.tainted === true,
+      };
     return {
-      text: `${head} [casm hub] カード ${String(event.card)} で人が選択肢 ${String(event.option)}（1 から数える。ask の options[${Number(event.option) - 1}]）を選んだ${overturn(card)}\n${quote(`${String(event.label)}${card === undefined ? "" : `（問い: ${card.question}）`}`)}`,
+      text: `${head} [casm hub] カード ${String(event.card)} で人が選択肢 ${String(event.option)}（1 から数える。ask の options[${Number(event.option) - 1}]）を選んだ${words ? `。文も添えた${amend(card, event.option)}` : overturn(card)}\n${quote(`${String(event.label)}${asked}`)}${words}`,
       tainted: card?.tainted === true,
     };
   }

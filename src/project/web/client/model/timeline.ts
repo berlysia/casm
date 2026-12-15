@@ -127,7 +127,9 @@ export function eventSummary(event: Event): string {
         .join(" / "),
     );
   } else if (event.kind === "card.answered") {
-    parts.push(`${event.card ?? ""}: ${event.option}. ${event.label ?? ""}`);
+    parts.push(
+      `${event.card ?? ""}: ${typeof event.option === "number" ? `${event.option}. ${event.label ?? ""}` : "文で回答"}${typeof event.text === "string" ? `　${clip(event.text, 200)}` : ""}`,
+    );
   } else {
     const body = event.text ?? event.question ?? event.reason ?? event.title ?? event.state ?? "";
     if (body) parts.push(clip(body, 200));
@@ -250,7 +252,10 @@ function answerItem(
     seq: answer.seq,
     at: answer.at,
     question: clip(card.question, 80),
-    text: `${answer.option}. ${answer.label}`,
+    text:
+      answer.option === null
+        ? (answer.text ?? "")
+        : `${answer.option}. ${answer.label}${answer.text ? `\n${answer.text}` : ""}`,
   };
 }
 
