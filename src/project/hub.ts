@@ -10,7 +10,7 @@ import {
   sentRelays,
 } from "./queue-control.ts";
 import { approvedDelivery, preparationWait } from "./delivery-state.ts";
-import { unchangedWorktree } from "./handoff.ts";
+import { unchangedWorktree, waitingAfter } from "./handoff.ts";
 // casm project: the hub. A deterministic loop, not an agent: it opens requested threads, reports
 // finished turns to the coordinator, and wakes threads that have undelivered events with one
 // resume each. The ledger reserves each prompt before launch so a restarted hub can reconcile
@@ -185,9 +185,42 @@ function automaticClose(
   return { kind: "thread.closed", origin: "hub", thread: view.thread, auto: true };
 }
 
-// Review threads started in a worktree that reported without changing it. Their report is the
-// whole result, so they close on it, without a check of the unchanged branch.
-function unchangedReviews(
+// A thread that declared review_ready in this session and has only finished turns since without a
+// new declaration (for example a turn that just took a later message) still stands on that report.
+function readyAgain(events: Event[], view: ThreadView): boolean {
+  if (view.state !== "idle" || view.turns === 0) return false;
+  const mine = events.filter((e) => e.thread === view.thread && e.casmId === view.casmId);
+  const last = mine.findLast((e) => e.kind === "turn.finished");
+  const declared = mine.findLast((e) => e.kind === "state");
+  return (
+    last?.status === "done" &&
+    last.turn === view.turns &&
+    declared?.state === "review_ready" &&
+    !mine.some((e) => e.kind === "turn.finished" && e.seq > declared.seq && e.status !== "done")
+  );
+}
+
+// What the ledger alone must show before an unchanged branch closes on its report. Checked again
+// under the project lock, so a hold or approval written in between keeps the thread open.
+// Not here: a hold, an approved delivery, or a thread that is not a review while another thread
+// waits on it with after (that one may expect code). Open cards and undelivered input stop
+// automaticClose.
+function closesUnchanged(events: Event[], view: ThreadView): boolean {
+  if (view.thread === COORD || !view.casmId) return false;
+  if (view.state !== "review_ready" && !readyAgain(events, view)) return false;
+  const created = events.find((e) => e.kind === "thread.created" && e.thread === view.thread);
+  if (created?.mode !== "worktree" || view.handedTo || view.closedFailed) return false;
+  if (approvedDelivery(events, view.thread) || view.deliveryHold) return false;
+  const request =
+    typeof created.requestSeq === "number"
+      ? events.find((e) => e.seq === created.requestSeq && isThreadRequest(e))
+      : undefined;
+  return request?.workKind === "review" || !waitingAfter(events, view.thread);
+}
+
+// Worktree threads that reported without changing their branch: nothing is left to deliver, so
+// their report is the whole result and they close on it without a delivery approval.
+function unchangedThreads(
   dir: string,
   events: Event[],
   list: ThreadView[],
@@ -195,17 +228,13 @@ function unchangedReviews(
 ): Set<string> {
   const found = new Set<string>();
   for (const view of list) {
-    if (view.state !== "review_ready" || !view.casmId || ssh?.blocked(view.thread)) continue;
-    const created = events.find((e) => e.kind === "thread.created" && e.thread === view.thread);
-    const request =
-      typeof created?.requestSeq === "number"
-        ? events.find((e) => e.seq === created.requestSeq && isThreadRequest(e))
-        : undefined;
-    if (created?.mode !== "worktree" || request?.workKind !== "review") continue;
-    if (approvedDelivery(events, view.thread) || view.deliveryHold) continue;
-    const record = recordLookup(dir)(view.casmId);
-    if (record?.worktree && !record.worktree.removed && unchangedWorktree(record))
-      found.add(view.thread);
+    if (ssh?.blocked(view.thread) || !closesUnchanged(events, view)) continue;
+    const record = recordLookup(dir)(view.casmId!);
+    const tree = record?.worktree;
+    // Skip the git checks for a branch whose record already shows its own commits.
+    if (!record || record.reason === "interrupted" || !tree || tree.removed) continue;
+    if (tree.head !== tree.base || tree.commits !== 0) continue;
+    if (unchangedWorktree(record)) found.add(view.thread);
   }
   return found;
 }
@@ -304,9 +333,14 @@ function reportAndClose(
           const result = verifyOf(events, view.thread);
           if (result?.state !== "passed" || result.commit !== record.worktree.head) return out;
         }
-        const auto = automaticClose(view, record, observed);
+        const unchanged = observed?.unchanged === true;
+        const auto =
+          unchanged && !closesUnchanged(events, view)
+            ? null
+            : automaticClose(view, record, observed);
         if (!auto) return out;
-        if (!REPORTED.has(view.state)) out.push(...reports(events, view));
+        // A thread back at idle after its report needs only the done report.
+        if (!REPORTED.has(view.state) && !unchanged) out.push(...reports(events, view));
         out.push(auto);
         closed = auto;
       }
@@ -762,7 +796,7 @@ async function prepare(
     });
     resumeDeliveries(dir, project, candidates, env, ssh);
     const review = views(dir, project);
-    const unchanged = unchangedReviews(dir, review.events, review.list, ssh);
+    const unchanged = unchangedThreads(dir, review.events, review.list, ssh);
     startVerifies(
       dir,
       env,

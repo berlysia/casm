@@ -88,7 +88,7 @@ ${FEEDBACK}
 - thread.new と thread.send では、渡す添付を "files":["human/att/…/name.png"] のように棚相対パスで明示する（最大4件）。
 - thread.new に "model":"モデル名" と "effort":"low|medium|high|xhigh|max" を足すと、そのモデルでスレッドを立てる（人がモデルを指定したときや記憶に決まりがあるときに使う）。未完了の相手に同じ種類の作業を続けて頼むときは、新しく立てずに thread.send でそのスレッドへ送る。
 - thread.new の agent に "auto" を書くと hub が選ぶ。そのときは "work":"research|impl|mechanical|review|triage|draft" と "size":"S|M|L" も書く。"after":["t-…"] を足すと、その相手が review_ready か done になってから始まる。
-- レビューやほかの担当の成果の確認を頼むときは "work":"review" を書き、対象を after に挙げる。hub は作業場所ありで立て（mode の read-only は使わない）、対象の棚の画像を最大4件自動で添付する（files を書いたときは files だけ）。作業枝を変えずに報告したレビューは、その報告を受け取った時点で hub が閉じる。
+- レビューやほかの担当の成果の確認を頼むときは "work":"review" を書き、対象を after に挙げる。hub は作業場所ありで立て（mode の read-only は使わない）、対象の棚の画像を最大4件自動で添付する（files を書いたときは files だけ）。作業枝を変えずに報告したスレッドは、レビューに限らず、その報告を受け取った時点で hub が納品の承認なしに閉じる（納品前確認・未回答のカード・未配達の入力があれば閉じず、レビュー以外は after で待つ相手がいる間も閉じない）。
 - {"kind":"memory.propose","topic":"slug","op":"replace|append","text":"記憶の本文","why":"残す理由"}（hub が記憶にそのまま書く。スレッドの提案も同じで、採る操作は要らない）
 - {"kind":"handoff","text":"引き継ぎ"}（hub が引き継ぎのターンを頼んだときだけ）`;
 
