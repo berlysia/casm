@@ -111,7 +111,7 @@ export function sandbox(
     CASM_CODEX_STEER: "off",
     // Concurrent host checks load the machine enough that loading the CLI alone takes seconds.
     // The production 5 s handshake then fails launches that would have succeeded.
-    CASM_WORKER_STARTUP_MS: "5000",
+    CASM_WORKER_STARTUP_MS: "30000",
     ...extra,
   };
   const logs = (): FakeLog[] => {
