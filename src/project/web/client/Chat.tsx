@@ -754,6 +754,15 @@ export function Chat({
     }
     row.focus({ preventScroll: true });
     row.scrollIntoView({ block: "center" });
+    // Stop following the newest post and keep this row in place. The scroll frame ignores its
+    // own scroll events while it restores a pane that was just shown, and would otherwise
+    // bring the conversation back to the end on the next frame.
+    const frame = row.closest<HTMLElement>(".chat-scroll");
+    if (frame) {
+      const reading = readingPosition(positions, owner);
+      reading.current = false;
+      rememberRow(frame, reading);
+    }
     row.classList.add("quote-highlight");
     setTimeout(() => row.classList.remove("quote-highlight"), 1600);
   }
