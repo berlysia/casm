@@ -1,4 +1,4 @@
-import type { Event, ThreadState, ThreadView } from "./types.ts";
+import type { DeliveryStatus, Event, ThreadState, ThreadView } from "./types.ts";
 import type { DiagnosticBlock, ThreadDisplay } from "./web/types.ts";
 
 export function holdSource(hold: { origin: Event["origin"]; from?: unknown }) {
@@ -46,6 +46,12 @@ export const DELIVERY_STAGES = {
   legacy: ["要確認", "過去の採用結果と既定の枝への到達・後始末を確認する", "調整役"],
 } as const;
 
+// The coordinator has yet to check the plan, or the hub is moving it. The person may still
+// approve early from the thread, but nothing waits on them, so lists and notices stay quiet.
+export function othersHoldDelivery(delivery: Pick<DeliveryStatus, "owner"> | null | undefined) {
+  return delivery?.owner === "調整役" || delivery?.owner === "hub";
+}
+
 const askErrors = new Map([
   ["bad question", "質問文は1〜300文字で入力する必要があります。"],
   ["missing question", "質問文がありません。"],
@@ -89,7 +95,8 @@ export function explainRejection(reason: string): string | null {
     const [, name, rule] = m;
     const field = `"${name}"`;
     const oneOf = /^one of (.+)$/.exec(rule!);
-    if (oneOf) return `${field} には ${oneOf[1]!.split("|").join("・")} のいずれかを書いてください。`;
+    if (oneOf)
+      return `${field} には ${oneOf[1]!.split("|").join("・")} のいずれかを書いてください。`;
     const rules: Record<string, string> = {
       blank: `${field} が空白だけです。内容を書いてください。`,
       "not a string": `${field} は文字列で書いてください。`,
