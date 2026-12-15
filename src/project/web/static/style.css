@@ -4150,7 +4150,7 @@ button[aria-busy="true"]:disabled {
     padding-inline: 0;
   }
   .workspace > .ws-tabs,
-  .ws-grid > :not(.pane-main) {
+  .ws-grid > :not(.pane-main, .pane-sub) {
     margin-inline: var(--page-inset);
   }
   .ws-tabs {
@@ -4159,7 +4159,8 @@ button[aria-busy="true"]:disabled {
   .ws-grid {
     padding-top: 0;
   }
-  .pane-main {
+  .pane-main,
+  .pane-sub {
     border-inline: 0;
     border-radius: 0;
     box-shadow: none;
@@ -4239,5 +4240,58 @@ button[aria-busy="true"]:disabled {
      already gives in full. */
   .pane-main > .pane-head > .toggle-label::after {
     content: "ログ" / "";
+  }
+
+  /* The thread pane follows the coordinator: its tab already names the thread, so the head
+     keeps the state, the details and the way back on one line and the title stays for screen
+     readers. Opening the details brings the title back in full above them. */
+  .pane-sub > .pane-foot {
+    border-radius: 0;
+  }
+  .pane-sub > .sub-head {
+    position: relative;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.15rem 0.4rem;
+    padding: 0.3rem 0.55rem;
+    border-radius: 0;
+  }
+  .pane-sub > .sub-head > .pane-head-row {
+    order: 1;
+    flex: none;
+  }
+  .pane-sub > .sub-head > .thread-meta {
+    flex: 1 1 0;
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+  .pane-sub > .sub-head > .thread-meta > :not(details) {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pane-sub > .sub-head > .thread-meta > details {
+    flex: none;
+  }
+  .pane-sub > .sub-head:has(> .thread-meta):not(:has(details[open])) .pane-title {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .pane-sub > .sub-head:has(details[open]) > .pane-head-row {
+    order: -1;
+    flex: 1 1 100%;
+  }
+  .pane-sub > .sub-head:has(details[open]) > .thread-meta {
+    flex-wrap: wrap;
+  }
+  .pane-sub > .sub-head > .thread-meta > details[open] {
+    flex: 1 1 100%;
   }
 }
