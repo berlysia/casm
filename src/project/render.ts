@@ -318,6 +318,15 @@ function eventSummary(event: Event): string {
     }
     case "file.put":
       return field("path");
+    case "ledger.lookup":
+      return [
+        "帳簿を参照",
+        Array.isArray(event.lookupSeqs) ? event.lookupSeqs.map((n) => `#${n}`).join(" ") : "",
+        field("about"),
+        field("query"),
+      ]
+        .filter(Boolean)
+        .join("　");
     case "memory.proposed":
       return [field("topic"), field("op"), field("why"), field("text")].filter(Boolean).join("  ");
     case "memory.accepted":

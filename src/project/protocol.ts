@@ -215,6 +215,16 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
     },
   },
   "memory.accept": { roles: ["coordinator"], fields: { proposal: { type: "seq" } } },
+  // The coordinator looks back at the ledger; the hub answers on its next wake (ledger-lookup.ts).
+  "ledger.read": {
+    roles: ["coordinator"],
+    fields: {
+      seqs: { type: "seqs", optional: true },
+      query: { type: "text", min: 1, max: 100, optional: true },
+      // A thread id or "coord"; checked below so the rejection names both forms.
+      thread: { type: "text", min: 1, max: 10, optional: true },
+    },
+  },
   "file.put": {
     roles: ["thread"],
     fields: { path: { type: "text", min: 1, max: 200 }, from: { type: "text", min: 1, max: 400 } },
@@ -242,6 +252,15 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
     return String(checks).trim() ? null : "bad checks: blank";
   },
   "hold.request": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),
+  "ledger.read": ({ seqs, query, thread }) => {
+    if (seqs === undefined && query === undefined && thread === undefined)
+      return "missing seqs, query or thread";
+    if (Array.isArray(seqs) && seqs.length > 20) return "bad seqs: at most 20";
+    if (query !== undefined && !String(query).trim()) return "bad query: blank";
+    if (thread !== undefined && !/^(?:t-[0-9a-f]{8}|coord)$/.test(String(thread)))
+      return "bad thread: thread id or coord";
+    return null;
+  },
   "thread.new": ({ routeReason }) =>
     routeReason === undefined || String(routeReason).trim() ? null : "bad routeReason: blank",
   "thread.close": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),

@@ -21,6 +21,7 @@ import { coordinatorRejection } from "./thread-state.ts";
 import { splitLines } from "./protocol.ts";
 import { confirmsProceeding, isHumanInput, isOpen, visible } from "./derive.ts";
 import { queueIndex } from "./queue-state.ts";
+import { LOOKUP_KIND, lookup, lookupQuery } from "./ledger-lookup.ts";
 import type { Card, ThreadView } from "./derive.ts";
 import { COORD, projectPath } from "./store.ts";
 import type { Event } from "./store.ts";
@@ -362,6 +363,10 @@ export function eventBody(
         (d?.reason ? "\n" + quote(d.reason) : ""),
       tainted: views.get(event.thread!)?.tainted === true,
     };
+  }
+  if (event.kind === LOOKUP_KIND && event.thread === COORD) {
+    const result = lookup(all, lookupQuery(event), event.seq);
+    return { text: `${head} ${result.text}`, tainted: result.tainted };
   }
   if (event.kind === "coordination.check" && event.origin === "hub") {
     const targets = Array.isArray(event.targets)
