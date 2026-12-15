@@ -50,6 +50,7 @@ export function mergePullRequest(
   env: NodeJS.ProcessEnv,
   beforeMerge: () => boolean,
   failedStage: "checks" | "review",
+  updateBehind?: () => boolean,
 ): boolean {
   const { branch, head } = plan;
   let number = previous;
@@ -96,6 +97,7 @@ export function mergePullRequest(
   if (pr.state === "OPEN") {
     if (pr.title !== message.subject || pr.body.replaceAll("\r\n", "\n") !== message.description)
       throw failure(4, "PR の題または概要が承認した内容と異なります");
+    if (pr.mergeStateStatus === "BEHIND" && updateBehind?.()) return false;
     if (
       ["BEHIND", "UNKNOWN"].includes(pr.mergeStateStatus) ||
       ["REVIEW_REQUIRED", "CHANGES_REQUESTED"].includes(pr.reviewDecision)

@@ -19,6 +19,8 @@ const number =
   command === "create" ? Math.max(6, ...pulls.map((p) => p.number)) + 1 : Number(args[0]);
 const file = join(bare, "pull-" + number + ".json");
 const pull = pulls.find((p) => p.number === number);
+if (pull && process.env.PR_REFRESH)
+  pull.headRefOid = git("rev-parse", "refs/heads/" + pull.headRefName);
 const matching = pulls.filter(
   (p) => p.state === "OPEN" && p.headRefName === arg("--head") && p.baseRefName === arg("--base"),
 );
@@ -49,7 +51,11 @@ else if (command === "create") {
     1,
     JSON.stringify({
       ...pull,
-      mergeStateStatus: process.env.WAIT_CHECKS ? "BLOCKED" : "CLEAN",
+      mergeStateStatus: process.env.PR_BEHIND
+        ? "BEHIND"
+        : process.env.WAIT_CHECKS
+          ? "BLOCKED"
+          : "CLEAN",
       reviewDecision: "",
     }),
   );
