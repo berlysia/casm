@@ -83,6 +83,7 @@ import { reviewEvents, reviewHook, returned } from "./review-hook.ts";
 import { coordinationCheck } from "./coordination.ts";
 import { missingRelays } from "./relay.ts";
 import { startPreviews } from "./preview.ts";
+import { watchCi } from "./ci.ts";
 import { startVerifies, verifyConfig, verifyOf } from "./verify.ts";
 import { collectClaims, retractStale, steerRunning } from "./steer.ts";
 
@@ -888,6 +889,11 @@ async function prepare(
       } catch (error) {
         if (isSshLocked(error)) ssh?.wait("checkout", error);
         options.report?.(project + " の既定の枝を確認できません: " + errorMessage(error as Error));
+      }
+      try {
+        watchCi(dir, env, project, requireActiveProject(dir, project), options.report);
+      } catch (error) {
+        options.report?.(project + " の CI の確認に失敗: " + errorMessage(error as Error));
       }
     };
   } finally {

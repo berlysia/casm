@@ -412,7 +412,7 @@ test("no conversation shows a ledger event by its internal name", () => {
   // own lifecycle, requests and checks of branches.
   const workerOnly = /^thread\.(reviewed|failed|closed|paused)$/;
   const coordinatorOnly =
-    /^(coordinator\.|verify\.|thread\.(requested|refused)$|review\.images\.skipped$)/;
+    /^(coordinator\.|verify\.|ci\.status$|thread\.(requested|refused)$|review\.images\.skipped$)/;
   for (const kind of new Set([...KNOWN, "verify.changed"]))
     for (const result of [
       !coordinatorOnly.test(kind) &&
@@ -658,4 +658,24 @@ test("a withdrawn card is named in its asker's conversation, the thread's or the
     relayed.items.map((item) => (item.kind === "divider" ? item.text : "")).join("\n"),
     /調査が質問 c-6 を取り下げました/,
   );
+});
+
+test("the coordinator's conversation names a red GitHub CI run and its return to green", () => {
+  const coord = view({ thread: "coord", role: "coordinator" });
+  const texts = coordinatorTimeline(
+    { threads: [] },
+    {
+      view: coord,
+      events: [
+        event(5, "ci.status", { thread: "coord", status: "failed", branch: "main", workflow: "CI" }),
+        event(6, "ci.status", { thread: "coord", status: "recovered", branch: "main", workflow: "CI" }),
+        event(7, "ci.status", { thread: "coord", status: "unreadable", branch: "main", reason: "HTTP 403" }),
+      ],
+    },
+  ).items.flatMap((item) => (item.kind === "divider" ? [item.text] : []));
+  assert.deepEqual(texts, [
+    "GitHub CI（main・CI）が失敗",
+    "GitHub CI（main・CI）が緑に戻りました",
+    "GitHub CI（main）の結果を読めません: HTTP 403",
+  ]);
 });

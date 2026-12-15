@@ -102,6 +102,7 @@ export const KNOWN = new Set([
   "coordinator.renewed",
   "coordinator.configured",
   "coordination.check",
+  "ci.status",
   "wake.failed",
   // Stage 2.
   "thread.linked",
@@ -316,7 +317,7 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
     (event.action === "thread.close" || event.feedback === true)
   )
     return thread === COORD && event.thread === COORD;
-  if (event.kind === "coordination.check")
+  if (event.kind === "coordination.check" || event.kind === "ci.status")
     return thread === COORD && event.thread === COORD && event.origin === "hub";
   if (event.kind === "preview.finished") return event.origin === "hub" && event.thread === thread;
   if (event.kind === "message" || event.kind === "report") return event.thread === thread;
