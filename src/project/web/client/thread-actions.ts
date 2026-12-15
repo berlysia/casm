@@ -76,7 +76,9 @@ export function useDeliveryPlan(
     !!previewed &&
     (previewed.targetRef !== targetRef ||
       previewed.plan.branch !== branch ||
-      (!!view.delivery?.head && view.delivery.head !== previewed.plan.head) ||
+      (!!view.delivery?.head &&
+        view.delivery.head !== previewed.plan.head &&
+        !view.delivery.syncedHeads?.includes(previewed.plan.head)) ||
       (!!delivery && !checkingPlan));
   useEffect(() => {
     if (obsolete) {

@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { COORD, appendEvents, policyOf, readConfig, setPolicy } from "../src/project/store.ts";
 import type { NewEvent } from "../src/project/store.ts";
 import { requireRecord } from "../src/run.ts";
-import { saveRecord } from "../src/state.ts";
+import { readRecord, saveRecord } from "../src/state.ts";
 import { parentRecord } from "./helpers.ts";
 import type { WebConfig } from "../src/project/web/config.ts";
 import { notifyOnce, ntfySender, RATE_MS } from "../src/project/web/notify.ts";
@@ -531,5 +531,47 @@ test("unlocking SSH does not repeat a decision hidden during the wait", async (t
   setHubSsh(box.dir, null);
   advance();
   await run(3 * RATE_MS);
+  assert.equal(r.sent.length, 2);
+});
+
+test("a held review keeps one approval notice across a mechanical sync", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const { dir } = box;
+  const turn = worker(dir);
+  const r = recorder();
+  let time = Date.now();
+  const now = () => (time += RATE_MS + 1);
+  await notifyOnce(dir, config, r.send, { now });
+  const review = {
+    kind: "thread.reviewed",
+    origin: "agent" as const,
+    thread: T,
+    from: COORD,
+    checks: "checked",
+  };
+  appendEvents(dir, "demo", () => [
+    { ...turn, kind: "state", origin: "agent", state: "review_ready" },
+    { ...turn, kind: "turn.finished", origin: "hub", status: "done" },
+    { kind: "delivery.hold", thread: T, origin: "human", hold: true, reason: "review" },
+    { ...review, head: "head" },
+  ]);
+  await notifyOnce(dir, config, r.send, { now });
+  assert.equal(r.sent.length, 1);
+  const progress = { kind: "delivery.progress", thread: T, origin: "hub" as const };
+  appendEvents(dir, "demo", () => [{ ...progress, stage: "updating" }]);
+  await notifyOnce(dir, config, r.send, { now });
+  const record = readRecord(dir, turn.casmId);
+  record.worktree!.head = "next";
+  saveRecord(dir, record);
+  appendEvents(dir, "demo", () => [
+    { ...progress, stage: "review", mechanicalSync: true, syncedFrom: "head", syncedHead: "next" },
+  ]);
+  await notifyOnce(dir, config, r.send, { now });
+  assert.equal(r.sent.length, 1);
+  record.worktree!.head = "other";
+  saveRecord(dir, record);
+  appendEvents(dir, "demo", () => [{ ...review, head: "other" }]);
+  await notifyOnce(dir, config, r.send, { now });
   assert.equal(r.sent.length, 2);
 });

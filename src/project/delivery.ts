@@ -1,5 +1,5 @@
 import type { SshGate } from "./ssh-watch.ts";
-// The approval authorizes exactly one source snapshot and destination. Only the hub executes it.
+// Only the hub may advance a signed snapshot through a verified base sync.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -18,6 +18,7 @@ import {
   integrationVerify,
   verifiedFor,
   verifyConfig,
+  verifyKey,
   verifyOf,
 } from "./verify.ts";
 import type { DeliveryPlan, ThreadView } from "./types.ts";
@@ -25,6 +26,7 @@ import type { Proof } from "./human.ts";
 import {
   pendingInputReason,
   approvedDelivery,
+  breaksSync,
   pendingApprovals,
   preparationWait,
 } from "./delivery-state.ts";
@@ -32,7 +34,14 @@ import { deliveryGate, isOpen } from "./derive.ts";
 import { contentMerged } from "./content-merged.ts";
 import { automaticBlock, deriveThread } from "./derive.ts";
 import { fallbackSubject, publication, pullBody } from "./change-message.ts";
-import { inspectCandidate, integrate, mergeCommit as createMerge } from "./adopt.ts";
+import {
+  candidateDiff,
+  mechanicalBaseSync,
+  canMechanicalSync,
+  inspectCandidate,
+  integrate,
+  mergeCommit as createMerge,
+} from "./adopt.ts";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const sourceRef = (plan: DeliveryPlan) => "refs/heads/" + plan.branch;
@@ -55,12 +64,17 @@ function readRecordIfPresent(dir: string, casmId: string): SessionRecord | null 
   }
 }
 
+function latestTarget(repo: string, branch: string, env: NodeJS.ProcessEnv) {
+  return hasOrigin(repo, env) ? "refs/remotes/origin/" + branch : "refs/heads/" + branch;
+}
+
 export function deliveryPlan(
   dir: string,
   project: string,
   thread: string,
   env = process.env,
 ): DeliveryPlan {
+  env = { ...env, GIT_NO_REPLACE_OBJECTS: "1" };
   const view = threadView(dir, project, thread);
   const record = view.casmId ? readRecordIfPresent(dir, view.casmId) : null;
   const tree = record?.worktree;
@@ -121,6 +135,19 @@ export function deliveryPlan(
   if (branch === base || branch === target) throw failure(2, "作業枝を納品先に指定できません");
   const config = readConfig(dir, project);
   const verify = verifyConfig(config);
+  let proposalHead = head;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!;
+    if (e.thread !== thread) continue;
+    if (breaksSync(e)) break;
+    if (
+      e.kind === "delivery.progress" &&
+      e.mechanicalSync === true &&
+      e.syncedHead === proposalHead &&
+      typeof e.syncedFrom === "string"
+    )
+      proposalHead = e.syncedFrom;
+  }
   const copy =
     record.copy?.head === head
       ? record.copy
@@ -128,11 +155,9 @@ export function deliveryPlan(
           undefined,
           fallbackSubject(
             tree
-              ? (
-                  repoGit(repo, ["diff", "--name-only", "-z", tree.base, head], env).stdout ?? ""
-                ).split("\0")
+              ? candidateDiff(repo, tree.base, latestTarget(repo, base, env), head, env).paths
               : [],
-            head,
+            proposalHead,
             "統合",
           ),
           thread,
@@ -194,6 +219,81 @@ export function deliveryPlan(
   return { ...plan, id: sha(JSON.stringify([project, thread, record.casmId, plan])) };
 }
 
+// Compare the original PR text, never strip a paragraph from user-supplied prose.
+function proposal(plan: DeliveryPlan, description: string) {
+  const { id: _id, head: _head, previousRemoteHead: _previous, message, ...rest } = plan;
+  return { ...rest, message: { ...message, description } };
+}
+
+function proposalDescription(record: SessionRecord, head: string) {
+  return record.copy?.head === head ? record.copy.description : "";
+}
+
+export function inheritedPlan(
+  dir: string,
+  project: string,
+  thread: string,
+  signed: string | DeliveryPlan,
+  current: DeliveryPlan,
+  env = process.env,
+) {
+  env = { ...env, GIT_NO_REPLACE_OBJECTS: "1" };
+  const events = readEvents(dir, project);
+  const id = typeof signed === "string" ? signed : signed.id;
+  const update = events.findLast(
+    (e) =>
+      e.thread === thread &&
+      e.kind === "delivery.progress" &&
+      e.stage === "updating" &&
+      e.planId === id,
+  );
+  const old = update?.plan as DeliveryPlan | undefined;
+  const view = threadView(dir, project, thread);
+  if (!view.casmId || view.undelivered.length) return false;
+  const description = proposalDescription(readRecord(dir, view.casmId), current.head);
+  if (
+    !update ||
+    !old ||
+    old.id !== id ||
+    (typeof signed !== "string" && !isDeepStrictEqual(old, signed)) ||
+    !current.worktree ||
+    !existsSync(current.worktree) ||
+    current.intermediate ||
+    typeof update.proposalDescription !== "string" ||
+    !isDeepStrictEqual(proposal(old, update.proposalDescription), proposal(current, description))
+  )
+    return false;
+  let head = old.head;
+  for (const e of events) {
+    if (e.thread !== thread || e.seq <= update.seq) continue;
+    if (breaksSync(e)) return false;
+    if (e.kind === "delivery.progress" && e.mechanicalSync === true) {
+      if (e.syncedFrom !== head || typeof e.syncedHead !== "string") return false;
+      head = e.syncedHead;
+    }
+  }
+  if (
+    head !== current.head ||
+    (!current.hostVerify && !verifiedFor(events, thread, head, readConfig(dir, project)))
+  )
+    return false;
+  checkTree(current, env);
+  if (
+    repoGit(current.worktree, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], env).status !== 1
+  )
+    return false;
+  return (
+    mechanicalBaseSync(
+      current.repo,
+      old.head,
+      head,
+      latestBase(current.repo, current.target, env),
+      null,
+      env,
+    ) && old
+  );
+}
+
 export function approveDelivery(
   dir: string,
   project: string,
@@ -221,8 +321,12 @@ export function approveDelivery(
       repoGit(plan.worktree, ["rev-parse", "--verify", "MERGE_HEAD"], env).status === 0
     )
       throw failure(4, "衝突解消中です");
-    if (plan.id !== (typeof signed === "string" ? signed : signed.id))
-      throw failure(4, "納品案が変わりました。改めて確認してください");
+    let signedPlan: DeliveryPlan | undefined;
+    if (plan.id !== (typeof signed === "string" ? signed : signed.id)) {
+      const old = inheritedPlan(dir, project, thread, signed, plan, env);
+      if (!old) throw failure(4, "納品案が変わりました。改めて確認してください");
+      signedPlan = old;
+    }
     if (approvedDelivery(events, thread)) throw failure(4, "承認済みの納品が進行中です");
     if (
       plan.worktree &&
@@ -240,9 +344,12 @@ export function approveDelivery(
         ["rev-parse", "--verify", "refs/remotes/origin/" + plan.target],
         env,
       ).stdout?.trim();
+    const verify = verifyConfig(readConfig(dir, project));
     return [
       {
         ...proof,
+        verifyKey: verify ? verifyKey(verify) : null,
+        ...(signedPlan && { signedPlan }),
         kind: "delivery.approved",
         origin: "human",
         thread,
@@ -315,7 +422,14 @@ function recordProgress(
 ): Progress {
   return (stage: string, detail: Record<string, unknown> = {}, extra: NewEvent[] = []) => {
     const last = history.findLast((e) => e.kind === "delivery.progress");
-    if (last?.stage === stage && last.planId === plan.id && last.reason === detail.reason) return;
+    if (
+      last?.stage === stage &&
+      last.planId === plan.id &&
+      last.reason === detail.reason &&
+      last.syncedHead === detail.syncedHead &&
+      last.head === detail.head
+    )
+      return;
     const added = appendEvents(dir, project, (events) =>
       approval && approvedDelivery(events, thread)?.seq !== approval.seq
         ? []
@@ -350,7 +464,9 @@ function updateWorktree(
   base: string,
   history: Event[],
   progress: Progress,
+  approval?: Event,
 ) {
+  env = { ...env, GIT_NO_REPLACE_OBJECTS: "1" };
   if (record.cloud && !record.worktree) {
     record.worktree = createWorktree(dir, plan.repo, record.casmId, env, plan.head);
     saveRecord(dir, record);
@@ -361,8 +477,16 @@ function updateWorktree(
   const merging = repoGit(path, ["rev-parse", "--verify", "MERGE_HEAD"], env).stdout?.trim();
   if (!merging) {
     checkTree(plan, env);
-    progress("updating", { base, plan });
-    const merge = repoGit(path, ["merge", "--no-ff", "--no-commit", "--no-autostash", base], env);
+    progress("updating", {
+      base,
+      plan,
+      proposalDescription: proposalDescription(record, plan.head),
+    });
+    const merge = repoGit(
+      path,
+      ["-c", "merge.renormalize=false", "merge", "--no-ff", "--no-commit", "--no-autostash", base],
+      env,
+    );
     if (merge.status !== 0 && !git(path, ["ls-files", "-u"], env)) throw failure(4, merge.stderr);
   } else if (!history.some((e) => e.stage === "updating" && e.base === merging))
     throw failure(4, "別のマージが進行中です");
@@ -406,12 +530,58 @@ function updateWorktree(
       ],
       env,
     );
-    record.worktree.head = git(path, ["rev-parse", "HEAD"], env);
-    // A clean host sync changes the parent, not the worker's proposal.
-    if (record.copy?.head === plan.head) record.copy.head = record.worktree.head;
-    saveRecord(dir, record);
-    progress("review");
+    finishSync(
+      dir,
+      record,
+      plan,
+      git(path, ["rev-parse", "HEAD"], env),
+      base,
+      progress,
+      env,
+      approval,
+    );
   }
+}
+
+function finishSync(
+  dir: string,
+  record: SessionRecord,
+  plan: DeliveryPlan,
+  next: string,
+  base: string,
+  progress: Progress,
+  env: NodeJS.ProcessEnv,
+  approval?: Event,
+) {
+  env = { ...env, GIT_NO_REPLACE_OBJECTS: "1" };
+  const original = approval?.plan as DeliveryPlan | undefined;
+  const mechanicalSync =
+    !!plan.localBranch &&
+    mechanicalBaseSync(
+      plan.repo,
+      original?.head ?? plan.head,
+      next,
+      base,
+      typeof approval?.base === "string" ? approval.base : null,
+      env,
+    );
+  record.worktree!.head = next;
+  if (record.copy?.head === plan.head) record.copy.head = next;
+  saveRecord(dir, record);
+  checkTree({ ...plan, head: next }, env);
+  if (
+    repoGit(record.worktree!.path, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], env)
+      .status !== 1
+  )
+    throw failure(4, "衝突解消中です");
+  progress(approval && mechanicalSync ? "checks" : "review", {
+    syncedFrom: plan.head,
+    syncedHead: next,
+    base,
+    mechanicalSync,
+    ...(approval &&
+      !mechanicalSync && { invalidated: true, reason: "統合結果が承認した変更と異なります" }),
+  });
 }
 
 // Refresh the candidate before showing it for a new approval.
@@ -600,9 +770,15 @@ function manualMergeReady(
     return git(repo, ["rev-parse", head + "^{tree}"], env);
   }
   if (!approval.base) return review("承認時の納品先を確認できません");
-  const merge = repoGit(repo, ["merge-tree", "--write-tree", base, head], env);
+  const merge = repoGit(
+    repo,
+    ["-c", "merge.renormalize=false", "merge-tree", "--write-tree", base, head],
+    env,
+  );
   if (merge.status === 1) return review("納品先との統合で衝突しました");
   if (merge.status !== 0) throw failure(4, merge.stderr || "統合結果を確認できません");
+  if (!canMechanicalSync(repo, head, base, String(approval.base), env, merge.stdout.trim()))
+    return review("納品先と変更ファイルが重なっています");
   const result = integrationVerify(
     dir,
     project,
@@ -712,8 +888,11 @@ function advance(
   record: SessionRecord,
   env: NodeJS.ProcessEnv,
 ) {
-  const plan = approval.plan as DeliveryPlan;
-  const { repo, head, branch } = plan;
+  env = { ...env, GIT_NO_REPLACE_OBJECTS: "1" };
+  const original = approval.plan as DeliveryPlan;
+  let plan = original;
+  const { repo, branch } = original;
+  let head = original.head;
   const ref = sourceRef(plan);
   const history = readEvents(dir, project).filter(
     (e) => e.thread === thread && e.seq > approval.seq,
@@ -721,6 +900,21 @@ function advance(
   const progress = recordProgress(dir, project, thread, plan, history, approval);
   let mergeCommit = history.find((e) => e.stage === "merged")?.commit as string | undefined;
   let cleaning = !!mergeCommit;
+  const changed = (events: Event[]) => {
+    const config = readConfig(dir, project);
+    const verify = verifyConfig(config);
+    return (
+      events.some(
+        (e) =>
+          e.thread === thread &&
+          e.seq > approval.seq &&
+          (breaksSync(e) || (e.kind === "delivery.hold" && e.hold === true)),
+      ) ||
+      (approval.verifyKey !== undefined &&
+        approval.verifyKey !== (verify ? verifyKey(verify) : null))
+    );
+  };
+  const invalidate = (reason: string) => progress("review", { reason, invalidated: true });
   try {
     const latest = readEvents(dir, project);
     if (approvedDelivery(latest, thread)?.seq !== approval.seq) return;
@@ -728,7 +922,11 @@ function advance(
       !cleaning &&
       pendingDeliveryInput(deriveThread(latest, thread, recordLookup(dir)), approval)
     ) {
-      progress("review", { reason: pendingInputReason });
+      invalidate(pendingInputReason);
+      return;
+    }
+    if (!cleaning && changed(latest)) {
+      invalidate("承認後に依頼、納品先、納品前確認または検査設定が変わりました");
       return;
     }
     if (endpoint(repo, env).remoteId !== plan.remoteId)
@@ -746,23 +944,61 @@ function advance(
       progress("review", { reason: "cloud 枝の head が承認後に変わりました", invalidated: true });
       return;
     }
-    if (!cleaning && plan.localBranch && git(repo, ["rev-parse", ref], env) !== head) {
-      // Recover a host merge committed just before its result was recorded.
-      const sync = history.findLast((e) => e.stage === "updating");
+    const merged = history.findLast((e) => e.stage === "merged");
+    if (cleaning && typeof merged?.head === "string") {
+      head = merged.head;
+      plan = { ...original, head };
+    } else if (!cleaning && plan.localBranch) {
       const current = git(repo, ["rev-parse", ref], env);
-      if (
-        sync &&
-        git(repo, ["show", "-s", "--format=%P", current], env) === head + " " + sync.base &&
-        record.worktree
-      ) {
-        record.worktree.head = current;
-        if (record.copy?.head === head) record.copy.head = current;
-        saveRecord(dir, record);
-        progress("review");
-        return;
+      const lastSync = history.findLast(
+        (e) => e.kind === "delivery.progress" && e.origin === "hub" && e.mechanicalSync === true,
+      );
+      const prior = typeof lastSync?.syncedHead === "string" ? lastSync.syncedHead : original.head;
+      if (current !== original.head || prior !== original.head) {
+        const tip = latestBase(repo, plan.target, env);
+        // A completed remote merge may have lost its receipt. Once the source is
+        // reachable, use the recorded second parent for the original diff.
+        const anchor =
+          current === prior &&
+          typeof lastSync?.base === "string" &&
+          ancestor(repo, current, tip, env)
+            ? lastSync.base
+            : tip;
+        if (
+          approval.auto ||
+          plan.intermediate ||
+          !record.worktree ||
+          !existsSync(record.worktree.path) ||
+          !ancestor(repo, prior, current, env) ||
+          !mechanicalBaseSync(
+            repo,
+            original.head,
+            current,
+            anchor,
+            typeof approval.base === "string" ? approval.base : null,
+            env,
+          )
+        ) {
+          invalidate("作業枝の head が承認後に変わりました");
+          return;
+        }
+        if (current !== prior) {
+          finishSync(
+            dir,
+            record,
+            { ...original, head: prior },
+            current,
+            git(repo, ["rev-parse", current + "^2"], env),
+            progress,
+            env,
+            approval,
+          );
+          return;
+        }
+        head = current;
+        plan = { ...original, head };
+        checkTree(plan, env);
       }
-      progress("review", { reason: "作業枝の head が承認後に変わりました", invalidated: true });
-      return;
     }
     if (approval.recheck && !history.some((e) => e.kind === "delivery.rechecked")) {
       if (deliveryPlan(dir, project, thread, env).id !== plan.id) {
@@ -771,7 +1007,7 @@ function advance(
       }
       append(dir, project, { kind: "delivery.rechecked", origin: "hub", thread, planId: plan.id });
     }
-    if (!cleaning && plan.hostVerify) {
+    if (!cleaning && (plan.hostVerify || head !== original.head)) {
       const result = approvedHeadVerify(dir, project, thread, approval, plan, env);
       if (result === "running") {
         progress("checks", { reason: "承認した作業枝をホストで検査中です" });
@@ -809,6 +1045,10 @@ function advance(
     let reached = ancestor(repo, head, base, env);
     let verifiedTree: string | false = false;
     const canMerge = (currentBase: string) => {
+      if (changed(readEvents(dir, project))) {
+        invalidate("納品の承認条件が変わりました");
+        return false;
+      }
       if (!approval.auto) {
         if (currentBase !== base) return false;
         verifiedTree = manualMergeReady(dir, project, thread, approval, plan, base, progress, env);
@@ -834,12 +1074,24 @@ function advance(
     // Serialize the final check with hold requests. A remote merge can complete
     // even if the hub loses its connection before recording the receipt.
     const beginPublication = () => {
-      if (!approval.auto) return true;
-      return appendEvents(dir, project, (events) => {
-        if (approvedDelivery(events, thread)?.seq !== approval.seq) return [];
-        autoReady(deriveThread(events, thread, recordLookup(dir)), record);
-        return [{ kind: "delivery.publishing", origin: "hub", thread, approval: approval.seq }];
-      }).length > 0;
+      // Both CLI and Web carry signedPlan when the approved preview predates a sync.
+      if (
+        !approval.auto &&
+        !approval.signedPlan &&
+        head === original.head &&
+        base === approval.base
+      )
+        return true;
+      return (
+        appendEvents(dir, project, (events) => {
+          if (approvedDelivery(events, thread)?.seq !== approval.seq) return [];
+          const view = deriveThread(events, thread, recordLookup(dir));
+          if (approval.auto) autoReady(view, record);
+          else if (changed(events) || pendingDeliveryInput(view, approval))
+            throw new DeliveryDeferred("納品の承認条件が変わりました");
+          return [{ kind: "delivery.publishing", origin: "hub", thread, approval: approval.seq }];
+        }).length > 0
+      );
     };
     const pushRef: typeof pushWithLease = (...args) => {
       // Recheck the receipt after creating the merge commit, before publishing it.
@@ -850,8 +1102,16 @@ function advance(
         (!canMerge(base) || !beginPublication())
       )
         throw new DeliveryDeferred();
-      if (approvedDelivery(readEvents(dir, project), thread)?.seq !== approval.seq)
+      const now = readEvents(dir, project);
+      if (approvedDelivery(now, thread)?.seq !== approval.seq) throw new DeliveryDeferred();
+      if (
+        !cleaning &&
+        (changed(now) ||
+          pendingDeliveryInput(deriveThread(now, thread, recordLookup(dir)), approval))
+      ) {
+        invalidate("納品の承認条件が変わりました");
         throw new DeliveryDeferred();
+      }
       pushWithLease(...args);
     };
     if (!cleaning && !reached) {
@@ -860,11 +1120,26 @@ function advance(
         return;
       }
       // Finish an update already started by an older hub before considering its approval.
-      if (history.some((e) => e.stage === "updating")) {
-        updateWorktree(dir, thread, plan, record, env, base, history, progress);
+      const pending = history.findLast((e) => e.kind === "delivery.progress");
+      if (pending?.stage === "updating") {
+        updateWorktree(
+          dir,
+          thread,
+          plan,
+          record,
+          env,
+          String(pending.base),
+          history,
+          progress,
+          approval,
+        );
         return;
       }
-      if (!canMerge(base)) return;
+      // Inspect an existing PR for BEHIND first. beforeMerge still checks the
+      // integration tree immediately before a merge is submitted.
+      const alreadyPublished = history.some((e) => e.stage === "pushed" && e.head === head);
+      if ((plan.route === "direct" || !alreadyPublished || approval.auto) && !canMerge(base))
+        return;
       if (approval.auto && !ancestor(repo, base, head, env)) {
         updateWorktree(dir, thread, plan, record, env, base, history, progress);
         return;
@@ -905,18 +1180,19 @@ function advance(
     }
     if (!cleaning) {
       checkTree(plan, env);
-      const pushed = history.some((e) => e.stage === "pushed");
+      const pushed = history.some((e) => e.stage === "pushed" && e.head === head);
       if (!pushed) {
         const remote = remoteHead(repo, ref, env);
         if (remote !== head) {
           if (
-            remote !== plan.previousRemoteHead ||
+            (remote !== plan.previousRemoteHead &&
+              remote !== history.findLast((e) => e.stage === "pushed")?.head) ||
             (remote && (!plan.localBranch || !ancestor(repo, remote, head, env)))
           )
             throw failure(4, "リモート枝に別の変更があります");
           pushRef(repo, ref, remote, head, env);
         }
-        progress("pushed");
+        progress("pushed", { head });
       }
       if (!reached) {
         if (remoteHead(repo, ref, env) !== head) {
@@ -926,12 +1202,13 @@ function advance(
         const previous = history.findLast((e) => typeof e.pr === "number")?.pr as
           | number
           | undefined;
+        const lastPush = history.findLast((e) => e.stage === "pushed")?.seq ?? 0;
         if (
           !mergePullRequest(
             plan,
             message,
             previous,
-            history.some((e) => e.stage === "merging"),
+            history.some((e) => e.stage === "merging" && e.seq > lastPush),
             progress,
             env,
             () => {
@@ -947,6 +1224,26 @@ function advance(
               return canMerge(currentBase) && beginPublication();
             },
             approval.auto ? "checks" : "review",
+            () => {
+              if (approval.auto || !plan.localBranch || ancestor(repo, base, head, env))
+                return false;
+              const minimum = typeof approval.base === "string" ? approval.base : null;
+              const now = readEvents(dir, project);
+              if (
+                !minimum ||
+                !ancestor(repo, minimum, base, env) ||
+                changed(now) ||
+                pendingDeliveryInput(deriveThread(now, thread, recordLookup(dir)), approval)
+              ) {
+                invalidate("納品先または承認条件が変わりました");
+              } else if (
+                canMechanicalSync(repo, head, base, minimum, env) ||
+                repoGit(repo, ["merge-tree", "--write-tree", head, base], env).status === 1
+              ) {
+                updateWorktree(dir, thread, plan, record, env, base, history, progress, approval);
+              } else invalidate("納品先と変更ファイルが重なっています");
+              return true;
+            },
           )
         )
           return;
@@ -986,7 +1283,7 @@ function advance(
     });
   } catch (error) {
     if (error instanceof DeliveryDeferred) {
-      if (error.message) progress("review", { reason: error.message });
+      if (error.message) invalidate(error.message);
       return;
     }
     if (transportInterrupted(error)) return;
@@ -1379,9 +1676,7 @@ export function resumeDeliveries(
             git(tree.path, ["show", "-s", "--format=%P", current], env) ===
             plan.head + " " + unfinishedUpdate.base
           ) {
-            tree.head = current;
-            saveRecord(dir, record);
-            progress("review");
+            finishSync(dir, record, plan, current, String(unfinishedUpdate.base), progress, env);
           } else throw failure(4, "既定の枝の取り込み中に head が変わりました");
         } catch (error) {
           if (isSshLocked(error)) throw error;
