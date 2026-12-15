@@ -18,7 +18,6 @@ import { useOutgoingMessages, useQueueControl, useReply } from "./Composer.tsx";
 import { readingPosition, rememberRow } from "./ChatScroll.tsx";
 import { DeliveryApproval } from "./DeliveryApproval.tsx";
 import { SectionButton, ThreadProcessingBadge, ThreadStateBadge } from "./ThreadOperation.tsx";
-import { LiveOutput } from "./LiveOutput.tsx";
 import { SanitizedContent } from "./SanitizedContent.tsx";
 import { useStatus } from "./Shell.tsx";
 import {
@@ -563,7 +562,6 @@ export function Chat({
   main = false,
   writable = true,
   scrollPosition,
-  turn,
 }: {
   diagnostic: DeliveryDiagnostic;
   conversation: Conversation;
@@ -572,7 +570,6 @@ export function Chat({
   main?: boolean;
   writable?: boolean;
   scrollPosition?: ReturnType<typeof readingPosition>;
-  turn: number;
 }) {
   const {
     archived,
@@ -810,31 +807,6 @@ export function Chat({
         ) : (
           <p className="muted small">まだ会話はありません。</p>
         ))}
-      {conversation.working && (
-        <div className="working" role="status" aria-live="polite">
-          <div className="working-head">
-            <span className="working-dots" aria-hidden="true">
-              <span className="dot" />
-              <span className="dot" />
-              <span className="dot" />
-            </span>
-            <span className="working-text">{main && "調整役が"}作業中…</span>
-          </div>
-          <LiveOutput key={`${thread ?? "coord"}-${turn}`} thread={thread ?? "coord"} />
-          {!!conversation.progress?.length && (
-            <ul className="progress-list">
-              {conversation.progress.map((step, i) => (
-                <li key={i} className={`progress-item progress-${step.status || "todo"}`}>
-                  <span className="progress-mark">
-                    {step.status === "done" ? "✓" : step.status === "doing" ? "▶" : "○"}
-                  </span>
-                  <span>{step.text}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
     </div>
   );
 }

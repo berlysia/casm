@@ -16,7 +16,7 @@ import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import type { ThreadResponse } from "../types.ts";
 import { Chat, DetailToggle } from "./Chat.tsx";
 import { ChatScroll, readingPosition } from "./ChatScroll.tsx";
-import { LiveMessageTarget } from "./LiveOutput.tsx";
+import { LiveMessageTarget, WorkingSlot } from "./LiveOutput.tsx";
 import { errorText, hubPolling, threadQuery } from "./data.ts";
 import { canSendToThread, diagnosticFor } from "./model/diagnostics.ts";
 import { diffFiles } from "./model/diff.ts";
@@ -374,19 +374,28 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
       </div>
       <Suspense fallback={<div className="pane-scroll chat-scroll muted small">読み込み中…</div>}>
         {conversation ? (
-          <ChatScroll position={follow}>
-            <LiveMessageTarget value={liveMessageTarget}>
+          <LiveMessageTarget value={liveMessageTarget}>
+            <ChatScroll
+              position={follow}
+              footer={
+                <WorkingSlot
+                  working={conversation.working}
+                  thread={id}
+                  turn={view.turns}
+                  progress={conversation.progress}
+                />
+              }
+            >
               <Chat
                 diagnostic={diagnostic}
                 data={data}
                 conversation={conversation}
                 thread={id}
-                turn={view.turns}
                 writable={!locked && canSend}
               />
               <div ref={setLiveMessageTarget} />
-            </LiveMessageTarget>
-          </ChatScroll>
+            </ChatScroll>
+          </LiveMessageTarget>
         ) : (
           <SectionScroll key={section} id={id} section={section}>
             {section === "diff" ? (
