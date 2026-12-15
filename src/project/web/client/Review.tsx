@@ -213,24 +213,20 @@ function DeliveryHold({ data }: { data: ThreadResponse }) {
         await runThreadAction(thread, "hold", async () => {
           const url = threadBase(project, thread) + "/hold";
           const controller = new AbortController();
+          // Setting and lifting a hold both need the passkey; the challenge binds the reason.
+          const request = held ? { seq: held.seq } : { hold: true, reason: reason || undefined };
           try {
-            if (held) {
-              passkey.current = controller;
-              setSigning(true);
-              const credential = await sign(url + "-challenge", { seq: held.seq }, controller.signal);
-              controller.signal.throwIfAborted();
-              await api(url, { hold: false, credential });
-            } else {
-              await api(url, { hold: true, reason: reason || undefined });
-            }
+            passkey.current = controller;
+            setSigning(true);
+            const credential = await sign(url + "-challenge", request, controller.signal);
+            controller.signal.throwIfAborted();
+            await api(url, { hold: !held, credential });
             say(held ? "納品前確認を解除しました" : "納品前確認を指定しました", "ok");
           } catch (error) {
             say(actionError("納品前確認を変更できませんでした　", error), "error");
           } finally {
-            if (held) {
-              passkey.current = null;
-              setSigning(false);
-            }
+            passkey.current = null;
+            setSigning(false);
             await cache.invalidateQueries({ queryKey: projectKey(project) });
           }
         });
@@ -255,7 +251,7 @@ function DeliveryHold({ data }: { data: ThreadResponse }) {
         disabled={disabled}
         pending={action === "hold" ? "変更中…" : undefined}
       >
-        {held ? "passkey で納品前確認を解除" : "この案件だけ納品前に確認する"}
+        {held ? "passkey で納品前確認を解除" : "passkey でこの案件だけ納品前に確認する"}
       </Button>
     </form>
   );

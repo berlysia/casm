@@ -581,12 +581,67 @@ test("hold survives separate hub processes and release resumes automatic deliver
   assert.equal(w.view().state, "done");
 });
 
+test("a human hold needs the terminal or a signed passkey in both directions", async (t) => {
+  const w = await fixture(t);
+  const { recordHold } = await import("../src/project/hold.ts");
+  enableAuto(w);
+  const count = () => w.events().filter((e) => e.kind === "delivery.hold").length;
+  // A tailnet login alone, or a passkey without the challenge's bound values, cannot set it.
+  for (const proof of [
+    { assurance: "tailnet" as const, by: "owner" },
+    { assurance: "passkey" as const, by: "owner" },
+  ])
+    assert.throws(() => recordHold(w.dir, "demo", w.thread, true, "画像", proof), /passkey/);
+  assert.throws(
+    () =>
+      recordHold(
+        w.dir,
+        "demo",
+        w.thread,
+        true,
+        "画像",
+        { assurance: "passkey" },
+        {
+          projectId: "another",
+        },
+      ),
+    /指定が変わりました/,
+  );
+  assert.equal(count(), 0);
+  const { projectId } = readConfig(w.dir, "demo");
+  const signed = recordHold(
+    w.dir,
+    "demo",
+    w.thread,
+    true,
+    "画像",
+    { assurance: "passkey" },
+    {
+      projectId,
+    },
+  );
+  assert.equal(signed.assurance, "passkey");
+  assert.equal(w.view().deliveryHold?.seq, signed.seq);
+  assert.throws(
+    () => recordHold(w.dir, "demo", w.thread, false, undefined, { assurance: "tailnet" }),
+    /passkey/,
+  );
+  // The terminal (`casm thread hold`) passes a tty proof and needs no passkey either way.
+  recordHold(w.dir, "demo", w.thread, false, undefined, { assurance: "tty" });
+  const tty = recordHold(w.dir, "demo", w.thread, true, "端末", { assurance: "tty" });
+  assert.equal(w.view().deliveryHold?.seq, tty.seq);
+  assert.equal(count(), 3);
+});
+
 test("hold revokes pending automatic approval until released", async (t) => {
   const w = await fixture(t);
   enableAuto(w);
   w.run({ WAIT_CHECKS: "1" });
   assert.equal(w.view().delivery?.stage, "checks");
-  assert.equal(w.events().some((e) => e.kind === "delivery.publishing"), false);
+  assert.equal(
+    w.events().some((e) => e.kind === "delivery.publishing"),
+    false,
+  );
   const { recordHold } = await import("../src/project/hold.ts");
   recordHold(w.dir, "demo", w.thread, true, "確認", { assurance: "tty" });
   w.run();
@@ -622,9 +677,17 @@ test("hold refuses an old live hub at creation and for existing threads", async 
       () => recordHold(box.dir, "demo", thread, true, undefined, { assurance: "tty" }),
       /再起動/,
     );
-    await assert.rejects(newThread(box.dir, box.env, {
-      project: "demo", agent: "codex", brief: "作業", origin: "human", hold: true, mode: "read-only",
-    }), /再起動/);
+    await assert.rejects(
+      newThread(box.dir, box.env, {
+        project: "demo",
+        agent: "codex",
+        brief: "作業",
+        origin: "human",
+        hold: true,
+        mode: "read-only",
+      }),
+      /再起動/,
+    );
     assert.equal(readEvents(box.dir, "demo").at(-1)?.thread, thread);
   } finally {
     stop();
