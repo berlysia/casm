@@ -303,10 +303,56 @@ export function processMatches(pid: number | null, start: string | null): boolea
   return processStart(pid) === start;
 }
 type Owner = { pid: number; start: string | null; token: string };
+// Keep native birth times for compatibility with older hubs. Where ps is
+// denied, only locks may wait for a PID to disappear. processMatches also
+// authorizes signals, so it must never fall back to a PID alone.
+// All worker threads in one Node process share the time origin.
+const opaqueStart = "lock:" + performance.timeOrigin;
+let ownStart: string | undefined;
+function psDenied(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return process.platform === "darwin" && (code === "EPERM" || code === "EACCES");
+}
+function lockOwner(): Owner {
+  if (ownStart === undefined) {
+    try {
+      ownStart = processStart(process.pid) ?? opaqueStart;
+    } catch (error) {
+      if (!psDenied(error)) throw error;
+      ownStart = opaqueStart;
+    }
+  }
+  return { pid: process.pid, start: ownStart, token: randomUUID() };
+}
+
+export function lockOwnerAlive(pid: number, start: string | null): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0 || typeof start !== "string") return false;
+  if (start.startsWith("lock:")) {
+    if (pid === process.pid) return start === opaqueStart;
+  } else {
+    try {
+      return processMatches(pid, start);
+    } catch (error) {
+      if (!psDenied(error)) throw error;
+      // A legacy macOS lstart value always includes a time of day.
+      if (!/\d\d:\d\d:\d\d/.test(start)) return false;
+    }
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ESRCH") return false;
+    if (code === "EPERM") return true;
+    throw error;
+  }
+}
+
 // quiet: a held lock is thrown without the stderr line rethrow() writes, for callers that retry.
 export function acquireLock(dir: string, handle: string, quiet = false): () => void {
   const path = join(ensureState(dir), `lock-${handleKey(handle)}`);
-  const owner: Owner = { pid: process.pid, start: processStart(process.pid), token: randomUUID() };
+  const owner = lockOwner();
   for (let attempt = 0; attempt < 8; attempt++) {
     try {
       const fd = openSync(
@@ -332,7 +378,7 @@ export function acquireLock(dir: string, handle: string, quiet = false): () => v
       try {
         const stat = lstatSync(path);
         const prior = JSON.parse(privateRead(path)) as Owner;
-        if (processMatches(prior.pid, prior.start))
+        if (lockOwnerAlive(prior.pid, prior.start))
           throw failure(4, `Session locked: ${handle}`, "held");
         const current = lstatSync(path);
         if (current.ino === stat.ino && current.dev === stat.dev) unlinkSync(path);
@@ -359,7 +405,7 @@ export function pauseSync(ms: number): void {
 export function keyedLockHeld(dir: string, key: string): boolean {
   try {
     const owner = JSON.parse(privateRead(join(dir, "locks", key.replace(":", "_")))) as Owner;
-    return processMatches(owner.pid, owner.start);
+    return lockOwnerAlive(owner.pid, owner.start);
   } catch {
     return false;
   }
@@ -375,7 +421,7 @@ export function acquireKeyedLock(
   const retryMs = options.retryMs ?? 10;
   const attempts = options.attempts ?? 300;
   const path = join(ensurePrivateSubdir(dir, "locks"), key.replace(":", "_"));
-  const owner: Owner = { pid: process.pid, start: processStart(process.pid), token: randomUUID() };
+  const owner = lockOwner();
   // Publish a fully initialized owner. A process killed before link() only leaves
   // its private staging file, never an empty lock that nobody can reclaim.
   const staged = path + "." + owner.token;
@@ -393,7 +439,7 @@ export function acquireKeyedLock(
         const before = fstatSync(fd);
         if ((before.mode & 0o077) !== 0) throw failure(3, "Unsafe lock permissions");
         const prior = JSON.parse(readFileSync(fd, "utf8")) as Owner;
-        if (processMatches(prior.pid, prior.start)) return false;
+        if (lockOwnerAlive(prior.pid, prior.start)) return false;
         // Serialize reapers of this particular owner. stat/unlink alone allows a
         // second reaper to unlink whoever won the race to replace the dead owner.
         const guard =
