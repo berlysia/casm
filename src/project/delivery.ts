@@ -545,47 +545,6 @@ function updateWorktree(
   }
 }
 
-function finishSync(
-  dir: string,
-  record: SessionRecord,
-  plan: DeliveryPlan,
-  next: string,
-  base: string,
-  progress: Progress,
-  env: NodeJS.ProcessEnv,
-  approval?: Event,
-) {
-  env = { ...env, GIT_NO_REPLACE_OBJECTS: "1" };
-  const original = approval?.plan as DeliveryPlan | undefined;
-  const mechanicalSync =
-    !!plan.localBranch &&
-    mechanicalBaseSync(
-      plan.repo,
-      original?.head ?? plan.head,
-      next,
-      base,
-      typeof approval?.base === "string" ? approval.base : null,
-      env,
-    );
-  record.worktree!.head = next;
-  if (record.copy?.head === plan.head) record.copy.head = next;
-  saveRecord(dir, record);
-  checkTree({ ...plan, head: next }, env);
-  if (
-    repoGit(record.worktree!.path, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], env)
-      .status !== 1
-  )
-    throw failure(4, "衝突解消中です");
-  progress(approval && mechanicalSync ? "checks" : "review", {
-    syncedFrom: plan.head,
-    syncedHead: next,
-    base,
-    mechanicalSync,
-    ...(approval &&
-      !mechanicalSync && { invalidated: true, reason: "統合結果が承認した変更と異なります" }),
-  });
-}
-
 // reviewHook owns the first return. A later base advance must not require a new
 // worker turn just to trigger that hook again. Both automatic paths hold the worker lock.
 function returnLateConflict(
@@ -642,6 +601,60 @@ function returnLateConflict(
   });
 }
 
+function finishSync(
+  dir: string,
+  record: SessionRecord,
+  plan: DeliveryPlan,
+  next: string,
+  base: string,
+  progress: Progress,
+  env: NodeJS.ProcessEnv,
+  approval?: Event,
+) {
+  env = { ...env, GIT_NO_REPLACE_OBJECTS: "1" };
+  const original = approval?.plan as DeliveryPlan | undefined;
+  const mechanicalSync =
+    !!plan.localBranch &&
+    mechanicalBaseSync(
+      plan.repo,
+      original?.head ?? plan.head,
+      next,
+      base,
+      typeof approval?.base === "string" ? approval.base : null,
+      env,
+    );
+  record.worktree!.head = next;
+  if (record.copy?.head === plan.head) record.copy.head = next;
+  saveRecord(dir, record);
+  checkTree({ ...plan, head: next }, env);
+  if (
+    repoGit(record.worktree!.path, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], env)
+      .status !== 1
+  )
+    throw failure(4, "衝突解消中です");
+  progress(approval && mechanicalSync ? "checks" : "review", {
+    syncedFrom: plan.head,
+    syncedHead: next,
+    base,
+    mechanicalSync,
+    ...(approval &&
+      !mechanicalSync && { invalidated: true, reason: "統合結果が承認した変更と異なります" }),
+  });
+}
+
+// A reviewed head with no stop reason is what the person sees in the approval item.
+// A stop after approval (conflict, failed integration check) carries a reason and
+// lets the next preview integrate the default branch again.
+export function awaitingApproval(view: ThreadView, plan: DeliveryPlan) {
+  const delivery = view.delivery;
+  return (
+    !!plan.localBranch &&
+    delivery?.stage === "review" &&
+    !delivery.reason &&
+    delivery.review?.head === plan.head
+  );
+}
+
 // Refresh the candidate before showing it for a new approval.
 export function prepareDelivery(
   dir: string,
@@ -671,6 +684,20 @@ export function prepareDelivery(
     let plan = deliveryPlan(dir, project, thread, env);
     const record = readRecord(dir, view.casmId);
     if (plan.intermediate) return prepared(plan);
+    // Check for conflicts even while the reviewed head is waiting for approval.
+    // Only a clean integration is deferred until after approval.
+    const checkedBase =
+      speculative && record.worktree && !record.cloud
+        ? latestBase(plan.repo, plan.defaultBranch, env)
+        : undefined;
+    if (checkedBase) {
+      const fork = git(plan.repo, ["merge-base", checkedBase, plan.head], env);
+      const conflicts = mergeConflicts(plan.repo, fork, checkedBase, plan.head, env);
+      if (conflicts) {
+        returnLateConflict(dir, project, view, record, plan, checkedBase, conflicts, env, false);
+        throw new DeliveryDeferred("衝突の確認を待っています");
+      }
+    }
     if (record.cloud && !record.worktree) fetchCloud(plan, plan.branch, plan.head, env);
     if (record.worktree && plan.cloudSource && record.worktree.base !== plan.cloudSource.head) {
       const tree = record.worktree;
@@ -688,18 +715,13 @@ export function prepareDelivery(
       saveRecord(dir, record);
       plan = deliveryPlan(dir, project, thread, env);
     }
+    // The person approves the head the coordinator reviewed. Integrating the default
+    // branch waits until after approval (manualMergeReady) so the item is not withdrawn.
+    if (awaitingApproval(threadView(dir, project, thread), plan)) return prepared(plan);
     checkTree(plan, env);
-    const base = latestBase(plan.repo, plan.defaultBranch, env);
+    const base = checkedBase ?? latestBase(plan.repo, plan.defaultBranch, env);
     if (ancestor(plan.repo, plan.head, base, env) || ancestor(plan.repo, base, plan.head, env))
       return prepared(plan);
-    if (speculative && record.worktree && !record.cloud) {
-      const fork = git(plan.repo, ["merge-base", base, plan.head], env);
-      const conflicts = mergeConflicts(plan.repo, fork, base, plan.head, env);
-      if (conflicts) {
-        returnLateConflict(dir, project, view, record, plan, base, conflicts, env, false);
-        throw new DeliveryDeferred("衝突の確認を待っています");
-      }
-    }
     updateWorktree(
       dir,
       thread,

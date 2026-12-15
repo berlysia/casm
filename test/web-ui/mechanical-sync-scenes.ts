@@ -104,6 +104,7 @@ export async function showInheritedPreview(page: Page, screen: keyof typeof scre
   await page.goto(secure + "/#/p/" + project + (list ? "/decisions" : "/t/" + id));
   if (!list) await page.locator(".pane-sub").getByRole("tab", { name: "採否・終了" }).click();
   const area = page.locator(list ? ".decision-list" : ".pane-sub .merge-box");
+  // The open card's summary button can carry the same words, so match the button exactly.
   await area.getByRole("button", { name: "納品案を確認", exact: true }).click();
   const approve = area.getByRole("button", { name: "main に納品して枝を消す" }).first();
   await expect(approve).toBeEnabled();

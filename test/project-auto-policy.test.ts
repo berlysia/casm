@@ -199,10 +199,10 @@ test("automatic delivery rechecks an integrated head and serializes approvals th
   assert.equal(w.events().filter((e) => e.kind === "delivery.approved").length, 1);
 });
 
-for (const mode of ["auto", "manual", "exhausted"] as const) {
+for (const mode of ["auto", "manual", "awaiting approval", "exhausted"] as const) {
   test("a conflict after the review report returns once without publishing: " + mode, async (t) => {
     const w = await fixture(t);
-    if (mode !== "manual") enableAuto(w);
+    if (mode === "auto" || mode === "exhausted") enableAuto(w);
     if (mode === "exhausted") {
       for (let i = 0; i < 2; i++) {
         const message = append(w.dir, "demo", {
@@ -230,9 +230,23 @@ for (const mode of ["auto", "manual", "exhausted"] as const) {
       casmId: w.casmId,
       turn: w.view().turns,
     });
+    if (mode === "awaiting approval") {
+      append(w.dir, "demo", {
+        kind: "thread.reviewed",
+        origin: "agent",
+        from: "coord",
+        thread: w.thread,
+        head: w.tree.head,
+        checks: "ready",
+      });
+      assert.equal(w.view().delivery?.review?.head, w.tree.head);
+      const policy = policyOf(readConfig(w.dir, "demo"));
+      assert.equal(decisionsOf(w.events(), [w.view()], policy).counts.delivery, 1);
+    }
     const base = w.advance("out.txt");
     w.run();
     w.run();
+    assert.ok(!w.events().some((e) => e.kind === "delivery.approved"));
     if (mode === "exhausted") {
       const stopped = w.events().filter((e) => e.stage === "stopped");
       assert.equal(stopped.length, 1);
