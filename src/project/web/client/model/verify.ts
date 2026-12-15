@@ -10,10 +10,13 @@ type VerifySummary = {
 export function verifySummary({
   verify,
   verifyCommand,
-}: Pick<ThreadResponse, "verify" | "verifyCommand">): VerifySummary | null {
+  verifyWaiting,
+}: Pick<ThreadResponse, "verify" | "verifyCommand" | "verifyWaiting">): VerifySummary | null {
   if (!verifyCommand) return null;
   const commit = verify?.commit ? `（${verify.commit.slice(0, 7)}）` : "";
   const command = clip(verify?.command ?? verifyCommand, 48);
+  if (verifyWaiting && verify?.state !== "running")
+    return { tone: "pending", text: `確認待ち　${command}　${verifyWaiting}` };
   if (!verify) return { tone: "pending", text: `確認待ち　${command}` };
   if (verify.state === "running") return { tone: "pending", text: `確認中　${command}${commit}` };
   if (verify.state === "passed") return { tone: "ok", text: `確認 通過　${command}${commit}` };

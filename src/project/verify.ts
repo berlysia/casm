@@ -6,6 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { approvedDelivery } from "./delivery-state.ts";
+import { hostCheckGate, hostCheckKey, hostCheckStarted, withHostCheckLock } from "./host-check.ts";
 import { FILE_BYTES, putVerifyScreenshot, rasterMime } from "./files.ts";
 import { git } from "./git.ts";
 import { threadView } from "./thread.ts";
@@ -112,6 +113,21 @@ function headOf(path: string): string | null {
   return /^[0-9a-f]{40,64}$/.test(head) ? head : null;
 }
 
+// The thread's latest wait for the host check slot, until a check starts or is skipped.
+export function verifyWaitOf(events: Event[], thread: string): Event | null {
+  const waiting = events.findLast((e) => e.kind === "verify.waiting" && e.about === thread);
+  if (!waiting) return null;
+  const later = events.some(
+    (e) =>
+      e.seq > waiting.seq &&
+      e.about === thread &&
+      (e.kind === "verify.started" || e.kind === "verify.skipped"),
+  );
+  return later ? null : waiting;
+}
+
+// Start the check when the host slot is free. Otherwise record once why it waits and let the
+// next sweep ask again. A lazy commit (the merge to verify) is built only once the slot is granted.
 function startVerify(
   dir: string,
   env: NodeJS.ProcessEnv,
@@ -119,32 +135,62 @@ function startVerify(
   thread: string,
   verify: VerifyConfig,
   cwd: string,
-  commit: string,
+  commit: string | (() => string),
   context: { approval: number; base?: string; tree?: string } | { holdForReview: boolean },
-) {
-  const child = spawn(process.execPath, [cliPath, "__verify", dir, project, thread], {
-    shell: false,
-    detached: true,
-    cwd,
-    env,
-    stdio: "ignore",
+): boolean {
+  const approval = "approval" in context ? context.approval : undefined;
+  const kind = approval === undefined ? "review" : "approved";
+  const key = hostCheckKey(dir, project, thread, kind);
+  return withHostCheckLock(dir, () => {
+    const reason = hostCheckGate(dir, key, kind);
+    if (reason !== null) {
+      appendEvents(dir, project, (events) => {
+        const prior = verifyWaitOf(events, thread);
+        return prior && prior.approval === approval
+          ? []
+          : [
+              {
+                kind: "verify.waiting",
+                origin: "hub",
+                thread: COORD,
+                about: thread,
+                ...(approval !== undefined && { approval }),
+                reason,
+              },
+            ];
+      });
+      return false;
+    }
+    const target = typeof commit === "string" ? commit : commit();
+    const child = spawn(process.execPath, [cliPath, "__verify", dir, project, thread], {
+      shell: false,
+      detached: true,
+      cwd,
+      env,
+      stdio: "ignore",
+    });
+    child.on("error", () => {
+      // A child that never ran is closed as interrupted on the next sweep.
+    });
+    const pid = child.pid ?? null;
+    child.unref();
+    hostCheckStarted(key);
+    appendEvents(dir, project, () => [
+      {
+        kind: "verify.started",
+        origin: "hub",
+        thread: COORD,
+        about: thread,
+        commit: target,
+        command: verify.command.join(" "),
+        commandKey: verifyKey(verify),
+        ...context,
+        pid,
+        pidStart: pid === null ? null : processStart(pid),
+      },
+    ]);
+    return true;
   });
-  const pid = child.pid ?? null;
-  child.unref();
-  appendEvents(dir, project, () => [
-    {
-      kind: "verify.started",
-      origin: "hub",
-      thread: COORD,
-      about: thread,
-      commit,
-      command: verify.command.join(" "),
-      commandKey: verifyKey(verify),
-      ...context,
-      pid,
-      pidStart: pid === null ? null : processStart(pid),
-    },
-  ]);
 }
 
 export function needsVerifyApproval(view: ThreadView, config: ProjectConfig, events: Event[]) {
@@ -186,11 +232,12 @@ export function approvedHeadVerify(
     if (!finished) return "running";
     return finished.ok ? "passed" : "承認した作業枝のホスト検査に失敗しました";
   }
-  if (verifyOf(events, thread)?.state !== "running")
-    startVerify(dir, env, project, thread, verify, plan.repo, plan.head, {
-      approval: approval.seq,
-    });
-  return "running";
+  if (verifyOf(events, thread)?.state === "running") return "running";
+  return startVerify(dir, env, project, thread, verify, plan.repo, plan.head, {
+    approval: approval.seq,
+  })
+    ? "running"
+    : "waiting";
 }
 
 // Check the merge tree in an isolated checkout. The durable receipt binds the command
@@ -230,19 +277,20 @@ export function integrationVerify(
     if (!finished) return "running";
     return finished.ok ? "passed" : "納品先との統合結果が verify に失敗しました";
   }
-  if (verifyOf(events, thread)?.state !== "running") {
-    const commit = git(
+  if (verifyOf(events, thread)?.state === "running") return "running";
+  const commit = () =>
+    git(
       plan.repo,
       ["commit-tree", tree, "-p", base, "-p", plan.head, "-m", "Verify delivery " + thread],
       env,
     );
-    startVerify(dir, env, project, thread, verify, plan.repo, commit, {
-      approval: approval.seq,
-      base,
-      tree,
-    });
-  }
-  return "running";
+  return startVerify(dir, env, project, thread, verify, plan.repo, commit, {
+    approval: approval.seq,
+    base,
+    tree,
+  })
+    ? "running"
+    : "waiting";
 }
 
 // Hub step: start the check for each review_ready worktree thread whose branch head has not been
