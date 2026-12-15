@@ -88,10 +88,52 @@ test("decision rows, summary, signed policy scope and replay", async (t) => {
   const thread = "t-12345678";
   append(box.dir, "demo", { kind: "thread.created", origin: "human", thread, mode: "worktree" });
   const path = base + "threads/" + thread + "/hold";
-  const held = await webJson(server, path, { hold: true, reason: "画像" });
+  const setHold = async (reason?: string) => {
+    const { challenge } = await webJson(server, path + "-challenge", { hold: true, reason });
+    return webJson(server, path, { hold: true, credential: auth.assert(challenge) });
+  };
+  // The tailnet login alone cannot set a hold: a same-host worker reaching the page through
+  // Tailscale Serve passes those checks.
+  const before = readEvents(box.dir, "demo").length;
+  await assert.rejects(webJson(server, path, { hold: true, reason: "画像" }), /passkey/i);
+  // A challenge for another thread, or a release challenge, does not set this hold.
+  append(box.dir, "demo", {
+    kind: "thread.created",
+    origin: "human",
+    thread: "t-87654321",
+    mode: "worktree",
+  });
+  const other = await webJson(server, base + "threads/t-87654321/hold-challenge", { hold: true });
+  await assert.rejects(
+    webJson(server, path, { hold: true, credential: auth.assert(other.challenge) }),
+    /another thread/,
+  );
+  await assert.rejects(
+    webJson(server, path + "-challenge", { hold: true, reason: "" }),
+    /1〜500 字/,
+  );
+  assert.equal(readEvents(box.dir, "demo").length, before + 1);
+  // The signed reason is recorded; a reason in the answer body is ignored.
+  const { challenge: signedSet } = await webJson(server, path + "-challenge", {
+    hold: true,
+    reason: "画像",
+  });
+  const held = await webJson(server, path, {
+    hold: true,
+    reason: "差し替え",
+    credential: auth.assert(signedSet),
+  });
+  const heldEvent = readEvents(box.dir, "demo").find((e) => e.seq === held.seq)!;
+  assert.equal(heldEvent.reason, "画像");
+  assert.equal(heldEvent.assurance, "passkey");
+  assert.equal(heldEvent.by, "owner");
+  await assert.rejects(
+    webJson(server, path, { hold: true, credential: auth.assert(signedSet) }),
+    /not live/,
+  );
   await assert.rejects(webJson(server, path, { hold: false }), /credential|passkey|challenge/i);
   const release = await webJson(server, path + "-challenge", { seq: held.seq });
-  await webJson(server, path, { hold: true, reason: "再確認" });
+  await setHold("再確認");
   await assert.rejects(
     webJson(server, path, { hold: false, credential: auth.assert(release.challenge) }),
     /指定が変わりました/,

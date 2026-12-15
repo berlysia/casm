@@ -1,4 +1,4 @@
-import { recordHold } from "../hold.ts";
+import { holdReason, recordHold } from "../hold.ts";
 import { webUpgrade } from "./upgrade.ts";
 import { controlQueue, queueAction } from "../reroute.ts";
 import { changeMessage } from "../queue-control.ts";
@@ -938,6 +938,13 @@ export async function createWebHandler(
       run: ([name, thread], { body }) => {
         const p = project(name!);
         const id = checkThread(thread!, false);
+        // Setting a hold is signed too: a same-host process reaching the page through Tailscale
+        // Serve passes the tailnet checks, and must not stop automatic delivery in the person's name.
+        if (body.hold === true)
+          return issue({
+            kind: "hold.set", project: p, projectId: readConfig(dir, p).projectId,
+            thread: id, reason: holdReason(body.reason) ?? null,
+          });
         const held = threadView(dir, p, id).deliveryHold;
         if (!held || body.seq !== held.seq) throw failure(4, "納品前確認の指定が変わりました");
         return issue({
@@ -952,9 +959,13 @@ export async function createWebHandler(
       run: ([name, thread], { login, body }) => {
         const p = project(name!);
         if (body.hold === true) {
-          const event = recordHold(dir, p, thread!, true, body.reason, {
-            assurance: "tailnet", by: login,
+          const { bound, challenge, proof } = approve(body, "hold.set", (candidate) => {
+            if (candidate.project !== p || candidate.thread !== thread)
+              throw new WebAuthnError("challenge was issued for another thread");
           });
+          consume(challenge);
+          const event = recordHold(dir, p, bound.thread, true, bound.reason ?? undefined,
+            { ...proof, assurance: "passkey", by: login }, bound);
           return { seq: event.seq, hold: true };
         }
         if (body.hold !== false) throw failure(2, "Expected a boolean hold");

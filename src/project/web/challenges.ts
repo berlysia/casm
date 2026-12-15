@@ -24,6 +24,7 @@ export type Bound =
       input: import("../types.ts").QueueAction;
     }
   | { kind: "hold.release"; project: string; projectId: string; thread: string; seq: number }
+  | { kind: "hold.set"; project: string; projectId: string; thread: string; reason: string | null }
   | { kind: "hub.start" }
   | { kind: "coordinator.renew"; project: string; casmId: string }
   | { kind: "system.upgrade"; plan: import("./upgrade.ts").Plan; opId: string }
