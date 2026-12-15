@@ -20,6 +20,7 @@ import {
   retryProblem,
   verifyKey,
   verifyOf,
+  verifyPriorityOf,
 } from "../src/project/verify.ts";
 import { requireRecord } from "../src/run.ts";
 import { readRecord, saveRecord } from "../src/state.ts";
@@ -170,6 +171,36 @@ test("a retry is pending until a check starts after it, and only for its commit 
     { seq: 4, kind: "verify.started", about: "t-00000001", commit: HEAD, commandKey: KEY },
   ] as unknown as Event[];
   assert.equal(pendingRetry(taken, "t-00000001", HEAD, KEY), null);
+});
+
+test("one started check takes both a retry and a move to the front of the queue", () => {
+  // The coordinator moves the thread to the front and asks for a retry of its failed check.
+  const asked = [
+    ...failedCheck(),
+    ev(3, "verify.prioritize", { origin: "agent", thread: "t-00000001", reason: "急ぎ" }),
+    retried(4),
+  ];
+  // Both stay open while the check waits, so the retry runs with the front place.
+  assert.equal(verifyPriorityOf(asked)?.seq, 3);
+  assert.equal(pendingRetry(asked, "t-00000001", HEAD, KEY)?.seq, 4);
+  // Moving to the front records no wait, so it never blocks the retry.
+  assert.equal(typeof retryProblem(asked.slice(0, 3), view(), HEAD, HEAD, CONFIG), "object");
+  // The retried run starts once and closes both; neither carries over to a later check.
+  const started = [
+    ...asked,
+    ev(5, "verify.started", { about: "t-00000001", commit: HEAD, commandKey: KEY, retry: 4 }),
+  ];
+  assert.equal(verifyPriorityOf(started), null);
+  assert.equal(pendingRetry(started, "t-00000001", HEAD, KEY), null);
+  // The same holds in the other order: a retry asked first, then the move to the front.
+  const reversed = [
+    ...failedCheck(),
+    retried(3),
+    ev(4, "verify.prioritize", { origin: "agent", thread: "t-00000001", reason: "急ぎ" }),
+    ev(5, "verify.started", { about: "t-00000001", commit: HEAD, commandKey: KEY, retry: 3 }),
+  ];
+  assert.equal(verifyPriorityOf(reversed), null);
+  assert.equal(pendingRetry(reversed, "t-00000001", HEAD, KEY), null);
 });
 
 test("the same failed result never returns the thread twice; the coordinator decides instead", () => {

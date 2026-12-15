@@ -688,6 +688,8 @@ function threadEvent(
           "ok",
         ),
       ];
+    case "verify.prioritize":
+      return [divider(event, "調整役が検査を先頭に回しました" + reasonSuffix(event))];
     case "thread.closed":
       if (event.handedTo)
         return [
