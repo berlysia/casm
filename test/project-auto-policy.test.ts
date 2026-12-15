@@ -542,6 +542,29 @@ test("worker hold excludes its own reviewed delivery from auto and tells the coo
   assert.match(decision?.reason ?? "", /スレッドからの申請.*配色を確認/);
 });
 
+test("worker hold preserves a pending release and cannot block auto after release", async (t) => {
+  const { ingestLive } = await import("../src/project/ingest.ts");
+  const { recordHold } = await import("../src/project/hold.ts");
+  const w = await fixture(t);
+  enableAuto(w);
+  const held = recordHold(w.dir, "demo", w.thread, true, "本人の指定", { assurance: "tty" });
+  const signed = { seq: held.seq, projectId: readConfig(w.dir, "demo").projectId! };
+  const request = () => {
+    const record = readRecord(w.dir, w.casmId);
+    const line = '@casm {"kind":"hold.request","reason":"上書き"}';
+    assert.ok(ingestLive(w.dir, record, line, false, { bytes: 0, lines: 0 }, new Map()));
+    assert.equal(w.events().at(-1)?.kind, "delivery.hold.refused");
+  };
+  request();
+  assert.equal(w.view().deliveryHold?.seq, held.seq);
+  assert.equal(w.view().deliveryHold?.reason, "本人の指定");
+  recordHold(w.dir, "demo", w.thread, false, undefined, { assurance: "passkey" }, signed);
+  request();
+  assert.equal(w.view().deliveryHold, null);
+  w.run();
+  assert.equal(w.view().state, "done");
+});
+
 test("worker hold rejects explicit targets, impersonation and release without changing the hold", async (t) => {
   const { ingestLive } = await import("../src/project/ingest.ts");
   const w = await fixture(t, '@casm {"kind":"hold.request","reason":"画像"}\n');

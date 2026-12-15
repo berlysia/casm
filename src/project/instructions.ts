@@ -34,7 +34,7 @@ ${FEEDBACK}
 - {"kind":"post","text":"結果や途中経過の要約（8000 字まで）"}
 - 途中で止まるときは {"kind":"state","state":"blocked","waitFor":"t-0123abcd","reason":"撮影結果を待っています"} のように waitFor で同じプロジェクトの待ち先を指定する。自分や循環する相手は指定しない。調整役は coordinator、hub の処理は hub、外部処理は external、不明なら unknown。本人の設定や承認だけを待つ場合は human とし、reason に残る操作を書く。人の判断には ask（質問文は300文字以内）を使い、回答を待つ必要がある場合だけ停止する。待ち先の成果は調整役が確認して渡す。
 - {"kind":"progress","items":[{"text":"手順","status":"done|doing|todo"}]}
-- 納品前に本人に見てほしいときは review_ready より先に {"kind":"hold.request","reason":"配色を本人に確認してほしい"} を出す。理由は必須（1〜500字の1行）。対象は自分の案件だけで、thread は書かない。ask だけでは納品前確認にならない。申請すると自動承認から外れる。本人が承認済みの納品は止まらず、解除は本人だけができる。
+- worktree のスレッドだけが納品前確認を申請できる。納品前に本人に見てほしいときは review_ready より先に {"kind":"hold.request","reason":"配色を本人に確認してほしい"} を出す。理由は必須（1〜500字の1行）。対象は自分の案件だけで、thread は書かない。指定中は上書きできず、本人の解除後は同じ案件に再申請できない。さらに確認が必要なら ask で相談する。ask だけでは納品前確認にならない。申請すると自動承認から外れる。本人が承認済みの納品は止まらず、解除は本人だけができる。
 - {"kind":"ask","question":"問い","options":[{"label":"選択肢（40 字まで）","consequence":"選んだときに起きること"}],"recommended":0,"irreversible":false}（質問は1〜300文字、2〜4 択、説明は1〜200文字、recommended は 0 始まり。irreversible は省略すると false）
 - {"kind":"state","state":"review_ready|blocked|failed","reason":"理由"}
 - {"kind":"memory.propose","topic":"slug","op":"replace|append","text":"記憶の本文（4096 バイトまで）","why":"残す理由"}（hub がプロジェクトの記憶にそのまま書く。外部を読んだターンの提案には印が付く。誤りは人が後から直す）

@@ -26,10 +26,24 @@ export function holdEvents(
     | { origin: "agent"; from: string; casmId: string; turn: number }
     | { origin: "human"; proof: Proof },
 ): NewEvent[] {
-  checkOpen(events, thread);
+  const created = checkOpen(events, thread);
   if (actor.origin === "agent" && actor.from !== COORD) {
     if (actor.from !== thread) throw failure(2, "自分の案件だけ申請できます");
     if (reason === undefined) throw failure(2, "申請には理由が必要です");
+    if (created.mode !== "worktree") throw failure(2, "worktree のスレッドだけ申請できます");
+    const last = events.findLast((e) => e.thread === thread && e.kind === "delivery.hold");
+    // A protocol rejection would itself block automatic delivery even after release.
+    if (last)
+      return [
+        {
+          ...actor,
+          kind: "delivery.hold.refused",
+          thread,
+          reason: last.hold
+            ? "納品前確認はすでに指定されています"
+            : "本人が納品前確認を解除したため再申請できません",
+        },
+      ];
   }
   const approval = approvedDelivery(events, thread);
   if (
@@ -67,11 +81,10 @@ export function holdEvents(
 
 function checkOpen(events: Event[], thread: string) {
   checkThread(thread, false);
-  if (
-    !events.some((e) => e.thread === thread && e.kind === "thread.created") ||
-    events.some((e) => e.thread === thread && e.kind === "thread.closed")
-  )
+  const created = events.find((e) => e.thread === thread && e.kind === "thread.created");
+  if (!created || events.some((e) => e.thread === thread && e.kind === "thread.closed"))
     throw failure(2, "Expected an open thread");
+  return created;
 }
 
 export function recordHold(

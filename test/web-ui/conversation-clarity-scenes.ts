@@ -111,6 +111,10 @@ export async function openScene(page: Page, path = "") {
       event(3, "thread.created", { thread: runningId, agent: "codex" }),
       event(10, "thread.base", { thread: runningId, targetRef: "refs/heads/main", origin: "hub" }),
       event(11, "thread.started", { thread: runningId, origin: "hub" }),
+      event(13, "delivery.hold.refused", {
+        thread: runningId,
+        reason: "納品前確認はすでに指定されています",
+      }),
     ]),
   });
   await page.goto(workspace + path);
@@ -156,6 +160,7 @@ export const scenes: Scene[] = [
     path: "/t/" + runningId,
     take: async (page) => {
       const pane = subPane(page);
+      await expect(pane.getByText(/申請を受け付けませんでした.*すでに指定/)).toBeVisible();
       await pane.getByRole("tab", { name: /^差分/ }).click();
       await expect(pane.getByText("納品前確認を指定中（スレッドからの申請）")).toBeInViewport(whole);
       await expect(pane.getByText("画面を本人が確認してから納品")).toBeInViewport(whole);

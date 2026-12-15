@@ -44,6 +44,7 @@ export const KNOWN = new Set([
   "policy.changed",
   "verify.changed",
   "delivery.hold",
+  "delivery.hold.refused",
   "delivery.publishing",
   "delivery.gate",
   "project.archived",

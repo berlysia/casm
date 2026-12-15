@@ -280,6 +280,8 @@ function eventSummary(event: Event): string {
       return `${field("about")} ${field("card")}`;
     case "card.answered":
       return `${field("card")} ${field("option")}（${field("label")}）`;
+    case "delivery.hold.refused":
+      return "納品前確認の申請を拒否　" + field("reason");
     case "delivery.hold":
       return (
         (event.hold ? "納品前確認（" + holdSource(event) + "）" : "納品前確認を解除") +
