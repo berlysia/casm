@@ -2,7 +2,13 @@
 // while the turn runs (stage 2) and again from the final result; a line already taken live is
 // skipped at the end. The final read happens before the record is saved as finished, so the
 // ledger never lags a finished turn even without a hub.
-import { checkHandoff, handoffDeadline, handoffs, linkProblem } from "./handoff.ts";
+import {
+  checkHandoff,
+  handoffDeadline,
+  handoffNext,
+  handoffs,
+  linkProblem,
+} from "./handoff.ts";
 import { feedbackReceipt } from "./feedback.ts";
 import { readOperation } from "./shared-read.ts";
 import { queueOperation, queueAction } from "./reroute.ts";
@@ -272,7 +278,7 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
           context.releases,
           (context.handoffDeadline ??= handoffDeadline()),
         );
-        if (problem) return problem;
+        if (problem) return handoffNext(problem);
         return {
           ...handoffNotice(context),
           kind: "thread.closed",
