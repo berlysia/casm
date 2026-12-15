@@ -182,6 +182,7 @@ test("a review tells of a tainted image older than the four it attached", (t) =>
   const recent = [1, 2, 3, 4, 5].map(() => shelve(box.dir, clean, "hub"));
   const request = say({
     kind: "thread.new",
+    routeReason: "テスト",
     agent: "codex",
     title: "レビュー",
     brief: "読む",
