@@ -45,6 +45,8 @@ import {
 } from "../human.ts";
 import { deleteTopic, topicSnapshot, topicEntries } from "../memory.ts";
 import { verifyConfig, verifyOf } from "../verify.ts";
+import { pendingSummary } from "../thread-state.ts";
+import type { ThreadView } from "../types.ts";
 import { projectDiagnostics } from "../diagnostics.ts";
 import { recordRenew } from "../coordinator.ts";
 import { decisionsOf, deliveryAutomation, isOpen } from "../derive.ts";
@@ -427,6 +429,13 @@ export async function createWebHandler(
       ...(effort && { coordinatorEffort: effort }),
     };
   }
+  function pendingReasons(p: string, events: ReturnType<typeof readEvents>, views: ThreadView[]) {
+    let diagnostics: ReturnType<typeof projectDiagnostics> | undefined;
+    return (view: ThreadView) => {
+      diagnostics ??= projectDiagnostics(dir, p, events, views);
+      return pendingSummary(view, diagnostics.threads[view.thread]?.block);
+    };
+  }
   const system = () => systemStatus(dir, options.sourceRoot);
   const routes: Route[] = [
     {
@@ -436,13 +445,15 @@ export async function createWebHandler(
         const p = project(name!);
         const events = readEvents(dir, p);
         const wait = hubRuntime(dir)?.sshWait;
+        const views = allThreads(dir, p, events);
         const result = decisionsOf(
           events,
-          allThreads(dir, p, events),
+          views,
           policyOf(readConfig(dir, p)),
           wait?.state.locked
             ? { operations: wait.operations[p] ?? [], command: wait.state.command }
             : null,
+          pendingReasons(p, events, views),
         );
         return resource === "decisions/summary"
           ? { counts: result.counts, cursor: result.cursor }
@@ -732,6 +743,7 @@ export async function createWebHandler(
         const threads = allThreads(dir, p, all);
         const mode = policyOf(metadata).delivery.mode;
         const authorized = autoAuthorized(metadata, all);
+        const pending = pendingReasons(p, all, threads);
         for (const view of threads) {
           if (!view.delivery || metadata.archivedAt) continue;
           view.delivery.automation = deliveryAutomation(
@@ -740,6 +752,7 @@ export async function createWebHandler(
             mode,
             authorized,
             mode === "auto" && verifyOf(all, view.thread)?.state === "running",
+            pending,
           );
         }
         return {

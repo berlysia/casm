@@ -254,6 +254,7 @@ for (const [gate, expected] of [
     });
     const reason = decisionsOf(w.events(), [w.view()], policy).items[0]!.reason;
     assert.match(reason, expected);
+    if (gate === "mail") assert.match(reason, /未配達.*本人.*「wait」/);
     assert.deepEqual(deliveryAutomation(w.events(), w.view(), "auto", true, false), {
       state: "excluded",
       reason,

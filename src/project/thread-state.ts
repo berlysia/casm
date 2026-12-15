@@ -1,5 +1,6 @@
 import type { Event, ThreadState, ThreadView } from "./types.ts";
 import type { DiagnosticBlock, ThreadDisplay } from "./web/types.ts";
+import { externalSender } from "./message-source.ts";
 
 export function holdSource(hold: { origin: Event["origin"]; from?: unknown }) {
   if (hold.origin === "human") return "本人が指定";
@@ -507,6 +508,66 @@ function passiveWait(view: ThreadView): [keyof typeof WAIT_LABELS, string] {
   return ["thread_wait", name + "は" + status + "です。" + next];
 }
 
+export const pendingAnswerNotice = "回答を受け付けました。再回答は不要です。";
+
+const pendingLabels: Record<string, string> = {
+  "card.answered": "カードへの回答",
+  "card.relayed": "カードへの回答の転送",
+  "preview.finished": "撮影結果",
+  "verify.finished": "検査結果",
+  "verify.skipped": "検査の省略",
+  "delivery.progress": "納品状況",
+  "protocol.rejected": "送信内容の修正依頼",
+  "thread.refused": "起票の見送り",
+  "thread.closed": "スレッドの終了",
+  "thread.handoff": "引き継ぎ",
+  "coordination.check": "調整の依頼",
+  "review.images.skipped": "画像の添付見送り",
+  report: "作業報告",
+  message: "メッセージ",
+};
+
+export function pendingPreview(event: Event) {
+  const sender =
+    event.origin === "human"
+      ? "本人"
+      : event.origin === "hub"
+        ? "Hub"
+        : event.from === "coord"
+          ? "調整役"
+          : typeof event.from === "string" && /^t-[0-9a-f]{8}$/.test(event.from)
+            ? event.from
+            : externalSender(event.from);
+  const text = typeof event.text === "string" ? event.text.replace(/\s+/gu, " ").trim() : "";
+  const chars = Array.from(text.slice(0, 82));
+  const excerpt = chars.length > 40 ? chars.slice(0, 40).join("") + "…" : text;
+  const date = new Date(event.at);
+  const since = Number.isNaN(date.getTime())
+    ? event.at
+    : date.toLocaleString("ja-JP", {
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+  return `${since} から · ${sender} · ${excerpt ? "「" + excerpt + "」" : (pendingLabels[event.kind] ?? "連絡")}`;
+}
+
+export function pendingSummary(view: ThreadView, block?: DiagnosticBlock | null) {
+  const first = view.undelivered[0];
+  const others = view.undelivered.length - 1;
+  if (!first) return "";
+  const why = block?.kind === "ready_soon" ? block.resolution : block?.summary;
+  return (
+    "未配達　" +
+    pendingPreview(first) +
+    (others ? ` ほか${others}件` : "") +
+    " · " +
+    (why ?? "担当の再開待ちです。")
+  );
+}
+
 export function threadDisplay(
   view: ThreadView,
   block: DiagnosticBlock | null = null,
@@ -553,7 +614,7 @@ export function threadDisplay(
   }
   if (view.undelivered.some((e) => e.kind === "card.answered")) {
     base.answer = "pending";
-    base.summary = "回答を受け付けました。スレッドへの配達待ちです。再回答は不要です。";
+    base.summary = pendingAnswerNotice + pendingSummary(view, block);
   }
   if (view.undelivered.length && !["working", "waiting"].includes(view.state))
     return delivering
@@ -562,7 +623,7 @@ export function threadDisplay(
           ...base,
           state: "resume_pending",
           label: "再開待ち",
-          summary: base.answer ? base.summary : (block?.summary ?? "入力の配達待ちです。"),
+          summary: base.answer ? base.summary : pendingSummary(view, block),
         };
   if (view.state === "working" && view.receivedAnswer && !base.answer)
     return { ...base, answer: "working", summary: "回答が届き、作業中です。" };

@@ -1,4 +1,4 @@
-import { holdSource } from "../../thread-state.ts";
+import { holdSource, pendingPreview } from "../../thread-state.ts";
 import { Fragment, useState } from "react";
 import { needsAction, shortReason } from "./model/diagnostics.ts";
 import { BookOpen, FolderOpen, ListTree } from "lucide-react";
@@ -120,6 +120,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
           <div
             className="thread-row-hint"
             data-guidance={
+              !!t.undelivered.length ||
               !!display.passiveWait ||
               display.state === "no_question" ||
               !!display.read ||
@@ -134,6 +135,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
             {[
               undelivered.total > 0 && `届け待ち ${undelivered.total} 件`,
               waits || hint,
+              !display.answer && t.undelivered[0] && pendingPreview(t.undelivered[0]),
               verifyState === "running" && block?.kind !== "verify_running" && "verify 実行中",
             ]
               .filter(Boolean)

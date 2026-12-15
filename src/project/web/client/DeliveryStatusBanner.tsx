@@ -2,7 +2,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowUpRight, ChevronDown, Clock3, Inbox, Layers, Zap } from "lucide-react";
 import { flushSync } from "react-dom";
 import { useState } from "react";
-import { requestLabels, requestNext } from "../../thread-state.ts";
+import {
+  pendingAnswerNotice,
+  pendingPreview,
+  requestLabels,
+  requestNext,
+} from "../../thread-state.ts";
 import type { ThreadView } from "../../types.ts";
 import type { DiagnosticBlock, DiagnosticsResponse } from "../types.ts";
 import { RestoreProject } from "./ProjectManagement.tsx";
@@ -365,8 +370,23 @@ export function DeliveryStatusBanner({
         display.answer === "pending") && (
         <div className="delivery-reason">
           <p>
-            <IdText text={display.summary ?? ""} />
+            <IdText
+              text={display.answer === "pending" ? pendingAnswerNotice : (display.summary ?? "")}
+            />
           </p>
+        </div>
+      )}
+      {view.undelivered.length > 0 && (
+        <div className="delivery-reason">
+          <p>{pendingPreview(view.undelivered[0]!)}</p>
+          {view.undelivered.length > 1 && (
+            <details>
+              <summary>ほか {view.undelivered.length - 1} 件の届け待ち</summary>
+              {view.undelivered.slice(1).map((item) => (
+                <p key={item.seq}>{pendingPreview(item)}</p>
+              ))}
+            </details>
+          )}
         </div>
       )}
       {blockReason}
