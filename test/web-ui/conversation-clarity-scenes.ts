@@ -111,6 +111,11 @@ export async function openScene(page: Page, path = "") {
       event(3, "thread.created", { thread: runningId, agent: "codex" }),
       event(10, "thread.base", { thread: runningId, targetRef: "refs/heads/main", origin: "hub" }),
       event(11, "thread.started", { thread: runningId, origin: "hub" }),
+      event(running.deliveryHold.seq, "delivery.hold", {
+        ...running.deliveryHold,
+        thread: runningId,
+        hold: true,
+      }),
       event(13, "delivery.hold.refused", {
         thread: runningId,
         reason: "納品前確認はすでに指定されています",
@@ -200,7 +205,7 @@ export const scenes: Scene[] = [
     },
   },
   {
-    label: "1440px　出来事の行（以前は内部のイベント名）",
+    label: "1440px　作業開始と納品前確認の申請受理・拒否",
     width: 1440,
     height: 844,
     path: "/t/" + runningId,
@@ -210,7 +215,7 @@ export const scenes: Scene[] = [
     },
   },
   {
-    label: "390px　ヘッダーとタブ、出来事の行",
+    label: "390px　ヘッダーとタブ、納品前確認の申請受理・拒否",
     width: 390,
     height: 844,
     path: "/t/" + runningId,
@@ -258,7 +263,12 @@ async function showConversation(page: Page) {
 async function showEvents(page: Page) {
   await expect(subPane(page).getByText("作業を開始しました", { exact: true })).toBeVisible();
   await unroll(page, subPane(page));
-  for (const text of ["作業の起点を決めました: main", "作業を開始しました"])
+  for (const text of [
+    "作業の起点を決めました: main",
+    "作業を開始しました",
+    "納品前確認（スレッドからの申請）: 画面を本人が確認してから納品",
+    "納品前確認の申請を受け付けませんでした: 納品前確認はすでに指定されています",
+  ])
     await expect(subPane(page).getByText(text, { exact: true })).toBeInViewport(whole);
 }
 
