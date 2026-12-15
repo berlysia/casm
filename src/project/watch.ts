@@ -5,7 +5,7 @@ import { projectDiagnostics } from "./diagnostics.ts";
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { isMissing, privateRead, processMatches } from "../state.ts";
+import { isMissing, privateRead, lockOwnerAlive } from "../state.ts";
 import { sanitize } from "./protocol.ts";
 import { answer, say } from "./human.ts";
 import type { Tty } from "./human.ts";
@@ -34,7 +34,7 @@ export function isHubRunning(dir: string): boolean {
       owner.pid > 0 &&
       "start" in owner &&
       typeof owner.start === "string" &&
-      processMatches(owner.pid, owner.start)
+      lockOwnerAlive(owner.pid, owner.start)
     );
   } catch (error) {
     // The lock can disappear or still be empty while the hub starts.

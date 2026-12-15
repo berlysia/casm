@@ -26,7 +26,7 @@ export const human = { stdin: true, stderr: true };
 export const noTty = { stdin: false, stderr: false };
 import { sessions } from "../src/run.ts";
 import { sleep } from "../src/proc.ts";
-import { processMatches } from "../src/state.ts";
+import { lockOwnerAlive } from "../src/state.ts";
 // A worker saves its record as finished before it drops its session lock, so a resume right
 // after the status changes can still find the lock held (exit 4) and the hub skips that sweep.
 function lockHeld(dir: string): boolean {
@@ -42,7 +42,7 @@ function lockHeld(dir: string): boolean {
         pid: number;
         start: string | null;
       };
-      return processMatches(owner.pid, owner.start);
+      return lockOwnerAlive(owner.pid, owner.start);
     } catch {
       return false;
     }
