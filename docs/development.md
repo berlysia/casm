@@ -36,6 +36,11 @@ node --import ./test/sandbox-process.ts --test --test-timeout=60000 test/project
 
 2 番目のコマンドは、macOS が `/bin/ps` の起動を拒んだ場合だけ、偽の worker などの開始時刻と状態を調べる呼び出しをモックに差し替えます。PID の存在を確認し、同じ PID には同じ開始時刻を返します。PID の再利用やゾンビは区別できません。プロセスの識別や停止を検証するテスト、ホスト検査、実際のセッションにはこのモックを使いません。
 
+- モックは hub や偽の worker を起動するテストに使います。ロックやプロセスの識別・停止を確かめるテスト（1 番目の例）はモックなしで走らせます。
+- hub を起動するテストは長いので、`--test-timeout=60000` を付けます（`pnpm run test` と同じ値です）。
+- `/bin/ps` が拒まれているのにモックを読み込まずに走らせると、`test/helpers.ts` の `sandbox()` が `casm test: ps is denied in this sandbox; run with node --import ./test/sandbox-process.ts --test …` と 1 行出して、そのテストファイルを止めます。モックなしで走らせるテストは `sandbox()` や `projectBox()` に `{ ps: "optional" }` を渡します。
+- `test/open-agy*.test.ts` は、モックが覆わない `ps -axo`（`test/fake-agy-stream.ts` の `processesMatching`）を呼びます。そのため sandbox では `--import` を付けても失敗します。これらのテストはホストで走らせます。
+
 ### コマンドが黙らない規則
 
 人が打ったコマンドが黙ったまま動き続け、生きているのか分からない状態を作らないための規則です。

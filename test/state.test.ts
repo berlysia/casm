@@ -139,7 +139,7 @@ test("opaque lock owners survive denied probes and expire only on ESRCH", (t) =>
   assert.equal(lockOwnerAlive(pid, start), false);
 });
 test("live owner blocks and SIGKILL owner can be reclaimed", { timeout: 5000 }, async () => {
-  const box = sandbox();
+  const box = sandbox({}, false, { ps: "optional" });
   const handle = "codex:abc";
   const child = spawn(
     process.execPath,
