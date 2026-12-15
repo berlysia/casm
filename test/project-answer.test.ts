@@ -95,6 +95,55 @@ test("option numbers start at 1 and must be in range", () => {
   }
 });
 
+test("a person answers in their own words, alone or beside an option", () => {
+  const box = projectBox();
+  try {
+    const card = seedCard(box);
+    assert.throws(() => answer(box.dir, "demo", card, null, {}, human), { exitCode: 2 });
+    assert.throws(() => answer(box.dir, "demo", card, null, {}, human, " \n "), { exitCode: 2 });
+    assert.throws(() => answer(box.dir, "demo", card, null, {}, human, "x".repeat(8001)), {
+      exitCode: 2,
+    });
+    assert.throws(() => answer(box.dir, "demo", card, null, { CLAUDECODE: "1" }, human, "x"), {
+      exitCode: 13,
+    });
+    assert.deepEqual(answer(box.dir, "demo", card, null, {}, human, "別の形で"), {
+      card,
+      option: null,
+      label: null,
+      text: "別の形で",
+    });
+    const event = readEvents(box.dir, "demo").findLast((e) => e.kind === "card.answered")!;
+    assert.deepEqual([event.option, event.label, event.text], [undefined, undefined, "別の形で"]);
+    const second = seedCard(box);
+    assert.deepEqual(answer(box.dir, "demo", second, "2", {}, human, "補足"), {
+      card: second,
+      option: 2,
+      label: "いいえ",
+      text: "補足",
+    });
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("the CLI takes the words after --, with or without a number", async () => {
+  const box = projectBox();
+  try {
+    const card = seedCard(box);
+    const usage = await cli(box.env, ["answer", "demo", card]);
+    assert.equal(usage.code, 2);
+    assert.match(usage.stderr, /usage: casm answer <project> <card> \[<number>\] \[-- <text\|->\]/);
+    // No terminal here, so the person check refuses only after the words were read.
+    const words = await cli(box.env, ["answer", "demo", card, "--", "別の形で"]);
+    assert.equal(words.code, 13, words.stderr);
+    const help = await cli(box.env, ["answer", "--help"]);
+    assert.match(help.stdout, /casm answer my-app c-12 -- /);
+  } finally {
+    box.cleanup();
+  }
+});
+
 test("two answers at once: only one wins", async () => {
   const box = projectBox();
   try {

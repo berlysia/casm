@@ -319,20 +319,34 @@ export function actionError(prefix: string, error: unknown) {
 
 export const unsupportedPasskey = "このブラウザでは passkey（WebAuthn）を利用できません";
 // A card about a step that can be undone is answered without a passkey; an irreversible one
-// is signed against a challenge bound to the option.
+// is signed against a challenge bound to the option and the person's own words.
+export type CardReply = { option?: number; text?: string };
 export async function answerCard(
   base: string,
   card: { irreversible?: boolean; cardSha256: string },
-  option: number,
+  reply: CardReply,
   signal?: AbortSignal,
 ) {
   const body =
     card.irreversible === false
-      ? { option, cardSha256: card.cardSha256 }
-      : { credential: await sign(`${base}/challenge`, { option }, signal) };
+      ? { ...reply, cardSha256: card.cardSha256 }
+      : { credential: await sign(`${base}/challenge`, reply, signal) };
   // Navigation can cancel signing, but once submitted we need the result even off-screen.
   signal?.throwIfAborted();
-  return api<{ card: string; option: number; label: string }>(`${base}/answer`, body);
+  return api<{ card: string; option: number | null; label: string | null; text?: string }>(
+    `${base}/answer`,
+    body,
+  );
+}
+// The status line after an answer.
+export function answeredText(result: {
+  card: string;
+  option: number | null;
+  label: string | null;
+  text?: string;
+}): string {
+  if (result.option === null) return `${result.card} に文で答えました`;
+  return `${result.card} に ${result.option}（${result.label}）${result.text ? "と文で" : "と"}答えました`;
 }
 export async function sign(challengePath: string, body: unknown, signal?: AbortSignal) {
   const options = await api<ChallengeResponse>(challengePath, body, signal);
