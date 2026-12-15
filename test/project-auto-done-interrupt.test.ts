@@ -56,21 +56,16 @@ async function open(box: Box, mode: "read-only" | "worktree", file?: string) {
   return created;
 }
 
-test("successful read-only turns and unchanged worktrees both auto close", async () => {
+test("successful read-only turns auto close while unchanged worktrees await cleanup", async () => {
   const box = fixture();
   try {
     const a = await open(box, "read-only");
     box.setResult('@casm {"kind":"state","state":"review_ready"}');
+    // Started by hand, so no kind of work is recorded: an empty branch still waits for approval.
     const b = await open(box, "worktree");
     await sweep(box.dir, box.env, "demo", hubOnce);
-    assert.equal(threadView(box.dir, "demo", b.thread).state, "done");
-    {
-      const events = readEvents(box.dir, "demo");
-      const closed = events.find((e) => e.kind === "thread.closed" && e.thread === b.thread)!;
-      assert.equal(closed.auto, true);
-      assert.equal(closed.unchanged, true);
-      assert.equal(closed.verdict, undefined);
-    }
+    assert.equal(threadView(box.dir, "demo", b.thread).delivery?.stage, "review");
+    assert.equal(threadView(box.dir, "demo", b.thread).state, "review_ready");
     {
       const { thread } = a;
       const events = readEvents(box.dir, "demo");

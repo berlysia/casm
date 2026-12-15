@@ -20,13 +20,29 @@ function setup(t: { after: (fn: () => void) => void }) {
     await settle(box.dir);
     return readEvents(box.dir, "demo");
   };
-  const start = async (options: { after?: string[] } = {}) => {
+  // Threads start as the coordinator's request of the given kind; null starts one by hand.
+  const start = async (
+    options: { after?: string[]; work?: "research" | "review" | "impl" | null } = {},
+  ) => {
+    const { work = "research", ...rest } = options;
+    const request =
+      work === null
+        ? undefined
+        : append(box.dir, "demo", {
+            kind: "thread.requested",
+            origin: "agent",
+            thread: "coord",
+            agent: "codex",
+            brief: "作業",
+            workKind: work,
+          });
     const started = await newThread(box.dir, box.env, {
       project: "demo",
       agent: "codex",
       brief: "作業",
       origin: "human",
-      ...options,
+      ...(request ? { requestSeq: request.seq } : {}),
+      ...rest,
     });
     await settle(box.dir);
     return started.thread;
@@ -38,7 +54,7 @@ function setup(t: { after: (fn: () => void) => void }) {
   return { box, sweep, start, closed, state };
 }
 
-test("unchanged work that is not a review closes on its report without an approval", async (t) => {
+test("unchanged research closes on its report without an approval", async (t) => {
   const { sweep, start, closed } = setup(t);
   const thread = await start();
   const done = closed(await sweep(), thread);
@@ -46,6 +62,18 @@ test("unchanged work that is not a review closes on its report without an approv
   assert.equal(done?.auto, true);
   assert.equal(done?.verdict, undefined);
 });
+
+for (const work of ["impl", null] as const)
+  test(`unchanged ${work ?? "unrecorded"} work stays open for a delivery approval`, async (t) => {
+    const { box, sweep, start, closed, state } = setup(t);
+    const thread = await start({ work });
+    for (let i = 0; i < 2; i++) assert.equal(closed(await sweep(), thread), undefined);
+    assert.equal(state(thread), "review_ready");
+    assert.equal(
+      deriveThread(readEvents(box.dir, "demo"), thread, recordLookup(box.dir)).delivery?.stage,
+      "review",
+    );
+  });
 
 test("a report waiting on undelivered input closes after a later turn without a new state", async (t) => {
   const { box, sweep, start, closed, state } = setup(t);
@@ -188,7 +216,7 @@ test("an untracked file keeps an unchanged thread open", async (t) => {
   for (let i = 0; i < 2; i++) assert.equal(closed(await sweep(), thread), undefined);
 });
 
-test("unchanged work stays open while another thread waits on it with after", async (t) => {
+test("unchanged research stays open while another thread waits on it with after", async (t) => {
   const { box, sweep, start, closed } = setup(t);
   const first = await start();
   const second = await start({ after: [first] });

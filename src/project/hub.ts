@@ -224,9 +224,12 @@ function waitingRead(events: Event[], view: ThreadView): boolean {
 
 // What the ledger alone must show before an unchanged branch closes on its report. Checked again
 // under the project lock, so a hold or approval written in between keeps the thread open.
+// Only reviews and research close this way. Other kinds of work, and threads whose request names
+// no kind (started by a person or before kinds were recorded), keep the delivery approval: an
+// empty branch there may mean the work was not done.
 // Not here: a hold, an approved delivery, a running verify, a read request still waiting for the
-// coordinator, or a thread that is not a review while another thread waits on it with after (that
-// one may expect code). Open cards and undelivered input stop automaticClose.
+// coordinator, or research while another thread waits on it with after (that one may expect code).
+// Open cards and undelivered input stop automaticClose.
 function closesUnchanged(events: Event[], view: ThreadView): boolean {
   if (view.thread === COORD || !view.casmId) return false;
   if (view.state !== "review_ready" && !readyAgain(events, view)) return false;
@@ -238,7 +241,8 @@ function closesUnchanged(events: Event[], view: ThreadView): boolean {
     typeof created.requestSeq === "number"
       ? events.find((e) => e.seq === created.requestSeq && isThreadRequest(e))
       : undefined;
-  return request?.workKind === "review" || !waitingAfter(events, view.thread);
+  if (request?.workKind === "review") return true;
+  return request?.workKind === "research" && !waitingAfter(events, view.thread);
 }
 
 // Worktree threads that reported without changing their branch: nothing is left to deliver, so
