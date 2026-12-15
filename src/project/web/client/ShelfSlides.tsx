@@ -9,7 +9,7 @@ import {
   Plus,
   X,
 } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ThreadResponse } from "../types.ts";
 import { Chat } from "./Chat.tsx";
 import { ChatScroll, type ReadingPosition } from "./ChatScroll.tsx";
@@ -21,10 +21,20 @@ import { shelfName as nameOf } from "./model/shelf.ts";
 import { threadTimeline } from "./model/timeline.ts";
 import { SanitizedContent } from "./SanitizedContent.tsx";
 import { Button } from "./ui/index.tsx";
-import { useWorkspace } from "./workspace-context.ts";
+import { useWorkspace, WorkspaceContext } from "./workspace-context.ts";
 
-function Thumbnail({ path }: { path: string }) {
-  const { project } = useWorkspace();
+// Pages outside the workspace (the decision queue) name the project themselves.
+const ShelfProject = createContext<string | null>(null);
+function useShelfProject(given?: string): string {
+  const named = useContext(ShelfProject);
+  const workspace = useContext(WorkspaceContext);
+  const project = given ?? named ?? workspace?.project;
+  if (!project) throw new Error("Project workspace required");
+  return project;
+}
+
+export function Thumbnail({ path, project: given }: { path: string; project?: string }) {
+  const project = useShelfProject(given);
   return IMAGE.test(path) ? (
     <img src={shelfUrl(project, path)} alt="" loading="lazy" />
   ) : (
@@ -135,7 +145,7 @@ function ConversationPane({ data }: { data: ThreadResponse }) {
 }
 
 function DocumentSlide({ path }: { path: string }) {
-  const { project } = useWorkspace();
+  const project = useShelfProject();
   const content = useQuery(libraryContent(project, "shelf", path));
   return (
     <div className="slide-stage p-4">
@@ -163,7 +173,7 @@ function DocumentSlide({ path }: { path: string }) {
 }
 
 function ImageSlide({ path }: { path: string }) {
-  const { project } = useWorkspace();
+  const project = useShelfProject();
   const stage = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<{ width: number; height: number }>();
   const [failed, setFailed] = useState(false);
@@ -233,10 +243,32 @@ export type ShelfSlidesProps = {
   /** Makes the slide controlled: report the choice here and pass it back as initialPath. */
   onSelect?: (path: string) => void;
   onClose: () => void;
+  /**
+   * Outside the workspace: the project to read the shelf from. The slides then leave out the
+   * thread's conversation, which needs the workspace; the page around them gives the context.
+   */
+  project?: string;
 };
 
-export function ShelfSlides({ thread, paths, initialPath, onSelect, onClose }: ShelfSlidesProps) {
-  const { project } = useWorkspace();
+export function ShelfSlides(props: ShelfSlidesProps) {
+  return props.project ? (
+    <ShelfProject.Provider value={props.project}>
+      <Slides {...props} conversation={false} />
+    </ShelfProject.Provider>
+  ) : (
+    <Slides {...props} conversation />
+  );
+}
+
+function Slides({
+  thread,
+  paths,
+  initialPath,
+  onSelect,
+  onClose,
+  conversation,
+}: ShelfSlidesProps & { conversation: boolean }) {
+  const project = useShelfProject();
   const [local, setLocal] = useState(initialPath);
   const selected = onSelect ? initialPath : local;
   const select = onSelect ?? setLocal;
@@ -258,7 +290,7 @@ export function ShelfSlides({ thread, paths, initialPath, onSelect, onClose }: S
   if (!path) return null;
   return (
     <dialog
-      className="shelf-slides"
+      className={conversation ? "shelf-slides" : "shelf-slides is-solo"}
       aria-label="棚のファイル"
       ref={dialog}
       // React bubbles close events, including those of image previews inside the conversation.
@@ -341,7 +373,7 @@ export function ShelfSlides({ thread, paths, initialPath, onSelect, onClose }: S
           </div>
         </div>
       </section>
-      <ThreadContext key={thread} thread={thread} />
+      {conversation && <ThreadContext key={thread} thread={thread} />}
     </dialog>
   );
 }

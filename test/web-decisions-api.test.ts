@@ -282,6 +282,24 @@ test("manual delivery is visible from coordinator review until the signed plan i
   assert.deepEqual(detail.view.delivery.review, { at: recorded.at, head, checks });
   const queue = await webJson(server, path);
   assert.deepEqual(queue.items[0].review, detail.view.delivery.review);
+  assert.equal(queue.items[0].images, undefined);
+  // The card shows the thread's shelf images, the latest check first, and no documents.
+  for (const [name, origin] of [
+    ["before.png", "agent"],
+    ["notes.md", "agent"],
+    ["verify-90.png", "hub"],
+  ] as const)
+    append(w.dir, "demo", {
+      kind: "file.put",
+      origin,
+      thread: w.thread,
+      path: w.thread + "/" + name,
+      ...(origin === "agent" && { tainted: false }),
+    });
+  assert.deepEqual((await webJson(server, path)).items[0].images, [
+    w.thread + "/verify-90.png",
+    w.thread + "/before.png",
+  ]);
   const changed = readRecord(w.dir, w.casmId);
   changed.worktree!.head = "b".repeat(40);
   saveRecord(w.dir, changed);
