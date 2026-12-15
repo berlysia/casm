@@ -302,7 +302,13 @@ export type SshState = {
 type DecisionBase = { id: string; thread: string | null; title: string; reason: string };
 export type Decision =
   | (DecisionBase & { kind: "ask"; card: Card })
-  | (DecisionBase & { kind: "delivery"; stage: string; review?: CoordinatorReview })
+  | (DecisionBase & {
+      kind: "delivery";
+      stage: string;
+      review?: CoordinatorReview;
+      // The thread's shelf images, newest first, so the card shows the latest check on top.
+      images?: string[];
+    })
   | (DecisionBase & { kind: "stop"; stage: string });
 export type DecisionsResponse = {
   items: Decision[];
