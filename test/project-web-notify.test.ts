@@ -115,7 +115,8 @@ for (const hold of [null, "human", "agent"] as const)
       { ...report("review_ready"), casmId: turn.casmId },
     ]);
     await notifyOnce(dir, config, r.send);
-    assert.deepEqual(r.sent.map((s) => s.body.split(" — ")[0]), hold ? ["demo: 確認待ち"] : []);
+    // The coordinator checks the plan first, so the finished turn alone asks nothing of the person.
+    assert.equal(r.sent.length, 0);
     appendEvents(dir, "demo", () => [
       {
         kind: "thread.reviewed",
@@ -128,12 +129,15 @@ for (const hold of [null, "human", "agent"] as const)
       { kind: "delivery.gate", origin: "hub", thread: T, reason: "承認が必要" },
     ]);
     await notifyOnce(dir, config, r.send);
-    assert.equal(r.sent.length, hold ? 2 : 1);
-    assert.match(r.sent.at(-1)!.body, /納品の承認待ち/);
+    assert.deepEqual(
+      r.sent.map((s) => s.body.split(" — ")[0]),
+      ["demo: 納品の承認待ち"],
+    );
   });
 
-// Threads that stay out of automatic delivery keep their review notice, including while the hub
-// merges the default branch into the worktree before approval (the delivery owner is the hub).
+// Threads that stay out of automatic delivery wait for the coordinator first, including while
+// the hub merges the default branch into the worktree before approval (the hub owns delivery).
+// The person hears of them once the coordinator has checked the plan.
 const kept: Record<string, { manual?: true; unauthorized?: true; events: NewEvent[] }> = {
   directTainted: {
     events: [
@@ -165,7 +169,7 @@ const kept: Record<string, { manual?: true; unauthorized?: true; events: NewEven
 };
 for (const [name, { manual, unauthorized, events }] of Object.entries(kept))
   for (const preparing of [false, true])
-    test(`review notice is kept for ${name}${preparing ? " while the hub prepares" : ""}`, async (t) => {
+    test(`review notice waits for the coordinator for ${name}${preparing ? " while the hub prepares" : ""}`, async (t) => {
       const box = projectBox();
       t.after(box.cleanup);
       const { dir } = box;
@@ -203,9 +207,25 @@ for (const [name, { manual, unauthorized, events }] of Object.entries(kept))
         { ...report("review_ready"), casmId: turn.casmId },
       ]);
       await notifyOnce(dir, config, r.send);
+      assert.equal(r.sent.length, 0);
+      appendEvents(dir, "demo", () => [
+        ...(preparing
+          ? [{ ...turn, kind: "delivery.progress", origin: "hub" as const, stage: "review" }]
+          : []),
+        {
+          kind: "thread.reviewed",
+          origin: "agent",
+          thread: T,
+          from: COORD,
+          head: "head",
+          checks: "ok",
+        },
+        { kind: "delivery.gate", origin: "hub", thread: T, reason: "承認が必要" },
+      ]);
+      await notifyOnce(dir, config, r.send);
       assert.deepEqual(
         r.sent.map((s) => s.body.split(" — ")[0]),
-        ["demo: 確認待ち"],
+        ["demo: 納品の承認待ち"],
       );
     });
 
@@ -299,10 +319,10 @@ test("a no-question report covers the worker stop exposed after SSH unlock", asy
   setHubSsh(box.dir, null);
   appendEvents(box.dir, "demo", () => [{ ...turn, kind: "post", origin: "agent", text: "ok" }]);
   await notifyOnce(box.dir, config, r.send, { now: () => Date.now() + 2 * RATE_MS });
-  assert.deepEqual(r.sent.map((s) => s.body.split(" — ")[0]), [
-    "demo: SSH 鍵の解錠を待っています",
-    "demo: 連絡待ち",
-  ]);
+  assert.deepEqual(
+    r.sent.map((s) => s.body.split(" — ")[0]),
+    ["demo: SSH 鍵の解錠を待っています", "demo: 連絡待ち"],
+  );
 });
 
 test("only an exact coordinator question in this pass covers a reply", async (t) => {
@@ -315,7 +335,10 @@ test("only an exact coordinator question in this pass covers a reply", async (t)
   await run(0);
   appendEvents(box.dir, "demo", () => [reply, card]);
   await run(1);
-  assert.deepEqual(r.sent.map((s) => s.body), ["demo: カード — 調整役"]);
+  assert.deepEqual(
+    r.sent.map((s) => s.body),
+    ["demo: カード — 調整役"],
+  );
   appendEvents(box.dir, "demo", () => [card, reply, { ...reply, text: reply.text + " 追記" }]);
   await run(2 * RATE_MS);
   assert.equal(r.sent.length, 3);
