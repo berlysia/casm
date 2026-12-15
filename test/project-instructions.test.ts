@@ -302,8 +302,9 @@ test("project threads are told to limit the load they put on the host", () => {
   assert.match(thread, /止まったことを確かめられないときは、その旨を報告に書く/);
   assert.match(
     thread,
-    /テストは変更に関係するファイルだけを指定して走らせ、リポジトリ全体のテストは、並列でも順にでも走らせない/,
+    /リポジトリ全体のテストは、60 秒以内に終わると分かっているときだけ走らせる。それより長いときは、変更に関係するファイルだけを指定して走らせる。/,
   );
+  assert.doesNotMatch(thread, /並列でも順にでも走らせない/);
   const coord = projectAppendix({ name: "demo", thread: "coord", role: "coordinator" });
   assert.doesNotMatch(coord, /CPU コア数/);
 });
