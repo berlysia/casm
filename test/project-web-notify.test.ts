@@ -5,8 +5,9 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { COORD, appendEvents, policyOf, readConfig, setPolicy } from "../src/project/store.ts";
+import type { NewEvent } from "../src/project/store.ts";
 import { requireRecord } from "../src/run.ts";
-import { saveRecord } from "../src/state.ts";
+import { readRecord, saveRecord } from "../src/state.ts";
 import { parentRecord } from "./helpers.ts";
 import type { WebConfig } from "../src/project/web/config.ts";
 import { notifyOnce, ntfySender, RATE_MS } from "../src/project/web/notify.ts";
@@ -130,6 +131,108 @@ for (const hold of [null, "human", "agent"] as const)
     assert.equal(r.sent.length, hold ? 2 : 1);
     assert.match(r.sent.at(-1)!.body, /納品の承認待ち/);
   });
+
+// Threads that stay out of automatic delivery keep their review notice, including while the hub
+// merges the default branch into the worktree before approval (the delivery owner is the hub).
+const kept: Record<string, { manual?: true; unauthorized?: true; events: NewEvent[] }> = {
+  directTainted: {
+    events: [
+      {
+        kind: "turn.finished",
+        origin: "hub",
+        status: "done",
+        tainted: true,
+        taintSource: "direct",
+      },
+    ],
+  },
+  manual: { manual: true, events: [] },
+  rejected: { events: [{ kind: "protocol.rejected", origin: "hub", reason: "bad line" }] },
+  "tainted without authorization": {
+    unauthorized: true,
+    events: [
+      {
+        kind: "message",
+        origin: "hub",
+        from: COORD,
+        text: "x",
+        tainted: true,
+        taintSource: "inherited",
+      },
+    ],
+  },
+  hold: { events: [{ kind: "delivery.hold", origin: "human", hold: true, reason: "確認" }] },
+};
+for (const [name, { manual, unauthorized, events }] of Object.entries(kept))
+  for (const preparing of [false, true])
+    test(`review notice is kept for ${name}${preparing ? " while the hub prepares" : ""}`, async (t) => {
+      const box = projectBox();
+      t.after(box.cleanup);
+      const { dir } = box;
+      const project = readConfig(dir, "demo");
+      setPolicy(
+        dir,
+        "demo",
+        { ...policyOf(project), delivery: { mode: manual ? "manual" : "auto" } },
+        { assurance: "tty" },
+        { ...project, policyRevision: project.policyRevision ?? 0 },
+      );
+      const turn = worker(dir);
+      if (unauthorized)
+        // The policy still says auto, but no person approved this revision.
+        appendEvents(dir, "demo", () => [
+          { kind: "policy.changed", origin: "hub", policy: policyOf(readConfig(dir, "demo")) },
+        ]);
+      const r = recorder();
+      await notifyOnce(dir, config, r.send);
+      appendEvents(dir, "demo", () => [
+        ...events.map((e) => ({ ...turn, ...e })),
+        { ...turn, kind: "state", origin: "agent", state: "review_ready" },
+        { ...turn, kind: "turn.finished", origin: "hub", status: "done" },
+        ...(preparing
+          ? [
+              {
+                ...turn,
+                kind: "delivery.progress",
+                origin: "hub" as const,
+                stage: "updating",
+                base: "base",
+              },
+            ]
+          : []),
+        { ...report("review_ready"), casmId: turn.casmId },
+      ]);
+      await notifyOnce(dir, config, r.send);
+      assert.deepEqual(
+        r.sent.map((s) => s.body.split(" — ")[0]),
+        ["demo: 確認待ち"],
+      );
+    });
+
+test("a thread fit for automatic delivery has no review notice while the hub prepares", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const { dir } = box;
+  const project = readConfig(dir, "demo");
+  setPolicy(
+    dir,
+    "demo",
+    { ...policyOf(project), delivery: { mode: "auto" } },
+    { assurance: "tty" },
+    { ...project, policyRevision: project.policyRevision ?? 0 },
+  );
+  const turn = worker(dir);
+  const r = recorder();
+  await notifyOnce(dir, config, r.send);
+  appendEvents(dir, "demo", () => [
+    { ...turn, kind: "state", origin: "agent", state: "review_ready" },
+    { ...turn, kind: "turn.finished", origin: "hub", status: "done" },
+    { ...turn, kind: "delivery.progress", origin: "hub", stage: "updating", base: "base" },
+    { ...report("review_ready"), casmId: turn.casmId },
+  ]);
+  await notifyOnce(dir, config, r.send);
+  assert.deepEqual(r.sent, []);
+});
 
 test("a stop covers the later failure report only while its reason is unchanged", async (t) => {
   const box = projectBox();
@@ -428,5 +531,47 @@ test("unlocking SSH does not repeat a decision hidden during the wait", async (t
   setHubSsh(box.dir, null);
   advance();
   await run(3 * RATE_MS);
+  assert.equal(r.sent.length, 2);
+});
+
+test("a held review keeps one approval notice across a mechanical sync", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const { dir } = box;
+  const turn = worker(dir);
+  const r = recorder();
+  let time = Date.now();
+  const now = () => (time += RATE_MS + 1);
+  await notifyOnce(dir, config, r.send, { now });
+  const review = {
+    kind: "thread.reviewed",
+    origin: "agent" as const,
+    thread: T,
+    from: COORD,
+    checks: "checked",
+  };
+  appendEvents(dir, "demo", () => [
+    { ...turn, kind: "state", origin: "agent", state: "review_ready" },
+    { ...turn, kind: "turn.finished", origin: "hub", status: "done" },
+    { kind: "delivery.hold", thread: T, origin: "human", hold: true, reason: "review" },
+    { ...review, head: "head" },
+  ]);
+  await notifyOnce(dir, config, r.send, { now });
+  assert.equal(r.sent.length, 1);
+  const progress = { kind: "delivery.progress", thread: T, origin: "hub" as const };
+  appendEvents(dir, "demo", () => [{ ...progress, stage: "updating" }]);
+  await notifyOnce(dir, config, r.send, { now });
+  const record = readRecord(dir, turn.casmId);
+  record.worktree!.head = "next";
+  saveRecord(dir, record);
+  appendEvents(dir, "demo", () => [
+    { ...progress, stage: "review", mechanicalSync: true, syncedFrom: "head", syncedHead: "next" },
+  ]);
+  await notifyOnce(dir, config, r.send, { now });
+  assert.equal(r.sent.length, 1);
+  record.worktree!.head = "other";
+  saveRecord(dir, record);
+  appendEvents(dir, "demo", () => [{ ...review, head: "other" }]);
+  await notifyOnce(dir, config, r.send, { now });
   assert.equal(r.sent.length, 2);
 });
