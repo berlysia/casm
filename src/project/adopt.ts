@@ -2,6 +2,7 @@
 // while merge-tree runs, and no index or working directory participates in the merge.
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { devNull } from "node:os";
 import { join } from "node:path";
 import { filesOf, readShelfFile, shelfRoot } from "./files.ts";
 import type { DeliveryPlan, Event } from "./types.ts";
@@ -146,7 +147,7 @@ function raw(repo: string, a: string, b: string, env: NodeJS.ProcessEnv) {
       a,
       b,
     ],
-    { env, timeout: 60000 },
+    { env, timeout: 60000, maxBuffer: 16 * 1024 * 1024 },
   );
   if (result.status !== 0 || result.error) throw failure(4, "変更パスを確認できません");
   return result.stdout;
@@ -191,7 +192,7 @@ export function canMechanicalSync(
   env = process.env,
   expectedTree?: string,
 ) {
-  env = { ...env, GIT_NO_REPLACE_OBJECTS: "1" };
+  env = { ...env, GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: devNull };
   try {
     if (minBase && repoGit(repo, ["merge-base", "--is-ancestor", minBase, base], env).status !== 0)
       return false;
@@ -210,7 +211,7 @@ export function mechanicalBaseSync(
   minBase: string | null,
   env = process.env,
 ) {
-  env = { ...env, GIT_NO_REPLACE_OBJECTS: "1" };
+  env = { ...env, GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: devNull };
   try {
     const bases: string[] = [];
     let tip = targetTip;

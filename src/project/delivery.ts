@@ -229,7 +229,7 @@ function proposalDescription(record: SessionRecord, head: string) {
   return record.copy?.head === head ? record.copy.description : "";
 }
 
-export function canInheritPlan(
+export function inheritedPlan(
   dir: string,
   project: string,
   thread: string,
@@ -282,13 +282,15 @@ export function canInheritPlan(
     repoGit(current.worktree, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], env).status !== 1
   )
     return false;
-  return mechanicalBaseSync(
-    current.repo,
-    old.head,
-    head,
-    latestBase(current.repo, current.target, env),
-    null,
-    env,
+  return (
+    mechanicalBaseSync(
+      current.repo,
+      old.head,
+      head,
+      latestBase(current.repo, current.target, env),
+      null,
+      env,
+    ) && old
   );
 }
 
@@ -319,11 +321,12 @@ export function approveDelivery(
       repoGit(plan.worktree, ["rev-parse", "--verify", "MERGE_HEAD"], env).status === 0
     )
       throw failure(4, "衝突解消中です");
-    if (
-      plan.id !== (typeof signed === "string" ? signed : signed.id) &&
-      !canInheritPlan(dir, project, thread, signed, plan, env)
-    )
-      throw failure(4, "納品案が変わりました。改めて確認してください");
+    let signedPlan: DeliveryPlan | undefined;
+    if (plan.id !== (typeof signed === "string" ? signed : signed.id)) {
+      const old = inheritedPlan(dir, project, thread, signed, plan, env);
+      if (!old) throw failure(4, "納品案が変わりました。改めて確認してください");
+      signedPlan = old;
+    }
     if (approvedDelivery(events, thread)) throw failure(4, "承認済みの納品が進行中です");
     if (
       plan.worktree &&
@@ -346,7 +349,7 @@ export function approveDelivery(
       {
         ...proof,
         verifyKey: verify ? verifyKey(verify) : null,
-        ...(typeof signed !== "string" && signed.id !== plan.id && { signedPlan: signed }),
+        ...(signedPlan && { signedPlan }),
         kind: "delivery.approved",
         origin: "human",
         thread,
@@ -552,14 +555,13 @@ function finishSync(
 ) {
   env = { ...env, GIT_NO_REPLACE_OBJECTS: "1" };
   const original = approval?.plan as DeliveryPlan | undefined;
-  const tip = latestBase(plan.repo, plan.target, env);
   const mechanicalSync =
     !!plan.localBranch &&
     mechanicalBaseSync(
       plan.repo,
       original?.head ?? plan.head,
       next,
-      tip,
+      base,
       typeof approval?.base === "string" ? approval.base : null,
       env,
     );
@@ -1072,8 +1074,13 @@ function advance(
     // Serialize the final check with hold requests. A remote merge can complete
     // even if the hub loses its connection before recording the receipt.
     const beginPublication = () => {
-      // Preserve the existing receipt sequence for an unchanged manual plan.
-      if (!approval.auto && !approval.signedPlan && head === original.head && base === approval.base)
+      // Both CLI and Web carry signedPlan when the approved preview predates a sync.
+      if (
+        !approval.auto &&
+        !approval.signedPlan &&
+        head === original.head &&
+        base === approval.base
+      )
         return true;
       return (
         appendEvents(dir, project, (events) => {
