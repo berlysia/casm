@@ -81,6 +81,7 @@ import { isSshLocked, observeCheckout, resumeLocationProblem } from "./git.ts";
 import { observedDelivery, resumeDeliveries } from "./delivery.ts";
 import { reviewEvents, reviewHook, returned } from "./review-hook.ts";
 import { coordinationCheck } from "./coordination.ts";
+import { stallSignals } from "./stall.ts";
 import { missingRelays } from "./relay.ts";
 import { advanceRelease } from "./release.ts";
 import { startPreviews } from "./preview.ts";
@@ -866,6 +867,13 @@ async function prepare(
       // If anything advanced while acquiring the lock, reconsider on the next sweep.
       appendEvents(dir, project, (events) =>
         events.at(-1)?.seq === latest.events.at(-1)?.seq ? [check] : [],
+      );
+      latest = views(dir, project);
+    }
+    const stalls = stallSignals(latest.events, latest.list);
+    if (stalls.length) {
+      appendEvents(dir, project, (events) =>
+        events.at(-1)?.seq === latest.events.at(-1)?.seq ? stalls : [],
       );
       latest = views(dir, project);
     }
