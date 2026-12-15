@@ -249,38 +249,33 @@ test("inheritHold reads the source's latest hold and keeps whoever set it", () =
   const human = ev({ origin: "human", assurance: "passkey", hold: true, reason: "本人" });
   const coord = ev({ origin: "agent", from: "coord", casmId: "c", turn: 1, hold: true });
   const off = ev({ origin: "human", assurance: "tty", hold: false });
-  const source = (since: number) => ({ thread, since });
-  const run = (events: Event[], since: number, own = {}) =>
-    inheritHold(events, "t-99999999", source(since), own);
-  assert.deepEqual(run([human], 0), {
-    held: {
-      origin: "human",
-      assurance: "passkey",
-      kind: "delivery.hold",
-      thread: "t-99999999",
-      hold: true,
-      reason: "本人",
-      inheritedFrom: { thread, seq: human.seq },
-    },
+  const elsewhere = ev({ thread: "t-12121212", origin: "human", assurance: "tty", hold: true });
+  const run = (events: Event[], source: string | undefined = thread) =>
+    inheritHold(events, "t-99999999", source);
+  assert.deepEqual(run([human]), {
+    origin: "human",
+    assurance: "passkey",
+    kind: "delivery.hold",
+    thread: "t-99999999",
+    hold: true,
+    reason: "本人",
+    inheritedFrom: { thread, seq: human.seq },
   });
-  const byCoord = run([human, coord], human.seq);
-  assert.ok("held" in byCoord);
-  assert.equal(byCoord.held.origin, "agent");
-  assert.equal(byCoord.held.from, "coord");
-  assert.equal(byCoord.held.reason, undefined);
-  assert.equal(byCoord.held.casmId, undefined);
-  // Lifted after the request: the request's own hold does not survive.
-  assert.deepEqual(run([human, off], human.seq, { hold: true }), { lifted: true });
-  // Lifted before the request: the request's own hold stands.
-  assert.deepEqual(run([human, off], off.seq, { hold: true }), { lifted: false });
-  assert.deepEqual(run([], 0, { hold: true }), { lifted: false });
-  assert.deepEqual(inheritHold([human], "t-99999999", undefined, { hold: true }), {
-    lifted: false,
-  });
+  const byCoord = run([human, coord]);
+  assert.equal(byCoord?.origin, "agent");
+  assert.equal(byCoord?.from, "coord");
+  assert.equal(byCoord?.reason, undefined);
+  assert.equal(byCoord?.casmId, undefined);
+  assert.equal(run([human, off]), undefined);
+  assert.equal(run([]), undefined);
+  assert.equal(inheritHold([human], "t-99999999", undefined), undefined);
+  // Another thread's later hold is not the source's.
+  assert.equal(run([human, off, elsewhere]), undefined);
+  assert.equal(run([human, elsewhere])?.inheritedFrom?.seq, human.seq);
 });
 
 // The hold is read from the source when the new thread is created, not when the move is asked.
-const created =(b: ReturnType<typeof setup>, requestSeq: number | null) => {
+const created = (b: ReturnType<typeof setup>, requestSeq: number | null) => {
   const event = b.events().find((e) => e.kind === "thread.created" && e.requestSeq === requestSeq);
   assert.ok(event?.thread);
   return {
@@ -338,7 +333,7 @@ test("a reason changed after the reroute request is the one carried over", async
   assert.equal(next.hold?.from, "coord");
 });
 
-test("a handoff request takes the source's latest hold over its own", async (t) => {
+test("a handoff takes the source's current hold, else keeps the coordinator's own", async (t) => {
   const b = setup();
   t.after(b.cleanup);
   const request = (fields: Record<string, unknown> = {}) =>
@@ -363,17 +358,20 @@ test("a handoff request takes the source's latest hold over its own", async (t) 
   const first = created(b, own.seq);
   assert.equal(first.view.deliveryHold?.origin, "human");
   assert.equal(first.view.deliveryHold?.reason, "本人の理由");
-  // The person lifts the source's hold after the request: the request's copy does not survive.
-  const copied = request({ hold: true, holdReason: "本人の理由" });
+  // The coordinator's own hold on a handoff is not a copy of the source's: asked while the source
+  // is not held, holding and then lifting the source afterwards leaves it in place.
+  recordHold(b.dir, "demo", thread, false, undefined, tty);
+  const kept = request({ hold: true, holdReason: "調整役の理由" });
+  recordHold(b.dir, "demo", thread, true, "後の指定", tty);
   recordHold(b.dir, "demo", thread, false, undefined, tty);
   assert.equal(await spawn(b), 1);
-  assert.equal(created(b, copied.seq).view.deliveryHold, null);
-  // No hold on the source and none lifted since: the coordinator's own hold stands.
-  const plain = request({ hold: true, holdReason: "調整役の理由" });
+  const second = created(b, kept.seq);
+  assert.equal(second.view.deliveryHold?.origin, "agent");
+  assert.equal(second.view.deliveryHold?.reason, "調整役の理由");
+  // Without a hold of its own, the handoff is not held once the source is lifted.
+  const bare = request();
   assert.equal(await spawn(b), 1);
-  const third = created(b, plain.seq);
-  assert.equal(third.view.deliveryHold?.origin, "agent");
-  assert.equal(third.view.deliveryHold?.reason, "調整役の理由");
+  assert.equal(created(b, bare.seq).view.deliveryHold, null);
   await settle(b.dir);
 });
 

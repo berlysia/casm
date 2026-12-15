@@ -122,8 +122,8 @@ export function allThreads(
 export type NewThreadOptions = {
   hold?: boolean;
   holdReason?: unknown;
-  // The thread whose work this one takes over, and the request's seq: see inheritHold.
-  holdFrom?: { thread: string; since: number };
+  // The thread whose work this one takes over; its hold wins over `hold` (see inheritHold).
+  holdFrom?: string;
   casmId?: string;
   project: string;
   agent: string;
@@ -231,9 +231,9 @@ export async function newThread(
             }),
       };
       const holds: NewEvent[] = [];
-      const inherited = inheritHold(events, thread, options.holdFrom, { hold: options.hold });
-      if ("held" in inherited) holds.push(inherited.held);
-      else if (options.hold && !inherited.lifted) {
+      const inherited = inheritHold(events, thread, options.holdFrom);
+      if (inherited) holds.push(inherited);
+      else if (options.hold) {
         const coord = options.origin === "hub" && options.from === COORD;
         if (!coord && options.origin !== "human") throw failure(2, "本人と調整役だけが指定できます");
         if (!coord) requireHoldSupport(dir);

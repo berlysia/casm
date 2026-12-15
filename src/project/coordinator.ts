@@ -485,10 +485,11 @@ export async function processRequests(
           origin: "hub",
           from: COORD,
           requestSeq: request.seq,
-          ...(request.hold === true && { hold: true, holdReason: request.holdReason }),
-          ...(holdSource(request) && {
-            holdFrom: { thread: holdSource(request)!, since: request.seq },
-          }),
+          // A reroute's hold is only the source's, read at creation; older hubs also stored a copy
+          // of it in the request, which is ignored. A handoff's own hold is the coordinator's.
+          ...(request.kind !== "message.rerouted" &&
+            request.hold === true && { hold: true, holdReason: request.holdReason }),
+          ...(holdSource(request) && { holdFrom: holdSource(request) }),
           ...(request.waitDelivery === true && { waitDelivery: true }),
           ...(card?.answered ? { spawnApproval: card.answered.seq } : {}),
           ...(Array.isArray(request.after) ? { after: request.after as string[] } : {}),
