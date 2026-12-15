@@ -281,7 +281,7 @@ try {
   coord.undelivered = [];
   coord.state = "working";
   await changed();
-  await banner.getByRole("button", { name: "割り込みメッセージを入力" }).click();
+  await main.locator(".working").getByRole("button", { name: "割り込む" }).click();
   await expect(draft).toBeFocused();
   await draft.fill("先に配達を確認してください");
   const interrupt = page.waitForRequest("**/say");

@@ -306,6 +306,20 @@ export function DeliveryStatusBanner({
     !urgent
   )
     return null;
+  // The strip under the coordinator's conversation shows a running turn and offers the
+  // interruption. A bar here only for that would push the conversation down while it runs.
+  if (
+    coordinator &&
+    block?.kind === "working" &&
+    !display.passiveWait &&
+    !display.read &&
+    !undelivered.total &&
+    !requests?.length &&
+    !deliveryCount &&
+    !urgent &&
+    !sshRequest
+  )
+    return null;
   const human = urgent || !!sshRequest || requests?.some((r) => r.reason === "approval_card");
   const hasDetails =
     undelivered.total > 0 || !!requests?.length || !!deliveryCount || (!!block && !urgent);
