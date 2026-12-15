@@ -215,7 +215,7 @@ test("completed delivery keeps the merge details and change summary in the repor
     )!;
     const view = threadView(box.dir, "demo", thread);
     const coordBody = eventBody(coordReport, new Map(), new Map([[thread, view]]), events).text;
-    const handoff = digest(box.dir, "demo", "compact");
+    const handoff = digest(box.dir, "demo", "compact").text;
     for (const body of [coordBody, handoff]) {
       assert.ok(body.includes(`> 取り込み: ${merged.branch} → ${merged.into} (${merged.commit})`));
       assert.ok(body.includes(`> 最後の post: ${change}`));

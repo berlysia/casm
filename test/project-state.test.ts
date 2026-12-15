@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deriveThread } from "../src/project/derive.ts";
-import { findCard } from "../src/project/human.ts";
+import { wakeBody } from "../src/project/body.ts";
+import { cardsOf, deriveAll, deriveThread } from "../src/project/derive.ts";
+import { wakeDecision } from "../src/project/diagnostics.ts";
+import { answer, answerEvents, findCard } from "../src/project/human.ts";
+import { missingRelays } from "../src/project/relay.ts";
 import type { Event } from "../src/project/store.ts";
 import type { SessionRecord } from "../src/state.ts";
 
@@ -18,7 +21,7 @@ import { requireRecord } from "../src/run.ts";
 import { acquireKeyedLock, acquireLock, processStart, saveRecord } from "../src/state.ts";
 import { createWorktree } from "../src/worktree.ts";
 import { parentRecord, repo, sandbox } from "./helpers.ts";
-import { hubOnce, projectBox } from "./project-helpers.ts";
+import { human, hubOnce, projectBox } from "./project-helpers.ts";
 
 const T = "t-0123abcd";
 let seq = 0;
@@ -383,6 +386,50 @@ test("manual handoff respects session and launch locks, preceding input, and sup
   assert.deepEqual(successes, [successor]);
 });
 
+// A successor the person closed with a card left open, answered afterwards. An answer the successor
+// had to take never reaches it, so it goes to the coordinator; the source can close once that
+// notice is delivered. A confirmation of what the successor already did holds nothing up.
+for (const [name, irreversible, option, waits] of [
+  ["an overturned recommendation", false, "2", true],
+  ["a required card, recommended option", true, "1", true],
+  ["a required card, another option", true, "2", true],
+  ["a confirmed recommendation", false, "1", false],
+] as const)
+  test(`a successor's late answer and the source's close: ${name}`, (t) => {
+    const f = handoffBox(t);
+    f.create(source);
+    const target = f.create(successor);
+    const asked = f.add({
+      kind: "ask",
+      origin: "agent",
+      thread: successor,
+      casmId: target.casmId,
+      turn: target.turns.length,
+      question: "どちら",
+      options: [
+        { label: "A", consequence: "a" },
+        { label: "B", consequence: "b" },
+      ],
+      recommended: 0,
+      irreversible,
+    });
+    f.add({ kind: "thread.closed", origin: "human", thread: successor });
+    assert.equal(f.run([handoff])[0]?.kind, "thread.handoff");
+    answer(f.dir, "demo", `c-${asked.seq}`, option, {}, human);
+    const relay = f.events().findLast((e) => e.kind === "card.relayed")!;
+    assert.equal(relay.direct, true);
+    if (waits) {
+      const [refusal] = f.run([finish]);
+      assert.equal(refusal?.kind, "protocol.rejected");
+      assert.match(String(refusal?.reason), /未配達/);
+      assert.ok(f.view("coord").undelivered.some((e) => e.seq === relay.seq));
+      f.add({ kind: "delivered", origin: "hub", thread: "coord", seqs: [relay.seq] });
+    }
+    const [closed] = f.run([finish]);
+    assert.equal(closed?.kind, "thread.closed");
+    assert.equal(closed?.handedTo, successor);
+  });
+
 test("a renewed session ignores the old session's turns", () => {
   const events: Event[] = [
     {
@@ -423,6 +470,239 @@ test("a renewed session ignores the old session's turns", () => {
   assert.equal(view.casmId, "B");
   assert.equal(view.turns, 0);
   assert.equal(view.state, "idle");
+});
+
+// A thread that asked and went on with the recommendation, next to an idle coordinator. The hub's
+// own writes are added by hand, so these run without a ledger or a process.
+function answering() {
+  const coordinator = ev(
+    "thread.created",
+    { thread: "coord", casmId: "C", handle: "claude:casm-C", role: "coordinator" },
+    "hub",
+  );
+  const ask: Event = { ...card(), irreversible: false, question: "どちらで進めますか" };
+  const events: Event[] = [
+    coordinator,
+    { ...finished(1), thread: "coord", casmId: "C" },
+    created(),
+    ask,
+    ev("state", { casmId: "A", turn: 1, state: "review_ready" }),
+    finished(1),
+  ];
+  const id = `c-${ask.seq}`;
+  const lookup = () => record("done", ["done"]);
+  const coord = () => deriveThread(events, "coord", lookup);
+  return {
+    events,
+    lookup,
+    ask,
+    id,
+    coord,
+    thread: () => deriveThread(events, T, lookup),
+    decision: () => wakeDecision(coord(), false, 10, events),
+    answer(option: number) {
+      const state = deriveThread(events, T, lookup).state;
+      const written = answerEvents(
+        findCard(events, id),
+        option,
+        { assurance: "tty" },
+        state === "done" || state === "failed",
+      );
+      for (const { kind, origin, ...fields } of written) events.push(ev(kind, fields, origin));
+    },
+    body() {
+      const views = new Map(deriveAll(events, lookup).map((v) => [v.thread, v]));
+      const pending = coord().undelivered;
+      return wakeBody("demo", "coord", pending, cardsOf(events), views, events);
+    },
+    deliver() {
+      const seqs = coord().undelivered.map((e) => e.seq);
+      events.push(ev("delivered", { thread: "coord", seqs, casmId: "C", turn: 2 }, "hub"));
+    },
+  };
+}
+
+test("an answer to a live thread waits for the coordinator's next wake", () => {
+  const w = answering();
+  w.answer(2);
+  // The thread still gets it, and the coordinator is not woken for it.
+  assert.deepEqual(
+    w.thread().undelivered.map((e) => e.kind),
+    ["card.answered"],
+  );
+  assert.deepEqual(w.coord().undelivered, []);
+  assert.equal(w.decision(), "idle");
+  w.events.push(
+    ev("message", { text: "理由はこちら", from: "human", replyTo: w.ask.seq }, "human"),
+    ev("message", { text: "代理の投稿", from: "claude:x", vouched: true, replyTo: w.ask.seq }),
+    ev("message", { thread: "coord", text: "どうなった", from: "human" }, "human"),
+  );
+  assert.equal(w.decision(), "ready");
+  const { text } = w.body();
+  assert.match(text, new RegExp(`スレッド ${T}（t）のカード ${w.id} に人が答えた`));
+  assert.match(text, /^> 質問: どちらで進めますか$/m);
+  assert.match(text, /^> 答え: 2\. b — y$/m);
+  assert.match(text, /^> 添えられた発言（seq \d+）: 理由はこちら$/m);
+  assert.doesNotMatch(text, /代理の投稿/);
+  assert.match(text, /スレッドにも hub が届ける/);
+  w.deliver();
+  assert.deepEqual(w.coord().undelivered, []);
+  assert.equal(w.thread().undelivered.length, 3);
+});
+
+test("confirming the recommendation reaches the coordinator with the completion", () => {
+  const w = answering();
+  w.answer(1);
+  assert.deepEqual(w.thread().undelivered, []);
+  assert.deepEqual(w.coord().undelivered, []);
+  w.events.push(
+    ev("thread.closed", { auto: true }, "hub"),
+    ev("report", { thread: "coord", about: T, state: "done", casmId: "A", turn: 1 }, "hub"),
+  );
+  assert.equal(w.decision(), "ready");
+  const { text } = w.body();
+  assert.match(text, /が done になった/);
+  assert.match(text, /^> 答え: 1\. a — x$/m);
+  assert.match(text, /推奨案と同じなので、スレッドには届けていない/);
+  assert.doesNotMatch(text, /未回答のまま/);
+});
+
+test("a card left open at completion is named, and a later answer wakes the coordinator", () => {
+  const w = answering();
+  w.events.push(
+    ev("thread.closed", { verdict: "discarded" }, "human"),
+    ev("report", { thread: "coord", about: T, state: "done", casmId: "A", turn: 1 }, "hub"),
+  );
+  assert.match(w.body().text, /次のカードは未回答のまま完了した/);
+  assert.match(w.body().text, new RegExp(`^> カード ${w.id}: どちらで進めますか$`, "m"));
+  w.deliver();
+  w.events.push(ev("coordinator.paused", { thread: "coord" }, "hub"));
+  w.answer(2);
+  assert.deepEqual(w.thread().undelivered, []);
+  // It is the person's word, so it also ends a pause.
+  assert.equal(w.decision(), "ready");
+  assert.match(w.body().text, /^> 答え: 2\. b — y$/m);
+  assert.match(w.body().text, /完了していて答えを受け取っていない/);
+  w.deliver();
+  assert.equal(w.decision(), "idle");
+});
+
+test("a hub restart neither loses nor repeats an answer, and tainted cards stay tainted", () => {
+  const w = answering();
+  w.ask.tainted = true;
+  w.events.push(ev("thread.closed", { verdict: "discarded" }, "human"));
+  w.answer(2);
+  const relay = w.coord().undelivered[0]!;
+  assert.equal(relay.kind, "card.relayed");
+  assert.equal(w.body().tainted, true);
+  // The hub stopped after reserving the wake: the released reservation leaves the answer pending.
+  const claim = { thread: "coord", seqs: [relay.seq], casmId: "C", turn: 2 };
+  const claimed = ev("queue.claimed", claim, "hub");
+  w.events.push(claimed, ev("queue.released", { ...claim, claim: claimed.seq }, "hub"));
+  const reread = () =>
+    deriveThread(JSON.parse(JSON.stringify(w.events)), "coord", () => record("done", ["done"]));
+  assert.deepEqual(
+    reread().undelivered.map((e) => e.seq),
+    [relay.seq],
+  );
+  w.deliver();
+  assert.deepEqual(reread().undelivered, []);
+});
+
+test("answers in a ledger from before the notice do not wake the coordinator", () => {
+  const w = answering();
+  w.events.push(
+    ev("card.answered", { card: w.id, option: 1, label: "a" }, "human"),
+    ev("thread.closed", { auto: true }, "hub"),
+  );
+  assert.deepEqual(w.coord().undelivered, []);
+  assert.equal(w.decision(), "idle");
+});
+
+// What the hub writes each sweep, until it has nothing more to write.
+function restore(w: ReturnType<typeof answering>): Event[] {
+  const written = missingRelays(w.events, w.lookup).map(({ kind, origin, ...fields }) =>
+    ev(kind, fields, origin),
+  );
+  w.events.push(...written);
+  assert.deepEqual(missingRelays(w.events, w.lookup), []);
+  return written;
+}
+
+for (const how of ["thread.failed", "turn.finished"])
+  test(`an answer lost to a failure (${how}) ends the coordinator's pause and is told once`, () => {
+    const w = answering();
+    w.answer(2);
+    // The limit was reached after the answer, so the first notice is older than the pause.
+    w.events.push(ev("coordinator.paused", { thread: "coord" }, "hub"));
+    assert.deepEqual(restore(w), []);
+    w.events.push(
+      how === "thread.failed" ? ev(how, { reason: "boom" }, "hub") : finished(2, "failed"),
+      ev("report", { thread: "coord", about: T, state: "failed", casmId: "A", turn: 1 }, "hub"),
+    );
+    assert.equal(w.thread().state, "failed");
+    assert.equal(w.decision(), "paused");
+    const [notice] = restore(w);
+    assert.equal(notice?.direct, true);
+    assert.equal(w.decision(), "ready");
+    assert.equal(w.body().text.match(/^> 答え: 2\. b — y$/gm)?.length, 1);
+    assert.match(w.body().text, /失敗していて答えを受け取っていない/);
+    w.deliver();
+    assert.deepEqual(restore(w), []);
+    assert.deepEqual(w.coord().undelivered, []);
+    // The pause is over, as after an answer given once the thread had failed.
+    assert.equal(w.coord().state, "idle");
+    assert.equal(w.coord().autonomousWakes, 0);
+  });
+
+test("a failure adds no notice when the thread, the coordinator or a retry has the answer", () => {
+  const failed = () => ev("thread.failed", { reason: "boom" }, "hub");
+  const taken = answering();
+  taken.answer(2);
+  const seqs = taken.thread().undelivered.map((e) => e.seq);
+  taken.events.push(ev("delivered", { seqs, casmId: "A", turn: 2 }, "hub"), failed());
+  assert.deepEqual(restore(taken), []);
+
+  const told = answering();
+  told.answer(2);
+  told.events.push(ev("message", { thread: "coord", text: "どう", from: "human" }, "human"));
+  told.deliver();
+  told.events.push(failed());
+  assert.deepEqual(restore(told), []);
+
+  const confirmed = answering();
+  confirmed.answer(1);
+  confirmed.events.push(failed());
+  assert.deepEqual(restore(confirmed), []);
+
+  const retried = answering();
+  retried.answer(2);
+  retried.events.push(finished(2, "failed"));
+  retried.events.push(ev("message", { text: "もう一度", from: "human" }, "human"));
+  assert.deepEqual(restore(retried), []);
+});
+
+test("a notice cut off from its answer is restored as planned, but never for older ledgers", () => {
+  for (const ended of [false, true]) {
+    const w = answering();
+    if (ended) w.events.push(ev("thread.closed", { verdict: "discarded" }, "human"));
+    w.answer(2);
+    assert.equal(w.events.pop()!.kind, "card.relayed");
+    assert.throws(() => findCard(w.events, w.id), { exitCode: 2 });
+    assert.deepEqual(w.coord().undelivered, []);
+    const restored = restore(w);
+    assert.deepEqual(
+      restored.map((e) => [e.kind, e.thread, e.about, e.card, e.direct]),
+      [["card.relayed", "coord", T, w.id, ended ? true : undefined]],
+    );
+    assert.equal(w.decision(), ended ? "ready" : "idle");
+  }
+  const old = answering();
+  old.events.push(
+    ev("card.answered", { card: old.id, option: 2, label: "b" }, "human"),
+    ev("thread.failed", { reason: "boom" }, "hub"),
+  );
+  assert.deepEqual(restore(old), []);
 });
 
 test("pause holds until the person speaks", () => {

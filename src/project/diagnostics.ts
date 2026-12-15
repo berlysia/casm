@@ -167,7 +167,7 @@ export function classifyUndelivered(events: Event[]): UndeliveredCounts {
   for (const event of events) {
     if (isPersonMessage(event)) counts[event.origin === "human" ? "human" : "proxy"]++;
     else if (event.kind === "report") counts.report++;
-    else if (event.kind === "card.answered") counts.cardAnswer++;
+    else if (event.kind === "card.answered" || event.kind === "card.relayed") counts.cardAnswer++;
     else if (event.kind === "verify.finished" || event.kind === "verify.skipped") counts.verify++;
     else if (event.kind === "thread.refused") counts.refused++;
     else counts.other++;

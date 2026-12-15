@@ -12,6 +12,7 @@ import { failure } from "../state.ts";
 import { cardsOf, deriveThread, visible } from "./derive.ts";
 import type { Card } from "./derive.ts";
 import { textProblem } from "./protocol.ts";
+import { relayEvent } from "./relay.ts";
 import { appendEvents, checkCard, checkThread, COORD, requireActiveProject } from "./store.ts";
 import type { Event, NewEvent, Origin } from "./store.ts";
 import { branchRef, failedTurnProblem, recordLookup, threadView } from "./thread.ts";
@@ -104,22 +105,32 @@ export function recordAnswer(
       );
     check?.(card);
     label = card.options[option - 1]!.label;
-    return [
-      {
-        ...proof,
-        kind: "card.answered",
-        origin: "human",
-        thread: card.thread,
-        card: cardId,
-        option,
-        label,
-        cardSha256: card.cardSha256,
-      },
-    ];
+    const { state } = deriveThread(events, card.thread, recordLookup(dir));
+    return answerEvents(card, option, proof, state === "done" || state === "failed");
   });
   return { card: cardId, option, label };
 }
-// An open card on a thread that is still open, or a refusal (exit 2).
+// The answer, and for a thread's card the coordinator's own notice of it. `relay` on the answer
+// records which notice is due, so the hub can restore one that was cut off (missingRelays).
+// `ended`: the thread cannot take the answer.
+export function answerEvents(card: Card, option: number, proof: Proof, ended: boolean): NewEvent[] {
+  return [
+    {
+      ...proof,
+      kind: "card.answered",
+      origin: "human",
+      thread: card.thread,
+      card: card.card,
+      option,
+      label: card.options[option - 1]!.label,
+      cardSha256: card.cardSha256,
+      ...(card.thread !== COORD && { relay: ended ? "direct" : "along" }),
+    },
+    ...(card.thread === COORD ? [] : [relayEvent(card, ended)]),
+  ];
+}
+// An open card, or a refusal (exit 2). A card outlives its thread: the coordinator takes the
+// answer. The hub's own gates do not, since nothing is left to start.
 export function findCard(events: Event[], cardId: string, seq = checkCard(cardId)): Card {
   const card = cardsOf(visible(events)).get(cardId);
   if (card === undefined || card.seq !== seq)
@@ -137,7 +148,7 @@ export function findCard(events: Event[], cardId: string, seq = checkCard(cardId
       2,
       `Card withdrawn: ${cardId} — ${card.thread === COORD ? "調整役" : "スレッド"}が答えを待たずに先へ進んだので答えなくてよい`,
     );
-  if (closedOrFailed(events, card.thread))
+  if (card.origin === "hub" && closedOrFailed(events, card.thread))
     throw failure(
       2,
       `The card's thread is closed: ${cardId} — スレッド ${card.thread} は閉じているか失敗したので答えられない`,

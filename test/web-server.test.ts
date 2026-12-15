@@ -336,8 +336,7 @@ test("a card answer needs a passkey over a challenge bound to that option", asyn
     });
     assert.equal(answered.status, 200, answered.text);
     assert.equal(answered.json.label, "いいえ");
-    const event = readEvents(w.box.dir, "demo").at(-1)!;
-    assert.equal(event.kind, "card.answered");
+    const event = readEvents(w.box.dir, "demo").findLast((e) => e.kind === "card.answered")!;
     assert.equal(event.assurance, "passkey");
     assert.equal(event.by, OWNER);
     assert.equal(event.credential, w.passkey.credentialId);
@@ -361,8 +360,7 @@ test("a card about a step that can be undone is answered without a passkey", asy
     const answered = await w.call("POST", `/api/p/demo/cards/${card}/answer`, { option: 2 });
     assert.equal(answered.status, 200, answered.text);
     assert.equal(answered.json.label, "いいえ");
-    const event = readEvents(w.box.dir, "demo").at(-1)!;
-    assert.equal(event.kind, "card.answered");
+    const event = readEvents(w.box.dir, "demo").findLast((e) => e.kind === "card.answered")!;
     assert.equal(event.assurance, "tailnet");
     assert.equal(event.by, OWNER);
     // An irreversible card still refuses the same request.

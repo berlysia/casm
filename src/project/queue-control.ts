@@ -1,6 +1,7 @@
 import { approvedDelivery } from "./delivery-state.ts";
 import { legacyReservations } from "./steer-inbox.ts";
 import { failure, hashPrompt } from "../state.ts";
+import type { RelaySpan } from "./body.ts";
 import { deriveThread, isPersonMessage, visible } from "./derive.ts";
 import { messageControl, interruptibleWorker } from "./queue-view.ts";
 import { queueIndex } from "./queue-state.ts";
@@ -87,8 +88,14 @@ export function claimDelivery(
   expected: ThreadView,
   pending: Event[],
   target: { casmId: string; turn: number } & (
-    | { prompt: string; slot?: "human"; compact?: boolean; hook?: never }
-    | { hook: true; prompt?: never; compact?: never }
+    | {
+        prompt: string;
+        relays?: RelaySpan[];
+        slot?: "human";
+        compact?: boolean;
+        hook?: never;
+      }
+    | { hook: true; prompt?: never; relays?: never; compact?: never }
   ),
 ) {
   return appendEvents(dir, project, (events) => {
@@ -126,6 +133,7 @@ export function claimDelivery(
         ...(target.hook && { hook: true }),
         ...(target.compact && { compact: true }),
         ...(target.prompt !== undefined && { promptSha256: hashPrompt(target.prompt) }),
+        ...(target.relays?.length && { relays: target.relays }),
       },
     ];
   })[0];
@@ -146,6 +154,16 @@ export function finishClaim(claim: Event, delivered: boolean): NewEvent {
     ...(claim.hook === true && { steered: true }),
     ...(claim.compact === true && { compact: true }),
   };
+}
+
+// The card notices in a prompt already sent. A claim from before they were marked gives none, and
+// the prompt then stays whole.
+export function sentRelays(events: Event[], casmId: string, prompt: string): RelaySpan[] {
+  const claim = events.findLast(
+    (e) =>
+      e.kind === "queue.claimed" && e.casmId === casmId && e.promptSha256 === hashPrompt(prompt),
+  );
+  return (claim?.relays as RelaySpan[] | undefined) ?? [];
 }
 
 // Run only under the sweep lock. A replacement Hub can distinguish "before launch" from

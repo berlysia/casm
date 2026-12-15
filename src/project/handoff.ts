@@ -4,6 +4,7 @@ import {
   deriveThread,
   isOpen,
   isThreadRequest,
+  relaysOf,
   visible,
   type RecordLookup,
 } from "./derive.ts";
@@ -175,6 +176,7 @@ export function handoffProblem(
   if (visible(pair).length !== pair.length) return "未対応の帳簿記録があります";
   if (waitingAfter(events, thread)) return "元を after で待つ依頼があります";
   const queue = queueIndex(events);
+  const relays = relaysOf(events);
   for (const id of [to, thread]) {
     const session = currentSession(events, id);
     const record = typeof session?.casmId === "string" ? lookup(session.casmId) : null;
@@ -214,8 +216,15 @@ export function handoffProblem(
     // A closed view masks pending messages, failures and the last worker declaration.
     const view = deriveThread(closed ? events.filter((e) => e !== closed) : events, id, lookup);
     if (view.cards.some(isOpen)) return id + " に未回答のカードがあります";
+    // A closed successor never takes an answer: it goes to the coordinator instead (missingRelays),
+    // and once that notice is delivered nothing is left for the successor.
+    const relayed = (e: Event) =>
+      closed !== undefined &&
+      e.kind === "card.answered" &&
+      e.relay !== undefined &&
+      queue.delivered.has(relays.get(e.card)?.seq ?? -1);
     if (
-      view.undelivered.length ||
+      view.undelivered.some((e) => !relayed(e)) ||
       mine.some(
         (e) => e.kind === "message" && !queue.delivered.has(e.seq) && !queue.withdrawn.has(e.seq),
       )

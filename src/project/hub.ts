@@ -7,6 +7,7 @@ import {
   claimDelivery,
   finishClaim,
   reconcileLaunches,
+  sentRelays,
 } from "./queue-control.ts";
 import { approvedDelivery, preparationWait } from "./delivery-state.ts";
 // casm project: the hub. A deterministic loop, not an agent: it opens requested threads, reports
@@ -34,7 +35,7 @@ import { milliseconds } from "../proc.ts";
 import { cancel, resume } from "../run.ts";
 import { acquireKeyedLock, keyedLockHeld, failure, errorMessage } from "../state.ts";
 import type { Failure, SessionRecord } from "../state.ts";
-import { wakeBody } from "./body.ts";
+import { bodyAfter, wakeBody, withoutRelays } from "./body.ts";
 import { compactStep, compacting, overThreshold } from "./compact.ts";
 import {
   deliverySummary,
@@ -79,6 +80,7 @@ import { isSshLocked, observeCheckout, resumeLocationProblem } from "./git.ts";
 import { observedDelivery, resumeDeliveries } from "./delivery.ts";
 import { reviewEvents, reviewHook, returned } from "./review-hook.ts";
 import { coordinationCheck } from "./coordination.ts";
+import { missingRelays } from "./relay.ts";
 import { startVerifies, verifyConfig, verifyOf } from "./verify.ts";
 import { collectClaims, retractStale, steerRunning } from "./steer.ts";
 
@@ -431,15 +433,27 @@ async function wake(
           .flatMap((e) => e.seqs as number[]),
       )
     : null;
+  const summary = recovering
+    ? digest(dir, project, "failed")
+    : switching
+      ? digest(dir, project, "調整役の切り替え")
+      : null;
+  // A replayed prompt keeps the floor its interrupted turn had.
+  const replayedTaint =
+    renewing &&
+    events.findLast((e) => e.kind === "turn.finished" && e.casmId === coordPrevious!.casmId)
+      ?.tainted === true;
   const body = wakeBody(
     project,
     view.thread,
-    replayed ? pending.filter((e) => !replayed.has(e.seq)) : pending,
+    // Where an answer stands can change while the turn was stopped, under the same notice or a newer
+    // one, so the replayed prompt leaves its notices to this body or, past its limit, a later one.
+    replayed ? pending.filter((e) => e.kind === "card.relayed" || !replayed.has(e.seq)) : pending,
     cards,
     byThread,
     events,
     recovering
-      ? digest(dir, project, "failed")
+      ? summary!.text
       : view.thread === COORD
         ? [deliverySummary(dir, project), head].filter(Boolean).join("\n\n")
         : head,
@@ -447,20 +461,27 @@ async function wake(
     interrupted,
   );
   const workerEnv =
-    body.tainted || (view.thread !== COORD && view.tainted)
+    body.tainted || summary?.tainted || replayedTaint || (view.thread !== COORD && view.tainted)
       ? { ...env, CASM_PROJECT_TAINTED: "1" }
       : env;
   const fresh = recovering || renewing || switching || view.casmId === null;
   const casmId = fresh ? randomUUID() : view.casmId!;
-  const prompt = renewing
-    ? coordPrevious!.prompt + "\n\n" + body.text
+  const { text: prompt, relays } = renewing
+    ? bodyAfter(
+        withoutRelays(
+          coordPrevious!.prompt,
+          sentRelays(events, coordPrevious!.casmId, coordPrevious!.prompt),
+        ),
+        body,
+      )
     : switching
-      ? digest(dir, project, "調整役の切り替え") + "\n\n" + body.text
-      : body.text;
+      ? bodyAfter(summary!.text, body)
+      : body;
   const claim = claimDelivery(dir, project, view, pending, {
     casmId,
     turn: fresh ? 1 : (previous?.turns.length ?? view.turns) + 1,
     prompt,
+    relays,
     ...(slot === "human" && { slot }),
   });
   if (!claim) return null;
@@ -699,6 +720,7 @@ async function prepare(
       await steerRunning(dir, env, project, running.list, running.events, recordLookup(dir));
     }
     recordClosed(dir, env, project, config);
+    appendEvents(dir, project, (events) => missingRelays(events, recordLookup(dir)));
     let latest = views(dir, project);
     const check = coordinationCheck(latest.events, latest.list);
     if (check) {
