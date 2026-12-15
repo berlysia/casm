@@ -86,6 +86,7 @@ export type ThreadView = {
     thread: string;
     title: string;
     state: ThreadState;
+    handedTo?: string;
     closedFailed?: boolean;
     cycle: boolean;
     awaitingAnswer?: boolean;
@@ -113,6 +114,7 @@ export type ThreadView = {
   createdSeq: number | null;
   requestSeq: number | null;
   state: ThreadState;
+  handedTo?: string;
   closedFailed?: boolean;
   reason: string | null;
   lastPost: string | null;

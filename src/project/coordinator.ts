@@ -36,6 +36,7 @@ import type { Event } from "./store.ts";
 import type { ProjectConfig } from "./store.ts";
 import { memoryHead } from "./memory.ts";
 import { route } from "./route.ts";
+import { handoffSummary } from "./handoff.ts";
 import { projectDiagnostics, unhandledRequests } from "./diagnostics.ts";
 import { requestLabels } from "./thread-state.ts";
 import { outstandingLines } from "./delivery-state.ts";
@@ -76,6 +77,7 @@ export function deliverySummary(dir: string, project: string): string {
   return [
     "[casm hub] 未納品の残作業（案件・次の一手・担当）",
     `[casm hub] 現在の納品方針は ${automatic ? "auto" : "manual"}。ホスト検査は${!config.verify ? "未設定" : config.verify.screenshot ? "撮影あり" : "撮影なし"}。この Hub は verify --screenshot に対応しています。`,
+    ...handoffSummary(dir, project, events).map((line) => quote(line)),
     ...views.flatMap((v) =>
       v.deliveryHold && v.state !== "done"
         ? [quote(v.thread + " 納品前に本人が確認　" + (v.deliveryHold.reason ?? ""))]
@@ -147,7 +149,7 @@ export function digest(
     const branch = view.branch === null ? null : quote(`作業ブランチ: ${view.branch}`);
     const revision = merged ?? branch;
     return [
-      `- ${view.thread} ${view.agent} ${view.state}`,
+      `- ${view.thread} ${view.agent} ${view.handedTo ? "引き継ぎ済み → " + view.handedTo : view.state}`,
       quote(`題: ${view.title}`),
       ...(revision === null ? [] : [revision]),
       ...(view.lastPost === null ? [] : [quote(`最後の post: ${clip(view.lastPost, 300)}`)]),

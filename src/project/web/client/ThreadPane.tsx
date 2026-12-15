@@ -156,6 +156,11 @@ function Guide({ data }: { data: ThreadResponse }) {
       );
       break;
     case "done": {
+      if (view.handedTo) {
+        title = "引き継ぎ済み";
+        body = "引き継ぎ先　" + view.handedTo;
+        break;
+      }
       if (view.closedFailed) {
         title = FAILED_CLOSE_LABEL;
         body = view.delivery?.reason ?? null;
