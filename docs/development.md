@@ -28,10 +28,11 @@ CI は Ubuntu と macOS で固定した lockfile から導入し、型検査・l
 次の例は依存を導入していない作業場所でも実行できます。先にロックの競合と回収を実際の子プロセスで確かめます。
 
 ```sh
-mkdir -p .tmp
-TMPDIR="$PWD/.tmp" node --test --test-name-pattern='lock|live owner' test/state.test.ts test/project-watch.test.ts
-TMPDIR="$PWD/.tmp" node --import ./test/sandbox-process.ts --test --test-timeout=60000 test/project-verify.test.ts test/project-auto-policy.test.ts test/project-reroute.test.ts
+node --test --test-name-pattern='lock|live owner' test/state.test.ts test/project-watch.test.ts
+node --import ./test/sandbox-process.ts --test --test-timeout=60000 test/project-verify.test.ts test/project-auto-policy.test.ts test/project-reroute.test.ts
 ```
+
+一時領域は git の管理外に置きます。シェルの `$TMPDIR`（sandbox が書き込みを許す一時ディレクトリ）をそのまま使い、作業場所の中（`$PWD/.tmp` など）を `TMPDIR` に指定しないでください。テストは一時領域で git を動かします。git は親ディレクトリをたどってリポジトリを探すので、一時領域が作業場所の中にあると、テストの git 操作が作業場所のリポジトリに届き、作業枝にテスト用のコミットや枝ができることがあります。
 
 2 番目のコマンドは、macOS が `/bin/ps` の起動を拒んだ場合だけ、偽の worker などの開始時刻と状態を調べる呼び出しをモックに差し替えます。PID の存在を確認し、同じ PID には同じ開始時刻を返します。PID の再利用やゾンビは区別できません。プロセスの識別や停止を検証するテスト、ホスト検査、実際のセッションにはこのモックを使いません。
 
