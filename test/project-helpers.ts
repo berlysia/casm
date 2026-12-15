@@ -13,9 +13,11 @@ export function projectBox(
   options: { coordinator?: string; agents?: string[]; ps?: "required" | "optional" } = {},
 ) {
   const { ps, ...projectOptions } = options;
-  const box = sandbox({ CASM_HUB_POLL_MS: "20", CASM_LOCK_SETTLE_MS: "0", ...extra }, false, {
-    ps,
-  });
+  const box = sandbox(
+    { CASM_HUB_POLL_MS: "20", CASM_LOCK_SETTLE_MS: "0", ...extra },
+    false,
+    ps === undefined ? {} : { ps },
+  );
   const repo = join(box.root, "repo");
   mkdirSync(repo);
   initGitRepo(repo, box.env);
