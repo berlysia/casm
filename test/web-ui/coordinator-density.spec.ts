@@ -219,6 +219,38 @@ test("a stopped hub still offers recovery while the coordinator status is collap
   expect(await horizontalOverflow(page)).toBe(0);
 });
 
+test("the narrow thread pane shows the short word without adding it to the detail name", async ({
+  page,
+}) => {
+  // Between 760px and 1099px the thread pane takes about half the width, so its toolbar hides
+  // the label and shows only the short word.
+  await page.setViewportSize({ width: 900, height: 780 });
+  await fixture(page);
+  await page.goto(workspace);
+  const coordinator = page.getByRole("region", { name: "調整役との会話" });
+  await coordinator
+    .locator(".conversation-scroll")
+    .getByRole("separator")
+    .filter({ hasText: title })
+    .getByRole("button", { name: title, exact: true })
+    .click();
+  const worker = page.getByRole("region", { name: "スレッドの会話" });
+  await expect(worker.getByRole("heading", { name: title })).toBeVisible();
+  const toolbar = worker.locator(".sub-toolbar");
+  expect((await toolbar.boundingBox())!.width).toBeLessThanOrEqual(470);
+  const toggle = toolbar.locator(".toggle-label");
+  await expect(toggle.locator("span")).toHaveCSS("width", "1px");
+  const shown = await toggle.evaluate((element) => getComputedStyle(element, "::after").content);
+  expect(shown).toContain("ログ");
+  const detail = toolbar.getByRole("checkbox", { name: "詳細ログを表示", exact: true });
+  await expect(detail).toBeVisible();
+  await expect(detail).toHaveAccessibleName("詳細ログを表示");
+  expect((await toggle.boundingBox())!.width).toBeGreaterThan(
+    (await detail.boundingBox())!.width + 16,
+  );
+  expect(await horizontalOverflow(page)).toBe(0);
+});
+
 test("the coordinator head keeps its title, labels and frame on a wide screen", async ({
   page,
 }) => {

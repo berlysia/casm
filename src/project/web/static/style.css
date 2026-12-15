@@ -3884,8 +3884,10 @@ button[aria-busy="true"]:disabled {
     height: 1px;
     overflow: hidden;
   }
+  /* The checkbox already takes its full name from the hidden label, so the short word stays out
+     of it. */
   .sub-toolbar .toggle-label::after {
-    content: "ログ";
+    content: "ログ" / "";
   }
   .composer[data-compact="true"] .composer-actions > button[type="submit"] {
     padding-inline: 0.5rem;
