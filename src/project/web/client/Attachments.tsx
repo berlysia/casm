@@ -10,7 +10,7 @@ import { useWorkspace } from "./workspace-context.ts";
 import "./attachments.css";
 
 const maxBytes = 8 * 1024 * 1024;
-const thumbnailSize = 48;
+const thumbnailSize = 96;
 const raster = (mime?: string) => /^(?:image\/(?:png|jpeg|webp|gif))$/.test(mime ?? "");
 const shelfUrl = (project: string, path: string) =>
   projectBase(project) + "/shelf/" + path.split("/").map(encodeURIComponent).join("/");
@@ -84,13 +84,25 @@ export function UploadTask({
   file: DraftFile;
   settle: (file: DraftFile) => void;
 }) {
-  const complete = useEffectEvent(settle);
+  // Publishing the thumbnail replaces the draft entry, but keeps its upload running.
+  const { key, name, bytes } = file;
+  const source = file.source!;
+  const update = useEffectEvent(settle);
   useEffect(() => {
-    const source = file.source!;
     const abort = new AbortController();
     async function upload() {
       try {
         const shelf = "path" in source;
+        const preview =
+          !shelf && (raster(source.type) || /^image\/(avif|heic|heif)$/.test(source.type))
+            ? thumbnail(source)
+                .then((pixels) => {
+                  if (!abort.signal.aborted)
+                    update({ key, name, bytes, source, thumbnail: pixels });
+                  return pixels;
+                })
+                .catch(() => undefined)
+            : undefined;
         const base = projectBase(project) + "/attachments/";
         const { attachment } = await api<{ attachment: Attachment }>(
           shelf ? base + "copy" : base + "upload?name=" + encodeURIComponent(source.name),
@@ -98,29 +110,25 @@ export function UploadTask({
           abort.signal,
         );
         const pixels =
-          !shelf && raster(attachment.mime)
+          !shelf && !preview && raster(attachment.mime)
             ? await thumbnail(source).catch(() => undefined)
-            : undefined;
+            : await preview;
         if (!abort.signal.aborted)
-          complete({
+          update({
             ...attachment,
-            key: file.key,
+            key,
             thumbnail: pixels,
             previewPath: shelf ? source.path : undefined,
           });
       } catch (error) {
-        if (!abort.signal.aborted)
-          complete({
-            key: file.key,
-            name: file.name,
-            ...(file.bytes !== undefined && { bytes: file.bytes }),
-            error: "添付に失敗しました。" + errorText(error),
-          });
+        if (abort.signal.aborted) return;
+        abort.abort(); // Ignore a local decode that finishes after the upload failed.
+        update({ key, name, bytes, error: "添付に失敗しました。" + errorText(error) });
       }
     }
     void upload();
     return () => abort.abort();
-  }, [project, file]);
+  }, [project, key, name, bytes, source]);
   return null;
 }
 
@@ -129,8 +137,12 @@ function LocalThumbnail({ pixels }: { pixels: string }) {
   useEffect(() => {
     const ctx = canvas.current?.getContext("2d");
     if (!ctx) return;
-    const data = ctx.createImageData(thumbnailSize, thumbnailSize);
-    data.data.set(Uint8Array.from(atob(pixels), (c) => c.charCodeAt(0)));
+    // A draft saved before a reload can still hold a 48px thumbnail.
+    const rgba = Uint8Array.from(atob(pixels), (c) => c.charCodeAt(0));
+    const edge = Math.sqrt(rgba.length / 4);
+    ctx.canvas.width = ctx.canvas.height = edge;
+    const data = ctx.createImageData(edge, edge);
+    data.data.set(rgba);
     ctx.putImageData(data, 0, 0);
   }, [pixels]);
   return <canvas ref={canvas} width={thumbnailSize} height={thumbnailSize} aria-hidden="true" />;
