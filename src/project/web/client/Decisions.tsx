@@ -3,6 +3,7 @@ import { CheckCircle2, ChevronDown, FolderOpen, Settings2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   describePlan,
+  type Card,
   type Decision,
   type DecisionsResponse,
   type DeliveryPlan,
@@ -23,7 +24,8 @@ import {
 import { decisionHash, decisionQuery, useDecisionAction } from "./decision-data.ts";
 import { ReviewNotice, DeliveryNotice, DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
 import { DecisionPolicy } from "./DecisionPolicy.tsx";
-import { cardOptions } from "./model/cards.ts";
+import { cardOptions, takesText } from "./model/cards.ts";
+import { CardWords, cardWords } from "./CardWords.tsx";
 import { projectBase, projectHash, threadHash } from "./model/routes.ts";
 import { shelfName } from "./model/shelf.ts";
 import { ShelfSlides, Thumbnail } from "./ShelfSlides.tsx";
@@ -260,29 +262,13 @@ function DecisionDetail({
   return (
     <div className="decision-detail">
       {item.kind === "ask" && (
-        <>
-          {cardOptions(item.card).map((option) => (
-            <div className="decision-option" key={option.number}>
-              <Button
-                size="sm"
-                variant={option.recommended ? "primary" : "secondary"}
-                disabled={disabled}
-                pending={pending === String(option.number) ? "回答中…" : undefined}
-                onClick={() =>
-                  run(String(option.number), async (signal) => {
-                    const base =
-                      projectBase(project) + "/cards/" + encodeURIComponent(item.card.card);
-                    await answerCard(base, item.card, option.number, signal);
-                  })
-                }
-              >
-                {option.label}
-                {option.recommended && "（推奨）"}
-              </Button>
-              <p>{option.consequence}</p>
-            </div>
-          ))}
-        </>
+        <DecisionAnswer
+          project={project}
+          card={item.card}
+          disabled={disabled}
+          pending={pending}
+          run={run}
+        />
       )}
       {item.kind === "delivery" && thread && !!item.images?.length && (
         <DecisionShots project={project} thread={thread} images={item.images} />
@@ -304,6 +290,66 @@ function DecisionDetail({
       )}
       {error && <p role="alert">{error}</p>}
     </div>
+  );
+}
+
+// A question in the queue: its options, and the person's own words for a thread's or the
+// coordinator's question (beside an option, or alone).
+function DecisionAnswer({
+  project,
+  card,
+  disabled,
+  pending,
+  run,
+}: Pick<ReturnType<typeof useDecisionAction>, "pending" | "run"> & {
+  project: string;
+  card: Card;
+  disabled: boolean;
+}) {
+  const [words, setWords] = useState("");
+  const writable = takesText(card);
+  const send = (key: string, option?: number) => {
+    const text = writable ? cardWords(words) : undefined;
+    if (option === undefined && text === undefined) return;
+    void run(key, async (signal) => {
+      const base = projectBase(project) + "/cards/" + encodeURIComponent(card.card);
+      await answerCard(
+        base,
+        card,
+        { ...(option !== undefined && { option }), ...(text !== undefined && { text }) },
+        signal,
+      );
+      setWords("");
+    });
+  };
+  return (
+    <>
+      {cardOptions(card).map((option) => (
+        <div className="decision-option" key={option.number}>
+          <Button
+            size="sm"
+            variant={option.recommended ? "primary" : "secondary"}
+            disabled={disabled}
+            pending={pending === String(option.number) ? "回答中…" : undefined}
+            onClick={() => send(String(option.number), option.number)}
+          >
+            {option.label}
+            {option.recommended && "（推奨）"}
+          </Button>
+          <p>{option.consequence}</p>
+        </div>
+      ))}
+      {writable && (
+        <CardWords
+          card={card.card}
+          value={words}
+          onChange={setWords}
+          onSubmit={() => send("words")}
+          disabled={disabled}
+          pending={pending === "words"}
+        />
+      )}
+    </>
   );
 }
 
