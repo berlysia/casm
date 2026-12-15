@@ -152,6 +152,13 @@ function raw(repo: string, a: string, b: string, env: NodeJS.ProcessEnv) {
   return result.stdout;
 }
 
+function rawPaths(diff: Buffer) {
+  return diff
+    .toString("latin1")
+    .split("\0")
+    .filter((_, i) => i % 2 === 1);
+}
+
 function unchanged(
   repo: string,
   head: string,
@@ -164,13 +171,8 @@ function unchanged(
   if (!fork || fork.includes("\n") || fork === head) return false;
   const work = raw(repo, fork, head, env);
   if (!work.length || !work.equals(raw(repo, base, tree, env))) return false;
-  const paths = (diff: Buffer) =>
-    diff
-      .toString("latin1")
-      .split("\0")
-      .filter((_, i) => i % 2 === 1);
-  const changed = new Set(paths(work));
-  return bases.every((b) => !paths(raw(repo, fork, b, env)).some((path) => changed.has(path)));
+  const changed = new Set(rawPaths(work));
+  return bases.every((b) => !rawPaths(raw(repo, fork, b, env)).some((path) => changed.has(path)));
 }
 
 function mergeResult(repo: string, head: string, base: string, env: NodeJS.ProcessEnv) {

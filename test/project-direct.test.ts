@@ -224,25 +224,26 @@ test("direct verifies the combined tree before publishing an advanced base", asy
   assert.equal(git(w.tree.path, "rev-parse", "HEAD"), p.head);
 });
 
+function editSharedFile(path: string, content: string) {
+  writeFileSync(join(path, "shared"), content);
+  git(path, "add", "shared");
+  git(path, "commit", "-m", "edit shared");
+}
+
 test("direct rejects clean merges touching different lines of the same file", async (t) => {
   const w = await fixture(t);
   direct(w);
   const text = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
-  const edit = (path: string, content: string) => {
-    writeFileSync(join(path, "shared"), content);
-    git(path, "add", "shared");
-    git(path, "commit", "-m", "edit shared");
-  };
-  edit(w.other, text);
+  editSharedFile(w.other, text);
   git(w.other, "push", "origin", "trunk");
   w.plan();
-  edit(w.tree.path, text.replace("one", "ONE"));
+  editSharedFile(w.tree.path, text.replace("one", "ONE"));
   const record = readRecord(w.dir, w.casmId);
   record.worktree!.head = git(w.tree.path, "rev-parse", "HEAD");
   saveRecord(w.dir, record);
   const plan = w.plan();
   w.approve(plan.id);
-  edit(w.other, text.replace("seven", "SEVEN"));
+  editSharedFile(w.other, text.replace("seven", "SEVEN"));
   git(w.other, "push", "origin", "trunk");
   w.run();
   assert.match(w.view().delivery?.reason ?? "", /重な/);

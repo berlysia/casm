@@ -134,8 +134,10 @@ for (const success of [true, false])
     );
     if (success) {
       assert.equal(w.view().delivery?.review?.head, next.head);
+      const current = w.plan();
+      assert.equal(current.head, next.head);
       w.approve(old.id);
-      assert.equal((approvedDelivery(w.events(), w.thread)?.plan as typeof next).head, next.head);
+      assert.deepEqual(approvedDelivery(w.events(), w.thread)?.plan, current);
     } else {
       assert.equal(w.view().delivery?.review, undefined);
       assert.ok(queue.items.some((e) => e.kind === "stop"));
