@@ -12,7 +12,14 @@ import { threadView } from "./thread.ts";
 import { cliPath } from "../proc.ts";
 import { errorMessage, processMatches, processStart, readRecord } from "../state.ts";
 import { reviewReport, type ThreadView } from "./derive.ts";
-import { autoAuthorized, appendEvents, COORD, readConfig, readEvents, validVerify } from "./store.ts";
+import {
+  autoAuthorized,
+  appendEvents,
+  COORD,
+  readConfig,
+  readEvents,
+  validVerify,
+} from "./store.ts";
 import type { Event, NewEvent, ProjectConfig, VerifyConfig } from "./store.ts";
 import type { DeliveryPlan, VerifyView } from "./types.ts";
 
@@ -206,9 +213,7 @@ export function integrationVerify(
   const view = threadView(dir, project, thread);
   if (
     needsVerifyApproval(view, config, events) &&
-    (approval.origin !== "human" ||
-      approval.auto ||
-      approvedKey(plan) !== verifyKey(verify))
+    (approval.origin !== "human" || approval.auto || approvedKey(plan) !== verifyKey(verify))
   )
     return "外の内容を読んだスレッドのため、統合結果をホストで検査できません";
   const started = events.findLast(
@@ -503,7 +508,7 @@ export async function runVerifyCommand(verify: VerifyConfig, cwd: string) {
 function singlePng(data: Buffer): boolean {
   if (data.length < 57 || !rasterMime("verify.png", data)) return false;
   let pixels = false;
-  for (let offset = 8; offset + 12 <= data.length; ) {
+  for (let offset = 8; offset + 12 <= data.length;) {
     const size = data.readUInt32BE(offset);
     const type = data.toString("latin1", offset + 4, offset + 8);
     if (offset === 8 && (type !== "IHDR" || size !== 13)) return false;

@@ -16,7 +16,9 @@ function reviewBranch(events: Event[], thread: string, config: ProjectConfig) {
   return String(
     events.findLast(
       (e) => e.thread === thread && (e.kind === "thread.created" || e.kind === "thread.base"),
-    )?.defaultBranch ?? config.defaultBranch ?? "main",
+    )?.defaultBranch ??
+      config.defaultBranch ??
+      "main",
   );
 }
 
@@ -127,7 +129,10 @@ export function reviewHook(
   }
   if (problems.length) return { kind: "return", reason: problems.join("\n") };
   if (captureDeferred)
-    return { kind: "escalate", reason: "外部資料を参照したため、検査と撮影には納品案の承認が必要です" };
+    return {
+      kind: "escalate",
+      reason: "外部資料を参照したため、検査と撮影には納品案の承認が必要です",
+    };
   // A future prereview can return the same decision here, before the locked append.
   return { kind: "pass" };
 }

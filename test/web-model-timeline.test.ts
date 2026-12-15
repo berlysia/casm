@@ -411,7 +411,8 @@ test("no conversation shows a ledger event by its internal name", () => {
   // The ledger records these for one side only: a worker's lifecycle, and the coordinator's
   // own lifecycle, requests and checks of branches.
   const workerOnly = /^thread\.(reviewed|failed|closed|paused)$/;
-  const coordinatorOnly = /^(coordinator\.|verify\.|thread\.(requested|refused)$|review\.images\.skipped$)/;
+  const coordinatorOnly =
+    /^(coordinator\.|verify\.|thread\.(requested|refused)$|review\.images\.skipped$)/;
   for (const kind of new Set([...KNOWN, "verify.changed"]))
     for (const result of [
       !coordinatorOnly.test(kind) &&
@@ -618,13 +619,19 @@ test("only the requester sees the preview and its image, without a second shelf 
   assert.equal(result.replyable, false);
   const coord = view({ thread: "coord", role: "coordinator" });
   for (const detail of [false, true])
-    assert.deepEqual(coordinatorTimeline({ threads: [] }, { view: coord, events }, detail).items, []);
+    assert.deepEqual(
+      coordinatorTimeline({ threads: [] }, { view: coord, events }, detail).items,
+      [],
+    );
 });
 
 test("the requester sees a bounded explanation when a preview fails or is skipped", () => {
   const events = [
     event(1, "preview.finished", { ok: false, reason: "幅が超過しました\n" + "x".repeat(4000) }),
-    event(2, "preview.finished", { ok: false, reason: "外部資料を参照した案件は途中撮影できません" }),
+    event(2, "preview.finished", {
+      ok: false,
+      reason: "外部資料を参照した案件は途中撮影できません",
+    }),
   ];
   const [failure, skipped] = threadTimeline({ view: view(), events }).items;
   assert.ok(failure?.kind === "divider" && failure.text.includes("幅が超過しました"));

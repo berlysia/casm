@@ -212,7 +212,8 @@ test("a branch that moves during the check is recorded with a reason and checked
 test("a moved check left as the latest result goes to the coordinator, not back to the worker", () => {
   const head = "a".repeat(40);
   const events = [
-    { seq: 1, kind: "verify.started", about: "w", commit: head, commandKey: "k" },
+    // verifyKey of a plain command is the JSON of its argument vector.
+    { seq: 1, kind: "verify.started", about: "w", commit: head, commandKey: '["k"]' },
     {
       seq: 2,
       kind: "verify.finished",
@@ -225,8 +226,6 @@ test("a moved check left as the latest result goes to the coordinator, not back 
     },
   ] as unknown as Event[];
   const config = { verify: { command: ["k"] } } as unknown as ProjectConfig;
-  // verifyKey(["k"]) is the JSON of the command, so align the receipt with it.
-  (events[0] as { commandKey: string }).commandKey = JSON.stringify(["k"]);
   const decision = reviewHook(
     "",
     "demo",
@@ -285,7 +284,10 @@ test("project verify is the person's to set; setVerify writes and clears it", as
     assert.throws(() =>
       setVerify(box.dir, "demo", { command: ["node"], screenshot: "yes" as unknown as boolean }),
     );
-    assert.equal(readEvents(box.dir, "demo").some((e) => e.kind === "verify.changed"), false);
+    assert.equal(
+      readEvents(box.dir, "demo").some((e) => e.kind === "verify.changed"),
+      false,
+    );
     setVerify(box.dir, "demo", { command: ["pnpm", "test"], timeoutSec: 60 });
     assert.deepEqual(readConfig(box.dir, "demo").verify, {
       command: ["pnpm", "test"],
@@ -518,7 +520,9 @@ test("capture mode rejects invalid settings and agent sessions even on a termina
 
 test("capture mode keeps PNG separate from logs and preserves argv", async () => {
   const command = [
-    ...node(`console.error(process.argv[1]); process.stdout.write(Buffer.from('${png}', 'base64'))`),
+    ...node(
+      `console.error(process.argv[1]); process.stdout.write(Buffer.from('${png}', 'base64'))`,
+    ),
     "spaces and $literal",
   ];
   const result = await runVerifyCommand({ command, screenshot: true }, process.cwd());
@@ -612,7 +616,12 @@ test("capture mode reserves the screenshot before and after the hub writes it", 
     for (const path of ["summary.json", "verify-result.png", "archive/verify-42.png"]) {
       const result = put(path);
       assert.equal(typeof result, "object", String(result));
-      assert.equal(shelfBytes(dir, "demo", thread + "/" + path)?.toString().trim(), expected);
+      assert.equal(
+        shelfBytes(dir, "demo", thread + "/" + path)
+          ?.toString()
+          .trim(),
+        expected,
+      );
     }
     assert.deepEqual(shelfBytes(dir, "demo", thread + "/verify-42.png"), data);
   } finally {
@@ -624,7 +633,9 @@ test("verify can supply the UI image without adding it to the worker branch", as
   const box = projectBox(IDENTITY);
   try {
     const command = [
-      ...node(`console.error(process.argv[1]); process.stdout.write(Buffer.from('${png}', 'base64'))`),
+      ...node(
+        `console.error(process.argv[1]); process.stdout.write(Buffer.from('${png}', 'base64'))`,
+      ),
       "one argument",
     ];
     const config = setVerify(box.dir, "demo", { command, screenshot: true });
@@ -642,7 +653,9 @@ test("verify can supply the UI image without adding it to the worker branch", as
     assert.equal(image.origin, "hub");
     assert.ok(image.seq < done.seq);
     assert.ok(verifiedFor(events, thread, String(image.commit), config));
-    assert.ok(!verifiedFor(events, thread, String(image.commit), { ...config, verify: { command } }));
+    assert.ok(
+      !verifiedFor(events, thread, String(image.commit), { ...config, verify: { command } }),
+    );
     assert.ok(events.some((e) => e.kind === "report" && e.about === thread && !e.reviewIssue));
     assert.ok(!events.some((e) => e.reviewReturn));
   } finally {
@@ -1217,7 +1230,11 @@ test("hold prepares the new base before inherited checks and screenshot, includi
   );
   recordHold(w.dir, "demo", w.thread, true, "画面の確認", { assurance: "tty" });
   append(w.dir, "demo", {
-    kind: "post", thread: w.thread, origin: "agent", tainted: true, taintSource: "inherited",
+    kind: "post",
+    thread: w.thread,
+    origin: "agent",
+    tainted: true,
+    taintSource: "inherited",
   });
   const base = w.advance("updated");
   const current = setVerify(w.dir, "demo", {
@@ -1234,5 +1251,8 @@ test("hold prepares the new base before inherited checks and screenshot, includi
   await sweep();
   assert.equal(w.plan().head, head);
   assert.equal(w.events().filter((e) => e.kind === "verify.started").length, 1);
-  assert.equal(w.events().some((e) => e.kind === "delivery.approved"), false);
+  assert.equal(
+    w.events().some((e) => e.kind === "delivery.approved"),
+    false,
+  );
 });
