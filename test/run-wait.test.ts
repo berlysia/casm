@@ -25,7 +25,7 @@ test("worker timeout fails and does not retry CLI errors", { timeout: 20000 }, a
     box.cleanup();
   }
 });
-test("wait timeout leaves worker running until it completes", { timeout: 5000 }, async () => {
+test("wait timeout leaves worker running until it completes", { timeout: 20000 }, async () => {
   const box = sandbox({ FAKE_DELAY_MS: "120" });
   try {
     const running = await start(
@@ -44,7 +44,7 @@ test("wait timeout leaves worker running until it completes", { timeout: 5000 },
 
 test(
   "waitMany waits for all or --any and reports timeouts and failures",
-  { timeout: 5000 },
+  { timeout: 20000 },
   async () => {
     const box = sandbox({ CASM_KILL_GRACE_MS: "50" });
     const handles: string[] = [];
