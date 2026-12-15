@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { projectAppendix } from "../src/project/instructions.ts";
 import {
   MAX_PROJECT_INSTRUCTIONS,
   loadProjectInstructions,
@@ -288,4 +289,13 @@ test("project instructions is the person's to set; reading is open", async () =>
     else process.env.XDG_STATE_HOME = saved;
     box.cleanup();
   }
+});
+
+test("project threads are told to limit the load they put on the host", () => {
+  const thread = projectAppendix({ name: "demo", thread: "t-00000001", role: "thread" });
+  assert.match(thread, /同時に動かすプロセスをホストの CPU コア数まで、1 回の負荷を 60 秒まで/);
+  assert.match(thread, /先に時計・タイムアウト・待ち時間の差し替えやモックで再現できないか試す/);
+  assert.match(thread, /テストは変更に関係するものだけに絞って走らせ、全件を並列で走らせない/);
+  const coord = projectAppendix({ name: "demo", thread: "coord", role: "coordinator" });
+  assert.doesNotMatch(coord, /CPU コア数/);
 });
