@@ -159,7 +159,7 @@ export function PushSettings() {
         {state === "off" && <Badge tone="subtle">オフ</Badge>}
       </div>
       <p className="m-0 text-[11px] text-[var(--muted)]">
-        カード、連絡待ち、納品の承認待ち、確認待ち、停止、失敗、SSH 鍵の解錠待ち、調整役の返信を知らせます。本文はプロジェクト名・種類・題の先頭だけです。
+        あなたが答える・承認するまで止まるものだけを知らせます（カード、調整役が確認した納品の承認、停止、失敗、SSH 鍵の解錠）。カード以外は 2 分続いたときだけ届きます。本文は、することと題の先頭とプロジェクト名だけです。
       </p>
       {state === "checking" && (
         <p className="m-0 text-xs text-[var(--muted)]">通知の状態を確かめています…</p>

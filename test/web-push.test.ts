@@ -234,6 +234,19 @@ test("pushSenders sends nothing without devices and makes no key", async () => {
 const decision = (over: Partial<Decision> & Pick<Decision, "id" | "kind">): Decision =>
   ({ thread: "t-1", title: "題", reason: "r", stage: "review", ...over }) as Decision;
 
+// A question the coordinator puts to the person: notified at once.
+const coordCard = (question: string) => ({
+  kind: "ask",
+  origin: "agent" as const,
+  thread: COORD,
+  question,
+  options: [
+    { label: "a", consequence: "x" },
+    { label: "b", consequence: "y" },
+  ],
+  recommended: 0,
+});
+
 test("newDecisions notices only items newly added to the decision queue", () => {
   const items = [
     decision({ id: "delivery:t-1", kind: "delivery", thread: "t-1", title: "納品する題" }),
@@ -244,7 +257,7 @@ test("newDecisions notices only items newly added to the decision queue", () => 
     decision({ id: "stop:x", kind: "stop", thread: null }),
   ];
   assert.deepEqual(newDecisions("demo", items, ["stop:t-2"], new Set(["t-3"])), [
-    { project: "demo", thread: "t-1", kind: "delivery", title: "納品する題" },
+    { project: "demo", thread: "t-1", kind: "delivery", title: "納品する題", id: "delivery:t-1" },
   ]);
   assert.deepEqual(
     newDecisions("demo", items, [], new Set()).map((n) => `${n.thread}/${n.kind}`),
@@ -266,10 +279,10 @@ test("notifyOnce sends each notice to every channel, and a failing one does not 
     const quiet = { wait: async () => {}, log: () => {} };
     await notifyOnce(box.dir, config, channels, quiet);
     appendEvents(box.dir, "demo", () => [
-      { kind: "reply", origin: "agent", thread: COORD, text: "SECRET REPLY" },
+      coordCard("SECRET QUESTION"),
     ]);
     await notifyOnce(box.dir, config, channels, quiet);
-    assert.deepEqual(good, ["demo/coord/reply demo: 調整役の返信 — 調整役"]);
+    assert.deepEqual(good, ["demo/coord カードに答えてください — 調整役（demo）"]);
     assert.equal(bad, 3);
     const state = JSON.parse(readFileSync(join(box.dir, "web", "notify.json"), "utf8"));
     assert.ok(Array.isArray(state.projects.demo.decisions));
@@ -308,8 +321,8 @@ test("403 logs only the provider reason and retires the subscription without ret
     );
   await run();
   appendEvents(box.dir, "demo", () => [
-    { kind: "reply", origin: "agent", thread: COORD, text: "SECRET" },
-    { kind: "report", origin: "hub", thread: COORD, about: "t-0123abcd", state: "failed" },
+    coordCard("SECRET"),
+    { ...coordCard("next"), thread: "t-0123abcd" },
   ]);
   await run();
   assert.equal(fetch.mock.callCount(), 1);
@@ -342,7 +355,7 @@ test("idle passes skip projects and returning devices do not receive a backlog",
   await notifyOnce(box.dir, config, send);
   await notifyOnce(box.dir, config, idle);
   appendEvents(box.dir, "demo", () => [
-    { kind: "reply", origin: "agent", thread: COORD, text: "old" },
+    coordCard("old"),
   ]);
   await notifyOnce(box.dir, config, send, {
     log: (line) => assert.fail(line),
