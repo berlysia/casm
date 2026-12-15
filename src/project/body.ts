@@ -510,6 +510,11 @@ export function eventBody(
         waiters(views, event.thread),
       tainted: event.tainted === true,
     };
+  if (event.kind === "review.images.skipped")
+    return {
+      text: `${head} [casm hub] レビュー依頼（seq ${String(event.about)}「${String(event.title ?? "").replace(/\n/g, " ")}」）で、外部資料を参照したスレッド ${(event.skipped as string[]).join("、")} の画像を自動添付から外した。レビューに要る画像なら、立ったレビューのスレッドへ thread.send の files で棚のパスを渡すと、外部資料の印付きで届く。要らなければ何もしない`,
+      tainted: false,
+    };
   if (event.kind === "thread.refused")
     return {
       text: `${head} [casm hub] 依頼（seq ${String(event.about)}）を立てなかった\n${quote(`理由: ${String(event.reason)}`)}`,

@@ -240,7 +240,8 @@ function DeliveryHold({ data }: { data: ThreadResponse }) {
           <p>このまま納品案を承認できます。解除すると、auto の場合は自動納品が再開します。</p>
         </>
       ) : (
-        <label>
+        // space-y spaces with margin-block-end, which an inline label drops; the focus ring needs it.
+        <label className="block">
           納品前に本人が確認する理由（任意）
           <input className="mt-1" name="reason" maxLength={500} disabled={disabled} />
         </label>

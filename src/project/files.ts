@@ -254,18 +254,19 @@ export function filesOf(events: Event[], thread: string): string[] {
 const IMAGE = /\.(?:png|jpe?g|webp|gif)$/i;
 // A worker's mark covers only the putting turn, and verify screenshots have no mark.
 // Check the whole source thread at request time before trusting either kind of image.
+// The scan goes past the limit so that a skipped image older than the chosen ones is still told.
 export function reviewImages(events: Event[], taintByThread: Map<string, boolean>, limit: number) {
   const images: string[] = [];
-  let skipped = false;
+  const skipped: string[] = [];
   for (const e of events.toReversed()) {
-    if (images.length >= limit) break;
     if (e.kind !== "file.put" || !e.thread || !taintByThread.has(e.thread)) continue;
     const path = shelfPathOf(e);
     if (!IMAGE.test(path)) continue;
     if (taintByThread.get(e.thread)) {
-      skipped = true;
+      if (!skipped.includes(e.thread)) skipped.push(e.thread);
       continue;
     }
+    if (images.length >= limit) continue;
     if (!(e.origin === "hub" || (e.origin === "agent" && e.tainted === false))) continue;
     if (!images.includes(path)) images.push(path);
   }
