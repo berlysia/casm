@@ -33,7 +33,7 @@ import type { ThreadState } from "./types.ts";
 import { registerRuntime } from "./runtime.ts";
 import { milliseconds } from "../proc.ts";
 import { cancel, resume } from "../run.ts";
-import { acquireKeyedLock, keyedLockHeld, failure, errorMessage } from "../state.ts";
+import { acquireLock, acquireKeyedLock, keyedLockHeld, failure, errorMessage } from "../state.ts";
 import type { Failure, SessionRecord } from "../state.ts";
 import { bodyAfter, wakeBody, withoutRelays } from "./body.ts";
 import { compactStep, compacting, overThreshold } from "./compact.ts";
@@ -232,7 +232,7 @@ function reportAndClose(
             ssh,
           )
         : null;
-    appendEvents(dir, project, (events) => {
+    const finalize = (events: Event[]): NewEvent[] => {
       const lookup = recordLookup(dir);
       const view = deriveThread(events, candidate.thread, lookup);
       const out = REPORTED.has(view.state) && view.state !== "done" ? reports(events, view) : [];
@@ -245,6 +245,7 @@ function reportAndClose(
           if (
             !decision ||
             candidate.casmId !== view.casmId ||
+            candidate.handle !== view.handle ||
             candidate.turns !== view.turns ||
             candidate.targetRef !== view.targetRef ||
             snapshot?.worktree?.head !== record?.worktree?.head ||
@@ -254,7 +255,7 @@ function reportAndClose(
             returned(events, view)
           )
             return [];
-          const next = reviewEvents(decision, out[0]!, events, view, config);
+          const next = reviewEvents(decision, out[0]!, events, view, config, record, env);
           if (decision.kind !== "pass") return next;
           out[0] = next[0]!;
         }
@@ -290,7 +291,21 @@ function reportAndClose(
       }
       out.push(...reports(events, view, closed, [...recipients]));
       return out;
-    });
+    };
+    let release;
+    if (decision?.kind === "return" && decision.conflict && candidate.handle) {
+      try {
+        release = acquireLock(dir, candidate.handle, true);
+      } catch (error) {
+        if ((error as Failure).lock) continue;
+        throw error;
+      }
+    }
+    try {
+      appendEvents(dir, project, finalize);
+    } finally {
+      release?.();
+    }
   }
 }
 
