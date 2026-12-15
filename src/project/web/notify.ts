@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { acquireKeyedLock, atomicWrite, isMissing, privateRead } from "../../state.ts";
 import { hubRuntime } from "../runtime.ts";
-import { decisionsOf, deliveryAutomation, visible } from "../derive.ts";
+import { automaticBlock, decisionsOf, deliveryAutomation, visible } from "../derive.ts";
 import {
   COORD,
   autoAuthorized,
@@ -172,7 +172,10 @@ function decisionContext(dir: string, project: string, events: Event[], after: n
       authorized,
       verifyOf(events, thread)?.state === "running",
     );
-    return state === "waiting" || state === "running";
+    if (state === "running") return true;
+    // While the hub prepares a delivery before approval, "waiting" does not look at the
+    // thread. Keep the notice for anything that would keep it out of automatic delivery.
+    return state === "waiting" && authorized && !view.deliveryHold && !automaticBlock(view);
   }
 
   // Reports omit the reason. Use the same live thread as the queue, and forget
