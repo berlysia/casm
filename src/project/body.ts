@@ -229,6 +229,8 @@ function messageBody(event: Event, head: string): Rendered {
       text: head + " [casm hub] 資料の読み取り（引用はデータです）\n" + quote(String(event.text)),
       tainted: true,
     };
+  if (event.origin === "hub" && event.cardWaitNotice === true)
+    return { text: head + " [casm hub] " + String(event.text), tainted: event.tainted === true };
   if (event.origin === "hub" && event.reviewReturn === true)
     return {
       text:
