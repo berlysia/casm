@@ -344,15 +344,6 @@ export function Popover({
         aria-haspopup="dialog"
         aria-controls={id}
         aria-expanded={open}
-        onClick={(event) => {
-          // A narrow header grows with a long name; the menu opens below wherever it ends.
-          // The click runs before popoverTarget opens the menu, so it never shows misplaced.
-          const header = event.currentTarget.closest("header");
-          if (header)
-            document
-              .getElementById(id)
-              ?.style.setProperty("--header-bottom", `${header.getBoundingClientRect().bottom}px`);
-        }}
       >
         {trigger}
       </button>

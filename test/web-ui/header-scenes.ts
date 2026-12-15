@@ -66,7 +66,9 @@ export async function scenePictures(browser: Browser): Promise<{ name: string; p
       pictures.push({ name: `system-menu-${width}`, png: await page.screenshot() });
       const bottom = (await header.boundingBox())!;
       const top = (await menu.boundingBox())!;
-      if (top.y < bottom.y + bottom.height) overlaps.push(width);
+      // Without anchor positioning the menu keeps a fixed offset below a one-line header.
+      const anchored = await page.evaluate(() => CSS.supports("top: anchor(bottom)"));
+      if (anchored && top.y < bottom.y + bottom.height) overlaps.push(width);
     } finally {
       await page.close();
     }

@@ -300,6 +300,7 @@
      Topbar, breadcrumbs & opaque System Menu popover
      ============================================================ */
   .topbar {
+    anchor-name: --topbar;
     position: sticky;
     top: 0;
     z-index: 40;
@@ -3311,10 +3312,16 @@ button[aria-busy="true"]:disabled {
     font-size: 0.74rem;
     line-height: 1.2;
   }
-  /* The header takes a third line for a long name, so the menu starts at its measured end. */
+  /* The header takes a third line for a long name, so the menu starts where the header ends.
+     Inline styles are refused here, so the position comes from the header as an anchor. */
   .system-actions {
-    top: calc(var(--header-bottom, 3.25rem) + 0.35rem);
-    max-height: calc(100dvh - var(--header-bottom, 3.25rem) - 0.85rem);
+    top: 3.6rem;
+  }
+  @supports (top: anchor(bottom)) {
+    .system-actions {
+      top: calc(anchor(--topbar bottom) + 0.35rem);
+      max-height: calc(100dvh - 6rem);
+    }
   }
   .static-update-label {
     display: none;
