@@ -4,7 +4,10 @@ import { createServer } from "node:http";
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { COORD, appendEvents } from "../src/project/store.ts";
+import { COORD, appendEvents, policyOf, readConfig, setPolicy } from "../src/project/store.ts";
+import { requireRecord } from "../src/run.ts";
+import { saveRecord } from "../src/state.ts";
+import { parentRecord } from "./helpers.ts";
 import type { WebConfig } from "../src/project/web/config.ts";
 import { notifyOnce, ntfySender, RATE_MS } from "../src/project/web/notify.ts";
 import type { Sender } from "../src/project/web/notify.ts";
@@ -58,6 +61,166 @@ function recorder(): { sent: { body: string; click: string }[]; send: Sender } {
   return { sent, send: async (body, click) => void sent.push({ body, click }) };
 }
 const quiet = { wait: async () => {}, log: () => {} };
+
+function worker(dir: string) {
+  const handle = parentRecord(dir, null, "codex");
+  const record = requireRecord(dir, handle);
+  const { casmId } = record;
+  record.worktree = {
+    repo: dir,
+    path: dir,
+    branch: "topic",
+    base: "base",
+    head: "head",
+    commits: 1,
+    removed: false,
+    error: null,
+  };
+  saveRecord(dir, record);
+  appendEvents(dir, "demo", () => [{ ...created, handle, casmId, mode: "worktree" }]);
+  return { thread: T, casmId, turn: 1 };
+}
+
+for (const hold of [null, "human", "agent"] as const)
+  test(`review notification under automatic delivery (hold: ${hold ?? "none"})`, async (t) => {
+    const box = projectBox();
+    t.after(box.cleanup);
+    const { dir } = box;
+    const project = readConfig(dir, "demo");
+    setPolicy(
+      dir,
+      "demo",
+      { ...policyOf(project), delivery: { mode: "auto" } },
+      { assurance: "tty" },
+      { ...project, policyRevision: project.policyRevision ?? 0 },
+    );
+    const turn = worker(dir);
+    const r = recorder();
+    await notifyOnce(dir, config, r.send);
+    if (hold)
+      appendEvents(dir, "demo", () => [
+        {
+          ...turn,
+          kind: "delivery.hold",
+          origin: hold,
+          ...(hold === "agent" && { from: T }),
+          hold: true,
+          reason: "確認",
+        },
+      ]);
+    appendEvents(dir, "demo", () => [
+      { ...turn, kind: "state", origin: "agent", state: "review_ready" },
+      { ...turn, kind: "turn.finished", origin: "hub", status: "done" },
+      { ...report("review_ready"), casmId: turn.casmId },
+    ]);
+    await notifyOnce(dir, config, r.send);
+    assert.deepEqual(r.sent.map((s) => s.body.split(" — ")[0]), hold ? ["demo: 確認待ち"] : []);
+    appendEvents(dir, "demo", () => [
+      {
+        kind: "thread.reviewed",
+        origin: "agent",
+        thread: T,
+        from: COORD,
+        head: "head",
+        checks: "ok",
+      },
+      { kind: "delivery.gate", origin: "hub", thread: T, reason: "承認が必要" },
+    ]);
+    await notifyOnce(dir, config, r.send);
+    assert.equal(r.sent.length, hold ? 2 : 1);
+    assert.match(r.sent.at(-1)!.body, /納品の承認待ち/);
+  });
+
+test("a stop covers the later failure report only while its reason is unchanged", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const r = recorder();
+  const run = (now: number) => notifyOnce(box.dir, config, r.send, { now: () => now });
+  await run(0);
+  const failure = { kind: "thread.failed", origin: "hub" as const, thread: T, reason: "first" };
+  appendEvents(box.dir, "demo", () => [created, failure]);
+  await run(1);
+  appendEvents(box.dir, "demo", () => [report("failed")]);
+  await run(2 * RATE_MS);
+  assert.equal(r.sent.length, 1);
+  assert.match(r.sent[0]!.body, /停止/);
+  appendEvents(box.dir, "demo", () => [{ ...failure, reason: "second" }, report("failed")]);
+  await run(3 * RATE_MS);
+  assert.equal(r.sent.length, 2);
+  assert.match(r.sent[1]!.body, /失敗/);
+});
+
+test("a blocked stop covers its report but not a report from another turn", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const turn = worker(box.dir);
+  const r = recorder();
+  const run = (now: number) => notifyOnce(box.dir, config, r.send, { now: () => now });
+  await run(0);
+  appendEvents(box.dir, "demo", () => [
+    { ...turn, kind: "state", origin: "agent", state: "blocked", waitFor: "human", reason: "連絡" },
+    { ...turn, kind: "turn.finished", origin: "hub", status: "done" },
+  ]);
+  await run(1);
+  const blocked = { ...report("blocked"), casmId: turn.casmId, displayState: "no_question" };
+  appendEvents(box.dir, "demo", () => [blocked]);
+  await run(2 * RATE_MS);
+  assert.equal(r.sent.length, 1);
+  assert.match(r.sent[0]!.body, /停止/);
+  appendEvents(box.dir, "demo", () => [{ ...blocked, turn: 2 }]);
+  await run(3 * RATE_MS);
+  assert.equal(r.sent.length, 2);
+  assert.match(r.sent[1]!.body, /連絡待ち/);
+});
+
+test("a no-question report covers the worker stop exposed after SSH unlock", async (t) => {
+  const box = projectBox();
+  const finish = registerRuntime(box.dir, "hub", box.env);
+  t.after(() => {
+    finish();
+    box.cleanup();
+  });
+  const turn = worker(box.dir);
+  const r = recorder();
+  await notifyOnce(box.dir, config, r.send);
+  setHubSsh(box.dir, {
+    state: { locked: true, since: "first", watcher: "keys", command: "unlock", error: "private" },
+    operations: { demo: [T] },
+  });
+  appendEvents(box.dir, "demo", () => [
+    { ...turn, kind: "state", origin: "agent", state: "blocked", waitFor: "human", reason: "連絡" },
+    { ...turn, kind: "turn.finished", origin: "hub", status: "done" },
+    { ...report("blocked"), casmId: turn.casmId, displayState: "no_question" },
+  ]);
+  await notifyOnce(box.dir, config, r.send);
+  setHubSsh(box.dir, null);
+  appendEvents(box.dir, "demo", () => [{ ...turn, kind: "post", origin: "agent", text: "ok" }]);
+  await notifyOnce(box.dir, config, r.send, { now: () => Date.now() + 2 * RATE_MS });
+  assert.deepEqual(r.sent.map((s) => s.body.split(" — ")[0]), [
+    "demo: SSH 鍵の解錠を待っています",
+    "demo: 連絡待ち",
+  ]);
+});
+
+test("only an exact coordinator question in this pass covers a reply", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const r = recorder();
+  const run = (now: number) => notifyOnce(box.dir, config, r.send, { now: () => now });
+  const reply = { kind: "reply", origin: "agent" as const, thread: COORD, text: ask.question };
+  const card = { ...ask, thread: COORD };
+  await run(0);
+  appendEvents(box.dir, "demo", () => [reply, card]);
+  await run(1);
+  assert.deepEqual(r.sent.map((s) => s.body), ["demo: カード — 調整役"]);
+  appendEvents(box.dir, "demo", () => [card, reply, { ...reply, text: reply.text + " 追記" }]);
+  await run(2 * RATE_MS);
+  assert.equal(r.sent.length, 3);
+  assert.match(r.sent[2]!.body, /調整役の返信/);
+  appendEvents(box.dir, "demo", () => [created, ask, reply]);
+  await run(3 * RATE_MS);
+  assert.equal(r.sent.length, 5);
+});
 
 test("the first pass starts at the tail and sends nothing from the past", async () => {
   const box = projectBox();
