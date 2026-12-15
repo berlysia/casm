@@ -328,7 +328,10 @@ export async function worker(dir: string, id: string): Promise<void> {
   let prompt = composePrompt(record, process.env);
   if (record.project?.role === "thread" && record.write && record.worktree) {
     const verify = readConfig(dir, record.project.name).verify;
-    if (verify?.screenshot && validVerify(verify))
+    if (verify?.preview && validVerify(verify))
+      prompt +=
+        "\n\n[casm hub] 作業途中の撮影が有効です。画面変更を確認するには、外部参照のない案件で preview.request を出して撮影を待てます。納品時の検査と撮影は別に行います。";
+    else if (verify?.screenshot && validVerify(verify))
       prompt +=
         "\n\n[casm hub] このプロジェクトでは review_ready の後に本人指定の verify で検査と撮影を行い、成功時に hub が画像を棚に置く。隔離でできない検査・撮影は理由を報告し、撮影や file.put を待たずに review_ready へ進む。外部資料を参照した場合は承認が必要になる。";
   }

@@ -270,6 +270,14 @@ export function eventBody(
   verify: string | null = null,
 ): Rendered {
   const head = `[seq ${event.seq}]`;
+  if (event.kind === "preview.finished") {
+    const result = event.ok ? "成功。添付画像を確認してください" : "失敗または見送り";
+    return {
+      text: head + " [casm hub] 作業途中の画面検査 " + result +
+        "\n" + quote(String(event.commit ?? "") + "\n" + String(event.reason ?? "")),
+      tainted: false,
+    };
+  }
   if (event.kind === "message") {
     const source =
       typeof event.replyTo === "number" ? all.find((e) => e.seq === event.replyTo) : undefined;
@@ -639,7 +647,7 @@ export function wakeBody(
 // outside the worktree so adding a Claude workspace never grants writes to the shelf.
 export function prepareAttachmentInput(
   dir: string,
-  record: Pick<SessionRecord, "agent" | "project" | "attachments">,
+  record: Pick<SessionRecord, "agent" | "project" | "attachments" | "previewImages">,
 ) {
   const lines: string[] = [];
   const files: string[] = [];
@@ -649,7 +657,8 @@ export function prepareAttachmentInput(
     if (directory) rmSync(directory, { recursive: true, force: true });
   };
   try {
-    const unique = new Map(record.attachments?.map((ref) => [ref.id, ref]));
+    const refs = [...(record.attachments ?? []), ...(record.previewImages ?? [])];
+    const unique = new Map(refs.map((ref) => [ref.id, ref] as const));
     for (const ref of unique.values()) {
       if (!record.project || ref.id !== ["human", "att", ref.sha256, basename(ref.id)].join("/"))
         throw failure(2, "Invalid delivery attachment");
