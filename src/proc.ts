@@ -20,6 +20,7 @@ import {
   alwaysTainted,
   ancestorsTainted,
   candidates,
+  collectTaint,
   composePrompt,
   handleOf,
   relay,
@@ -28,6 +29,7 @@ import {
   taints,
   workerEnv,
 } from "./board.ts";
+import type { TaintBasis } from "./board.ts";
 import type { Adapter, ParsedOutput } from "./adapters/types.ts";
 import {
   acquireLock,
@@ -464,6 +466,8 @@ export async function worker(dir: string, id: string): Promise<void> {
   const inherited =
     projectActive && (shared.length > 0 || process.env.CASM_PROJECT_TAINTED === "1");
   let direct = projectActive && alwaysTainted(record.agent);
+  // What made the turn direct, for the ledger (src/board.ts TaintBasis).
+  const taintBasis: TaintBasis[] & { more?: number } = [];
   // Stage 2: "@casm" lines are taken while the turn runs; the final read skips them.
   const projectBudget = { lines: 0, bytes: 0 };
   const projectLive: LiveLines = new Map();
@@ -537,7 +541,10 @@ export async function worker(dir: string, id: string): Promise<void> {
       rethrow(error as Error);
     }
     rememberId(event.nativeId);
-    if (projectActive && !direct && taints({ ...event, tools: null })) direct = true;
+    if (projectActive) {
+      collectTaint(taintBasis, event);
+      if (!direct && taintBasis.length > 0) direct = true;
+    }
     if (projectActive && !finished && !existsSync(marker))
       for (const text of event.texts)
         ingestLive(dir, record, text, direct || inherited, projectBudget, projectLive, direct);
@@ -628,6 +635,11 @@ export async function worker(dir: string, id: string): Promise<void> {
           budget: projectBudget,
           live: projectLive,
           usage: parsed.usage ?? null,
+          ...(direct && {
+            taintBasis: alwaysTainted(record.agent)
+              ? { always: record.agent, calls: [] }
+              : { calls: taintBasis, more: taintBasis.more ?? 0 },
+          }),
         },
       );
       record.result = ingested.result;
