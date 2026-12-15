@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { base } from "./shot-fixture.ts";
 import {
+  ask,
   challenge,
   images,
   openDecisionShots,
@@ -68,6 +69,17 @@ for (const [width, height] of [
       .evaluate((grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length);
     expect(columns).toBe(width > 640 ? 4 : 2);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+
+    // Each row names its thread and card with the conversation's id badges, kept on one line.
+    const rows = page.locator(".decision-list > li");
+    await expect(rows.nth(0).locator(".decision-meta .id-text")).toHaveText([worker]);
+    await expect(rows.nth(1).locator(".decision-meta .id-text")).toHaveText([ask.thread!, ask.id]);
+    for (const id of await page.locator(".decision-meta .id-text").all()) {
+      const box = (await id.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      expect(box.height).toBeLessThan(28);
+    }
 
     // Zoom stays on the queue: the slides have no conversation pane and step through all five.
     await card.getByRole("button", { name: "verify-5140.png を拡大" }).click();

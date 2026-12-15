@@ -91,9 +91,15 @@ html:has(.decision-list) {
 }
 .decision-meta {
   grid-column: 1;
+  flex-wrap: wrap;
+  min-width: 0;
   font-size: 0.78rem;
   font-weight: 500;
   color: var(--fg-secondary);
+}
+.decision-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .decision-question {
   grid-column: 1;

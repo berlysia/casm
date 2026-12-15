@@ -1,9 +1,10 @@
 // A delivery waiting for the person's approval: its card with the shelf images, the zoomed view,
-// and the plan with the passkey approval inside the card, for verify-shot.ts and
+// the plan with the passkey approval inside the card, and the t- and c- ids of each row, for
+// verify-shot.ts and
 // decision-shots.spec.ts. The images are pictures of small fixture pages, so the scene needs no
 // real project or file.
 import { expect, type Browser, type Page } from "@playwright/test";
-import type { Decision, DeliveryPlan } from "../../src/project/types.ts";
+import type { Card, Decision, DeliveryPlan } from "../../src/project/types.ts";
 import {
   base,
   origin,
@@ -32,6 +33,35 @@ export const delivery: Decision = {
   stage: "review",
   reason: "納品前確認: 画面を本人が確認",
   images,
+};
+// A question from another thread below it: the row shows the thread's t- id and the card's c- id.
+const asker = "t-7c21d0e4";
+const question: Card = {
+  card: "c-5203",
+  seq: 5203,
+  thread: asker,
+  question: "回答の入力欄を、選択肢の下と上のどちらに置きますか？",
+  options: [
+    { label: "選択肢の下に置く", consequence: "推奨の選択肢を先に読めます。" },
+    { label: "選択肢の上に置く", consequence: "自由記述が目に入りやすくなります。" },
+  ],
+  recommended: 0,
+  cardSha256: "fixture",
+  origin: "agent",
+  about: null,
+  irreversible: false,
+  proceeding: true,
+  tainted: false,
+  answered: null,
+  withdrawn: null,
+};
+export const ask: Decision = {
+  kind: "ask",
+  id: question.card,
+  thread: asker,
+  title: "カードに自由記述の回答を足す",
+  reason: question.question,
+  card: question,
 };
 export const plan: DeliveryPlan = {
   id: "plan-5157",
@@ -93,7 +123,7 @@ export async function openDecisionShots(page: Page, shelf: Map<string, Buffer>) 
     },
   };
   const service = { running: true, generation: "a", gitHead: null, updateAvailable: false };
-  const counts = { total: 1, ask: 0, stop: 0, delivery: 1 };
+  const counts = { total: 2, ask: 1, stop: 0, delivery: 1 };
   const responses: Record<string, unknown> = {
     "/api/system": { staticHash, web: service, hub: service },
     "/api/models": { agents: [] },
@@ -107,7 +137,7 @@ export async function openDecisionShots(page: Page, shelf: Map<string, Buffer>) 
     [base + "/diagnostics"]: null,
     [base + "/files"]: { files: [] },
     [base + "/memory"]: { topics: [] },
-    [base + "/decisions"]: { items: [delivery], counts, cursor: 1 },
+    [base + "/decisions"]: { items: [delivery, ask], counts, cursor: 1 },
     [base + "/decisions/summary"]: { counts, cursor: 1 },
   };
   await serveWorkspace(page, responses, secure);

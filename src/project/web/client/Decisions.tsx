@@ -172,7 +172,21 @@ function DecisionList({
                     >
                       {labels[item.kind]}
                     </Badge>
-                    <span>{item.title}</span>
+                    <span className="decision-title">{item.title}</span>
+                    {/* The same id badges as the cards in the conversation. */}
+                    {item.thread &&
+                      item.thread !== "coord" &&
+                      item.title &&
+                      item.title !== item.thread && (
+                        <Badge tone="subtle" className="id-text">
+                          {item.thread}
+                        </Badge>
+                      )}
+                    {item.kind === "ask" && (
+                      <Badge tone="subtle" className="id-text">
+                        {item.card.card}
+                      </Badge>
+                    )}
                   </span>
                   <span className="decision-question">
                     {busy
