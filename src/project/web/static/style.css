@@ -2354,7 +2354,8 @@
     color: var(--fg-secondary);
   }
 
-  .working-toggle {
+  .working-toggle,
+  .working-action {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -2369,7 +2370,8 @@
     cursor: pointer;
   }
 
-  .working-toggle:hover:not(:disabled) {
+  .working-toggle:hover:not(:disabled),
+  .working-action:hover {
     background-color: var(--bg-hover);
     color: var(--fg);
   }

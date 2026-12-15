@@ -125,7 +125,10 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       page.on("pageerror", (error) => errors.push(error.message));
       await openCoordinator(page, working);
       if (open) {
-        await page.locator(".pane-main .working-toggle").click();
+        await page
+          .locator(".pane-main .working")
+          .getByRole("button", { name: /作業ログ/ })
+          .click();
         await expect(page.locator(".pane-main .working-panel")).toBeVisible();
       }
       const shot = await page.screenshot({ animations: "disabled" });

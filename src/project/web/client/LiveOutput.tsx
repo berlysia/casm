@@ -129,7 +129,7 @@ function LiveOutput({
           <ChevronUp className="size-3.5" aria-hidden="true" />
         </button>
         {main && interrupt && (
-          <button type="button" className="working-toggle" onClick={interrupt}>
+          <button type="button" className="working-action" onClick={interrupt}>
             <Zap className="size-3.5 text-[var(--teal-fg)]" aria-hidden="true" />
             <span>割り込む</span>
           </button>
