@@ -1,0 +1,160 @@
+import assert from "node:assert/strict";
+import { unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { threadText } from "../src/project/render.ts";
+import { putVerifyScreenshot } from "../src/project/files.ts";
+import { runHub } from "../src/project/hub.ts";
+import { ingestTurn } from "../src/project/ingest.ts";
+import { append, readEvents, type Event } from "../src/project/store.ts";
+import { newThread, recordLookup } from "../src/project/thread.ts";
+import { requireRecord } from "../src/run.ts";
+import { readRecord, saveRecord } from "../src/state.ts";
+import { parentRecord } from "./helpers.ts";
+import { hubOnce, projectBox, settle } from "./project-helpers.ts";
+
+const READY = '@casm {"kind":"state","state":"review_ready","reason":"確認済み"}';
+const PNG = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from("image")]);
+
+function coordinator(dir: string) {
+  const record = requireRecord(dir, parentRecord(dir, null));
+  record.project = { name: "demo", role: "coordinator", thread: "coord" };
+  saveRecord(dir, record);
+  append(dir, "demo", {
+    kind: "thread.created",
+    origin: "hub",
+    thread: "coord",
+    casmId: record.casmId,
+    handle: record.aliases[0],
+    role: "coordinator",
+    mode: "read-only",
+  });
+  return (line: object) => {
+    assert.ok(ingestTurn(dir, record, "@casm " + JSON.stringify(line), "done", null, false).ok);
+    return readEvents(dir, "demo").findLast(
+      (e) => e.kind === "thread.requested" || e.kind === "protocol.rejected",
+    )!;
+  };
+}
+
+function shelve(dir: string, about: string, origin: "hub" | "agent", tainted?: boolean) {
+  const seq = readEvents(dir, "demo").length + 100;
+  const started: Event = {
+    v: 1,
+    seq,
+    at: new Date().toISOString(),
+    kind: "verify.started",
+    origin: "hub",
+    about,
+    commit: "c",
+  };
+  const put = putVerifyScreenshot(dir, "demo", started, PNG);
+  return append(dir, "demo", {
+    ...put,
+    origin,
+    ...(tainted === undefined ? {} : { tainted }),
+  });
+}
+
+test("a review asked read-only starts in a worktree with the reviewed thread's own images", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  box.setResult(READY);
+  const target = await newThread(box.dir, box.env, {
+    project: "demo",
+    agent: "codex",
+    brief: "対象",
+    origin: "human",
+  });
+  await settle(box.dir);
+  const verify = shelve(box.dir, target.thread, "hub");
+  const clean = shelve(box.dir, target.thread, "agent", false);
+  shelve(box.dir, target.thread, "agent", true);
+  const say = coordinator(box.dir);
+  const request = say({
+    kind: "thread.new",
+    agent: "codex",
+    title: "レビュー",
+    brief: "読む",
+    mode: "read-only",
+    work: "review",
+    after: [target.thread],
+  });
+  assert.equal(request.kind, "thread.requested");
+  assert.equal(request.mode, "worktree");
+  assert.notEqual(request.tainted, true);
+  assert.deepEqual(
+    request.attachments?.map((a) => a.name),
+    [clean.path, verify.path].map((p) => String(p).split("/").at(-1)),
+  );
+  // Without a review kind the requested mode stays as written, with nothing attached.
+  const plain = say({
+    kind: "thread.new",
+    agent: "codex",
+    title: "調査",
+    brief: "読む",
+    mode: "read-only",
+    after: [target.thread],
+  });
+  assert.equal(plain.mode, "read-only");
+  assert.equal(plain.attachments, undefined);
+});
+
+test("a review that changed nothing closes on its report; other unchanged work stays open", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  box.setResult(READY);
+  const target = await newThread(box.dir, box.env, {
+    project: "demo",
+    agent: "codex",
+    brief: "対象",
+    origin: "human",
+  });
+  await settle(box.dir);
+  const say = coordinator(box.dir);
+  const request = say({
+    kind: "thread.new",
+    agent: "codex",
+    title: "レビュー",
+    brief: "読む",
+    work: "review",
+    after: [target.thread],
+  });
+  const sweep = async () => {
+    await runHub(box.dir, box.env, hubOnce);
+    await settle(box.dir);
+    return readEvents(box.dir, "demo");
+  };
+  const reviewOf = (events: Event[]) =>
+    events.find((e) => e.kind === "thread.created" && e.requestSeq === request.seq);
+  const closedOf = (events: Event[]) => events.filter((e) => e.kind === "thread.closed");
+  let created: Event | undefined;
+  for (let i = 0; i < 5 && !created; i++) {
+    const found = reviewOf(await sweep());
+    if (found && recordLookup(box.dir)(String(found.casmId))?.status === "done") created = found;
+  }
+  assert.ok(created);
+  assert.equal(created.mode, "worktree");
+  const tree = readRecord(box.dir, String(created.casmId)).worktree!;
+  assert.ok(tree);
+  // A file left in the worktree is a change: the review waits like any other branch.
+  assert.deepEqual(closedOf(readEvents(box.dir, "demo")), []);
+  const left = join(tree.path, "note.md");
+  writeFileSync(left, "メモ");
+  assert.deepEqual(closedOf(await sweep()), []);
+  unlinkSync(left);
+  const events = await sweep();
+  const closed = closedOf(events);
+  assert.deepEqual(
+    closed.map((e) => [e.thread, e.unchanged, e.auto]),
+    [[created.thread, true, true]],
+  );
+  assert.equal(closed[0]!.verdict, undefined);
+  assert.ok(
+    events.some(
+      (e) => e.kind === "report" && e.thread === "coord" && e.about === created.thread,
+    ),
+  );
+  assert.ok(!events.some((e) => e.kind === "verify.started" && e.about === created.thread));
+  assert.match(threadText([closed[0]!]), /変更のないレビュー/);
+});

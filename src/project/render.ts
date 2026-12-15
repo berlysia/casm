@@ -296,6 +296,7 @@ function eventSummary(event: Event): string {
       return "引き継ぎ先　" + field("to");
     case "thread.closed":
       if (event.handedTo) return "引き継ぎ済み → " + field("handedTo") + "　" + field("reason");
+      if (event.unchanged === true) return "変更のないレビューを報告の受領で終了";
       return event.from === COORD ? "調整役が失敗後に終了　" + field("reason") : field("verdict");
     case "state": {
       const state = field("state") as ThreadState;
