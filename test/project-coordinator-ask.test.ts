@@ -91,6 +91,32 @@ test("the coordinator's question is a card that waits for the person", (t) => {
   assert.doesNotMatch(deliverySummary(f.dir, "demo"), /未回答の自分の問い/);
 });
 
+test("a reminder never reaches the person; the hub tells its writer where the card stands", (t) => {
+  const f = fixture(t);
+  const [ask] = f.run(question);
+  const id = `c-${ask!.seq}`;
+  const [reminded] = f.run({ kind: "ask.remind", card: id });
+  assert.equal(reminded?.kind, "card.reminded");
+  assert.equal(reminded?.card, id);
+  // Nothing new for the coordinator to wake on, and nothing for the person.
+  assert.deepEqual(deriveThread(f.events(), "coord", recordLookup(f.dir)).undelivered, []);
+  const [unknown] = f.run({ kind: "ask.remind", card: "c-9999" });
+  assert.equal(unknown?.reason, "unknown card");
+  const lines = () => {
+    const view = deriveThread(f.events(), "coord", recordLookup(f.dir));
+    // The fixture ingests every reply as the session's turn 1; a wake reads the last turn's lines.
+    return reminderLines(f.events(), { ...view, turns: 1 }, cardsOf(visible(f.events())));
+  };
+  f.run({ kind: "ask.remind", card: id });
+  assert.equal(lines().length, 1);
+  assert.match(lines()[0]!, new RegExp(`催促したカード ${id} は未回答`));
+  assert.match(lines()[0]!, /^> カード c-\d+: 承認なしで閉じる対象/m);
+  assert.match(lines()[0]!, /^> 1\. レビューと調査だけ — 実装の失敗を見落とさない$/m);
+  answer(f.dir, "demo", id, "2", {}, human);
+  // Read from the ledger at the wake, not when the reminder was written.
+  assert.match(lines()[0]!, /は回答済み（seq \d+ で選択肢 2「全種類」）。未回答と書かず/);
+});
+
 test("a post's number from the window reads that one post from the terminal", async (t) => {
   const box = projectBox();
   t.after(box.cleanup);
@@ -147,30 +173,4 @@ test("the coordinator takes back only its own open question", (t) => {
 
   const [again] = f.run({ kind: "ask.withdraw", card: id, reason: "もう一度" });
   assert.equal(again?.reason, "not your open card");
-});
-
-test("a reminder never reaches the person; the hub tells its writer where the card stands", (t) => {
-  const f = fixture(t);
-  const [ask] = f.run(question);
-  const id = `c-${ask!.seq}`;
-  const [reminded] = f.run({ kind: "ask.remind", card: id });
-  assert.equal(reminded?.kind, "card.reminded");
-  assert.equal(reminded?.card, id);
-  // Nothing new for the coordinator to wake on, and nothing for the person.
-  assert.deepEqual(deriveThread(f.events(), "coord", recordLookup(f.dir)).undelivered, []);
-  const [unknown] = f.run({ kind: "ask.remind", card: "c-9999" });
-  assert.equal(unknown?.reason, "unknown card");
-  const lines = () => {
-    const view = deriveThread(f.events(), "coord", recordLookup(f.dir));
-    // The fixture ingests every reply as the session's turn 1; a wake reads the last turn's lines.
-    return reminderLines(f.events(), { ...view, turns: 1 }, cardsOf(visible(f.events())));
-  };
-  f.run({ kind: "ask.remind", card: id });
-  assert.equal(lines().length, 1);
-  assert.match(lines()[0]!, new RegExp(`催促したカード ${id} は未回答`));
-  assert.match(lines()[0]!, /^> カード c-\d+: 承認なしで閉じる対象/m);
-  assert.match(lines()[0]!, /^> 1\. レビューと調査だけ — 実装の失敗を見落とさない$/m);
-  answer(f.dir, "demo", id, "2", {}, human);
-  // Read from the ledger at the wake, not when the reminder was written.
-  assert.match(lines()[0]!, /は回答済み（seq \d+ で選択肢 2「全種類」）。未回答と書かず/);
 });

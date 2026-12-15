@@ -85,7 +85,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       await expect(post).toBeVisible();
       const badges = post.locator(".id-badge");
       // The phone hides the chosen option's name, so read the text as shown.
-      const shown = [width > 480 ? "回答済 2 全種類" : "回答済 2", "未回答", "作業中", "確認待ち", "完了"];
+      const shown = [width > 480 ? "回答済み 2 全種類" : "回答済み 2", "未回答", "作業中", "確認待ち", "完了"];
       await expect(badges).toHaveText(shown, { useInnerText: true });
       await expect(badges.nth(1)).toHaveClass(/\bis-open\b/);
       await expect(badges.nth(3)).toHaveClass(/\bis-open\b/);

@@ -37,7 +37,11 @@ export function cardBadge(
 ): IdBadge {
   if (open) return { text: "未回答", tone: "open" };
   if (card.answered)
-    return { text: `回答済 ${card.answered.option}`, detail: card.answered.label, tone: "settled" };
+    return {
+      text: `回答済み ${card.answered.option}`,
+      detail: card.answered.label,
+      tone: "settled",
+    };
   if (card.withdrawn) return { text: "取り下げ", tone: "settled" };
   return { text: "回答できない", tone: "settled" };
 }

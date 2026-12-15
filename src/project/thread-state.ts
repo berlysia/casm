@@ -147,10 +147,10 @@ export function explainRejection(reason: string): string | null {
     "unknown proposal": "その seq 番号の記憶の提案が見つかりません。",
     "not your open card":
       "取り下げられるのは、調整役が自分で出した未回答のカードだけです。未納品の残作業にある「未回答の自分の問い」の番号を確かめてください。",
-    "unknown card":
-      "その番号のカードが見つかりません。スレッドが確かめられるのは自分のカードだけです。番号（c-N）を確かめてください。",
     "named agent needs routeReason":
       '担当を名指しするときは、名指しした理由を "routeReason" に 1 行（1〜200 文字）で書いてください。理由がなければ "agent":"auto" と "work"・"size" で頼んでください。',
+    "unknown card":
+      "その番号のカードが見つかりません。スレッドが確かめられるのは自分のカードだけです。番号（c-N）を確かめてください。",
   };
   return fixed[code] ?? null;
 }

@@ -77,7 +77,7 @@ test("an id carries where its card or thread stands now", () => {
   const badge = (id: string, displayOf?: (t: string) => string | undefined) =>
     idTarget(id, owners, displayOf)!.badge;
   assert.deepEqual(badge("c-40"), { text: "未回答", tone: "open" });
-  assert.deepEqual(badge("c-30"), { text: "回答済 2", detail: "全部", tone: "settled" });
+  assert.deepEqual(badge("c-30"), { text: "回答済み 2", detail: "全部", tone: "settled" });
   assert.deepEqual(badge("c-60"), { text: "取り下げ", tone: "settled" });
   assert.deepEqual(badge("t-00000001"), { text: "作業中", tone: "plain" });
   assert.deepEqual(badge("t-00000002"), { text: "確認待ち", tone: "open" });
