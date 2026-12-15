@@ -55,6 +55,7 @@ import {
 import {
   isThreadRequest,
   cardsOf,
+  confirmedAnswers,
   deriveAll,
   deriveThread,
   isBlocking,
@@ -528,7 +529,10 @@ async function wake(
       "ready"
   )
     return null;
-  const cards = cardsOf(visible(events));
+  const known = visible(events);
+  const cards = cardsOf(known);
+  // Answers that confirm the recommendation ride along; they never wake a thread by themselves.
+  const batch = [...pending, ...confirmedAnswers(known, view.thread, cards)];
   const byThread = new Map(list.map((v) => [v.thread, v]));
   const head = memoryHead(dir, project);
   const recovering = view.thread === COORD && view.state === "failed";
@@ -566,7 +570,7 @@ async function wake(
     view.thread,
     // Where an answer stands can change while the turn was stopped, under the same notice or a newer
     // one, so the replayed prompt leaves its notices to this body or, past its limit, a later one.
-    replayed ? pending.filter((e) => e.kind === "card.relayed" || !replayed.has(e.seq)) : pending,
+    replayed ? batch.filter((e) => e.kind === "card.relayed" || !replayed.has(e.seq)) : batch,
     cards,
     byThread,
     events,
@@ -595,7 +599,7 @@ async function wake(
     : switching
       ? bodyAfter(summary!.text, body)
       : body;
-  const claim = claimDelivery(dir, project, view, pending, {
+  const claim = claimDelivery(dir, project, view, batch, {
     casmId,
     turn: fresh ? 1 : (previous?.turns.length ?? view.turns) + 1,
     prompt,

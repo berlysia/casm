@@ -149,7 +149,9 @@ function answerRoute(card: Card, about: ThreadView | undefined, all: Event[]): s
   const { seq, option } = card.answered!;
   if (queueIndex(visible(all)).delivered.has(seq)) return "スレッドにも届いている。";
   if (confirmsProceeding(card, option))
-    return "スレッドが進めた推奨案と同じなので、スレッドには届けていない。";
+    return about?.state === "done" || about?.state === "failed"
+      ? "スレッドが進めた推奨案と同じなので、スレッドには届けていない。"
+      : "スレッドが進めた推奨案と同じなので、スレッドは起こさず、次に起きたときに hub が確定を伝える。このカードは回答済みで、人に未回答と伝えない。";
   if (about?.state === "done" || about?.state === "failed")
     return `スレッドは${about.state === "done" ? "完了" : "失敗"}していて答えを受け取っていない。続きが要るかを調整役が判断する${overturn(card) || "。"}`;
   return "スレッドにも hub が届けるので、伝え直さない。";
@@ -302,6 +304,11 @@ export function eventBody(
   }
   if (event.kind === "card.answered") {
     const card = cards.get(event.card as string);
+    if (confirmsProceeding(card, event.option))
+      return {
+        text: `${head} [casm hub] カード ${String(event.card)} に人が答え、推奨どおり選択肢 ${String(event.option)}「${String(event.label)}」で確定した。進めた案のままでよく、やり直しは要らない。このカードを未回答として報告しない`,
+        tainted: card?.tainted === true,
+      };
     return {
       text: `${head} [casm hub] カード ${String(event.card)} で人が選択肢 ${String(event.option)}（1 から数える。ask の options[${Number(event.option) - 1}]）を選んだ${overturn(card)}\n${quote(`${String(event.label)}${card === undefined ? "" : `（問い: ${card.question}）`}`)}`,
       tainted: card?.tainted === true,
