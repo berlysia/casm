@@ -225,6 +225,8 @@ test("project threads get the appendix on start and resume", async () => {
     assert.match(agents, /完了や取り込みの連絡.*依頼文の範囲で追従/);
     assert.match(agents, /自分の変更を残したまま担当箇所を編集/);
     assert.match(agents, /git rebase.*worker は実行しない.*ask/);
+    assert.match(agents, /自分の作業枝の worktree に既定の枝を.*ask なしで進めてよい/);
+    assert.match(agents, /既定の枝やほかの枝への merge、push、PR、履歴の書き換え.*今までどおり確かめる/);
   } finally {
     box.cleanup();
   }
