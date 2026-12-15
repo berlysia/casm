@@ -3,6 +3,7 @@ import type { SessionRecord } from "../state.ts";
 import type { Worktree } from "../worktree.ts";
 import { candidateDiff, mergeConflicts, missingUiImage } from "./adopt.ts";
 import { docsOrTestsOnly } from "./independent-review.ts";
+import { verifyWaitOf } from "./verify.ts";
 import { rejectionDetail } from "./thread-state.ts";
 import { approvedDelivery } from "./delivery-state.ts";
 import { git, hasOrigin, isSshLocked, latestBase, repoGit, resumeLocationProblem } from "./git.ts";
@@ -26,9 +27,9 @@ function reviewBranch(events: Event[], thread: string, config: ProjectConfig) {
 // docsOnly: the diff against the target touches only documents and tests (unset when unread).
 export type ReviewDecision =
   | { kind: "wait" }
-  | { kind: "pass"; docsOnly?: boolean }
-  | { kind: "return"; reason: string; conflict?: Conflict; docsOnly?: boolean }
-  | { kind: "escalate"; reason: string; docsOnly?: boolean };
+  | { kind: "pass"; docsOnly?: boolean | undefined }
+  | { kind: "return"; reason: string; conflict?: Conflict; docsOnly?: boolean | undefined }
+  | { kind: "escalate"; reason: string; docsOnly?: boolean | undefined };
 
 export function returned(events: Event[], view: ThreadView) {
   return events.some(
@@ -66,6 +67,9 @@ export function reviewHook(
       (e) => e.about === thread && (e.kind === "verify.started" || e.kind === "verify.skipped"),
     );
     if (check?.state === "running") return { kind: "wait" };
+    // The check of this head waits for another host check to finish.
+    const waiting = verifyWaitOf(events, thread);
+    if (waiting && waiting.approval === undefined) return { kind: "wait" };
     if (
       !check ||
       check.commit !== tree.head ||

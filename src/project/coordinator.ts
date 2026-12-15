@@ -82,14 +82,8 @@ export function deliverySummary(dir: string, project: string): string {
     ...views.flatMap((v) => {
       if (!v.deliveryHold || v.state === "done") return [];
       const review = independentReview(events, v);
-      return [
-        quote(
-          v.thread +
-            " " +
-            holdLabel(v.deliveryHold) +
-            (review ? "　" + independentReviewLabel(review) : ""),
-        ),
-      ];
+      const label = review ? "　" + independentReviewLabel(review) : "";
+      return [quote(v.thread + " " + holdLabel(v.deliveryHold) + label)];
     }),
     ...(views.some((v) => independentReview(events, v)?.state === "missing")
       ? [

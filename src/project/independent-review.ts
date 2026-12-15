@@ -74,8 +74,10 @@ export function independentReviewLabel(review: IndependentReview): string {
       return "独立した点検は省略（差分が文書とテストだけ）";
     case "missing":
       return "独立した点検が未手配";
-    case "requested":
-      return "独立した点検の結果待ち" + (review.by.length ? "（" + review.by.join("・") + "）" : "");
+    case "requested": {
+      const by = review.by.length ? "（" + review.by.join("・") + "）" : "";
+      return "独立した点検の結果待ち" + by;
+    }
     case "reviewed":
       return "独立した点検あり（" + review.by.join("・") + "）";
   }

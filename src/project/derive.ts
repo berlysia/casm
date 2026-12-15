@@ -38,8 +38,22 @@ export function isBlocking(card: Card): boolean {
   return isOpen(card) && !card.proceeding;
 }
 // An answer that only confirms what the thread already went on with has nothing to tell it.
-export function confirmsProceeding(card: Card | undefined, option: unknown): boolean {
-  return card?.proceeding === true && option === (card.recommended ?? -1) + 1;
+// Words the person wrote always have something to tell, even beside the recommended option.
+export function confirmsProceeding(
+  card: Card | undefined,
+  option: unknown,
+  text?: unknown,
+): boolean {
+  return (
+    card?.proceeding === true &&
+    option === (card.recommended ?? -1) + 1 &&
+    (typeof text !== "string" || text === "")
+  );
+}
+// Only a question a thread or the coordinator asked takes the person's own words; the hub's gates
+// (start a thread, send to the cloud) are a plain yes or no.
+export function takesText(card: Pick<Card, "origin">): boolean {
+  return card.origin === "agent";
 }
 export type RecordLookup = (casmId: string) => SessionRecord | null;
 
@@ -90,9 +104,11 @@ export const KNOWN = new Set([
   "preview.requested",
   "preview.started",
   "preview.finished",
+  "preview.waiting",
   "verify.started",
   "verify.finished",
   "verify.skipped",
+  "verify.waiting",
   "report",
   "reply",
   "thread.requested",
@@ -202,8 +218,9 @@ export function cardsOf(events: Event[]): Map<string, Card> {
       const card = cards.get(event.card as string);
       if (card !== undefined && card.answered === null)
         card.answered = {
-          option: event.option as number,
-          label: event.label as string,
+          option: typeof event.option === "number" ? event.option : null,
+          label: typeof event.label === "string" ? event.label : null,
+          ...(typeof event.text === "string" && event.text !== "" && { text: event.text }),
           seq: event.seq,
           at: event.at,
         };
@@ -238,7 +255,7 @@ export function cardsOf(events: Event[]): Map<string, Card> {
     if (
       card.answered &&
       delivered.has(card.answered.seq) &&
-      confirmsProceeding(card, card.answered.option)
+      confirmsProceeding(card, card.answered.option, card.answered.text)
     ) {
       card.proceeding = false;
       continue;
@@ -336,7 +353,7 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
     );
   if (event.kind === "card.answered") {
     const card = cards.get(event.card as string);
-    return card?.thread === thread && !confirmsProceeding(card, event.option);
+    return card?.thread === thread && !confirmsProceeding(card, event.option, event.text);
   }
   if (event.kind === "card.relayed") return event.thread === thread;
   return false;

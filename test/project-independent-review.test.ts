@@ -58,7 +58,12 @@ test("held work reads as missing, requested, reviewed or skipped from the ledger
     workKind: "review",
     after: ["t-bbbbbbbb"],
   });
-  const impl = ev({ kind: "thread.requested", thread: "coord", workKind: "impl", after: [held.thread] });
+  const impl = ev({
+    kind: "thread.requested",
+    thread: "coord",
+    workKind: "impl",
+    after: [held.thread],
+  });
   assert.deepEqual(independentReview([ready(), other, impl], held), { state: "missing" });
   const request = ev({
     kind: "thread.requested",
