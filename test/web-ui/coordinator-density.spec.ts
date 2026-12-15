@@ -117,6 +117,16 @@ for (const width of [360, 390]) {
     const queue = status.locator('[aria-label="届け待ちの内訳"]');
     const requested = scroll.locator(".thread-start-request").filter({ hasText: request });
 
+    // The selected tab names the pane, so on a phone its head keeps one line and no frame.
+    const head = pane.locator(".pane-head");
+    await expect(pane.getByRole("heading", { name: "調整役" })).toBeAttached();
+    await expect(pane.getByRole("checkbox", { name: "詳細ログを表示" })).toBeVisible();
+    expect((await head.boundingBox())!.height).toBeLessThanOrEqual(44);
+    expect(await head.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    const paneBox = (await pane.boundingBox())!;
+    expect(paneBox.x).toBe(0);
+    expect(paneBox.width).toBe(width);
+
     await expect(summary).toContainText("未納品 2 件");
     await expect(summary).toContainText("届け待ち 2 件");
     await expect(deliveries).toBeHidden();
@@ -200,4 +210,18 @@ test("a stopped hub still offers recovery while the coordinator status is collap
   await expect(status.locator("summary")).toContainText("届け待ち 2 件");
   await expect(status.getByRole("list", { name: "未納品" })).toBeHidden();
   expect(await horizontalOverflow(page)).toBe(0);
+});
+
+test("the coordinator head keeps its title, labels and frame on a wide screen", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await fixture(page);
+  await page.goto(workspace);
+  const pane = page.getByRole("region", { name: "調整役との会話" });
+  await expect(pane.getByRole("heading", { name: "調整役" })).toBeVisible();
+  expect((await pane.locator(".pane-title").boundingBox())!.width).toBeGreaterThan(40);
+  await expect(pane.locator(".pane-head .toggle-label span")).toBeVisible();
+  await expect(pane).toHaveCSS("border-left-width", "1px");
+  await capture(page, "coordinator-head-1440");
 });

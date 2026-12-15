@@ -4129,3 +4129,96 @@ button[aria-busy="true"]:disabled {
     }
   }
 }
+
+/* On a phone the coordinator's conversation gets the height. The selected tab already names the
+   pane, so its head keeps the state, the model and the log switch on one line; the title stays
+   for screen readers, and the model opens its full name and form on a tap. The pane also drops
+   its own frame and reaches the page edges. Unlayered so that it outranks the utilities. */
+@media (max-width: 759px) {
+  .ws-tabs {
+    margin-bottom: 0.3rem;
+  }
+  .ws-grid {
+    padding-top: 0;
+  }
+  .pane-main {
+    margin-inline: calc(-1 * var(--page-inset));
+    border-inline: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .pane-main > .pane-head {
+    flex-wrap: nowrap;
+    gap: 0.4rem;
+    padding: 0.3rem 0.55rem;
+    border-radius: 0;
+  }
+  .pane-main > .pane-foot {
+    border-radius: 0;
+  }
+  .pane-main > .pane-head > .pane-head-row {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    gap: 0.35rem;
+  }
+  .pane-main > .pane-head .pane-title {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .pane-main > .pane-head .marks {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+  }
+  .pane-main > .pane-head .marks > .badge {
+    flex: 0 1 auto;
+    max-width: 45%;
+  }
+  .pane-main .coord-model {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .pane-main .coord-model > summary {
+    flex-wrap: nowrap;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+  .pane-main .coord-model > summary > .badge {
+    flex-wrap: nowrap;
+    min-width: 0;
+    min-height: 1.75rem;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .pane-main .coord-model > summary > .badge > span {
+    flex: none;
+  }
+  .pane-main .coord-model > summary > .badge > span:first-child,
+  .pane-main .coord-model > summary > .coord-model-next {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pane-main .coord-model > summary > .coord-model-next {
+    display: block;
+  }
+  .pane-main > .pane-head > .toggle-label {
+    flex: none;
+    white-space: nowrap;
+  }
+  .pane-main > .pane-head > .toggle-label span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .pane-main > .pane-head > .toggle-label::after {
+    content: "ログ";
+  }
+}
