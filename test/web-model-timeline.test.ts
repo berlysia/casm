@@ -221,6 +221,25 @@ test("both conversations identify human, vouched proxy and relayed messages", ()
   }
 });
 
+test("an answer in the person's own words shows the words, alone or after the option", () => {
+  const words = card(3, { answered: { option: null, label: null, text: "別の形で", seq: 9, at } });
+  const supplement = card(4, {
+    answered: { option: 1, label: "続ける", text: "補足", seq: 11, at },
+  });
+  const events = [
+    event(3, "ask"),
+    event(4, "ask"),
+    event(9, "card.answered", { card: "c-3", text: "別の形で" }),
+    event(11, "card.answered", { card: "c-4", option: 1, label: "続ける", text: "補足" }),
+  ];
+  const result = threadTimeline({ events, view: view({ cards: [words, supplement] }) });
+  const answers = result.items.filter((item) => item.kind === "answer");
+  assert.deepEqual(
+    answers.map((item) => item.kind === "answer" && item.text),
+    ["別の形で", "1. 続ける\n補足"],
+  );
+});
+
 test("the thread keeps event order and shows a pending answer after its bubble", () => {
   const answer = event(9, "card.answered", { card: "c-3", option: 1, label: "続ける" });
   const answered = card(3, { answered: { option: 1, label: "続ける", seq: 9, at } });

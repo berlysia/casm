@@ -927,6 +927,60 @@
     padding-left: 0.35rem;
   }
 
+  .card-words {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    margin-top: 0.75rem;
+    padding-top: 0.65rem;
+    border-top: 1px dashed var(--border);
+  }
+
+  .card-words-label {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--fg-secondary, var(--muted));
+  }
+
+  .card-words textarea {
+    width: 100%;
+    min-height: 3.2rem;
+    resize: vertical;
+    padding: 0.45rem 0.6rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.5rem;
+    background-color: var(--bg-surface);
+    color: var(--fg);
+    font: inherit;
+    font-size: 0.86rem;
+  }
+
+  .card-words-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem 0.75rem;
+  }
+
+  .card-words-hint {
+    flex: 1 1 14rem;
+    margin: 0;
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+
+  .card-answer-text {
+    margin: -0.35rem 0 0.65rem;
+    padding: 0.35rem 0.6rem;
+    border-inline-start: 3px solid var(--green-border);
+    background-color: var(--green-bg);
+    color: var(--fg);
+    font-size: 0.86rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
   .card.is-answered .option-static:not(.is-chosen),
   .card.is-withdrawn .option-static {
     opacity: 0.58;
@@ -2157,6 +2211,8 @@
 
   .answer-a {
     font-weight: 700;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .msg.is-undelivered .msg-bubble {
