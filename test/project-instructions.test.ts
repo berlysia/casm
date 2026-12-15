@@ -293,9 +293,17 @@ test("project instructions is the person's to set; reading is open", async () =>
 
 test("project threads are told to limit the load they put on the host", () => {
   const thread = projectAppendix({ name: "demo", thread: "t-00000001", role: "thread" });
-  assert.match(thread, /同時に動かすプロセスをホストの CPU コア数まで、1 回の負荷を 60 秒まで/);
+  assert.match(
+    thread,
+    /同時に動かすプロセスをホストの CPU コア数まで、負荷をかけるコマンド 1 回の実行時間を 60 秒まで/,
+  );
   assert.match(thread, /先に時計・タイムアウト・待ち時間の差し替えやモックで再現できないか試す/);
-  assert.match(thread, /テストは変更に関係するものだけに絞って走らせ、全件を並列で走らせない/);
+  assert.match(thread, /起こしたプロセスの停止は同じコマンドの中で済ませる/);
+  assert.match(thread, /止まったことを確かめられないときは、その旨を報告に書く/);
+  assert.match(
+    thread,
+    /テストは変更に関係するファイルだけを指定して走らせ、リポジトリ全体のテストは、並列でも順にでも走らせない/,
+  );
   const coord = projectAppendix({ name: "demo", thread: "coord", role: "coordinator" });
   assert.doesNotMatch(coord, /CPU コア数/);
 });
