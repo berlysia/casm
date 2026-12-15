@@ -16,7 +16,8 @@ import { acquireLock, errorMessage, keyedLockHeld } from "../state.ts";
 import type { SessionRecord } from "../state.ts";
 import { failedTurnProblem, recordLookup } from "./thread.ts";
 import { currentSession, deriveThread, isBlocking, visible } from "./derive.ts";
-import { putFromBranch, snapshotAttachments } from "./files.ts";
+import { putFromBranch, reviewImages, snapshotAttachments } from "./files.ts";
+import { MAX_ATTACHMENTS } from "./types.ts";
 import { PREFIX, read, splitLines } from "./protocol.ts";
 import type { Budget, Proto } from "./protocol.ts";
 import { holdEvents, holdReason } from "./hold.ts";
@@ -236,7 +237,8 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         ...(typeof fields.handoffFrom === "string" && { handoffFrom: fields.handoffFrom }),
         title: fields.title,
         brief: fields.brief,
-        mode: fields.mode ?? "worktree",
+        // A review reads other branches and the shelf, which a read-only worker cannot reach.
+        mode: fields.work === "review" ? "worktree" : (fields.mode ?? "worktree"),
         ...(after.length === 0 ? {} : { after }),
         ...(fields.work === undefined ? {} : { workKind: fields.work }),
         ...(fields.size === undefined ? {} : { size: fields.size }),
@@ -578,6 +580,25 @@ function eventsFor(
         event.taintSource = "inherited";
       } catch (error) {
         event = errorMessage(error as Error);
+      }
+    } else if (
+      typeof event !== "string" &&
+      event.kind === "thread.requested" &&
+      event.workKind === "review" &&
+      Array.isArray(event.after)
+    ) {
+      // A review starts with the screenshots of what it reviews; a worker may not reach the shelf.
+      const images = reviewImages(events, event.after as string[], MAX_ATTACHMENTS);
+      try {
+        if (images.length)
+          event.attachments = snapshotAttachments(
+            context.dir,
+            context.record.project!.name,
+            images,
+            "shelf",
+          );
+      } catch {
+        // A missing or changed shelf file only leaves the review without the pictures.
       }
     }
     if (typeof event === "string") out.push(rejectOperation(context, proto, event));
