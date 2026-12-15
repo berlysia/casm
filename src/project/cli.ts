@@ -65,6 +65,7 @@ import {
   setInstructions,
   setVerify,
   setCi,
+  type CiConfig,
   readEvents,
 } from "./store.ts";
 import { checkSource, commonSources } from "./project-instructions.ts";
@@ -681,6 +682,9 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       const minutes = interval === undefined ? undefined : Number(interval);
       if (minutes !== undefined && !(Number.isInteger(minutes) && minutes >= 5))
         throw failure(2, "--interval takes whole minutes, 5 or more, e.g. --interval 30");
+      // Options given change only themselves; turning on again drops --off.
+      const kept: CiConfig = { ...readConfig(dir, name!).ci };
+      delete kept.off;
       const next = setCi(
         dir,
         name!,
@@ -689,8 +693,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
           : off
             ? { off: true }
             : {
-                // Options given change only themselves; turning on again drops --off.
-                ...(({ off: _, ...kept }) => kept)(readConfig(dir, name!).ci ?? {}),
+                ...kept,
                 ...(branch === undefined ? {} : { branch }),
                 ...(workflow === undefined ? {} : { workflow }),
                 ...(minutes === undefined ? {} : { intervalSec: minutes * 60 }),

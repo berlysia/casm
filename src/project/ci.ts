@@ -179,12 +179,6 @@ export function watchCi(
   const tracked =
     head.status === 0 ? head.stdout.trim().replace(/^refs\/remotes\/origin\//, "") : "";
   const branch = settings.branch ?? (tracked || config.defaultBranch || "main");
-  const note = (line: Record<string, unknown>) => ({
-    kind: "ci.status",
-    origin: "hub" as const,
-    thread: COORD,
-    ...line,
-  });
   let runs: Run[];
   try {
     runs = latestRuns(config.repo, remote, branch, settings.workflow, env);
@@ -209,8 +203,12 @@ export function watchCi(
     [
       ...(unreadable(events) ? [{ status: "readable", branch }] : []),
       ...transitions(events, branch, runs, jobsOf),
-    ].map(note),
+    ].map((line) => note(line)),
   );
+}
+
+function note(line: Record<string, unknown>) {
+  return { kind: "ci.status", origin: "hub" as const, thread: COORD, ...line };
 }
 
 function unreadable(events: Event[]): boolean {
