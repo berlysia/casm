@@ -26,7 +26,7 @@ import {
   shelfBytes,
   stageAttachment,
 } from "../src/project/files.ts";
-import type { SessionRecord } from "../src/state.ts";
+import { findRecord, type SessionRecord } from "../src/state.ts";
 import {
   runVerifyCommand,
   verifiedFor,
@@ -37,7 +37,7 @@ import {
 import { createWorktree, snapshot } from "../src/worktree.ts";
 import { reviewEvents, reviewHook } from "../src/project/review-hook.ts";
 import type { ThreadView } from "../src/project/types.ts";
-import { git, repo } from "./helpers.ts";
+import { git, parentRecord, repo } from "./helpers.ts";
 import { human, hubOnce, projectBox, settle } from "./project-helpers.ts";
 
 const IDENTITY = {
@@ -265,23 +265,22 @@ test("a review return prepares a local conflict only for the checked snapshot", 
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const main = repo(root);
   const branch = git(main, "branch", "--show-current");
-  const casmId = "abcd1234";
+  const handle = parentRecord(root, null);
+  const record = findRecord(root, handle);
+  assert.ok(record);
+  const { casmId } = record;
   const tree = createWorktree(root, main, casmId, process.env);
-  const record = {
-    casmId,
-    mode: "worktree",
-    cwd: tree.path,
-    status: "done",
-    turns: [],
-    worktree: tree,
-  } as SessionRecord;
+  record.mode = "worktree";
+  record.write = true;
+  record.cwd = tree.path;
+  record.worktree = tree;
   const file = join(tree.path, "README");
   writeFileSync(file, "worker\n");
   snapshot(record, process.env);
   writeFileSync(join(main, "README"), "main\n");
   git(main, "commit", "-am", "advance");
   const config = { defaultBranch: branch, autonomy: { coordinatorTurns: 2 } } as ProjectConfig;
-  const view = { thread: "t", casmId, handle: "worker", autonomousWakes: 0 } as ThreadView;
+  const view = { thread: "t", casmId, handle, autonomousWakes: 0 } as ThreadView;
   const check = () => reviewHook(root, "demo", config, [], view, tree, process.env);
   let decision = check();
   assert.equal(decision.kind, "return");
@@ -290,9 +289,10 @@ test("a review return prepares a local conflict only for the checked snapshot", 
     reviewEvents(decision, report, events, { ...view, ...overrides }, config, record, process.env);
   for (const overrides of [{ directTainted: true }, { tainted: true }, { autonomousWakes: 2 }])
     assert.equal(finalize(overrides)[0]?.kind, "report");
-  const approval = { kind: "delivery.approved", thread: "t" } as Event;
+  const receipt = { v: 1, seq: 1, at: "", origin: "hub" } as const;
+  const approval: Event = { ...receipt, kind: "delivery.approved", thread: "t" };
   assert.equal(finalize({}, [approval])[0]?.kind, "report");
-  const running = { kind: "verify.started", about: "t" } as Event;
+  const running: Event = { ...receipt, kind: "verify.started", about: "t" };
   assert.equal(finalize({}, [running])[0]?.kind, "report");
   git(main, "commit", "--allow-empty", "-m", "advance again");
   const base = git(main, "rev-parse", "HEAD");
