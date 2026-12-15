@@ -39,6 +39,54 @@ export function quote(text: string): string {
 export function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}…`;
 }
+// A post may be as long as the protocol allows, and a thread may post more than once between two
+// notices (or start a new turn before the hub reports the last one), so a notice quotes every post
+// after `after`, oldest first, the latest under `last`. Over the total, the newest posts stay and
+// the dropped ones are named on the first line.
+export const POST_LIMIT = 8000;
+export const POSTS_LIMIT = 24 * 1024;
+export function postLines(
+  all: Event[],
+  thread: string,
+  after: number,
+  fallback: string | null,
+  last: string,
+  before: string,
+): string[] {
+  const posts = all.filter((e) => e.kind === "post" && e.thread === thread);
+  const latest = posts.at(-1);
+  const text = latest === undefined ? fallback : String(latest.text);
+  if (text === null) return [];
+  const kept = [`${last}: ${clip(text, POST_LIMIT)}`];
+  let bytes = Buffer.byteLength(kept[0]!, "utf8");
+  const omitted: Event[] = [];
+  for (const post of posts
+    .slice(0, -1)
+    .filter((e) => e.seq > after)
+    .toReversed()) {
+    const line = `${before}（seq ${post.seq}）: ${clip(String(post.text), POST_LIMIT)}`;
+    const size = Buffer.byteLength(line, "utf8") + 1;
+    if (omitted.length || bytes + size > POSTS_LIMIT) omitted.unshift(post);
+    else {
+      kept.unshift(line);
+      bytes += size;
+    }
+  }
+  return omitted.length
+    ? [
+        `長さの上限（24KB）で省いた前の post: ${omitted.map((e) => `seq ${e.seq}（${String(e.text).length} 字）`).join("、")}`,
+        ...kept,
+      ]
+    : kept;
+}
+// The last notice of this kind to the same recipient about the same thread, before `seq`.
+function previousReport(all: Event[], recipient: unknown, about: unknown, seq: number): number {
+  return (
+    all.findLast(
+      (e) => e.kind === "report" && e.thread === recipient && e.about === about && e.seq < seq,
+    )?.seq ?? 0
+  );
+}
 export function mergedLine(event: Event | undefined): string | null {
   const merged = event?.merged as
     | { branch: string; into: string; commit: string }
@@ -336,7 +384,15 @@ export function eventBody(
             if (target.branch) lines.push(quote("待ち先の枝: " + target.branch));
             if (target.delivery?.head)
               lines.push(quote("待ち先のコミット: " + target.delivery.head));
-            if (target.lastPost) lines.push(quote("待ち先の報告: " + clip(target.lastPost, 2000)));
+            for (const line of postLines(
+              all,
+              target.thread,
+              previousReport(all, COORD, target.thread, event.seq),
+              target.lastPost,
+              "待ち先の報告",
+              "待ち先の前の報告",
+            ))
+              lines.push(quote(line));
             for (const path of filesOf(all, target.thread))
               lines.push(quote("待ち先の棚: " + path));
           }
@@ -349,7 +405,16 @@ export function eventBody(
     else if (about?.branch && (event.state === "review_ready" || event.state === "done"))
       lines.push(quote(`作業ブランチ: ${about.branch}`));
     if (about?.reason) lines.push(quote(`理由: ${about.reason}`));
-    if (about?.lastPost) lines.push(quote(`最後の post: ${clip(about.lastPost, 2000)}`));
+    if (about?.lastPost)
+      for (const line of postLines(
+        all,
+        about.thread,
+        previousReport(all, event.thread, event.about, event.seq),
+        about.lastPost,
+        "最後の post",
+        "前の post",
+      ))
+        lines.push(quote(line));
     if (event.thread === COORD && (event.state === "review_ready" || event.state === "done"))
       lines.push(
         "[casm hub] 並行スレッドに影響する変更があれば、作業中・待機中など未完了の相手に限り、このターンで thread.send を使い、分かっている PR・ブランチ・コミット、重なる箇所、変更の要点、頼みたい対処を伝える。完了済みの枝は hub のマージ確認・統合検証に任せる。",
