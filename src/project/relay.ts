@@ -39,7 +39,7 @@ export function missingRelays(events: Event[], lookup: RecordLookup): NewEvent[]
     if (relay !== undefined && (relay.direct === true || taken(relay.seq))) return [];
     const missed =
       !taken(answer.seq) &&
-      !confirmsProceeding(card, answer.option) &&
+      !confirmsProceeding(card, answer.option, answer.text) &&
       ended(events, card.thread, lookup);
     if (relay !== undefined && !missed) return [];
     return [relayEvent(card, missed || answer.relay === "direct")];

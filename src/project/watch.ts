@@ -15,9 +15,11 @@ import { allThreads } from "./thread.ts";
 
 const CLEAR = "\u001b[2J\u001b[H";
 const HELP =
-  "回答: <カード> <番号>（例: c-12 1）  調整役へ発言: say <発言>  更新: r  ヘルプ: ?  終了: q";
+  "回答: <カード> <番号> [文]（文だけなら c-12 - 文）  調整役へ発言: say <発言>  更新: r  ヘルプ: ?  終了: q";
 const COMMANDS = [
   "回答: <カード> <番号>（例: c-12 1）",
+  "文を添える: <カード> <番号> <文>（例: c-12 2 テストは後回しでよい）",
+  "文だけで答える: <カード> - <文>（例: c-12 - まず原因を調べてほしい）",
   "調整役へ発言: say <発言>（例: say README を確認して）",
   "更新: r / reload  ヘルプ: ? / help  終了: q / quit",
 ].join("\n");
@@ -75,10 +77,15 @@ export function handleLine(
       return `発言できなかった: ${(error as Error).message}`;
     }
   }
-  if (words.length !== 2) return `分からない入力: ${line.trim()}`;
+  if (words.length < 2 || !/^c-/.test(words[0]!)) return `分からない入力: ${line.trim()}`;
+  // Whatever follows the card and the number is the person's own words, spaces and all.
+  const rest = input.slice(words[0]!.length).trimStart().slice(words[1]!.length).trim();
+  const choice = words[1] === "-" ? null : words[1]!;
+  if (choice === null && rest === "") return "文だけで答えるときは c-12 - <文> の形で書く";
   try {
-    const result = answer(dir, project, words[0]!, words[1]!, env, tty);
-    return `${result.card} に ${result.option}（${result.label}）と答えた`;
+    const result = answer(dir, project, words[0]!, choice, env, tty, rest === "" ? null : rest);
+    if (result.option === null) return `${result.card} に文で答えた`;
+    return `${result.card} に ${result.option}（${result.label}）${result.text ? "に文を添えて" : "と"}答えた`;
   } catch (error) {
     return `答えられなかった: ${(error as Error).message}`;
   }

@@ -60,7 +60,15 @@ export type Card = {
   // The thread went on with the recommended option without waiting; an answer that picks
   // another option reaches it later and overturns the choice.
   proceeding: boolean;
-  answered: { option: number; label: string; seq: number; at: string } | null;
+  // option and label are null when the person answered in their own words only. text is the
+  // person's own words, given alone or alongside an option.
+  answered: {
+    option: number | null;
+    label: string | null;
+    text?: string;
+    seq: number;
+    at: string;
+  } | null;
   // seq of the thread's later state line that moved on without the answer (the card is stale).
   withdrawn: number | null;
 };
