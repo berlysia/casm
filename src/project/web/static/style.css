@@ -2484,6 +2484,48 @@
     word-break: break-word;
   }
 
+  /* A session's handoff note: folded to a notice line, opened to the whole text. */
+  .handoff-note > summary {
+    list-style: none;
+    cursor: pointer;
+  }
+
+  .handoff-note > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .handoff-note > summary:focus-visible {
+    outline: none;
+  }
+
+  .handoff-note > summary:focus-visible .sys-body {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .handoff-note > summary:hover .sys-body {
+    color: var(--fg);
+  }
+
+  .handoff-chevron {
+    flex: none;
+  }
+
+  .handoff-note[open] .handoff-chevron {
+    transform: rotate(90deg);
+  }
+
+  .handoff-text {
+    margin: 0.4rem auto 0;
+    max-width: 92%;
+    padding: 0.55rem 0.75rem;
+    border-radius: 0.55rem;
+    border: 1px solid var(--border);
+    background-color: var(--bg-subtle);
+    font-size: 0.8rem;
+    word-break: break-word;
+  }
+
   /* Working state & live output. The slot keeps one height whether or not a turn is running, so
      the conversation and the composer below it never move when the work starts or ends. */
   .working-slot {
