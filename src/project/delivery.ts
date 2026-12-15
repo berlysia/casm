@@ -12,6 +12,7 @@ import { defaultBranch, git, isSshLocked, hasOrigin, latestBase, repoGit } from 
 import { append, appendEvents, autoAuthorized, readConfig, readEvents } from "./store.ts";
 import type { Event, NewEvent } from "./store.ts";
 import { recordLookup, threadView } from "./thread.ts";
+import { HOST_CHECK_WAIT } from "./host-check.ts";
 import {
   approvedHeadVerify,
   needsVerifyApproval,
@@ -866,7 +867,13 @@ function manualMergeReady(
   );
   if (merge.status === 1) return review("納品先との統合で衝突しました");
   if (merge.status !== 0) throw failure(4, merge.stderr || "統合結果を確認できません");
-  if (!canMechanicalSync(repo, head, base, String(approval.base), env, merge.stdout.trim()))
+  // The approved head goes in unchanged. A clean merge that touches the same files
+  // as the default branch is guarded by the integration check, not by a new approval.
+  // Without a configured check, keep requiring disjoint files.
+  if (
+    readConfig(dir, project).verify === undefined &&
+    !canMechanicalSync(repo, head, base, String(approval.base), env, merge.stdout.trim())
+  )
     return review("納品先と変更ファイルが重なっています");
   const result = integrationVerify(
     dir,
@@ -878,8 +885,10 @@ function manualMergeReady(
     merge.stdout.trim(),
     env,
   );
-  if (result === "running") {
-    progress("checks", { reason: "納品先との統合結果を verify 中です" });
+  if (result === "running" || result === "waiting") {
+    progress("checks", {
+      reason: result === "waiting" ? HOST_CHECK_WAIT : "納品先との統合結果を verify 中です",
+    });
     return false;
   }
   return result === "passed" ? merge.stdout.trim() : review(result);
@@ -1098,8 +1107,10 @@ function advance(
     }
     if (!cleaning && (plan.hostVerify || head !== original.head)) {
       const result = approvedHeadVerify(dir, project, thread, approval, plan, env);
-      if (result === "running") {
-        progress("checks", { reason: "承認した作業枝をホストで検査中です" });
+      if (result === "running" || result === "waiting") {
+        progress("checks", {
+          reason: result === "waiting" ? HOST_CHECK_WAIT : "承認した作業枝をホストで検査中です",
+        });
         return;
       }
       if (result !== "passed") {

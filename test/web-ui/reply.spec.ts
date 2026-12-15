@@ -38,9 +38,19 @@ for (const { target, kind, paneName, endpoint, recipient, shot, width } of [
     shot: null,
     width: 390,
   },
+  // The widest phones: the pane is about 420px, still too narrow for a column beside the bubble.
+  {
+    target: "coord",
+    kind: "reply",
+    paneName: "調整役との会話",
+    endpoint: `${base}/say`,
+    recipient: "調整役",
+    shot: null,
+    width: 440,
+  },
 ]) {
   test(`${recipient}の発話を ${width}px で引用して返信できる`, async ({ page }, testInfo) => {
-    await page.setViewportSize({ width, height: width === 390 ? 1150 : 1000 });
+    await page.setViewportSize({ width, height: width < 760 ? 1150 : 1000 });
     const dir = testInfo.outputPath("state");
     const repo = testInfo.outputPath("repo");
     await mkdir(repo, { recursive: true });
@@ -216,8 +226,13 @@ for (const { target, kind, paneName, endpoint, recipient, shot, width } of [
         replyButton(item).boundingBox(),
       ]);
       const bubbleBottom = bodyBox!.y + bodyBox!.height;
-      if (width === 390) {
+      if (width < 760) {
         expect(footerBox!.y).toBeGreaterThanOrEqual(bubbleBottom);
+        // The long message takes the row the column used to take.
+        if (item === source) {
+          const line = (await row(item).locator(".msg").boundingBox())!;
+          expect(bodyBox!.width).toBeGreaterThan(line.width - 2);
+        }
       } else {
         const gap = footerBox!.x - (bodyBox!.x + bodyBox!.width);
         expect(gap).toBeGreaterThan(0);

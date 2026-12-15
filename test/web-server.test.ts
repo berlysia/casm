@@ -373,6 +373,56 @@ test("a card about a step that can be undone is answered without a passkey", asy
   }
 });
 
+test("a card takes the person's own words, and the passkey covers them", async () => {
+  const w = await windowBox("memory");
+  try {
+    // Without a passkey: words alone, then refusals for blank words and a hub gate.
+    const undoable = seedCard(w.box.dir, { irreversible: false });
+    const blank = await w.call("POST", `/api/p/demo/cards/${undoable}/answer`, { text: "  " });
+    assert.equal(blank.status, 400);
+    const words = await w.call("POST", `/api/p/demo/cards/${undoable}/answer`, {
+      text: "どちらでもなく原因を調べて",
+    });
+    assert.equal(words.status, 200, words.text);
+    assert.deepEqual(
+      [words.json.option, words.json.label, words.json.text],
+      [null, null, "どちらでもなく原因を調べて"],
+    );
+    const event = readEvents(w.box.dir, "demo").findLast((e) => e.kind === "card.answered")!;
+    assert.deepEqual(
+      [event.option, event.label, event.text, event.assurance],
+      [undefined, undefined, "どちらでもなく原因を調べて", "tailnet"],
+    );
+    const gate = seedCard(w.box.dir, { origin: "hub", irreversible: false, recommended: null });
+    const refused = await w.call("POST", `/api/p/demo/cards/${gate}/answer`, {
+      option: 1,
+      text: "x",
+    });
+    assert.equal(refused.status, 400);
+    assert.match(refused.text, /option number only/);
+    // With a passkey: the words are bound to the challenge, so the body cannot change them.
+    await w.enroll();
+    const card = seedCard(w.box.dir);
+    const challenge = await w.call("POST", `/api/p/demo/cards/${card}/challenge`, {
+      option: 1,
+      text: "テストは後回しでよい",
+    });
+    assert.equal(challenge.status, 200, challenge.text);
+    const answered = await w.call("POST", `/api/p/demo/cards/${card}/answer`, {
+      text: "書き換えた文",
+      credential: w.passkey.assert(challenge.json.challenge),
+    });
+    assert.equal(answered.status, 200, answered.text);
+    const signed = readEvents(w.box.dir, "demo").findLast((e) => e.kind === "card.answered")!;
+    assert.deepEqual(
+      [signed.option, signed.label, signed.text, signed.assurance],
+      [1, "はい", "テストは後回しでよい", "passkey"],
+    );
+  } finally {
+    await w.close();
+  }
+});
+
 test("a challenge for one card does not answer another, nor a close", async () => {
   const w = await windowBox();
   try {

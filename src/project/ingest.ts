@@ -10,6 +10,7 @@ import {
   linkProblem,
 } from "./handoff.ts";
 import { feedbackReceipt } from "./feedback.ts";
+import { LOOKUP_KIND } from "./ledger-lookup.ts";
 import { readOperation } from "./shared-read.ts";
 import { queueOperation, queueAction } from "./reroute.ts";
 import { approvedDelivery } from "./delivery-state.ts";
@@ -203,10 +204,12 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
       // overturn it later; only a step that cannot be undone waits for the answer.
       return { kind, ...common, ...fields, irreversible: fields.irreversible === true };
     case "ask.withdraw": {
-      // Only the coordinator's own open question; a thread's card and the hub's gates stay.
+      // Only the writer's own open question; another thread's card, the coordinator's (for a
+      // thread), and the hub's gates stay. An answer recorded first wins over the withdrawal.
       const card = cardsOf(visible(events)).get(String(fields.card));
-      if (card?.thread !== COORD || card.origin !== "agent" || !isOpen(card))
-        return "not your open card";
+      if (card?.thread !== self || card.origin !== "agent") return "not your open card";
+      if (card.answered !== null) return "card already answered";
+      if (!isOpen(card)) return "not your open card";
       return {
         kind: "card.withdrawn",
         origin: "agent",
@@ -378,6 +381,18 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
       if (proposal === undefined) return "unknown proposal";
       return { kind: "memory.accepted", ...common, proposal: fields.proposal };
     }
+    case "ledger.read":
+      if (self !== COORD || context.record.project!.role !== "coordinator") return "調整役専用です";
+      // The answer is read at the next wake from the records before this one (ledger-lookup.ts).
+      return {
+        kind: LOOKUP_KIND,
+        origin: "agent",
+        ...base(context),
+        // Not "seqs": other records use that name for deliveries and queue controls.
+        ...(fields.seqs !== undefined && { lookupSeqs: fields.seqs }),
+        ...(fields.query !== undefined && { query: fields.query }),
+        ...(fields.thread !== undefined && { about: fields.thread }),
+      };
     case "file.put":
       return putFromBranch(
         context.dir,

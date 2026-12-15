@@ -1,6 +1,7 @@
 // casm project: thread and card state, derived from the ledger and each thread's casm record.
 // Nothing here writes; the hub and the CLI act on what this returns.
 import { holdLabel, resolveWait, readNotice, threadDisplay, turnRejection } from "./thread-state.ts";
+import { independentReview, independentReviewLabel } from "./independent-review.ts";
 import { queueIndex } from "./queue-state.ts";
 import {
   approvedDelivery,
@@ -37,8 +38,22 @@ export function isBlocking(card: Card): boolean {
   return isOpen(card) && !card.proceeding;
 }
 // An answer that only confirms what the thread already went on with has nothing to tell it.
-export function confirmsProceeding(card: Card | undefined, option: unknown): boolean {
-  return card?.proceeding === true && option === (card.recommended ?? -1) + 1;
+// Words the person wrote always have something to tell, even beside the recommended option.
+export function confirmsProceeding(
+  card: Card | undefined,
+  option: unknown,
+  text?: unknown,
+): boolean {
+  return (
+    card?.proceeding === true &&
+    option === (card.recommended ?? -1) + 1 &&
+    (typeof text !== "string" || text === "")
+  );
+}
+// Only a question a thread or the coordinator asked takes the person's own words; the hub's gates
+// (start a thread, send to the cloud) are a plain yes or no.
+export function takesText(card: Pick<Card, "origin">): boolean {
+  return card.origin === "agent";
 }
 export type RecordLookup = (casmId: string) => SessionRecord | null;
 
@@ -89,9 +104,11 @@ export const KNOWN = new Set([
   "preview.requested",
   "preview.started",
   "preview.finished",
+  "preview.waiting",
   "verify.started",
   "verify.finished",
   "verify.skipped",
+  "verify.waiting",
   "report",
   "reply",
   "thread.requested",
@@ -102,6 +119,7 @@ export const KNOWN = new Set([
   "coordinator.renewed",
   "coordinator.configured",
   "coordination.check",
+  "ledger.lookup",
   "wake.failed",
   // Stage 2.
   "thread.linked",
@@ -117,6 +135,8 @@ export const KNOWN = new Set([
   "handoff",
   "compact.started",
 ]);
+// Wakes that only answer the coordinator's ledger.read, not counted per input from the person.
+export const FREE_LOOKUP_WAKES = 3;
 export function visible(events: Event[]): Event[] {
   return events.filter((event) => event.v <= LEDGER_VERSION && KNOWN.has(event.kind));
 }
@@ -187,16 +207,23 @@ export function cardsOf(events: Event[]): Map<string, Card> {
         if (card.origin === "hub" && card.about === event.proposal && isOpen(card))
           card.withdrawn = event.seq;
     } else if (event.kind === "card.withdrawn") {
-      // The coordinator's own question, taken back after its answer came some other way.
+      // A worker's own question (the coordinator's or a thread's), taken back after its answer
+      // came some other way. Whichever of answer and withdrawal comes first stands.
       const card = cards.get(event.card as string);
-      if (card?.thread === COORD && card.origin === "agent" && isOpen(card))
+      if (
+        card !== undefined &&
+        card.thread === event.thread &&
+        card.origin === "agent" &&
+        isOpen(card)
+      )
         card.withdrawn = event.seq;
     } else if (event.kind === "card.answered") {
       const card = cards.get(event.card as string);
       if (card !== undefined && card.answered === null)
         card.answered = {
-          option: event.option as number,
-          label: event.label as string,
+          option: typeof event.option === "number" ? event.option : null,
+          label: typeof event.label === "string" ? event.label : null,
+          ...(typeof event.text === "string" && event.text !== "" && { text: event.text }),
           seq: event.seq,
           at: event.at,
         };
@@ -231,7 +258,7 @@ export function cardsOf(events: Event[]): Map<string, Card> {
     if (
       card.answered &&
       delivered.has(card.answered.seq) &&
-      confirmsProceeding(card, card.answered.option)
+      confirmsProceeding(card, card.answered.option, card.answered.text)
     ) {
       card.proceeding = false;
       continue;
@@ -312,6 +339,9 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
     return thread === COORD && event.thread === COORD;
   if (event.kind === "coordination.check")
     return thread === COORD && event.thread === COORD && event.origin === "hub";
+  // The coordinator's own look back at the ledger; the answer rides on its next wake.
+  if (event.kind === "ledger.lookup")
+    return thread === COORD && event.thread === COORD && event.origin === "agent";
   if (event.kind === "preview.finished") return event.origin === "hub" && event.thread === thread;
   if (event.kind === "message" || event.kind === "report") return event.thread === thread;
   // A refused request is news for the coordinator (daily limit, router wait, the person's no).
@@ -329,7 +359,7 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
     );
   if (event.kind === "card.answered") {
     const card = cards.get(event.card as string);
-    return card?.thread === thread && !confirmsProceeding(card, event.option);
+    return card?.thread === thread && !confirmsProceeding(card, event.option, event.text);
   }
   if (event.kind === "card.relayed") return event.thread === thread;
   return false;
@@ -391,6 +421,13 @@ function baseView(
   const humanSeqs = new Set(
     events.filter((e) => isHumanInput(e) && deliverable(e, thread, cards)).map((e) => e.seq),
   );
+  // A wake that only carried the coordinator's own ledger lookups is free a few times per input
+  // from the person, so checking the facts does not use up the limit; past that it counts, so
+  // repeated lookups still stop.
+  const lookups = new Set(
+    thread === COORD ? events.filter((e) => e.kind === "ledger.lookup").map((e) => e.seq) : [],
+  );
+  let freeLookups = FREE_LOOKUP_WAKES;
   for (const event of mine)
     if (
       event.kind === "delivered" &&
@@ -398,8 +435,12 @@ function baseView(
       event.steered !== true &&
       event.seq > lastHumanSeq &&
       !(event.seqs as number[]).some((seq) => humanSeqs.has(seq))
-    )
-      autonomousWakes += 1;
+    ) {
+      const seqs = event.seqs as number[];
+      if (freeLookups > 0 && seqs.length > 0 && seqs.every((seq) => lookups.has(seq)))
+        freeLookups -= 1;
+      else autonomousWakes += 1;
+    }
   const closed = mine.find((e) => e.kind === "thread.closed");
   const failedEvent = mine.findLast((e) => e.kind === "thread.failed") ?? null;
   const coordFailed =
@@ -711,10 +752,16 @@ export function decisionsOf(
               view.state === "review_ready" &&
               (policy.delivery.mode === "manual" || view.deliveryHold || gate)))))
     ) {
-      const reason =
+      // Shown, not enforced: the person may still approve held work nobody else has checked.
+      const review = independentReview(events, view);
+      const base =
         delivery.reason ??
         (view.deliveryHold && automaticBlock(view)) ??
         (policy.delivery.mode === "auto" && gate ? String(gate.reason) : delivery.next);
+      const reason =
+        review && (review.state === "missing" || review.state === "requested")
+          ? base + "　" + independentReviewLabel(review)
+          : base;
       // filesOf leaves out what must not stand as delivery evidence, like in-progress previews.
       const images = filesOf(events, thread)
         .filter((path) => IMAGE.test(path))
