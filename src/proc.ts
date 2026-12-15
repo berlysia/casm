@@ -59,11 +59,7 @@ import { prepareAttachmentInput, quote } from "./project/body.ts";
 import { ensureShelfRoot } from "./project/files.ts";
 import { projectReadable, readConfig, validVerify } from "./project/store.ts";
 import { COMMIT_INSTRUCTIONS, projectAppendix, withAppendix } from "./project/instructions.ts";
-import {
-  loadProjectInstructions,
-  takeUnseen,
-  type ProjectInstructions,
-} from "./project/project-instructions.ts";
+import { loadProjectInstructions } from "./project/project-instructions.ts";
 import { steerHookFor } from "./project/steer.ts";
 import { CLOUD_AGENT, cloudAppendix, MAX_CLOUD_PROMPT_BYTES } from "./cloud.ts";
 import type { CloudJob, CloudLine } from "./cloud.ts";
@@ -336,19 +332,23 @@ export async function worker(dir: string, id: string): Promise<void> {
       prompt +=
         "\n\n[casm hub] このプロジェクトでは review_ready の後に本人指定の verify で検査と撮影を行い、成功時に hub が画像を棚に置く。隔離でできない検査・撮影は理由を報告し、撮影や file.put を待たずに review_ready へ進む。外部資料を参照した場合は承認が必要になる。";
   }
-  if (
-    projectInstructions !== null &&
-    adapter.instructionsOnFirstTurnOnly === true &&
-    takeUnseen(dir, record.project!.name, record.casmId, projectInstructions.hash) &&
-    record.resume
-  )
-    prompt = `${projectInstructions.text}\n\n${prompt}`;
   const instructions = withAppendix(
     workerInstructions(process.env) +
       (!record.project && record.worktree ? "\n\n" + COMMIT_INSTRUCTIONS : ""),
     record.project,
-    projectInstructions?.text ?? null,
+    projectInstructions,
   );
+  const roleHash =
+    record.project !== null && adapter.instructionsOnFirstTurnOnly
+      ? hashPrompt(instructions)
+      : null;
+  // The adapter already prepends the role text on the first turn.
+  if (record.resume && roleHash !== null && record.deliveredRoleSha256 !== roleHash) {
+    // Even a failed turn can leave the new role in the conversation. A rollback must resend it.
+    delete record.deliveredRoleSha256;
+    saveRecord(dir, record);
+    prompt = `${instructions}\n\n${prompt}`;
+  }
   let env = workerEnv(process.env, board);
   let profileNote: string | null = null;
   if (record.workerHome !== null) {
@@ -403,7 +403,7 @@ export async function worker(dir: string, id: string): Promise<void> {
   let launch: Launch = { command: adapter.command, args: argv };
   if (cloud) {
     const job = cloudJob(dir, record);
-    const cloudBody = cloudPrompt(record, job, projectInstructions?.text ?? null, input.text);
+    const cloudBody = cloudPrompt(record, job, projectInstructions, input.text);
     if (input.text && Buffer.byteLength(cloudBody) > MAX_CLOUD_PROMPT_BYTES)
       throw failure(2, "添付を含む本文が cloud の上限を超えています");
     env = {
@@ -633,6 +633,8 @@ export async function worker(dir: string, id: string): Promise<void> {
         record.reason = [record.reason, ingested.note].filter(Boolean).join("; ");
       }
     }
+    if (roleHash !== null && record.status === "done" && !interrupted)
+      record.deliveredRoleSha256 = roleHash;
     const finishedAt = new Date().toISOString();
     record.finishedAt = finishedAt;
     record.turns.push({
@@ -728,10 +730,7 @@ function cloudJob(dir: string, record: SessionRecord): CloudJob {
 }
 // A project's instructions for this turn; a broken list or a missing project gives none rather
 // than stopping the turn (the role appendix still applies).
-async function readProjectInstructions(
-  dir: string,
-  record: SessionRecord,
-): Promise<ProjectInstructions | null> {
+async function readProjectInstructions(dir: string, record: SessionRecord): Promise<string | null> {
   if (record.project === null) return null;
   try {
     return await loadProjectInstructions(dir, record.project.name, process.env);

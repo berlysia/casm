@@ -319,10 +319,12 @@ casm project instructions demo -- https://example.com/team-rules.md /abs/path/ru
 casm project instructions demo                                                         # いまの設定（共通の読み元も）を見る
 ```
 
-- 調整役とスレッドは、毎ターンの起動の前に読み元を読み直し、役割の文の付録の後ろに全文を受け取ります。読み元は https の URL か絶対パスです。
+- casm は調整役とスレッドの各ターンの起動前に読み元を読み直し、役割文の付録の後ろにプロジェクトの指示を加えます。読み元は https の URL か絶対パスです。
 - 全プロジェクト共通の読み元は `~/.config/casm/project-instructions.txt`（1 行 1 つ、`#` で始まる行と空行は読み飛ばす）に書きます。共通の読み元の後に、プロジェクトの `instructions` を足します。dotfiles は、Claude Projects と共通の指示 `docs/projects-common.md` の raw URL をここに配ります。
 - 読めなかった読み元は、前回読めた写し（プロジェクトの `instructions-cache.json`）を使い、読めなかったことを本文に添えます。合わせて 16384 バイトを超えたときは載せず、その旨だけを伝えます。どちらでもターンは止めません。
-- claude は `--append-system-prompt`、codex は `CODEX_HOME` の `AGENTS.md` で毎ターン受け取るので、compact の後も最新の版が残ります。agy と opencode は役割の文を最初のターンにしか受け取らないため、版が変わったターンだけ依頼文の前に全文を足します。claude-cloud は毎ターンの依頼文の先頭に載せます。
+- claude は `--append-system-prompt`、codex は `CODEX_HOME` の `AGENTS.md` で毎ターン受け取るので、compact の後も最新の版が残ります。claude-cloud は毎ターンの依頼文の先頭に載せます。
+- agy と opencode では、初回の依頼文の先頭に役割文の全文を付けます。再開時は、worker の役割文、調整役用かスレッド用の付録、プロジェクトの指示を合わせた全文が、同じセッションで受け取り済みの版と一致するときだけ省きます。
+- 役割文を届け直す前に、以前の受け取り済みの印を外します。新しい印を付けるのはターンが成功したときです。届け直したターンが失敗、中断、タイムアウトに終わると、次のターンでは役割文を元の版に戻していても、その時点の全文を届けます。
 
 ## 段 5: Web の窓（Tailscale の中だけ）
 

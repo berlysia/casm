@@ -65,6 +65,8 @@ export type SessionRecord = {
   lastOutputAt: string | null;
   turnStartedAt: string | null;
   prompt: string;
+  // Hash of the full role text last delivered on a successful project turn.
+  deliveredRoleSha256?: string;
   attachments?: Attachment[];
   resume: boolean;
   turns: TurnRecord[];
