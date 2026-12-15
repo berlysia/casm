@@ -632,9 +632,11 @@
   }
 
   /* Wraps only between the parts that ui/index.tsx marks, and inside a part only when it is
-     wider than the line. */
+     wider than the line. The wrapper draws no box of its own, so in a one-line clipped name
+     it never reaches past the box that clips it. */
   .name-parts,
   .phrases {
+    display: contents;
     word-break: keep-all;
     overflow-wrap: anywhere;
   }

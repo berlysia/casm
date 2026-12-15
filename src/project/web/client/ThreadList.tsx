@@ -52,7 +52,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
             {i > 0 && "、"}
             {d.title ? <Phrases text={d.title} /> : <IdText text={d.thread} />}
             <wbr />
-            <span className="whitespace-nowrap">（{displayLabel(state)}）</span>
+            <span className="whitespace-nowrap">{`（${displayLabel(state)}）`}</span>
           </Fragment>
         );
       })}

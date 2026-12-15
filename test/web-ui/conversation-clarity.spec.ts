@@ -150,7 +150,11 @@ for (const width of [1440, 390]) {
       .locator(".thread-row-hint");
     await expect(hint).toHaveText(`先行スレッド待ち　${runningTitle}（作業中）`);
     const state = hint.getByText("（作業中）", { exact: true });
-    expect(await state.evaluate((el) => el.getClientRects().length)).toBe(1);
+    // Firefox gives a box per text run, so count the lines by their tops.
+    const tops = await state.evaluate((el) =>
+      [...el.getClientRects()].map((rect) => Math.round(rect.top)),
+    );
+    expect(new Set(tops).size).toBe(1);
     await wrapsBetweenParts(hint.locator(".phrases"));
     await fits(page);
   });
