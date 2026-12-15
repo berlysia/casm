@@ -70,23 +70,6 @@ function permitted(dir: string, project: string, events: Event[], request: Event
   return { verify: configured, tree: record.worktree };
 }
 
-function result(request: Event, reason: string, ok = false): NewEvent {
-  return {
-    kind: "preview.finished",
-    origin: "hub",
-    thread: request.thread!,
-    request: request.seq,
-    commit: request.commit,
-    ok,
-    reason: sanitize(reason, true).slice(-4000),
-  };
-}
-
-function pending(events: Event[]) {
-  const done = new Set(events.filter((e) => e.kind === "preview.finished").map((e) => e.request));
-  return events.filter((e) => e.kind === "preview.requested" && !done.has(e.seq));
-}
-
 // The result would be discarded once the request stops being permitted (an external-read
 // mark, a settings change, a moved head), so stop the command instead of letting it run on.
 function watch(dir: string, project: string, request: Event) {
@@ -109,6 +92,23 @@ function watch(dir: string, project: string, request: Event) {
   }, WATCH_MS);
   timer.unref();
   return { signal: controller.signal, close: () => clearInterval(timer) };
+}
+
+function result(request: Event, reason: string, ok = false): NewEvent {
+  return {
+    kind: "preview.finished",
+    origin: "hub",
+    thread: request.thread!,
+    request: request.seq,
+    commit: request.commit,
+    ok,
+    reason: sanitize(reason, true).slice(-4000),
+  };
+}
+
+function pending(events: Event[]) {
+  const done = new Set(events.filter((e) => e.kind === "preview.finished").map((e) => e.request));
+  return events.filter((e) => e.kind === "preview.requested" && !done.has(e.seq));
 }
 
 function busy(dir: string) {
