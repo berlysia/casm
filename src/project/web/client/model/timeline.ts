@@ -88,7 +88,10 @@ type Item =
       owner?: CardOwner & Pick<ThreadView, "undelivered">;
     }
   | { kind: "log"; eventKind: string; text: string; attachments?: Attachment[] }
-  | { kind: "brief"; text: string };
+  | { kind: "brief"; text: string }
+  // A note a session leaves for the next one. It is written for the agent, so the conversation
+  // folds it to one line and opens the whole text on request.
+  | { kind: "handoff"; summary: string; text: string };
 
 export type ConversationItem = Item & { seq: number; at: string | null };
 export type Conversation = {
@@ -236,6 +239,18 @@ function messageItem(event: Event, pending: ReadonlySet<number>): ConversationIt
   if (event.origin === "agent" && event.vouched === true)
     return message(event, externalSender(event.from), "right", "proxy", undelivered);
   return message(event, `${event.from || "エージェント"} からの伝言`, "left", "relay", undelivered);
+}
+
+export const HANDOFF_SUFFIX = "の引き継ぎの文";
+
+function handoffItem(event: Event, who: string): ConversationItem {
+  return {
+    kind: "handoff",
+    seq: event.seq,
+    at: event.at,
+    summary: who + HANDOFF_SUFFIX,
+    text: String(event.text ?? ""),
+  };
 }
 
 function cardItem(card: Card, owner: CardOwner): ConversationItem {
@@ -403,8 +418,9 @@ function coordinatorEvent(
       return withMentions(messageItem(event, pending), owners);
     case "reply":
     case "post":
-    case "handoff":
       return withMentions(message(event, "調整役"), owners);
+    case "handoff":
+      return handoffItem(event, "調整役");
     case "report": {
       const state = String(event.state ?? "");
       if (!REPORT_DIVIDER_STATES.has(state) && !(state === "blocked" && !event.card))
@@ -648,7 +664,7 @@ function threadEvent(
     case "reply":
       return [message(event, agentName)];
     case "handoff":
-      return [message(event, `${agentName}・引き継ぎ`, "left", "relay")];
+      return [handoffItem(event, agentName)];
     case "ask": {
       const card = cards.get(`c-${event.seq}`);
       return [card ? cardItem(card, view) : logItem(event)];
