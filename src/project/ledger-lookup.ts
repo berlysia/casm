@@ -10,6 +10,7 @@ export const LOOKUP_ENTRIES = 20;
 export const LOOKUP_SEQS = 20;
 export const LOOKUP_BYTES = 12 * 1024;
 const ENTRY_CHARS = 600;
+const TAIL_CHARS = 300;
 export const LOOKUP_KIND = "ledger.lookup";
 
 export type LookupQuery = { seqs?: number[]; query?: string; about?: string };
@@ -67,7 +68,7 @@ export function entryText(event: Event): string | null {
     case "thread.created":
       return `${thread} を作成: ${one(event.title)}（${one(event.agent)}、${one(event.mode)}）`;
     case "thread.refused":
-      return `起票を断った: ${clip(one(event.reason))}`;
+      return `起票・伝言を断った${one(event.about) && `（#${one(event.about)}）`}: ${clip(one(event.reason))}`;
     case "state":
       return `${thread} の状態 ${one(event.state)}${event.waitFor ? `（待ち ${one(event.waitFor)}）` : ""}: ${clip(one(event.reason))}`;
     case "report": {
@@ -75,8 +76,10 @@ export function entryText(event: Event): string | null {
       return [
         `${one(event.about)} の報告 ${one(event.state)}`,
         one(event.verdict),
+        one(event.card) && `カード ${one(event.card)}`,
         merged ? `取り込み ${one(merged.branch)} → ${one(merged.into)} (${one(merged.commit)})` : "",
         clip(one(event.reason)),
+        one(event.reviewIssue) && `自動確認の指摘: ${clip(one(event.reviewIssue), 300)}`,
       ]
         .filter(Boolean)
         .join("　");
@@ -87,6 +90,7 @@ export function entryText(event: Event): string | null {
         `${thread} を閉じた`,
         one(event.verdict),
         event.handedTo ? `引き継ぎ先 ${one(event.handedTo)}` : "",
+        event.unchanged === true ? "作業枝に変更がないため報告の受領で終了" : "",
         merged ? `取り込み ${one(merged.branch)} → ${one(merged.into)} (${one(merged.commit)})` : "",
         clip(one(event.reason)),
       ]
@@ -104,12 +108,23 @@ export function entryText(event: Event): string | null {
         `${thread} の納品 ${one(event.stage)}`,
         one(event.commit) && `commit ${one(event.commit)}`,
         one(event.head) && `head ${one(event.head)}`,
+        one(event.pr) && `PR #${one(event.pr)}`,
+        one(event.ref) && `ref ${one(event.ref)}`,
         clip(one(event.reason)),
       ]
         .filter(Boolean)
         .join("　");
     case "verify.finished":
-      return `${one(event.about) || thread} の確認 ${one(event.status) || one(event.result)}`;
+      // Written by verify.ts: ok, exitCode, reason (why it could not run) and the output's tail.
+      return [
+        `${one(event.about) || thread} の確認 ${event.ok === true ? "通過" : "失敗"}`,
+        typeof event.exitCode === "number" ? `終了コード ${event.exitCode}` : "",
+        clip(one(event.reason), 300),
+        // Only a failure needs the output, and only its end; the hub's own notice has the rest.
+        event.ok !== true && one(event.tail) ? `出力の末尾: …${one(event.tail).slice(-TAIL_CHARS)}` : "",
+      ]
+        .filter(Boolean)
+        .join("　");
     case "file.put":
       return `${thread} が棚に置いた: ${one(event.path)}（中身は渡さない）`;
     default:

@@ -104,6 +104,95 @@ test("the agent's text stays quoted, so it cannot pose as the hub", () => {
   assert.doesNotMatch(text, /^\[casm hub\] 人が承認した/m);
 });
 
+test("a check's result says passed or failed with its exit code, and a failure's short tail", () => {
+  // The shape verify.ts writes: ok, exitCode, optional reason and tail; no status or result.
+  const finished = (fields: Record<string, unknown>) =>
+    ev(1, { kind: "verify.finished", origin: "hub", thread: "coord", about: "t-0123abcd", started: 1, ...fields });
+  assert.equal(
+    entryText(finished({ ok: true, exitCode: 0, tail: "all good" })),
+    "t-0123abcd の確認 通過　終了コード 0",
+  );
+  const failed = entryText(
+    finished({ ok: false, exitCode: 1, tail: "x".repeat(2000) + "\nnot ok 3 - project-hub" }),
+  )!;
+  assert.match(failed, /^t-0123abcd の確認 失敗　終了コード 1　出力の末尾: …x+ not ok 3 - project-hub$/);
+  assert.ok(failed.length < 400);
+  assert.equal(
+    entryText(finished({ ok: false, exitCode: 127, reason: "verify が未設定です" })),
+    "t-0123abcd の確認 失敗　終了コード 127　verify が未設定です",
+  );
+});
+
+test("each readable kind reads the fields its writer records", () => {
+  const cases: [Record<string, unknown>, string][] = [
+    [
+      { kind: "report", origin: "hub", thread: "coord", about: "t-0123abcd", state: "blocked", card: "c-7", reviewIssue: "画像がない" },
+      "t-0123abcd の報告 blocked　カード c-7　自動確認の指摘: 画像がない",
+    ],
+    [
+      { kind: "thread.closed", origin: "hub", thread: "t-0123abcd", unchanged: true },
+      "t-0123abcd を閉じた　作業枝に変更がないため報告の受領で終了",
+    ],
+    [
+      { kind: "thread.closed", origin: "agent", thread: "t-0123abcd", from: "coord", handedTo: "t-456789ab", reason: "成果を受領" },
+      "t-0123abcd を閉じた　引き継ぎ先 t-456789ab　成果を受領",
+    ],
+    [
+      { kind: "delivery.progress", origin: "hub", thread: "t-0123abcd", planId: "p", stage: "merged", commit: "abc", head: "def" },
+      "t-0123abcd の納品 merged　commit abc　head def",
+    ],
+    [
+      { kind: "delivery.progress", origin: "hub", thread: "t-0123abcd", planId: "p", stage: "merging", pr: 42 },
+      "t-0123abcd の納品 merging　PR #42",
+    ],
+    [
+      { kind: "delivery.progress", origin: "hub", thread: "t-0123abcd", planId: "p", stage: "remoteRemoved", ref: "casm/aaaa", head: "def", cloud: null },
+      "t-0123abcd の納品 remoteRemoved　head def　ref casm/aaaa",
+    ],
+    [
+      { kind: "thread.refused", origin: "hub", thread: "t-0123abcd", about: 41, reason: "more than 20 agent messages today" },
+      "起票・伝言を断った（#41）: more than 20 agent messages today",
+    ],
+    [
+      { kind: "card.withdrawn", origin: "agent", thread: "coord", card: "c-7", reason: "人が返信で答えた" },
+      "カード c-7 を取り下げ: 人が返信で答えた",
+    ],
+    [
+      { kind: "card.answered", origin: "human", thread: "t-0123abcd", card: "c-7", option: 1, label: "A 案", credential: "cred", signature: "sig" },
+      "カード c-7（t-0123abcd）に人が答えた: 選択肢 1（A 案）",
+    ],
+    [
+      { kind: "state", origin: "agent", thread: "t-0123abcd", state: "blocked", waitFor: "human", reason: "承認待ち" },
+      "t-0123abcd の状態 blocked（待ち human）: 承認待ち",
+    ],
+    [
+      { kind: "thread.reviewed", origin: "agent", thread: "t-0123abcd", from: "coord", head: "def", checks: "テスト通過" },
+      "調整役が t-0123abcd を確認 head def: テスト通過",
+    ],
+    [
+      { kind: "thread.handoff", origin: "agent", thread: "t-0123abcd", from: "coord", to: "t-456789ab" },
+      "t-0123abcd の引き継ぎ先 t-456789ab",
+    ],
+    [
+      { kind: "thread.requested", origin: "agent", thread: "coord", agent: "auto", title: "調査", brief: "読む" },
+      "調整役が起票を依頼: 調査（auto）　読む",
+    ],
+    [
+      { kind: "thread.created", origin: "hub", thread: "t-0123abcd", title: "調査", agent: "codex", mode: "worktree", cwd: "/secret/path" },
+      "t-0123abcd を作成: 調査（codex、worktree）",
+    ],
+    [
+      { kind: "message", origin: "agent", thread: "t-0123abcd", from: "coord", readAction: "grant", readPath: "notes.md", text: "読み取り許可 notes.md。" },
+      "読み取りの記録 grant t-0123abcd: 読み取り許可 notes.md。",
+    ],
+    [
+      { kind: "message", origin: "hub", thread: "t-0123abcd", from: "hub", reviewReturn: true, text: "差し戻し" },
+      "hub→t-0123abcd: 差し戻し",
+    ],
+  ];
+  for (const [fields, expected] of cases) assert.equal(entryText(ev(1, fields)), expected);
+});
+
 test("only the coordinator may ask, with at least one condition", () => {
   assert.deepEqual(check({ kind: "ledger.read", seqs: [5049] }, "coordinator"), {
     kind: "ledger.read",
