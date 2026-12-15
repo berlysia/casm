@@ -68,6 +68,9 @@ export type SessionRecord = {
   // Hash of the full role text last delivered on a successful project turn.
   deliveredRoleSha256?: string;
   attachments?: Attachment[];
+  // Only the hub can supply snapshots of this worker's own clean commit.
+  // Ordinary attachments keep their inherited taint in launchDetached.
+  previewImages?: Attachment[];
   resume: boolean;
   turns: TurnRecord[];
   // null for records written before agent-board stage 2.

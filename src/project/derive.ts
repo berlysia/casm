@@ -83,7 +83,11 @@ export const KNOWN = new Set([
   "queue.released",
   "card.answered",
   "card.relayed",
+  "card.withdrawn",
   "delivered",
+  "preview.requested",
+  "preview.started",
+  "preview.finished",
   "verify.started",
   "verify.finished",
   "verify.skipped",
@@ -113,6 +117,8 @@ export const KNOWN = new Set([
   "handoff",
   "compact.started",
 ]);
+// Wakes that only answer the coordinator's ledger.read, not counted per input from the person.
+export const FREE_LOOKUP_WAKES = 3;
 export function visible(events: Event[]): Event[] {
   return events.filter((event) => event.v <= LEDGER_VERSION && KNOWN.has(event.kind));
 }
@@ -160,7 +166,12 @@ export function cardsOf(events: Event[]): Map<string, Card> {
         about: typeof event.about === "number" ? event.about : null,
         tainted: event.tainted === true,
         irreversible,
-        proceeding: !irreversible && event.origin === "agent" && recommended !== null,
+        // The coordinator does not go on with a recommendation: every answer reaches it.
+        proceeding:
+          !irreversible &&
+          event.origin === "agent" &&
+          recommended !== null &&
+          event.thread !== COORD,
         answered: null,
         withdrawn: null,
       });
@@ -177,6 +188,11 @@ export function cardsOf(events: Event[]): Map<string, Card> {
       for (const card of cards.values())
         if (card.origin === "hub" && card.about === event.proposal && isOpen(card))
           card.withdrawn = event.seq;
+    } else if (event.kind === "card.withdrawn") {
+      // The coordinator's own question, taken back after its answer came some other way.
+      const card = cards.get(event.card as string);
+      if (card?.thread === COORD && card.origin === "agent" && isOpen(card))
+        card.withdrawn = event.seq;
     } else if (event.kind === "card.answered") {
       const card = cards.get(event.card as string);
       if (card !== undefined && card.answered === null)
@@ -301,6 +317,7 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
   // The coordinator's own look back at the ledger; the answer rides on its next wake.
   if (event.kind === "ledger.lookup")
     return thread === COORD && event.thread === COORD && event.origin === "agent";
+  if (event.kind === "preview.finished") return event.origin === "hub" && event.thread === thread;
   if (event.kind === "message" || event.kind === "report") return event.thread === thread;
   // A refused request is news for the coordinator (daily limit, router wait, the person's no).
   if (event.kind === "thread.refused") return thread === COORD && event.thread === COORD;
@@ -379,6 +396,13 @@ function baseView(
   const humanSeqs = new Set(
     events.filter((e) => isHumanInput(e) && deliverable(e, thread, cards)).map((e) => e.seq),
   );
+  // A wake that only carried the coordinator's own ledger lookups is free a few times per input
+  // from the person, so checking the facts does not use up the limit; past that it counts, so
+  // repeated lookups still stop.
+  const lookups = new Set(
+    thread === COORD ? events.filter((e) => e.kind === "ledger.lookup").map((e) => e.seq) : [],
+  );
+  let freeLookups = FREE_LOOKUP_WAKES;
   for (const event of mine)
     if (
       event.kind === "delivered" &&
@@ -386,8 +410,12 @@ function baseView(
       event.steered !== true &&
       event.seq > lastHumanSeq &&
       !(event.seqs as number[]).some((seq) => humanSeqs.has(seq))
-    )
-      autonomousWakes += 1;
+    ) {
+      const seqs = event.seqs as number[];
+      if (freeLookups > 0 && seqs.length > 0 && seqs.every((seq) => lookups.has(seq)))
+        freeLookups -= 1;
+      else autonomousWakes += 1;
+    }
   const closed = mine.find((e) => e.kind === "thread.closed");
   const failedEvent = mine.findLast((e) => e.kind === "thread.failed") ?? null;
   const coordFailed =

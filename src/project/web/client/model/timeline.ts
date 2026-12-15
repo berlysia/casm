@@ -39,6 +39,8 @@ const INTERNAL_EVENTS = new Set([
   "state",
   "card.answered",
   "card.relayed",
+  // Only the coordinator takes back its own question; its conversation says so.
+  "card.withdrawn",
   "compact.started",
   "coordination.check",
   "ledger.lookup",
@@ -384,6 +386,12 @@ function coordinatorEvent(
   block?: DiagnosticBlock | null,
 ): ConversationItem | null {
   switch (event.kind) {
+    case "preview.requested":
+    case "preview.started":
+    case "preview.finished":
+      return null;
+    case "file.put":
+      return event.preview === undefined ? notice(event) : null;
     case "message":
       return withMentions(messageItem(event, pending), owners);
     case "reply":
@@ -457,6 +465,11 @@ function coordinatorEvent(
     case "ask":
       // The inbox supplies cards together with the owner's current state.
       return null;
+    case "card.withdrawn":
+      return divider(
+        event,
+        `調整役が質問 ${String(event.card)} を取り下げました${reasonSuffix(event)}`,
+      );
     case "verify.finished":
     case "verify.skipped": {
       const thread = String(event.about);
@@ -579,6 +592,23 @@ function threadEvent(
 ): ConversationItem[] {
   const agentName = view.agent ? `スレッド（${view.agent}）` : "スレッド";
   switch (event.kind) {
+    case "preview.requested":
+      return [divider(event, "画面の撮影を依頼しました")];
+    case "preview.started":
+      return [divider(event, "画面の検査を開始しました。撮影結果を待っています", "pending")];
+    case "preview.finished":
+      if (event.ok === true)
+        return [message({ ...event, text: "画面の検査に通り、撮影しました" }, "途中撮影")];
+      return [
+        divider(
+          event,
+          "画面を撮影できませんでした" + clip(reasonSuffix(event), 240),
+          "failed",
+        ),
+      ];
+    case "file.put":
+      // The result already includes the image. Keep the shelf receipt in the detailed log.
+      return [event.preview === undefined ? notice(event) : logItem(event)];
     case "thread.created": {
       const items = [divider(event, `スレッド作成${event.agent ? `（${event.agent}）` : ""}`)];
       if (event.briefHead)

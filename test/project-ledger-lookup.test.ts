@@ -177,6 +177,32 @@ test("a coordinator's ledger.read wakes it next turn with the records", (t) => {
   assert.equal(eventBody(request, cardsOf(events), views, events).tainted, false);
 });
 
+test("wakes that only answer lookups are free three times per input, then count", () => {
+  const base = { v: 1, at, origin: "hub" as const, thread: "coord" };
+  const events: Event[] = [
+    { ...base, seq: 1, kind: "thread.created", role: "coordinator", casmId: "s", handle: "h" },
+    { ...base, seq: 2, kind: "message", origin: "human", text: "確かめて" },
+    { ...base, seq: 3, kind: "delivered", seqs: [2], casmId: "s", turn: 1 },
+  ] as Event[];
+  let seq = 4;
+  const wakeOn = (kind: string) => {
+    const input = { ...base, seq: seq++, kind, origin: "agent", ...(kind === "report" && { about: "t-0123abcd", state: "review_ready" }) } as Event;
+    events.push(input, { ...base, seq: seq++, kind: "delivered", seqs: [input.seq], casmId: "s", turn: 2 } as Event);
+  };
+  const count = () => deriveThread(events, "coord", () => null).autonomousWakes;
+  for (let i = 0; i < 3; i += 1) wakeOn("ledger.lookup");
+  assert.equal(count(), 0);
+  wakeOn("ledger.lookup");
+  assert.equal(count(), 1);
+  wakeOn("report");
+  assert.equal(count(), 2);
+  // The person's next input gives the free lookups back.
+  events.push({ ...base, seq: seq++, kind: "message", origin: "human", text: "続けて" } as Event);
+  events.push({ ...base, seq: seq++, kind: "delivered", seqs: [seq - 2], casmId: "s", turn: 3 } as Event);
+  wakeOn("ledger.lookup");
+  assert.equal(count(), 0);
+});
+
 test("a thread cannot read the ledger through the coordinator's line", (t) => {
   const { dir } = fixture(t);
   const handle = parentRecord(dir, null);

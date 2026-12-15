@@ -572,3 +572,49 @@ test("an undelivered rejection uses the coordinator's diagnosed recovery action"
   assert.match(row.text, /Hub を起動してください/);
   assert.doesNotMatch(row.text, /出し直します/);
 });
+
+test("only the requester sees the preview and its image, without a second shelf notice", () => {
+  const file = {
+    id: "human/att/" + "a".repeat(64) + "/preview-2.png",
+    name: "preview-2.png",
+    sha256: "a".repeat(64),
+    bytes: 100,
+    mime: "image/png",
+  };
+  const events = [
+    event(1, "preview.requested", { thread: "worker", origin: "agent" }),
+    event(2, "preview.started", { thread: "worker", request: 1 }),
+    event(3, "file.put", { thread: "worker", preview: 2, path: "worker/preview-2.png" }),
+    event(4, "preview.finished", {
+      thread: "worker",
+      request: 1,
+      ok: true,
+      reason: "worker/preview-2.png",
+      attachments: [file],
+    }),
+  ];
+  const { items } = threadTimeline({ view: view(), events });
+  assert.equal(items.length, 3);
+  const [request, pending, result] = items;
+  assert.ok(request?.kind === "divider" && request.text.includes("撮影を依頼"));
+  assert.ok(pending?.kind === "divider" && pending.text.includes("撮影結果を待っています"));
+  assert.equal(pending.tone, "pending");
+  assert.ok(result?.kind === "message" && result.text.includes("撮影しました"));
+  assert.deepEqual(result.attachments, [file]);
+  assert.equal(result.replyable, false);
+  const coord = view({ thread: "coord", role: "coordinator" });
+  for (const detail of [false, true])
+    assert.deepEqual(coordinatorTimeline({ threads: [] }, { view: coord, events }, detail).items, []);
+});
+
+test("the requester sees a bounded explanation when a preview fails or is skipped", () => {
+  const events = [
+    event(1, "preview.finished", { ok: false, reason: "幅が超過しました\n" + "x".repeat(4000) }),
+    event(2, "preview.finished", { ok: false, reason: "外部資料を参照した案件は途中撮影できません" }),
+  ];
+  const [failure, skipped] = threadTimeline({ view: view(), events }).items;
+  assert.ok(failure?.kind === "divider" && failure.text.includes("幅が超過しました"));
+  assert.equal(failure.tone, "failed");
+  assert.ok(failure.text.length < 300);
+  assert.ok(skipped?.kind === "divider" && skipped.text.includes("外部資料"));
+});

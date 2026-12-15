@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Card, ThreadView } from "../src/project/derive.ts";
+import type { Event } from "../src/project/store.ts";
+import { idTarget, idTargets } from "../src/project/web/client/model/links.ts";
+import { postHash, postSeq } from "../src/project/web/client/model/routes.ts";
+import { coordinatorTimeline } from "../src/project/web/client/model/timeline.ts";
+
+const at = "2026-12-07T08:00:00Z";
+
+function card(seq: number, thread: string, answered: Card["answered"] = null): Card {
+  return {
+    card: `c-${seq}`,
+    seq,
+    thread,
+    question: "閉じる対象をどこまでにするか",
+    options: [
+      { label: "絞る", consequence: "a" },
+      { label: "全部", consequence: "b" },
+    ],
+    recommended: 0,
+    cardSha256: "x",
+    origin: "agent",
+    about: null,
+    tainted: false,
+    irreversible: false,
+    proceeding: false,
+    answered,
+    withdrawn: null,
+  };
+}
+function owner(thread: string, title: string, cards: Card[], state: ThreadView["state"] = "idle") {
+  return {
+    thread,
+    title,
+    state,
+    role: thread === "coord" ? ("coordinator" as const) : ("thread" as const),
+    cards,
+  };
+}
+
+test("an id in a post names a thread or a card this project knows", () => {
+  const chosen = { option: 1, label: "絞る", seq: 33, at };
+  const owners = [
+    owner("coord", "調整役", [card(40, "coord"), card(30, "coord", chosen)]),
+    owner("t-0be1d0c3", "判定の手直し", [card(50, "t-0be1d0c3")], "done"),
+  ];
+  assert.deepEqual(idTarget("t-0be1d0c3", owners), {
+    kind: "thread",
+    id: "t-0be1d0c3",
+    label: "スレッド「判定の手直し」を開く",
+  });
+  const open = idTarget("c-40", owners);
+  assert.equal(open?.kind === "card" && open.open, true);
+  assert.match(open!.label, /^調整役の未回答の質問へ移動: 閉じる対象/);
+  const answered = idTarget("c-30", owners);
+  assert.equal(answered?.kind === "card" && answered.open, false);
+  assert.match(answered!.label, /^調整役の質問へ移動/);
+  // A card whose thread ended can no longer be answered here, but still opens.
+  const ended = idTarget("c-50", owners);
+  assert.equal(ended?.kind === "card" && ended.open, false);
+  assert.match(ended!.label, /^「判定の手直し」の質問へ移動/);
+  for (const unknown of ["t-ffffffff", "c-99", "coord"])
+    assert.equal(idTarget(unknown, owners), null);
+});
+
+test("the known ids stay the same text until a link would show something else", () => {
+  const owners = () => [
+    owner("coord", "調整役", [card(40, "coord")]),
+    owner("t-0be1d0c3", "判定の手直し", []),
+  ];
+  const before = idTargets(owners());
+  assert.equal(idTargets(owners()), before);
+  assert.deepEqual(Object.keys(JSON.parse(before) as object).toSorted(), ["c-40", "t-0be1d0c3"]);
+  const answered = owners();
+  answered[0]!.cards[0]!.answered = { option: 1, label: "絞る", seq: 41, at };
+  assert.notEqual(idTargets(answered), before);
+});
+
+test("a post's permanent address names its conversation and seq", () => {
+  assert.equal(postHash("my app", "coord", 41), "#/p/my%20app?seq=41");
+  assert.equal(postHash("demo", "t-0be1d0c3", 7), "#/p/demo/t/t-0be1d0c3?seq=7");
+  assert.equal(postSeq({ seq: 41 }), 41);
+  assert.equal(postSeq({ seq: "41" }), 41);
+  for (const seq of [0, -1, 1.5, "x", "", undefined, null])
+    assert.equal(postSeq({ seq }), undefined);
+});
+
+test("the coordinator's own question waits in its conversation until answered", () => {
+  const coord = {
+    ...owner("coord", "調整役", [card(40, "coord")], "blocked"),
+    agent: "claude",
+    createdSeq: null,
+    undelivered: [],
+  } as unknown as ThreadView;
+  const base = { v: 1, at, origin: "agent", thread: "coord" } as const;
+  const events: Event[] = [
+    { ...base, seq: 41, kind: "reply", text: "カード c-40 へのお返事を待っています" },
+    { ...base, seq: 42, kind: "card.withdrawn", card: "c-39", reason: "返信で届いた" },
+  ];
+  const conversation = coordinatorTimeline({ threads: [coord] }, { view: coord, events });
+  assert.deepEqual(
+    conversation.waitingCards.map((c) => c.card),
+    ["c-40"],
+  );
+  assert.deepEqual(
+    conversation.items.map((item) => item.kind),
+    ["card", "message", "divider"],
+  );
+  const notice = conversation.items.at(-1)!;
+  assert.equal(
+    notice.kind === "divider" && notice.text,
+    "調整役が質問 c-39 を取り下げました: 返信で届いた",
+  );
+});
