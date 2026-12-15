@@ -4,7 +4,6 @@
 // an absolute path. The supervisor reads them before each launch, so a turn always gets the
 // current text; when a source cannot be read, the last copy that was read is used and the turn is
 // told so. The text is joined after the role appendix (instructions.ts).
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -14,10 +13,8 @@ import { projectPath, readConfig } from "./store.ts";
 export const MAX_PROJECT_INSTRUCTIONS = 16384;
 const FETCH_TIMEOUT_MS = 5000;
 const CACHE = "instructions-cache.json";
-const SEEN = "instructions-seen.json";
 
 export type Fetcher = (url: string) => Promise<string>;
-export type ProjectInstructions = { text: string; hash: string };
 
 function configHome(env: NodeJS.ProcessEnv): string {
   return env.XDG_CONFIG_HOME || join(env.HOME || homedir(), ".config");
@@ -79,7 +76,7 @@ export async function loadProjectInstructions(
   name: string,
   env: NodeJS.ProcessEnv,
   fetcher: Fetcher = fetchText,
-): Promise<ProjectInstructions | null> {
+): Promise<string | null> {
   const sources = [...commonSources(env), ...(readConfig(dir, name).instructions ?? [])];
   if (sources.length === 0) return null;
   const path = projectPath(dir, name);
@@ -115,17 +112,5 @@ export async function loadProjectInstructions(
     );
     body = "";
   }
-  const text = [lines.join("\n"), body].filter((part) => part !== "").join("\n\n");
-  return { text, hash: createHash("sha256").update(text).digest("hex").slice(0, 16) };
-}
-
-// For agents that take the role text on the first turn only (agy, opencode): whether this casm
-// session has not yet received this version. Records the version as received.
-export function takeUnseen(dir: string, name: string, casmId: string, hash: string): boolean {
-  const path = join(projectPath(dir, name), SEEN);
-  const seen = readJson<Record<string, string>>(path) ?? {};
-  if (seen[casmId] === hash) return false;
-  seen[casmId] = hash;
-  atomicWrite(path, `${JSON.stringify(seen)}\n`);
-  return true;
+  return [lines.join("\n"), body].filter((part) => part !== "").join("\n\n");
 }
