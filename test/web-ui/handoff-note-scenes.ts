@@ -1,6 +1,6 @@
 // The coordinator's handoff note for verify-shot.ts: folded to one notice line by default, and
 // opened from the keyboard to the whole text, on a desktop pane and on a phone.
-import { expect, type Browser } from "@playwright/test";
+import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 import {
   base,
   event,
@@ -66,7 +66,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
       );
-      pictures.push((await page.screenshot()).toString("base64"));
+      pictures.push((await around(page, row)).toString("base64"));
 
       await summary.focus();
       await page.keyboard.press("Enter");
@@ -77,7 +77,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
       );
-      pictures.push((await page.screenshot()).toString("base64"));
+      pictures.push((await around(page, row)).toString("base64"));
 
       // The post's number copies its address without folding the note again.
       await summary.getByRole("button", { name: /#6521/ }).click();
@@ -92,7 +92,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
   }
   // Folded on the first row, opened on the second; desktop on the left, phone on the right.
   const [wideFolded, wideOpen, narrowFolded, narrowOpen] = pictures;
-  const sheet = await browser.newPage({ viewport: { width: 1846, height: 1704 } });
+  const sheet = await browser.newPage({ viewport: { width: 1846, height: 2 * CLIP + 16 } });
   try {
     await sheet.setContent(
       "<style>body{display:flex;flex-wrap:wrap;gap:16px;margin:0;background:#555;width:1846px}</style>" +
@@ -109,4 +109,14 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
   } finally {
     await sheet.close();
   }
+}
+
+// Only the band around the note, so the sheet stays small beside the other scenes.
+const CLIP = 420;
+async function around(page: Page, row: Locator): Promise<Buffer> {
+  await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  const box = (await row.boundingBox())!;
+  const height = page.viewportSize()!.height;
+  const y = Math.max(0, Math.min(box.y - 100, height - CLIP));
+  return page.screenshot({ clip: { x: 0, y, width: page.viewportSize()!.width, height: CLIP } });
 }
