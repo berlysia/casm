@@ -4,12 +4,14 @@
 // body carries only the project, the kind and the thread's title (never a post, a brief or a
 // card's options); tapping it opens the window on that thread. The read position is kept in web/notify.json so a restart does
 // not send the same event twice, and a failed send does not hold the ledger up.
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { acquireKeyedLock, atomicWrite, isMissing, privateRead } from "../../state.ts";
 import { hubRuntime } from "../runtime.ts";
-import { decisionsOf, visible } from "../derive.ts";
+import { decisionsOf, deliveryAutomation, visible } from "../derive.ts";
 import {
   COORD,
+  autoAuthorized,
   listProjects,
   policyOf,
   readConfig,
@@ -18,6 +20,8 @@ import {
 } from "../store.ts";
 import type { Event } from "../store.ts";
 import { allThreads } from "../thread.ts";
+import { threadDisplay } from "../thread-state.ts";
+import { verifyOf } from "../verify.ts";
 import type { Decision } from "../types.ts";
 import {
   listSubscriptions,
@@ -37,7 +41,12 @@ const TITLE_CHARS = 40;
 const RETRIES = 3;
 
 // decisions: the decision queue's item ids at seq; absent until the first pass that reads them.
-type Position = { seq: number; last: Record<string, number>; decisions?: string[] };
+type Position = {
+  seq: number;
+  last: Record<string, number>;
+  decisions?: string[];
+  causes?: Record<string, { hash: string; stop: boolean }>;
+};
 type NotifyState = { ssh?: { since: string; at: number }; projects: Record<string, Position> };
 export type Notice = { project: string; thread: string; kind: string; title: string };
 export type Sender = (body: string, click: string, tag: string) => Promise<void>;
@@ -84,8 +93,12 @@ export function pick(project: string, events: Event[], after: number): Notice[] 
     const key = `${thread}\n${kind}`;
     if (!notices.has(key)) notices.set(key, { project, thread, kind, title: titleOf(thread) });
   };
-  for (const e of visible(events)) {
-    if (e.seq <= after) continue;
+  const fresh = visible(events).filter((e) => e.seq > after);
+  const questions = new Set<string>();
+  for (const e of fresh)
+    if (e.kind === "ask" && e.thread === COORD && typeof e.question === "string")
+      questions.add(e.question.trim());
+  for (const e of fresh) {
     if (e.kind === "ask" && typeof e.thread === "string") add(e.thread, "card");
     else if (
       e.kind === "report" &&
@@ -101,7 +114,10 @@ export function pick(project: string, events: Event[], after: number): Notice[] 
       (e.state === "review_ready" || e.state === "failed")
     )
       add(e.about, e.state);
-    else if (e.kind === "reply" && e.thread === COORD && e.origin !== "human") add(COORD, "reply");
+    else if (e.kind === "reply" && e.thread === COORD && e.origin !== "human") {
+      if (typeof e.text === "string" && e.text.trim() && questions.has(e.text.trim())) continue;
+      add(COORD, "reply");
+    }
   }
   return [...notices.values()];
 }
@@ -131,16 +147,74 @@ export function newDecisions(
   return notices;
 }
 
-function decisionItems(dir: string, project: string, events: Event[]): Decision[] {
+function decisionContext(dir: string, project: string, events: Event[], after: number) {
   const wait = hubRuntime(dir)?.sshWait;
-  return decisionsOf(
+  const config = readConfig(dir, project);
+  const policy = policyOf(config);
+  const views = allThreads(dir, project, events);
+  const items = decisionsOf(
     events,
-    allThreads(dir, project, events),
-    policyOf(readConfig(dir, project)),
+    views,
+    policy,
     wait?.state.locked
       ? { operations: wait.operations[project] ?? [], command: wait.state.command }
       : null,
   ).items;
+  const authorized = autoAuthorized(config, events);
+  const byThread = new Map(views.map((view) => [view.thread, view]));
+  function automatic(thread: string): boolean {
+    const view = byThread.get(thread);
+    if (!view?.delivery || policy.delivery.mode !== "auto") return false;
+    const { state } = deliveryAutomation(
+      events,
+      view,
+      policy.delivery.mode,
+      authorized,
+      verifyOf(events, thread)?.state === "running",
+    );
+    return state === "waiting" || state === "running";
+  }
+
+  // Reports omit the reason. Use the same live thread as the queue, and forget
+  // the match on resume. Never persist the reason itself in notify.json.
+  const causes = new Map<string, string>();
+  for (const view of views) {
+    if (view.state !== "failed" && view.state !== "blocked") continue;
+    const display = threadDisplay(view);
+    if (view.state === "blocked" && display.state !== "no_question") continue;
+    const { thread, state, reason, casmId, turns } = view;
+    const detail = state === "blocked" ? display.summary : reason;
+    const hash = createHash("sha256")
+      .update(JSON.stringify([casmId, turns, state, detail]))
+      .digest("hex");
+    causes.set(thread, hash);
+  }
+  function causeOf({ thread, kind }: Notice): string | undefined {
+    const view = byThread.get(thread);
+    if (!view || !causes.has(thread)) return;
+    if (kind === "stop") {
+      if (!items.some((i) => i.thread === thread && i.kind === "stop" && i.stage === view.state))
+        return;
+    } else {
+      if (kind !== (view.state === "failed" ? "failed" : "no_question")) return;
+      // A delayed report can refer to an earlier turn than the current stop.
+      if (
+        events.some(
+          (e) =>
+            e.seq > after &&
+            e.kind === "report" &&
+            e.about === thread &&
+            e.state === view.state &&
+            ((e.casmId !== undefined && e.casmId !== view.casmId) ||
+              (view.turns > 0 && e.turn !== undefined && e.turn !== view.turns) ||
+              (typeof e.reason === "string" && e.reason !== view.reason)),
+        )
+      )
+        return;
+    }
+    return causes.get(thread);
+  }
+  return { items, automatic, causes, causeOf };
 }
 
 export function noticeBody(notice: Notice): string {
@@ -320,7 +394,7 @@ function takeNotices(dir: string, project: string, now: number): Notice[] {
         state.projects[project] = {
           seq: tail,
           last: {},
-          decisions: decisionItems(dir, project, events).map(decisionKey),
+          decisions: decisionContext(dir, project, events, tail).items.map(decisionKey),
         };
         writeState(dir, state);
         return notices;
@@ -329,8 +403,15 @@ function takeNotices(dir: string, project: string, now: number): Notice[] {
         if (notices.length) writeState(dir, state);
         return notices;
       }
-      const picked = pick(project, events, position.seq);
-      const items = decisionItems(dir, project, events);
+      const { items, automatic, causes, causeOf } = decisionContext(
+        dir,
+        project,
+        events,
+        position.seq,
+      );
+      const picked = pick(project, events, position.seq).filter(
+        (n) => n.kind !== "review_ready" || !automatic(n.thread),
+      );
       // A state file from before the decision queue was read starts from the current queue.
       const added = position.decisions
         ? newDecisions(project, items, position.decisions, new Set(picked.map((n) => n.thread)))
@@ -345,10 +426,21 @@ function takeNotices(dir: string, project: string, now: number): Notice[] {
             ids.push(id);
       }
       position.decisions = ids;
+      position.causes ??= {};
+      const sent = position.causes;
+      for (const [thread, previous] of Object.entries(sent))
+        if (causes.get(thread) !== previous.hash) delete sent[thread];
       notices.push(
         ...[...picked, ...added].filter((notice) => {
           const key = `${notice.thread}\n${notice.kind}`;
           if (now - (position.last[key] ?? -Infinity) < RATE_MS) return false;
+          const hash = causeOf(notice);
+          if (hash) {
+            const stop = notice.kind === "stop";
+            const previous = sent[notice.thread];
+            if (previous && previous.stop !== stop) return false;
+            sent[notice.thread] = { hash, stop };
+          }
           position.last[key] = now;
           return true;
         }),
