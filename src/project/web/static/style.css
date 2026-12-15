@@ -785,8 +785,9 @@
     box-shadow: none;
   }
 
-  /* A delivery that waits for a person: one line with its approval, the rest opens below. */
+  /* The conversation can be narrow even on a desktop with three panes. */
   .card.card-delivery-compact {
+    container-type: inline-size;
     padding: 0.3rem 0.5rem;
   }
 
@@ -799,15 +800,29 @@
     font-size: 0.82rem;
   }
 
-  .delivery-row > .card-owner {
-    flex: 1 1 6rem;
+  .delivery-thread {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex: 1 1 16rem;
+    min-width: 0;
+  }
+
+  @container (width < 39rem) {
+    .delivery-thread {
+      flex-basis: 100%;
+    }
+  }
+
+  .delivery-thread > .card-owner {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .delivery-row > :not(.card-owner) {
+  .delivery-thread > .btn-open-thread,
+  .delivery-row > :not(.delivery-thread) {
     flex: none;
   }
 
