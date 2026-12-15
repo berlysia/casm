@@ -28,10 +28,24 @@ export function cardNote(
     return card.proceeding
       ? `推奨で進めています。別の選択肢を選ぶと、${asker}がその答えに合わせてやり直します`
       : null;
-  if (card.answered) return `回答済み　${card.answered.option}. ${card.answered.label}`;
+  if (card.answered) return `回答済み　${answerLabel(card.answered)}`;
   return card.withdrawn
     ? `${asker}が先に進んだため取り下げ`
     : `${asker}が終了したため回答できません`;
+}
+
+// How an answer reads in one line: the option chosen, and whether the person wrote words.
+// Words without an option read 自由記述; the words themselves are shown apart from this.
+export function answerLabel(answered: NonNullable<Card["answered"]>): string {
+  if (answered.option === null) return "自由記述";
+  const chosen = `${answered.option}. ${answered.label ?? ""}`;
+  return answered.text ? `${chosen}＋自由記述` : chosen;
+}
+
+// A question a thread or the coordinator asked takes the person's own words; the hub's gates
+// take an option only (the server refuses words on them).
+export function takesText(card: Pick<Card, "origin">): boolean {
+  return card.origin === "agent";
 }
 
 export function openCardsOf(owner: Pick<ThreadView, "state" | "cards">): Card[] {

@@ -61,6 +61,21 @@ test("a typed line answers a card for the person and is refused for an agent", (
     assert.equal(handleLine(box.dir, "demo", `${card} 2`, {}, human), `${card} に 2（B）と答えた`);
     const answered = readEvents(box.dir, "demo").findLast((e) => e.kind === "card.answered")!;
     assert.equal(answered.origin, "human");
+    const words = seedCard(box);
+    assert.equal(
+      handleLine(box.dir, "demo", `${words} -  まず  原因を調べて`, {}, human),
+      `${words} に文で答えた`,
+    );
+    assert.equal(
+      readEvents(box.dir, "demo").findLast((e) => e.kind === "card.answered")!.text,
+      "まず  原因を調べて",
+    );
+    const supplement = seedCard(box);
+    assert.equal(
+      handleLine(box.dir, "demo", `${supplement} 1 ただし後で`, {}, human),
+      `${supplement} に 1（A）に文を添えて答えた`,
+    );
+    assert.match(handleLine(box.dir, "demo", `${supplement} -`, {}, human)!, /文だけで答える/);
   } finally {
     box.cleanup();
   }
