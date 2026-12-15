@@ -12,7 +12,8 @@ import { filesOf, rasterMime, shelfBytes } from "./files.ts";
 import { pendingProposals } from "./memory.ts";
 import { coordinatorRejection } from "./thread-state.ts";
 import { splitLines } from "./protocol.ts";
-import { isHumanInput, isOpen } from "./derive.ts";
+import { confirmsProceeding, isHumanInput, isOpen, visible } from "./derive.ts";
+import { queueIndex } from "./queue-state.ts";
 import type { Card, ThreadView } from "./derive.ts";
 import { COORD, projectPath } from "./store.ts";
 import type { Event } from "./store.ts";
@@ -48,8 +49,68 @@ function cardLines(card: Card): string {
     ].join("\n"),
   );
 }
+// What the person chose on a card, with the messages they sent to its thread in reply to it.
+// A message sent on their behalf is no part of their answer; only the thread gets it.
+export function answerLines(card: Card, all: Event[], max = 8000): string {
+  const { seq, option, label } = card.answered!;
+  const { withdrawn } = queueIndex(visible(all));
+  const consequence = card.options[option - 1]?.consequence;
+  return quote(
+    [
+      `質問: ${clip(card.question, max)}`,
+      `答え: ${option}. ${label}${consequence ? ` — ${clip(consequence, max)}` : ""}`,
+      ...all
+        .filter(
+          (e) =>
+            e.kind === "message" &&
+            e.origin === "human" &&
+            e.thread === card.thread &&
+            (e.replyTo === card.seq || e.replyTo === seq) &&
+            !withdrawn.has(e.seq),
+        )
+        .map((e) => `添えられた発言（seq ${e.seq}）: ${clip(String(e.text), max)}`),
+    ].join("\n"),
+  );
+}
+// Where else the answer went, so the coordinator neither repeats it to the thread nor drops it.
+function answerRoute(card: Card, about: ThreadView | undefined, all: Event[]): string {
+  const { seq, option } = card.answered!;
+  if (queueIndex(visible(all)).delivered.has(seq)) return "スレッドにも届いている。";
+  if (confirmsProceeding(card, option))
+    return "スレッドが進めた推奨案と同じなので、スレッドには届けていない。";
+  if (about?.state === "done" || about?.state === "failed")
+    return `スレッドは${about.state === "done" ? "完了" : "失敗"}していて答えを受け取っていない。続きが要るかを調整役が判断する${overturn(card) || "。"}`;
+  return "スレッドにも hub が届けるので、伝え直さない。";
+}
 const human = isHumanInput;
 export type Rendered = { text: string; tainted: boolean };
+// Where a card notice sits in a prompt. The claim of the prompt keeps it (queue.claimed), because
+// the text alone cannot tell a notice from a person's message that quotes one.
+export type RelaySpan = { seq: number; start: number; end: number };
+export type WakeBody = Rendered & { relays: RelaySpan[] };
+export function bodyAfter(before: string, body: WakeBody): WakeBody {
+  const shift = before.length + 2;
+  return {
+    ...body,
+    text: before + "\n\n" + body.text,
+    relays: body.relays.map(({ seq, start, end }) => ({
+      seq,
+      start: start + shift,
+      end: end + shift,
+    })),
+  };
+}
+// A prompt sent again to a fresh session, with its notices reduced to a pointer: the body added
+// after it tells each answer once, as it now stands.
+export function withoutRelays(prompt: string, relays: RelaySpan[]): string {
+  return relays
+    .toSorted((a, b) => b.start - a.start)
+    .reduce(
+      (text, { seq, start, end }) =>
+        `${text.slice(0, start)}[seq ${seq}] [casm hub] カードへの答えは、最新の状況とあわせて改めて知らせる。${text.slice(end)}`,
+      prompt,
+    );
+}
 function messageBody(event: Event, head: string): Rendered {
   if (event.readAction === "request" && event.thread === COORD) {
     const decision = (kind: string) =>
@@ -166,6 +227,17 @@ export function eventBody(
       tainted: card?.tainted === true,
     };
   }
+  if (event.kind === "card.relayed") {
+    const card = cards.get(event.card as string);
+    const about = views.get(event.about as string);
+    const name = `スレッド ${String(event.about)}（${about === undefined ? "?" : about.title.replace(/\n/g, " ")}）`;
+    return {
+      text: card?.answered
+        ? `${head} [casm hub] ${name}のカード ${card.card} に人が答えた。同じことを人に聞き直さない。${answerRoute(card, about, all)}\n${answerLines(card, all)}`
+        : `${head} [casm hub] ${name}のカード ${String(event.card)} に人が答えた`,
+      tainted: card?.tainted === true || about?.tainted === true,
+    };
+  }
   if (event.kind === "delivery.progress") {
     const d = views.get(event.thread!)?.delivery;
     return {
@@ -260,7 +332,14 @@ export function eventBody(
       lines.push(
         "[casm hub] 並行スレッドに影響する変更があれば、作業中・待機中など未完了の相手に限り、このターンで thread.send を使い、分かっている PR・ブランチ・コミット、重なる箇所、変更の要点、頼みたい対処を伝える。完了済みの枝は hub のマージ確認・統合検証に任せる。",
       );
-    for (const card of about?.cards.filter(isOpen) ?? []) lines.push(cardLines(card));
+    const ended = event.state === "done" || event.state === "failed";
+    const open = about?.cards.filter((c) => (ended ? c.answered === null : isOpen(c))) ?? [];
+    if (ended && open.length)
+      lines.push(
+        `[casm hub] 次のカードは未回答のまま${event.state === "done" ? "完了" : "失敗"}した。人が後から答えれば調整役に届く（取り下げ済みのカードを除く）。`,
+      );
+    for (const card of open)
+      lines.push(cardLines(card) + (card.withdrawn === null ? "" : "\n> （取り下げ済み）"));
     for (const proposal of pendingProposals(all, event.about as string))
       lines.push(
         quote(
@@ -353,7 +432,7 @@ export function wakeBody(
   head: string | null = null,
   verify: string | null = null,
   interrupted = false,
-): Rendered {
+): WakeBody {
   const ordered = [...events.filter(human), ...events.filter((e) => !human(e))].toSorted(
     (a, b) => Number(b.interrupt === true) - Number(a.interrupt === true),
   );
@@ -378,7 +457,7 @@ export function wakeBody(
       ));
   const rejection = current?.turnRejection && rejectionNotice(current.turnRejection);
   const tainted = parts.some((part) => part.tainted);
-  return {
+  const body = {
     text: [
       `[casm hub] プロジェクト ${project} の ${thread} への出来事（${events.length} 件）`,
       ...(interrupted
@@ -405,6 +484,16 @@ export function wakeBody(
     ].join("\n\n"),
     tainted,
   };
+  const relays: RelaySpan[] = [];
+  // The parts end the text, so their places count back from its end.
+  let end = body.text.length;
+  for (const [index, part] of [...parts.entries()].toReversed()) {
+    const start = end - part.text.length;
+    const { kind, seq } = ordered[index]!;
+    if (kind === "card.relayed") relays.push({ seq, start, end });
+    end = start - 2;
+  }
+  return { ...body, relays };
 }
 
 // Resolve only the references reserved for this turn. File tools get disposable copies

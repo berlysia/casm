@@ -217,7 +217,8 @@ export function diagnosticFor(
     if (event.kind === "message" && event.origin === "human") undelivered.human++;
     else if (event.kind === "message" && event.vouched === true) undelivered.proxy++;
     else if (event.kind === "report") undelivered.report++;
-    else if (event.kind === "card.answered") undelivered.cardAnswer++;
+    else if (event.kind === "card.answered" || event.kind === "card.relayed")
+      undelivered.cardAnswer++;
     else if (event.kind === "verify.finished" || event.kind === "verify.skipped")
       undelivered.verify++;
     else if (event.kind === "thread.refused") undelivered.refused++;

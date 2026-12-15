@@ -37,6 +37,7 @@ const INTERNAL_EVENTS = new Set([
   "report",
   "state",
   "card.answered",
+  "card.relayed",
   "compact.started",
   "coordination.check",
   "thread.linked",

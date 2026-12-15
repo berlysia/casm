@@ -274,6 +274,8 @@ function eventSummary(event: Event): string {
         : rejectionNotice(field("reason")).text;
     case "thread.created":
       return [field("title"), field("agent"), field("mode")].filter(Boolean).join("  ");
+    case "card.relayed":
+      return `${field("about")} ${field("card")}`;
     case "card.answered":
       return `${field("card")} ${field("option")}（${field("label")}）`;
     case "delivery.hold":

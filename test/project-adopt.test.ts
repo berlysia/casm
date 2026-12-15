@@ -35,7 +35,7 @@ test("delivery starts at the fetched origin HEAD and one tty approval covers PR,
   assert.equal(w.remote(), "");
   assert.equal(existsSync(join(w.bare, "calls")), false);
   const p = w.plan();
-  assert.match(digest(w.dir, "demo", "test"), /作業 clone の old/);
+  assert.match(digest(w.dir, "demo", "test").text, /作業 clone の old/);
   w.approve(p.id);
   await sweep(w.dir, w.env, "demo", { once: true, maxConcurrent: 0 });
   const closed = w.events().findLast((e) => e.kind === "thread.closed" && e.thread === w.thread)!;
@@ -137,7 +137,7 @@ test("a declined merge and legacy adopted thread stay in the coordinator's outst
     verdict: "adopted",
   });
   assert.equal(w.view().delivery?.stage, "legacy");
-  assert.match(digest(w.dir, "demo", "restart").split("## スレッド")[0]!, /未納品（要確認）/);
+  assert.match(digest(w.dir, "demo", "restart").text.split("## スレッド")[0]!, /未納品（要確認）/);
   assert.match(inboxText("demo", allThreads(w.dir, "demo"), w.events()), /未納品（要確認）/);
 });
 

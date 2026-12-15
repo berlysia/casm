@@ -59,8 +59,7 @@ test("a typed line answers a card for the person and is refused for an agent", (
     assert.equal(handleLine(box.dir, "demo", "  ", {}, human), "");
     assert.equal(handleLine(box.dir, "demo", "q", {}, human), null);
     assert.equal(handleLine(box.dir, "demo", `${card} 2`, {}, human), `${card} に 2（B）と答えた`);
-    const answered = readEvents(box.dir, "demo").at(-1)!;
-    assert.equal(answered.kind, "card.answered");
+    const answered = readEvents(box.dir, "demo").findLast((e) => e.kind === "card.answered")!;
     assert.equal(answered.origin, "human");
   } finally {
     box.cleanup();
