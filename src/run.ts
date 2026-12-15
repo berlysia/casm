@@ -445,6 +445,7 @@ export async function resume(
   collect = false,
   onLaunched?: (record: SessionRecord) => void,
   attachments: Attachment[] = [],
+  previewImages: Attachment[] = [],
 ): Promise<SessionRecord> {
   const settleMs = lockSettleMs(env);
   const existing = requireRecord(dir, handle);
@@ -504,6 +505,7 @@ export async function resume(
       turnStartedAt: now,
       prompt,
       attachments,
+      previewImages,
       timeout,
       resume: true,
       result: null,

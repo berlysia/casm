@@ -394,7 +394,12 @@ export function setPolicy(
   }
 }
 
-export type VerifyConfig = { command: string[]; timeoutSec?: number; screenshot?: boolean };
+export type VerifyConfig = {
+  command: string[];
+  timeoutSec?: number;
+  screenshot?: boolean;
+  preview?: boolean;
+};
 
 export function validVerify(verify: VerifyConfig): boolean {
   return (
@@ -403,7 +408,8 @@ export function validVerify(verify: VerifyConfig): boolean {
     verify.command.every((arg) => typeof arg === "string" && arg !== "" && !arg.includes("\0")) &&
     (verify.timeoutSec === undefined ||
       (Number.isSafeInteger(verify.timeoutSec) && verify.timeoutSec > 0)) &&
-    (verify.screenshot === undefined || typeof verify.screenshot === "boolean")
+    (verify.screenshot === undefined || typeof verify.screenshot === "boolean") &&
+    (verify.preview === undefined || (verify.preview === true && verify.screenshot === true))
   );
 }
 
@@ -582,20 +588,27 @@ function changeProject<T>(
   }
 }
 
-function requireIdle(dir: string, name: string): void {
-  const events = readEvents(dir, name);
+// Only resource accounting is shared. Delivery eligibility uses verify receipts alone.
+export function runningHostCheck(events: Event[]) {
+  const previews = new Set(
+    events.filter((e) => e.kind === "preview.finished").map((e) => e.request),
+  );
   const finished = new Set(
     events.filter((e) => e.kind === "verify.finished").map((e) => e.started),
   );
-  const verifying = events.some(
+  return events.some(
     (e) =>
-      e.kind === "verify.started" &&
-      !finished.has(e.seq) &&
+      ((e.kind === "verify.started" && !finished.has(e.seq)) ||
+        (e.kind === "preview.started" && !previews.has(e.request))) &&
       typeof e.pid === "number" &&
       processMatches(e.pid, typeof e.pidStart === "string" ? e.pidStart : null),
   );
+}
+
+function requireIdle(dir: string, name: string): void {
+  const events = readEvents(dir, name);
   if (
-    verifying ||
+    runningHostCheck(events) ||
     events.some(
       (e) => e.kind === "delivery.approved" && e.thread && approvedDelivery(events, e.thread),
     ) ||
