@@ -190,6 +190,8 @@ test("the same failed result never returns the thread twice; the coordinator dec
   assert.equal(second.kind, "escalate");
   assert.match((second as { reason: string }).reason, /同じ検査結果ですでに一度差し戻しました/);
   assert.match((second as { reason: string }).reason, /verify\.retry/);
+  // Only the check failed, so a passing retry may settle it.
+  assert.equal((second as { verifyOnly?: boolean }).verifyOnly, true);
   // A new result (another check) may be returned again.
   const rechecked = [
     ...later,
@@ -215,11 +217,100 @@ test("the same failed result never returns the thread twice; the coordinator dec
   assert.match((both as { reason: string }).reason, /同じ検査結果ですでに一度差し戻しました/);
   assert.match((both as { reason: string }).reason, /verify 失敗（exit null） timed out/);
   assert.match((both as { reason: string }).reason, /指示行の拒否: unknown kind/);
+  assert.equal((both as { verifyOnly?: boolean }).verifyOnly, false);
+});
+
+// The report the hub writes for a decision that goes to the coordinator, as reviewEvents does.
+function escalated(decision: ReturnType<typeof reviewHook>, events: Event[], seq: number) {
+  const config = { ...CONFIG, autonomy: { coordinatorTurns: 10 } } as unknown as ProjectConfig;
+  const [report] = reviewEvents(
+    decision,
+    { kind: "report", thread: "coord", about: "t-00000001" } as never,
+    events,
+    view({ turns: 2 }),
+    config,
+    null,
+    {},
+  );
+  assert.equal(typeof report?.reviewIssue, "string");
+  return { ...report!, seq } as unknown as Event;
+}
+// The coordinator's retry of the failed check (seq 2) and its passing run, after the report.
+const passedRetry = (from: number): Event[] =>
+  [
+    { ...retried(from), failed: 2 },
+    {
+      seq: from + 1,
+      kind: "verify.started",
+      about: "t-00000001",
+      commit: HEAD,
+      commandKey: KEY,
+      retry: from,
+    },
+    { seq: from + 2, kind: "verify.finished", about: "t-00000001", started: from + 1, retry: from, ok: true },
+  ] as unknown as Event[];
+
+test("a passing retry settles only a report whose sole issue was the check", () => {
+  const tree = { head: HEAD, removed: false, error: "skip" } as never;
+  const ready = view({ turns: 2, delivery: { head: HEAD } as ThreadView["delivery"] });
+  const message = {
+    seq: 3,
+    kind: "message",
+    origin: "hub",
+    reviewReturn: true,
+    thread: "t-00000001",
+    verifySeq: 2,
+  } as unknown as Event;
+  const repeated = [...failedCheck(), message];
+  // The same result again, with nothing else: the retry's pass lets preparation go on.
+  const alone = escalated(reviewHook("", "demo", CONFIG, repeated, ready, tree, {}), repeated, 10);
+  assert.equal(alone.verifyOnly, true);
+  assert.equal(retryCleared([...repeated, alone, ...passedRetry(11)], ready, alone), true);
+  // The same result with a rejected line of that turn: the rejection still needs the
+  // coordinator, so the retry's pass does not release the report.
+  const rejected = [
+    ...repeated,
+    {
+      seq: 4,
+      kind: "protocol.rejected",
+      thread: "t-00000001",
+      casmId: "c",
+      turn: 2,
+      reason: "unknown kind",
+    } as unknown as Event,
+  ];
+  const mixed = escalated(reviewHook("", "demo", CONFIG, rejected, ready, tree, {}), rejected, 10);
+  assert.equal(mixed.verifyOnly, undefined);
+  assert.equal(retryCleared([...rejected, mixed, ...passedRetry(11)], ready, mixed), false);
+  // The return limit (two per thread) sends a first-time result to the coordinator too; the
+  // mark follows the problems, not the path.
+  const spent = [
+    ...failedCheck(),
+    { seq: 3, kind: "message", origin: "hub", reviewReturn: true, thread: "t-00000001" },
+    { seq: 4, kind: "message", origin: "hub", reviewReturn: true, thread: "t-00000001" },
+  ] as unknown as Event[];
+  const first = reviewHook("", "demo", CONFIG, spent, ready, tree, {});
+  assert.equal(first.kind, "return");
+  const limited = escalated(first, spent, 10);
+  assert.equal(limited.verifyOnly, true);
+  const spentRejected = [...spent, { ...rejected.at(-1)!, seq: 5 }];
+  const limitedMixed = escalated(
+    reviewHook("", "demo", CONFIG, spentRejected, ready, tree, {}),
+    spentRejected,
+    10,
+  );
+  assert.equal(limitedMixed.verifyOnly, undefined);
 });
 
 test("a passing retry of the failure a report rests on lets delivery preparation go on", () => {
   // The report escalated the failed check (seq 2); the coordinator then asked for a retry.
-  const report = { seq: 3, kind: "report", verifySeq: 2, reviewIssue: "同じ検査結果" } as Event;
+  const report = {
+    seq: 3,
+    kind: "report",
+    verifySeq: 2,
+    reviewIssue: "同じ検査結果",
+    verifyOnly: true,
+  } as Event;
   const after = (ok: boolean, failed = 2) =>
     [
       ...failedCheck(),
@@ -250,6 +341,18 @@ test("a passing retry of the failure a report rests on lets delivery preparation
     { seq: 6, kind: "verify.finished", about: "t-00000001", started: 5, ok: true },
   ] as unknown as Event[];
   assert.equal(retryCleared(plain, ready, report), false);
+  // A report whose issue held more than the check is never released by a retry.
+  const { verifyOnly: _, ...mixed } = report;
+  assert.equal(retryCleared(after(true), ready, mixed as Event), false);
+  // A retry asked before the report answered an earlier review, not this one.
+  const early = [
+    ...failedCheck(),
+    { ...retried(3), failed: 2 },
+    { ...report, seq: 4 },
+    { seq: 5, kind: "verify.started", about: "t-00000001", commit: HEAD, commandKey: KEY, retry: 3 },
+    { seq: 6, kind: "verify.finished", about: "t-00000001", started: 5, retry: 3, ok: true },
+  ] as unknown as Event[];
+  assert.equal(retryCleared(early, ready, { ...report, seq: 4 } as Event), false);
 });
 
 function configure(box: ReturnType<typeof projectBox>, verify: unknown): void {

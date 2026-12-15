@@ -25,11 +25,18 @@ function reviewBranch(events: Event[], thread: string, config: ProjectConfig) {
 }
 
 // docsOnly: the diff against the target touches only documents and tests (unset when unread).
+// verifyOnly: the failed check is the only problem, so a passing retry of it settles the review.
 export type ReviewDecision =
   | { kind: "wait" }
   | { kind: "pass"; docsOnly?: boolean | undefined }
-  | { kind: "return"; reason: string; conflict?: Conflict; docsOnly?: boolean | undefined }
-  | { kind: "escalate"; reason: string; docsOnly?: boolean | undefined };
+  | {
+      kind: "return";
+      reason: string;
+      conflict?: Conflict;
+      docsOnly?: boolean | undefined;
+      verifyOnly?: boolean;
+    }
+  | { kind: "escalate"; reason: string; docsOnly?: boolean | undefined; verifyOnly?: boolean };
 
 export function returned(events: Event[], view: ThreadView) {
   return events.some(
@@ -62,6 +69,7 @@ export function reviewHook(
   let captureDeferred = false;
   let docsOnly: boolean | undefined;
   let repeated = false;
+  let verifyFailed = false;
   if (tree && verify && !tree.removed) {
     const check = verifyOf(events, thread);
     const run = events.findLast(
@@ -95,7 +103,8 @@ export function reviewHook(
           e.thread === thread &&
           e.verifySeq === check.seq,
       );
-    if (check.state === "failed")
+    verifyFailed = check.state === "failed";
+    if (verifyFailed)
       problems.push(
         `verify 失敗（exit ${check.exitCode}） ${check.reason ?? ""}\n${check.tail?.slice(-1500) ?? ""}`,
       );
@@ -150,6 +159,7 @@ export function reviewHook(
       return { kind: "escalate", reason: "取り込み先との差分または棚画像を確認できません" };
     }
   }
+  const verifyOnly = verifyFailed && problems.length === 1;
   if (repeated)
     return {
       kind: "escalate",
@@ -159,8 +169,10 @@ export function reviewHook(
         ...problems,
       ].join("\n"),
       docsOnly,
+      verifyOnly,
     };
-  if (problems.length) return { kind: "return", reason: problems.join("\n"), docsOnly };
+  if (problems.length)
+    return { kind: "return", reason: problems.join("\n"), docsOnly, verifyOnly };
   if (captureDeferred)
     return {
       kind: "escalate",
@@ -251,7 +263,15 @@ export function reviewEvents(
     attempts >= 2 ||
     view.autonomousWakes >= config.autonomy.coordinatorTurns
   )
-    return [{ ...report, verifySeq, reviewIssue: decision.reason }];
+    return [
+      {
+        ...report,
+        verifySeq,
+        reviewIssue: decision.reason,
+        // Marks an issue a passing retry of the check settles (verify.ts retryCleared).
+        ...(decision.verifyOnly === true && { verifyOnly: true }),
+      },
+    ];
   const { conflict } = decision;
   const next: NewEvent[] = [];
   if (conflict) {

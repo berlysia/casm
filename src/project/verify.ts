@@ -134,9 +134,11 @@ export function retryAsked(view: ThreadView, events: Event[]): boolean {
   );
 }
 
-// A report whose issue was the failed check it rests on, answered by a retry of that very
-// failure that then passed on the current head. Delivery preparation need not wait for the
-// thread to report again: the branch is the same and the check now passes.
+// A report whose only issue was the failed check it rests on (no rejected line, conflict or
+// missing image beside it), answered by a retry of that very failure, asked after the report,
+// that then passed on the current head. Delivery preparation need not wait for the thread to
+// report again: the branch is the same and the check now passes. Any other issue waits for
+// the coordinator.
 export function retryCleared(events: Event[], view: ThreadView, report: Event): boolean {
   const check = verifyOf(events, view.thread);
   if (check?.state !== "passed" || check.commit !== view.delivery?.head) return false;
@@ -145,7 +147,12 @@ export function retryCleared(events: Event[], view: ThreadView, report: Event): 
     typeof finished?.retry === "number"
       ? events.find((e) => e.seq === finished.retry && e.kind === "verify.retry")
       : undefined;
-  return retry !== undefined && retry.seq > report.seq && retry.failed === report.verifySeq;
+  return (
+    report.verifyOnly === true &&
+    retry !== undefined &&
+    retry.seq > report.seq &&
+    retry.failed === report.verifySeq
+  );
 }
 
 // Whether the coordinator may ask for one more check of head. Only a finished failure of the
