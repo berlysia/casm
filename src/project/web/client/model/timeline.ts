@@ -425,6 +425,14 @@ function coordinatorEvent(
       );
     case "thread.refused":
       return divider(event, `スレッドの手配が見送られました${reasonSuffix(event)}`, "failed");
+    case "review.images.skipped": {
+      const title = stringOrNull(event.title);
+      const skipped = Array.isArray(event.skipped) ? event.skipped.map(String) : [];
+      return divider(
+        event,
+        `レビュー依頼${title ? `「${title}」` : ""}で、外部資料を参照したスレッド${skipped.length ? " " + skipped.join("、") + " " : ""}の画像を自動添付から外しました`,
+      );
+    }
     case "coordinator.failed":
       return divider(event, `調整役が失敗しました${reasonSuffix(event)}`, "failed");
     case "coordinator.paused":
