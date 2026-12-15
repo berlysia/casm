@@ -726,6 +726,14 @@ test("a human hold needs the terminal or a signed passkey in both directions", a
 test("hold revokes pending automatic approval until released", async (t) => {
   const w = await fixture(t);
   enableAuto(w);
+  append(w.dir, "demo", {
+    kind: "thread.reviewed",
+    thread: w.thread,
+    origin: "agent",
+    from: "coord",
+    head: w.tree.head,
+    checks: "ok",
+  });
   w.run({ WAIT_CHECKS: "1" });
   assert.equal(w.view().delivery?.stage, "checks");
   assert.equal(
@@ -736,6 +744,7 @@ test("hold revokes pending automatic approval until released", async (t) => {
   recordHold(w.dir, "demo", w.thread, true, "確認", { assurance: "tty" });
   w.run();
   assert.equal(w.view().delivery?.stage, "review");
+  assert.equal(w.view().delivery?.review?.head, w.tree.head);
   assert.equal(git(w.repo, "--git-dir=" + w.bare, "rev-parse", "trunk"), w.initial);
   recordHold(w.dir, "demo", w.thread, false, undefined, { assurance: "tty" });
   w.run();

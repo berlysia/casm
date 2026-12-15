@@ -69,8 +69,9 @@ export type DeliveryAutomation =
   | { state: "waiting" | "running" | "manual" | "approved" }
   | { state: "excluded"; reason: string };
 
-export type CoordinatorReview = { head: string; at: string; checks: string };
+export type CoordinatorReview = { originalHead?: string; head: string; at: string; checks: string };
 export type DeliveryStatus = {
+  syncedHeads?: string[];
   head?: string;
   review?: CoordinatorReview;
   automation?: DeliveryAutomation;

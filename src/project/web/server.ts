@@ -6,7 +6,7 @@ import { changedMessages, detailOnly, watchQueue } from "./queue.ts";
 // casm web: the person's window onto the projects on this machine, served on 127.0.0.1 behind
 // Tailscale Serve. Reads go through the same functions as inbox and thread read; the person's
 // word goes through recordMessage/recordAnswer/recordClose, with a passkey for answers and closes.
-import { approveDelivery, deliveryPlan, prepareDelivery } from "../delivery.ts";
+import { inheritedPlan, approveDelivery, deliveryPlan, prepareDelivery } from "../delivery.ts";
 import { readFileSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import {
@@ -1154,9 +1154,17 @@ export async function createWebHandler(
           const plan = body.planId
             ? deliveryPlan(dir, p, thread!, options.env)
             : prepareDelivery(dir, p, thread!, options.env);
-          if (body.planId !== undefined && body.planId !== plan.id)
+          if (
+            body.planId !== undefined &&
+            body.planId !== plan.id &&
+            (typeof body.planId !== "string" ||
+              !inheritedPlan(dir, p, thread!, body.planId, plan, options.env))
+          )
             throw failure(4, "納品案が変わりました");
+          const delivery = threadView(dir, p, thread!).delivery;
           return {
+            ...(delivery?.head === plan.head &&
+              delivery.syncedHeads && { syncedHeads: delivery.syncedHeads }),
             ...issue({ kind: "close", project: p, thread: thread!, verdict: "adopted", plan }),
             plan,
           };
