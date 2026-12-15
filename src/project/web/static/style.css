@@ -2613,6 +2613,25 @@
     text-decoration-thickness: 2px;
   }
 
+  /* Under an answer, the thread's title and its state share one line: the title gives way and
+     ends in an ellipsis (the whole title stays in the link's text and tooltip). */
+  .answer-status {
+    flex-wrap: nowrap;
+  }
+
+  .answer-status > * {
+    flex-shrink: 0;
+  }
+
+  .answer-status > .answer-status-title {
+    display: block;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .open-mention-label {
     max-width: 12rem;
     overflow: hidden;
