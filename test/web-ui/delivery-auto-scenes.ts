@@ -1,5 +1,6 @@
 // Pictures of the delivery in the coordinator's conversation for verify-shot.ts. A delivery the
-// hub takes in by itself is one line without buttons; one that needs a person keeps its card.
+// hub takes in by itself is one line without buttons; one that needs a person is one line with
+// its approval button, and its reason and review open below on 詳細.
 import { expect, type Browser } from "@playwright/test";
 import type { DeliveryStatus } from "../../src/project/types.ts";
 import { base, response, serveWorkspace, staticHash, thread, workspace } from "./shot-fixture.ts";
@@ -75,6 +76,15 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
       );
+      // A delivery that needs a person is one line with its approval until it is opened.
+      const cardHeight = (await card.boundingBox())!.height;
+      if (width >= 760 && cardHeight > 56)
+        throw new Error(`承認が要る納品の行が ${cardHeight}px あります`);
+      await expect(card.locator(".delivery-row-body")).toBeHidden();
+      pictures.push((await page.screenshot()).toString("base64"));
+      await card.getByRole("button", { name: "詳細" }).click();
+      await expect(card.getByText(/納品前確認を指定中/).first()).toBeVisible();
+      await expect(card.getByRole("button", { name: "納品案を確認" })).toBeVisible();
       pictures.push((await page.screenshot()).toString("base64"));
     } finally {
       await page.close();

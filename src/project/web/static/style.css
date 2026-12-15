@@ -740,6 +740,60 @@
     box-shadow: none;
   }
 
+  /* A delivery that waits for a person: one line with its approval, the rest opens below. */
+  .card.card-delivery-compact {
+    padding: 0.3rem 0.5rem;
+  }
+
+  .delivery-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem 0.4rem;
+    min-width: 0;
+    font-size: 0.82rem;
+  }
+
+  .delivery-row > .card-owner {
+    flex: 1 1 6rem;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .delivery-row > :not(.card-owner) {
+    flex: none;
+  }
+
+  .delivery-row > .delivery-row-action {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    margin-inline-start: auto;
+  }
+
+  .delivery-row-toggle[aria-expanded="true"] svg {
+    rotate: 90deg;
+  }
+
+  .delivery-row-body {
+    margin-top: 0.4rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid var(--amber-border);
+    overflow-wrap: anywhere;
+  }
+
+  .delivery-row-body[hidden],
+  .card-delivery-compact .option-list[hidden] {
+    display: none;
+  }
+
+  .delivery-row-body .card-question {
+    margin-top: 0.35rem;
+    font-size: 0.86rem;
+  }
+
   .card-meta {
     display: flex;
     align-items: center;
