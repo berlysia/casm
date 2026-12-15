@@ -809,6 +809,9 @@ function manualMergeReady(
   );
   if (merge.status === 1) return review("納品先との統合で衝突しました");
   if (merge.status !== 0) throw failure(4, merge.stderr || "統合結果を確認できません");
+  // The approved head goes in unchanged. A clean merge that touches the same files
+  // as the default branch is guarded by the integration check, not by a new approval.
+  // Without a configured check, keep requiring disjoint files.
   const mechanical = canMechanicalSync(
     repo,
     head,

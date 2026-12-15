@@ -6,9 +6,16 @@ import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { advanceRelease } from "../src/project/release.ts";
-import { append, policyOf, projectPath, readConfig, setPolicy } from "../src/project/store.ts";
+import {
+  append,
+  policyOf,
+  projectPath,
+  readConfig,
+  setPolicy,
+  setVerify,
+} from "../src/project/store.ts";
 import { defaultBranch } from "../src/project/git.ts";
-import { startVerifies, verifyOf } from "../src/project/verify.ts";
+import { startVerifies, verifiedFor, verifyKey, verifyOf } from "../src/project/verify.ts";
 import { endpoint } from "../src/project/delivery.ts";
 import { fixture } from "./project-delivery-fixture.ts";
 import { git, sandbox, until } from "./helpers.ts";
@@ -61,6 +68,48 @@ test("release keeps the verified worker head through mechanical integration", as
   sweep(w);
   assert.equal(published(w), git(w.root, "--git-dir", w.bare, "rev-parse", "trunk"));
 });
+
+for (const missing of ["release configuration", "verified head"] as const) {
+  test(`a mechanical merge still needs an integration check without a ${missing}`, async (t) => {
+    const w = await fixture(t);
+    const config =
+      missing === "release configuration"
+        ? setVerify(w.dir, "demo", { command: [process.execPath, "-v"] })
+        : configure(w);
+    startVerifies(w.dir, w.env, "demo", config, [w.view()]);
+    await finished(w, 1);
+    const plan = w.plan();
+    assert.ok(verifiedFor(w.events(), w.thread, plan.head, config));
+    w.approve(plan.id);
+    const base = w.advance("unrelated.txt");
+    if (missing === "verified head") {
+      // A later successful check for another commit cannot certify the approved head.
+      const receipt = { origin: "hub", thread: "coord", about: w.thread } as const;
+      const started = append(w.dir, "demo", {
+        ...receipt,
+        kind: "verify.started",
+        commandKey: verifyKey(config.verify!),
+        commit: base,
+      });
+      append(w.dir, "demo", {
+        ...receipt,
+        kind: "verify.finished",
+        started: started.seq,
+        ok: true,
+        exitCode: 0,
+      });
+      assert.ok(verifiedFor(w.events(), w.thread, base, config));
+      assert.ok(!verifiedFor(w.events(), w.thread, plan.head, config));
+    }
+    w.run();
+    const check = w.events().findLast((e) => e.kind === "verify.started");
+    assert.ok(check);
+    assert.equal(check.base, base);
+    assert.equal(git(w.repo, "rev-parse", String(check.commit) + "^2"), plan.head);
+    assert.equal(w.remote(), "");
+    await until(() => verifyOf(w.events(), w.thread)?.state === "passed", 15000);
+  });
+}
 
 test("release checks a clean merge when the approved changes overlap", async (t) => {
   const w = await fixture(t);
