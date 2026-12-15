@@ -486,6 +486,9 @@ export async function processRequests(
           from: COORD,
           requestSeq: request.seq,
           ...(request.hold === true && { hold: true, holdReason: request.holdReason }),
+          ...(holdSource(request) && {
+            holdFrom: { thread: holdSource(request)!, since: request.seq },
+          }),
           ...(request.waitDelivery === true && { waitDelivery: true }),
           ...(card?.answered ? { spawnApproval: card.answered.seq } : {}),
           ...(Array.isArray(request.after) ? { after: request.after as string[] } : {}),
@@ -506,6 +509,11 @@ export async function processRequests(
     }
   }
   return opened;
+}
+// The thread whose work a request moves: the source of a reroute or the one handed off.
+function holdSource(request: Event): string | undefined {
+  if (request.kind === "message.rerouted") return request.thread;
+  return typeof request.handoffFrom === "string" ? request.handoffFrom : undefined;
 }
 function refuse(dir: string, project: string, about: number, reason: string): void {
   appendEvents(dir, project, (latest) =>
