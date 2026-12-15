@@ -69,7 +69,7 @@ test("a review asked read-only starts in a worktree with the reviewed thread's o
   await settle(box.dir);
   const verify = shelve(box.dir, target.thread, "hub");
   const clean = shelve(box.dir, target.thread, "agent", false);
-  shelve(box.dir, target.thread, "agent", true);
+  shelve(box.dir, target.thread, "agent");
   const say = coordinator(box.dir);
   const request = say({
     kind: "thread.new",
@@ -98,6 +98,55 @@ test("a review asked read-only starts in a worktree with the reviewed thread's o
   });
   assert.equal(plain.mode, "read-only");
   assert.equal(plain.attachments, undefined);
+});
+
+test("a review skips all images of a tainted thread unless explicitly requested", (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const say = coordinator(box.dir);
+  const target = "t-12345678";
+  const clean = "t-87654321";
+  for (const thread of [target, clean])
+    append(box.dir, "demo", { kind: "thread.created", origin: "hub", thread });
+  const other = shelve(box.dir, clean, "hub");
+  shelve(box.dir, target, "agent", false);
+  append(box.dir, "demo", {
+    kind: "turn.finished",
+    origin: "hub",
+    thread: target,
+    tainted: true,
+    taintSource: "direct",
+  });
+  const verify = shelve(box.dir, target, "hub");
+  const later = shelve(box.dir, target, "agent", false);
+  const review = {
+    kind: "thread.new",
+    agent: "codex",
+    title: "レビュー",
+    brief: "読む",
+    work: "review",
+    after: [target, clean],
+  };
+  const request = say(review);
+  assert.equal(request.kind, "thread.requested");
+  assert.deepEqual(
+    request.attachments?.map((a) => a.name),
+    [String(other.path).split("/").at(-1)],
+  );
+  assert.match(String(request.brief), /自動添付.*files/);
+  shelve(box.dir, target, "agent", true);
+  const excluded = say({ ...review, after: [target] });
+  assert.equal(excluded.kind, "thread.requested");
+  assert.equal(excluded.attachments, undefined);
+  const explicit = say({ ...review, files: [verify.path, later.path] });
+  assert.equal(explicit.kind, "thread.requested");
+  assert.equal(explicit.tainted, true);
+  assert.equal(explicit.taintSource, "inherited");
+  assert.equal(explicit.brief, review.brief);
+  assert.deepEqual(
+    explicit.attachments?.map((a) => a.name),
+    [verify.path, later.path].map((p) => String(p).split("/").at(-1)),
+  );
 });
 
 test("a review that changed nothing closes on its report; other unchanged work stays open", async (t) => {

@@ -594,7 +594,13 @@ function eventsFor(
       Array.isArray(event.after)
     ) {
       // A review starts with the screenshots of what it reviews; a worker may not reach the shelf.
-      const images = reviewImages(events, event.after as string[], MAX_ATTACHMENTS);
+      const lookup = recordLookup(context.dir);
+      const taintByThread = new Map<string, boolean>();
+      for (const thread of event.after as string[])
+        taintByThread.set(thread, deriveThread(events, thread, lookup).tainted);
+      const { images, skipped } = reviewImages(events, taintByThread, MAX_ATTACHMENTS);
+      if (skipped)
+        event.brief = `${event.brief}\n\n[casm hub] 外部資料を参照したスレッドの画像は自動添付から外しました。調整役が依頼時に files で指定すると、外部資料として渡せます。`;
       try {
         if (images.length)
           event.attachments = snapshotAttachments(
