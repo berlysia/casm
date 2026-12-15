@@ -120,7 +120,10 @@ for (const width of [1440, 390])
     await expect(card).toContainText("f12a0d39");
     await card.getByRole("button", { name: "納品案を確認", exact: true }).scrollIntoViewIfNeeded();
     await capture("after");
-    await card.getByRole("button", { name: "スレッドを開く" }).click();
+    const openThread = card.getByRole("button", { name: "スレッドを開く" });
+    await expect(openThread).toHaveText(id);
+    await expect(openThread).toHaveAccessibleDescription(id);
+    await openThread.click();
     await expect(pane.getByRole("separator").filter({ hasText: "調整役確認済み" })).toContainText(
       checks,
     );
