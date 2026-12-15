@@ -75,6 +75,9 @@ export function sandbox(extra: NodeJS.ProcessEnv = {}, withoutBoard = false) {
   const dir = join(root, "state", "casm");
   const env: NodeJS.ProcessEnv = {
     HOME: root,
+    ...(process.env.CASM_TEST_PS === "1" && {
+      NODE_OPTIONS: "--import=" + new URL("./sandbox-process.ts", import.meta.url).href,
+    }),
     XDG_STATE_HOME: dirname(dir),
     TORIFUNE_DEVICE_HOME: join(root, "torifune"),
     PATH: bin,
