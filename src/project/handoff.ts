@@ -90,6 +90,11 @@ function cleanSource(record: SessionRecord, deadline: number) {
   return performance.now() >= deadline ? timeout : reason;
 }
 
+// A worktree thread whose branch, index and files are all still at the base it started from.
+export function unchangedWorktree(record: SessionRecord, deadline = handoffDeadline()): boolean {
+  return record.mode === "worktree" && cleanSource(record, deadline) === undefined;
+}
+
 function checkWorktree(
   record: SessionRecord,
   tree: NonNullable<SessionRecord["worktree"]>,
