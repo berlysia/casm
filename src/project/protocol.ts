@@ -233,10 +233,12 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
     return String(checks).trim() ? null : "bad checks: blank";
   },
   "hold.request": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),
-  "thread.send": ({ notice, files }) =>
-    notice === true && files !== undefined ? "参考連絡に files は付けられません。通常の依頼で送ってください" : null,
   "thread.new": ({ routeReason }) =>
     routeReason === undefined || String(routeReason).trim() ? null : "bad routeReason: blank",
+  "thread.send": ({ notice, files }) =>
+    notice === true && files !== undefined
+      ? "参考連絡に files は付けられません。通常の依頼で送ってください"
+      : null,
   "thread.close": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),
   progress: (value) => {
     const items = value.items;
