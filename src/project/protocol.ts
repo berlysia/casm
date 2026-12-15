@@ -92,6 +92,7 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
   "read.deny": { roles: ["coordinator"], fields: decisionFields },
   "read.revoke": { roles: ["coordinator"], fields: { ...readFields, thread: { type: "thread" } } },
   post: { roles: ["thread"], fields: { text: { type: "text", min: 1, max: 8000, newline: true } } },
+  "preview.request": { roles: ["thread"], fields: {} },
   progress: { roles: ["thread"], fields: {} },
   ask: {
     roles: ["thread"],

@@ -156,7 +156,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   project propose <name> --cwd <repo> [--coordinator <agent>] [--agents <a,b,...>] [--why <text>]
   project policy <name> --turns N   (person only; wakes without the person; combines with the options below)
   project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--delivery auto|manual] [--route pr|direct]
-  project verify <name> [--off | [--timeout <sec>] [--screenshot] -- <command> [args...]]   (person only; the hub runs it on each review_ready branch)
+  project verify <name> [--off | [--timeout <sec>] [--screenshot [--preview]] -- <command> [args...]]   (person only; the hub runs it on each review_ready branch)
   project instructions <name> [--off | -- <https-url|absolute-path>...]   (person only; read again on every turn)
   thread hold <project> <thread> [--off] [--reason <t>]
   thread new <project> <agent> [--hold [--hold-reason <t>]] [--title <t>] [--after <thread>]... [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
@@ -212,7 +212,7 @@ ${START}
   casm project propose <name> --cwd <repo> [--coordinator <agent>] [--agents <a,b,...>] [--why <text>]
   casm project policy <name> --turns N   （本人のみ。次の行のオプションと併用できる）
   casm project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--delivery auto|manual] [--route pr|direct] （変更は本人のみ）
-  casm project verify <name> [--off | [--timeout <sec>] [--screenshot] -- <command> [args...]]   （本人のみ）
+  casm project verify <name> [--off | [--timeout <sec>] [--screenshot [--preview]] -- <command> [args...]]   （本人のみ）
   casm project instructions <name> [--off | -- <https の URL|絶対パス>...]   （本人のみ）
 
   <name> は小文字英数字とハイフンで 1〜40 文字（先頭は英数字）。
@@ -229,7 +229,8 @@ ${START}
 
   verify は、スレッドが review_ready になったとき hub がそのブランチで走らせる確認のコマンド。
   --screenshot で標準出力の PNG 1 枚を棚に保存する。ログは標準エラーに出す。
-  結果は調整役に届き、調整役は通過したものだけを人に渡す。
+  --preview を加えると作業途中の依頼でも同じコマンドをホストで実行する。
+  途中の結果は依頼元へ、納品検査の結果は調整役へ届く。
 
   instructions は、このプロジェクトの調整役とスレッドが毎ターン読み直す指示の読み元。
   ~/.config/casm/project-instructions.txt（1 行 1 つ）の共通の読み元の後に足す。
@@ -607,14 +608,16 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       const dash = rest.indexOf("--");
       const head = dash === -1 ? rest : rest.slice(0, dash);
       const command = dash === -1 ? [] : rest.slice(dash + 1);
-      const parsed = parse(head, ["--timeout"], ["--off", "--screenshot"]);
+      const parsed = parse(head, ["--timeout"], ["--off", "--screenshot", "--preview"]);
       const [name] = positionals(
         parsed,
         1,
-        "casm project verify <name> [--off | [--timeout <sec>] [--screenshot] -- <command> [args...]]",
+        "casm project verify <name> [--off | [--timeout <sec>] [--screenshot [--preview]] -- <command> [args...]]",
       );
       const dir = ensureState();
       const screenshot = parsed.flags.has("--screenshot");
+      const preview = parsed.flags.has("--preview");
+      if (preview && !screenshot) throw failure(2, "--preview requires --screenshot");
       if (parsed.flags.has("--off") && (dash !== -1 || screenshot || value(parsed, "--timeout")))
         throw failure(2, "--off cannot be combined with verify options or a command");
       if (!command.length && (dash !== -1 || screenshot || value(parsed, "--timeout")))
@@ -636,6 +639,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       const next = setVerify(dir, name!, {
         command,
         ...(screenshot && { screenshot }),
+        ...(preview && { preview }),
         ...(timeoutSec === undefined ? {} : { timeoutSec }),
       });
       json({ project: name, verify: next.verify });

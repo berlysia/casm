@@ -781,7 +781,10 @@ if (import.meta.main) {
     });
   } else if (process.argv[2] === "__verify") {
     try {
-      await runVerify(process.argv[3]!, process.argv[4]!, process.argv[5]!);
+      if (process.argv[6] === "preview") {
+        const { runPreview } = await import("./project/preview.ts");
+        await runPreview(process.argv[3]!, process.argv[4]!, process.argv[5]!, Number(process.argv[7]));
+      } else await runVerify(process.argv[3]!, process.argv[4]!, process.argv[5]!);
     } catch (error) {
       process.stderr.write(`casm verify: ${errorMessage(error as Error)}\n`);
       process.exitCode = 1;
