@@ -388,6 +388,7 @@ function coordinatorEvent(
     case "preview.requested":
     case "preview.started":
     case "preview.finished":
+    case "preview.waiting":
       return null;
     case "file.put":
       return event.preview === undefined ? notice(event) : null;
@@ -485,6 +486,7 @@ function coordinatorEvent(
       return divider(event, `${name} の確認 失敗${exit}`, "failed", action);
     }
     case "verify.started":
+    case "verify.waiting":
       return logItem(event);
   }
   return INTERNAL_EVENTS.has(event.kind) ? logItem(event) : notice(event);
@@ -597,6 +599,8 @@ function threadEvent(
   switch (event.kind) {
     case "preview.requested":
       return [divider(event, "画面の撮影を依頼しました")];
+    case "preview.waiting":
+      return [divider(event, "ほかの検査が終わるまで、画面の検査の開始を待っています", "pending")];
     case "preview.started":
       return [divider(event, "画面の検査を開始しました。撮影結果を待っています", "pending")];
     case "preview.finished":
