@@ -5,12 +5,14 @@ import { join } from "node:path";
 import { createServer } from "node:http";
 import { git, IDENTITY, until } from "./helpers.ts";
 import { fixture } from "./project-delivery-fixture.ts";
-import { projectBox, webJson } from "./project-helpers.ts";
+import { hubOnce, projectBox, settle, webJson } from "./project-helpers.ts";
 import { mechanicalBaseSync, canMechanicalSync } from "../src/project/adopt.ts";
 import { append, setVerify, policyOf, readConfig } from "../src/project/store.ts";
 import { approvedDelivery } from "../src/project/delivery-state.ts";
 import { decisionsOf } from "../src/project/derive.ts";
-import { threadView } from "../src/project/thread.ts";
+import { prepareDelivery } from "../src/project/delivery.ts";
+import { runHub } from "../src/project/hub.ts";
+import { newThread, threadView } from "../src/project/thread.ts";
 import { startVerifies, verifyOf } from "../src/project/verify.ts";
 import { createWebHandler } from "../src/project/web/server.ts";
 import { createEnrollToken } from "../src/project/web/credentials.ts";
@@ -379,3 +381,60 @@ test("resume a committed sync after approval without another signature", async (
   assert.equal(git(w.repo, "rev-parse", "origin/trunk^2"), head);
   assert.equal(w.events().filter((e) => e.kind === "delivery.approved").length, 1);
 });
+
+for (const sameTree of [false, true])
+  test(
+    "a synced review stays open through the unchanged-thread sweep, same tree=" + sameTree,
+    async (t) => {
+      const box = projectBox(IDENTITY);
+      t.after(box.cleanup);
+      const { dir, repo, env } = box;
+      const request = append(dir, "demo", {
+        kind: "thread.requested",
+        origin: "agent",
+        thread: "coord",
+        agent: "codex",
+        brief: "review",
+        workKind: "review",
+      });
+      box.setResult('@casm {"kind":"state","state":"review_ready"}');
+      const { thread, casmId } = await newThread(
+        dir,
+        { ...env, FAKE_WRITE: "result.txt" },
+        {
+          project: "demo",
+          origin: "human",
+          agent: "codex",
+          brief: "review",
+          mode: "worktree",
+          requestSeq: request.seq,
+        },
+      );
+      await settle(dir);
+      const before = readRecord(dir, casmId).worktree!;
+      append(dir, "demo", {
+        kind: "thread.reviewed",
+        thread,
+        origin: "agent",
+        from: "coord",
+        head: before.head,
+        checks: "ok",
+      });
+      const file = sameTree ? "result.txt" : "other.txt";
+      writeFileSync(join(repo, file), sameTree ? readFileSync(join(before.path, file)) : "other");
+      git(repo, "add", file);
+      git(repo, "commit", "-m", "advance main");
+      const plan = prepareDelivery(dir, "demo", thread, env);
+      assert.notEqual(plan.head, before.head);
+      assert.equal(
+        git(repo, "rev-parse", plan.head + "^{tree}") === git(repo, "rev-parse", "main^{tree}"),
+        sameTree,
+      );
+      await runHub(dir, env, hubOnce);
+      await settle(dir);
+      const view = threadView(dir, "demo", thread);
+      assert.equal(view.state, "review_ready");
+      assert.equal(view.delivery?.head, plan.head);
+      assert.equal(view.delivery?.review?.originalHead, sameTree ? undefined : before.head);
+    },
+  );
