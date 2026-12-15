@@ -2,6 +2,7 @@
 // while the turn runs (stage 2) and again from the final result; a line already taken live is
 // skipped at the end. The final read happens before the record is saved as finished, so the
 // ledger never lags a finished turn even without a hub.
+import { checkHandoff, handoffDeadline, handoffs, linkProblem } from "./handoff.ts";
 import { feedbackReceipt } from "./feedback.ts";
 import { readOperation } from "./shared-read.ts";
 import { queueOperation, queueAction } from "./reroute.ts";
@@ -35,6 +36,7 @@ type Context = {
   taintSource: "direct" | "inherited" | null;
   agents: string[];
   releases: Map<string, () => void>;
+  handoffDeadline?: number;
 };
 function base(context: Context): Record<string, unknown> {
   return {
@@ -168,7 +170,17 @@ function appendTurn(context: Context, build: (events: Event[]) => NewEvent[]) {
   }
 }
 
-function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | string {
+// Only the coordinator consumes this notice. Its context is not a worker input.
+function handoffNotice(context: Context) {
+  return {
+    ...base(context),
+    origin: "agent" as const,
+    from: COORD,
+    ...(context.taintSource && { noticeTaintSource: context.taintSource }),
+  };
+}
+
+function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | string | null {
   const { kind, ...fields } = proto;
   const common = {
     origin: "agent" as const,
@@ -198,6 +210,11 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
           return "auto needs work and size";
       } else if (!context.agents.includes(agent)) return "agent not allowed";
       const after = (fields.after as string[] | undefined) ?? [];
+      if (typeof fields.handoffFrom === "string") {
+        const problem = linkProblem(events, fields.handoffFrom);
+        if (problem) return problem;
+        if (after.includes(fields.handoffFrom)) return "引き継ぎ元を after に指定できません";
+      }
       for (const id of after) {
         const problem = threadProblem(events, id, true);
         if (problem !== null) return `after: ${problem}`;
@@ -215,6 +232,7 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         thread: COORD,
         agent,
         ...(fields.hold === true && { hold: true, holdReason: fields.holdReason }),
+        ...(typeof fields.handoffFrom === "string" && { handoffFrom: fields.handoffFrom }),
         title: fields.title,
         brief: fields.brief,
         mode: fields.mode ?? "worktree",
@@ -225,8 +243,43 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         ...(fields.effort === undefined ? {} : { effort: fields.effort }),
       };
     }
+    case "thread.handoff": {
+      if (self !== COORD || context.record.project!.role !== "coordinator") return "調整役専用です";
+      const thread = String(fields.thread);
+      const to = String(fields.to);
+      const links = handoffs(events);
+      const problem = linkProblem(events, thread, to, links);
+      if (problem) return problem;
+      const prior = links.get(thread);
+      if (
+        prior?.to === to &&
+        !events.some((e) => e.thread === thread && e.kind === "turn.finished" && e.seq > prior.seq)
+      )
+        return null;
+      return { kind, ...handoffNotice(context), thread, to };
+    }
     case "thread.close":
       if (self !== COORD || context.record.project!.role !== "coordinator") return "調整役専用です";
+      if (typeof fields.handedTo === "string") {
+        const thread = String(fields.thread);
+        const problem = checkHandoff(
+          context.dir,
+          context.record.project!.name,
+          events,
+          thread,
+          fields.handedTo,
+          context.releases,
+          (context.handoffDeadline ??= handoffDeadline()),
+        );
+        if (problem) return problem;
+        return {
+          ...handoffNotice(context),
+          kind: "thread.closed",
+          thread,
+          handedTo: fields.handedTo,
+          reason: fields.reason,
+        };
+      }
       return closeFailed(context, events, String(fields.thread), String(fields.reason));
     case "thread.reviewed": {
       const thread = String(fields.thread);
@@ -385,6 +438,8 @@ function eventsFor(
       firstSeq + out.length - 1 > (events.at(-1)?.seq ?? 0) &&
       [
         "message",
+        "thread.requested",
+        "thread.handoff",
         "message.rerouted",
         "message.withdrawn",
         "thread.closed",
@@ -503,6 +558,7 @@ function eventsFor(
       continue;
     }
     let event = toEvent(proto, context, events);
+    if (event === null) continue;
     if (typeof event !== "string" && Array.isArray(proto.files) && proto.files.length) {
       try {
         event.attachments = snapshotAttachments(

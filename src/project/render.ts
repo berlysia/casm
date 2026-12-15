@@ -145,6 +145,7 @@ export function inboxText(
       const block = options?.diagnostics?.threads[view.thread]?.block;
       const marks = [
         block && (view.state === "waiting" || view.undelivered.length) ? line(block.summary) : null,
+        view.handedTo ? "引き継ぎ済み → " + line(view.handedTo) : null,
         view.closedFailed ? FAILED_CLOSE_LABEL : null,
         view.deliveryHold ? line("納品前に本人が確認　" + (view.deliveryHold.reason ?? "")) : null,
         view.delivery
@@ -193,6 +194,7 @@ export function threadListText(list: ThreadView[], project = "<プロジェク�
     .map((view) => {
       const openCards = view.cards.filter(isOpen);
       const marks = [
+        view.handedTo ? "引き継ぎ済み → " + line(view.handedTo) : null,
         view.closedFailed ? FAILED_CLOSE_LABEL : null,
         view.deliveryHold ? line("納品前に本人が確認　" + (view.deliveryHold.reason ?? "")) : null,
         view.delivery
@@ -280,7 +282,10 @@ function eventSummary(event: Event): string {
       return "既定の枝への取り込みを開始";
     case "thread.reviewed":
       return ["調整役確認済み", field("head"), field("checks")].join("  ");
+    case "thread.handoff":
+      return "引き継ぎ先　" + field("to");
     case "thread.closed":
+      if (event.handedTo) return "引き継ぎ済み → " + field("handedTo") + "　" + field("reason");
       return event.from === COORD ? "調整役が失敗後に終了　" + field("reason") : field("verdict");
     case "state": {
       const state = field("state") as ThreadState;

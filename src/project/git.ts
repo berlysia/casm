@@ -4,12 +4,13 @@ import { statSync } from "node:fs";
 import type { SessionRecord } from "../state.ts";
 import { failure } from "../state.ts";
 
-export function repoGit(repo: string, args: string[], env = process.env) {
+export function repoGit(repo: string, args: string[], env = process.env, timeoutMs?: number) {
   return spawnSync("git", ["-C", repo, ...args], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     env: { ...env, GIT_TERMINAL_PROMPT: "0" },
-    timeout: 60_000,
+    timeout: timeoutMs ?? 60_000,
+    ...(timeoutMs !== undefined && { killSignal: "SIGKILL" as const }),
   });
 }
 export function git(repo: string, args: string[], env = process.env): string {
@@ -81,16 +82,16 @@ export function isSshLocked(error: unknown): boolean {
   );
 }
 
-export function resumeLocationProblem(record: SessionRecord): string | null {
+export function resumeLocationProblem(record: SessionRecord, run = repoGit): string | null {
   const tree = record.worktree;
   if (
     record.mode === "worktree" &&
     (!tree ||
       tree.removed ||
       tree.path !== record.cwd ||
-      repoGit(tree.path, ["symbolic-ref", "-q", "HEAD"]).stdout?.trim() !==
+      run(tree.path, ["symbolic-ref", "-q", "HEAD"]).stdout?.trim() !==
         "refs/heads/" + tree.branch ||
-      !repoGit(tree.repo, ["worktree", "list", "--porcelain", "-z"])
+      !run(tree.repo, ["worktree", "list", "--porcelain", "-z"])
         .stdout?.split("\0\0")
         .some(
           (entry) =>

@@ -204,6 +204,7 @@ function reportAndClose(
     if (
       candidate.thread === COORD ||
       candidate.closedFailed ||
+      candidate.handedTo ||
       reportedDone.has(candidate.thread) ||
       ["working", "waiting"].includes(candidate.state)
     )
