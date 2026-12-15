@@ -125,7 +125,7 @@ test("a registered passkey binds delivery to the displayed plan and leaves execu
   try {
     await expect(pending).toBeVisible();
     await pane.getByRole("tab", { name: "採否・終了", exact: true }).click();
-    await pane.getByRole("button", { name: "納品案を確認" }).click();
+    await pane.getByRole("button", { name: "納品案を確認", exact: true }).click();
     const plan = pane.getByRole("region", { name: "納品案" });
     await expect(plan.getByText("計画 ID", { exact: true })).toBeVisible();
     await expect(plan.getByText(/merge commit/).first()).toBeVisible();
@@ -160,7 +160,7 @@ test("the coordinator pane approves a thread's delivery plan without opening the
   const main = page.getByRole("region", { name: "調整役との会話" });
   const card = main.locator(`[data-card="delivery:${review}"]`);
   await expect(card.getByText("納品の承認", { exact: true })).toBeVisible();
-  await card.getByRole("button", { name: "納品案を確認" }).click();
+  await card.getByRole("button", { name: "納品案を確認", exact: true }).click();
   await expect(card.locator("pre")).toContainText("merge commit");
   await card.getByRole("button", { name: "main に納品して枝を消す" }).click();
   await expect(page.getByText(/の納品案を承認しました。hub が処理します/)).toBeVisible();
@@ -195,7 +195,7 @@ test("Markdown keeps safe links and text, and the diff shows the verified change
   await expect(pane.locator(".d2h-code-line-ctn").filter({ hasText: "ocean blue" })).toBeVisible();
   // The diff tab has one way to finish: the merge box, not the chat tab's guide as well.
   await expect(pane.getByRole("button", { name: "変更差分を見る" })).toHaveCount(0);
-  await expect(pane.getByRole("button", { name: "納品案を確認" })).toHaveCount(1);
+  await expect(pane.getByRole("button", { name: "納品案を確認", exact: true })).toHaveCount(1);
   const shot = pane.getByRole("button", { name: "shots/palette.png" }).locator("img");
   await shot.scrollIntoViewIfNeeded();
   await expect(shot).toBeVisible();
