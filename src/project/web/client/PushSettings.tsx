@@ -2,7 +2,7 @@
 // must be opened from the Home Screen before the browser offers push at all, so it says so.
 import { Bell, BellOff, Send } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, errorText } from "./data.ts";
+import { api, errorText, HttpError } from "./data.ts";
 import { Badge, Button } from "./ui/index.tsx";
 
 type PushState = "checking" | "unsupported" | "home-screen" | "denied" | "off" | "on";
@@ -35,6 +35,23 @@ function keyBytes(base64url: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
+async function applicationKey(): Promise<Uint8Array<ArrayBuffer>> {
+  const { publicKey } = await api<{ publicKey: string }>("/api/push");
+  return keyBytes(publicKey);
+}
+
+function matchesKey(subscription: PushSubscription, key: Uint8Array): boolean {
+  const stored = subscription.options.applicationServerKey;
+  if (!stored || stored.byteLength !== key.length) return false;
+  const bytes = new Uint8Array(stored);
+  return key.every((byte, index) => byte === bytes[index]);
+}
+
+async function unregister(subscription: PushSubscription): Promise<void> {
+  await api("/api/push/unsubscribe", { endpoint: subscription.endpoint });
+  await subscription.unsubscribe();
+}
+
 // The server keeps the device's keys; sending them again also restores a forgotten device.
 async function register(subscription: PushSubscription): Promise<void> {
   const { endpoint, keys } = subscription.toJSON();
@@ -62,7 +79,8 @@ export function PushSettings() {
       currentSubscription()
         .then(async (subscription) => {
           if (!subscription || Notification.permission !== "granted") return settle("off");
-          await register(subscription).catch(() => {});
+          if (!matchesKey(subscription, await applicationKey())) return settle("off");
+          await register(subscription);
           settle("on");
         })
         .catch(() => settle("off"));
@@ -94,13 +112,16 @@ export function PushSettings() {
       }
       await navigator.serviceWorker.register("/sw.js", { scope: "/" });
       const registration = await navigator.serviceWorker.ready;
-      const { publicKey } = await api<{ publicKey: string }>("/api/push");
-      const subscription =
-        (await registration.pushManager.getSubscription()) ??
-        (await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: keyBytes(publicKey),
-        }));
+      const key = await applicationKey();
+      let subscription = await registration.pushManager.getSubscription();
+      if (subscription && !matchesKey(subscription, key)) {
+        await unregister(subscription);
+        subscription = null;
+      }
+      subscription ??= await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: key,
+      });
       await register(subscription);
       setState("on");
       return "この端末に通知が届くようになりました";
@@ -109,10 +130,7 @@ export function PushSettings() {
   const disable = () =>
     run("止めています…", async () => {
       const subscription = await currentSubscription();
-      if (subscription) {
-        await api("/api/push/unsubscribe", { endpoint: subscription.endpoint });
-        await subscription.unsubscribe();
-      }
+      if (subscription) await unregister(subscription);
       setState("off");
       return "この端末への通知を止めました";
     });
@@ -124,7 +142,12 @@ export function PushSettings() {
         setState("off");
         throw new Error("この端末の通知は登録されていません");
       }
-      await api("/api/push/test", { endpoint: subscription.endpoint });
+      try {
+        await api("/api/push/test", { endpoint: subscription.endpoint });
+      } catch (error) {
+        if (error instanceof HttpError && error.status === 400) setState("off");
+        throw error;
+      }
       return "テスト通知を送りました";
     });
 
@@ -136,7 +159,7 @@ export function PushSettings() {
         {state === "off" && <Badge tone="subtle">オフ</Badge>}
       </div>
       <p className="m-0 text-[11px] text-[var(--muted)]">
-        カード、納品の承認待ち、確認待ち、失敗、調整役の返信を知らせます。本文はプロジェクト名・種類・題の先頭だけです。
+        カード、連絡待ち、納品の承認待ち、確認待ち、停止、失敗、SSH 鍵の解錠待ち、調整役の返信を知らせます。本文はプロジェクト名・種類・題の先頭だけです。
       </p>
       {state === "checking" && (
         <p className="m-0 text-xs text-[var(--muted)]">通知の状態を確かめています…</p>

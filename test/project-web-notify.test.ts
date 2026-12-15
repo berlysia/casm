@@ -228,3 +228,42 @@ test("one SSH notice per wait, including a web restart with no ledger movement",
   await run(3 * RATE_MS);
   assert.equal(r.sent.length, 2);
 });
+
+test("unlocking SSH does not repeat a decision hidden during the wait", async (t) => {
+  const box = projectBox();
+  const finish = registerRuntime(box.dir, "hub", box.env);
+  t.after(() => {
+    finish();
+    box.cleanup();
+  });
+  const r = recorder();
+  const run = (now: number) => notifyOnce(box.dir, config, r.send, { now: () => now });
+  await run(0);
+  appendEvents(box.dir, "demo", () => [
+    created,
+    { kind: "thread.failed", origin: "hub", thread: T },
+  ]);
+  await run(1);
+  assert.match(r.sent[0]!.body, /停止/);
+  setHubSsh(box.dir, {
+    state: {
+      locked: true,
+      since: "first",
+      watcher: "keys",
+      command: "keys ssh unlock",
+      error: "private",
+    },
+    operations: { demo: [T] },
+  });
+  const advance = () =>
+    appendEvents(box.dir, "demo", () => [
+      { kind: "post", origin: "agent", thread: T, casmId: CASM, turn: 1, text: "progress" },
+    ]);
+  advance();
+  await run(2 * RATE_MS);
+  assert.match(r.sent[1]!.body, /SSH/);
+  setHubSsh(box.dir, null);
+  advance();
+  await run(3 * RATE_MS);
+  assert.equal(r.sent.length, 2);
+});

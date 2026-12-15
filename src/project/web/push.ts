@@ -14,7 +14,7 @@ import {
   sign,
 } from "node:crypto";
 import type { ECDH, JsonWebKey } from "node:crypto";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { acquireKeyedLock, atomicWrite, failure, isMissing, privateRead } from "../../state.ts";
 import { webDir } from "./config.ts";
 
@@ -49,6 +49,7 @@ function readJson<T>(path: string, fallback: T): T {
     return JSON.parse(privateRead(path)) as T;
   } catch (error) {
     if (isMissing(error as NodeJS.ErrnoException)) return fallback;
+    if (error instanceof SyntaxError) throw new PushFailure(`invalid JSON in ${basename(path)}`);
     throw error;
   }
 }
@@ -65,8 +66,9 @@ function locked<T>(dir: string, run: () => T): T {
 // Made once and kept; a new key would end every device's subscription.
 export function vapidKeys(dir: string): VapidKeys {
   return locked(dir, () => {
-    const stored = readJson<VapidKeys | null>(vapidPath(dir), null);
+    const stored = readJson<VapidKeys | undefined>(vapidPath(dir), undefined);
     if (stored && typeof stored.publicKey === "string" && stored.privateKey?.d) return stored;
+    if (stored !== undefined) throw new PushFailure("invalid keys in vapid.json");
     const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
     const keys: VapidKeys = {
       publicKey: b64(publicKey.export({ format: "der", type: "spki" }).subarray(-65)),
@@ -195,8 +197,37 @@ export function vapidAuthorization(keys: VapidKeys, endpoint: string, now: numbe
 }
 
 export type PushMessage = { title: string; body: string; url: string; tag: string };
-export type PushFetch = (url: string, init: RequestInit) => Promise<{ status: number }>;
-export class PushGone extends Error {}
+type PushResponse = { status: number; text?: () => Promise<string> };
+export type PushFetch = (url: string, init: RequestInit) => Promise<PushResponse>;
+export class PushFailure extends Error {}
+export class PushGone extends PushFailure {}
+export class PushForbidden extends PushFailure {}
+
+export function pushDiagnostic(error: unknown): string {
+  if (error instanceof PushFailure) return error.message;
+  if (error instanceof Error && error.name === "TimeoutError") return "push timed out";
+  return "push failed";
+}
+
+// Only short provider reasons, never the raw response, endpoint or exception.
+async function rejection(response: PushResponse): Promise<string> {
+  const status = `push service answered ${response.status}`;
+  try {
+    const text = await response.text?.();
+    if (!text || text.length > 4096) return status;
+    const data = JSON.parse(text);
+    const reason = data?.reason ?? data?.error?.status ?? data?.error ?? data?.message;
+    if (
+      typeof reason === "string" &&
+      /^[A-Za-z][A-Za-z0-9_ -]{0,63}$/.test(reason) &&
+      !/[A-Za-z0-9_-]{32}/.test(reason)
+    )
+      return `${status} (${reason})`;
+  } catch {
+    // An unreadable reason must not obscure the HTTP status.
+  }
+  return status;
+}
 
 // Sends one message to one device. Throws PushGone when the device has ended the subscription.
 export async function sendPush(
@@ -209,6 +240,7 @@ export async function sendPush(
   const send = options.fetch ?? ((url, init) => fetch(url, init));
   const response = await send(endpoint, {
     method: "POST",
+    redirect: "error",
     headers: {
       Authorization: vapidAuthorization(keys, endpoint, options.now ?? Date.now()),
       "Content-Encoding": "aes128gcm",
@@ -220,7 +252,9 @@ export async function sendPush(
     body: new Uint8Array(encryptPayload(subscription, Buffer.from(JSON.stringify(message)))),
     signal: AbortSignal.timeout(10_000),
   });
-  if (response.status === 404 || response.status === 410) throw new PushGone();
-  if (response.status < 200 || response.status >= 300)
-    throw new Error(`push service answered ${response.status}`);
+  if (response.status >= 200 && response.status < 300) return;
+  const detail = await rejection(response);
+  if (response.status === 404 || response.status === 410) throw new PushGone(detail);
+  if (response.status === 403) throw new PushForbidden(detail);
+  throw new PushFailure(detail);
 }

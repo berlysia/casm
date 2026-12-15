@@ -99,6 +99,8 @@ import { threadDiff } from "./diff.ts";
 import {
   addSubscription,
   listSubscriptions,
+  pushDiagnostic,
+  PushForbidden,
   PushGone,
   removeSubscription,
   sendPush,
@@ -519,7 +521,8 @@ export async function createWebHandler(
             tag: "test",
           });
         } catch (error) {
-          if (error instanceof PushGone) {
+          process.stderr.write(`casm web push test: ${pushDiagnostic(error)}\n`);
+          if (error instanceof PushGone || error instanceof PushForbidden) {
             removeSubscription(dir, subscription.endpoint);
             throw failure(2, "この端末の通知は無効になっていました。もう一度オンにしてください");
           }

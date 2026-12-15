@@ -23,6 +23,7 @@ async function open(browser: Browser, width: number, scene: Scene): Promise<Page
       state === "on"
         ? {
             endpoint: "https://web.push.apple.com/fixture",
+            options: { applicationServerKey: new Uint8Array([4, 0, 0]).buffer },
             toJSON: () => ({
               endpoint: "https://web.push.apple.com/fixture",
               keys: { p256dh: "fixture", auth: "fixture" },
