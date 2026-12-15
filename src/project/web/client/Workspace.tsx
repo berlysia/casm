@@ -23,7 +23,7 @@ import {
   canQueueAutomaticDelivery,
   type HubDelivery,
 } from "./model/delivery.ts";
-import { awaitsPerson, displayRank, workerThreads } from "./model/status.ts";
+import { awaitsPersonOn, displayRank, workerThreads } from "./model/status.ts";
 import { coordinatorTimeline } from "./model/timeline.ts";
 import { CoordinatorModel } from "./Models.tsx";
 import { Shell } from "./Shell.tsx";
@@ -195,10 +195,7 @@ export function Workspace({
   const isFinishing = (id: string) =>
     hubDeliveryByThread.has(id) || isThreadFinishing(inFlightByThread.get(id));
   const attention = threads.filter(
-    (t) =>
-      awaitsPerson(displayOf(t)) &&
-      !isFinishing(t.thread) &&
-      !(displayOf(t).state === "review_ready" && t.branch && !t.delivery?.review),
+    (t) => awaitsPersonOn(t, displayOf(t)) && !isFinishing(t.thread),
   );
   const deliveryApprovals = conversation.waitingDeliveries.filter((id) => !isFinishing(id));
   const waiting = [
