@@ -2,6 +2,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { clsx, type ClassValue } from "clsx";
 import { Check, Copy, Loader2, type LucideIcon } from "lucide-react";
 import {
+  Fragment,
   useId,
   useState,
   type ReactNode,
@@ -9,7 +10,7 @@ import {
   type HTMLAttributes,
 } from "react";
 import { displayLabel } from "../model/status.ts";
-import { splitIds } from "../model/text.ts";
+import { nameParts, phrases, splitIds } from "../model/text.ts";
 
 export function cn(...inputs: ClassValue[]): string {
   return clsx(inputs);
@@ -179,6 +180,29 @@ export function IdText({ text }: { text: string }) {
       part
     ),
   );
+}
+
+// Text that may wrap only between its parts. The class keeps the browser from breaking inside one
+// (word-break: keep-all); a part wider than the line still wraps.
+function Breakable({ parts, className }: { parts: string[]; className: string }) {
+  return (
+    <span className={className}>
+      {parts.map((part, i) => (
+        <Fragment key={i}>
+          {i > 0 && <wbr />}
+          {part}
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
+export function ProjectName({ name }: { name: string }) {
+  return <Breakable parts={nameParts(name)} className="name-parts" />;
+}
+
+export function Phrases({ text }: { text: string }) {
+  return <Breakable parts={phrases(text)} className="phrases" />;
 }
 
 export function StateBadge({ state, className }: { state: string; className?: string }) {

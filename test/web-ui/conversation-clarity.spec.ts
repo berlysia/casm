@@ -41,6 +41,40 @@ async function apart(locators: Locator[]) {
     if (i) expect(boxes[i - 1]!.x + boxes[i - 1]!.width).toBeLessThanOrEqual(box!.x + 0.5);
 }
 
+// The text offsets where an element's visual lines start, and those its <wbr>s allow.
+async function wraps(locator: Locator) {
+  return locator.evaluate((root) => {
+    const breaks: number[] = [];
+    const allowed: number[] = [];
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    let offset = 0;
+    let top: number | undefined;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.nodeName === "WBR") allowed.push(offset);
+      if (node.nodeType !== Node.TEXT_NODE) continue;
+      const text = node.textContent!;
+      for (let i = 0; i < text.length; i++) {
+        const range = document.createRange();
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        const rect = range.getClientRects()[0];
+        if (!rect?.width) continue;
+        if (top !== undefined && rect.top > top + 2) breaks.push(offset + i);
+        top = rect.top;
+      }
+      offset += text.length;
+    }
+    return { breaks, allowed };
+  });
+}
+
+// A name may wrap, but only where it allows: never inside a word or phrase.
+async function wrapsBetweenParts(locator: Locator) {
+  const { breaks, allowed } = await wraps(locator);
+  for (const at of breaks) expect(allowed, locator.toString()).toContain(at);
+  return breaks.length;
+}
+
 for (const width of [1440, 390]) {
   test(`the conversation tells who works on what at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
@@ -90,11 +124,38 @@ for (const width of [1440, 390]) {
       const tabs = page.getByRole("tablist", { name: "表示する欄" });
       for (const label of ["調整役", "スレッド一覧", runningTitle])
         await shown(tabs.getByRole("tab", { name: label }).locator("> span").first());
-    }
+      // The longest project name wraps, after its hyphens only.
+      expect(await wrapsBetweenParts(crumbs.locator(".name-parts"))).toBeGreaterThan(0);
+      // 「比較結果の整理と報告書の下書き」 wraps, but not inside 「下書き」.
+      expect(
+        await wrapsBetweenParts(tabs.getByRole("tab", { name: runningTitle }).locator(".phrases")),
+      ).toBeGreaterThan(0);
+    } else expect(await wrapsBetweenParts(crumbs.locator(".name-parts"))).toBe(0);
     const sub = page.getByRole("region", { name: "スレッドの会話" });
     await expect(sub.getByText("作業の起点を決めました: main")).toBeVisible();
     await expect(sub.getByText("作業を開始しました")).toBeVisible();
     await expect(sub.locator(".chat")).not.toContainText(/thread\.\w+/);
+    await fits(page);
+  });
+
+  test(`a waiting thread names its predecessor and that state whole at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await openScene(page);
+    if (width === 390) await page.getByRole("tab", { name: /スレッド一覧/ }).click();
+    const hint = page
+      .getByRole("region", { name: "スレッド一覧" })
+      .getByRole("link", { name: waitingTitle })
+      .locator(".thread-row-hint");
+    await expect(hint).toHaveText(`先行スレッド待ち　${runningTitle}（作業中）`);
+    const state = hint.getByText("（作業中）", { exact: true });
+    // Firefox gives a box per text run, so count the lines by their tops.
+    const tops = await state.evaluate((el) =>
+      [...el.getClientRects()].map((rect) => Math.round(rect.top)),
+    );
+    expect(new Set(tops).size).toBe(1);
+    await wrapsBetweenParts(hint.locator(".phrases"));
     await fits(page);
   });
 }

@@ -18,6 +18,39 @@ export function splitIds(text: string): string[] {
   return text.split(/(?<![\w-])(t-[0-9a-f]{8}|c-\d+)(?![\w-])/);
 }
 
+// A project name has no spaces. Ending each part at a - _ . or / lets it wrap between words
+// rather than inside one.
+export function nameParts(name: string): string[] {
+  return name.split(/(?<=[-_./])(?=.)/);
+}
+
+const words =
+  typeof Intl === "object" && "Segmenter" in Intl
+    ? new Intl.Segmenter("ja", { granularity: "word" })
+    : undefined;
+const trailing = /^(?:[\p{Script=Hiragana}ー]+|[\p{Pe}\p{Pf}\p{Po}\s]+)$/u;
+const opening = /[\p{Ps}\p{Pi}]$/u;
+// Latin words, numbers and ids such as t-0123abcd are segmented at their hyphens.
+const ascii = (before: string, after: string) => /[\w-]$/.test(before) && /^[\w-]/.test(after);
+
+// Japanese text may break between any two characters. These are the phrases that should stay
+// whole: each word keeps the kana and punctuation after it, an opening bracket stays with the
+// word it opens, and an id stays whole. Without a segmenter the text is one part, as before.
+export function phrases(text: string): string[] {
+  if (!words) return [text];
+  const parts: string[] = [];
+  for (const { segment } of words.segment(text)) {
+    const last = parts.at(-1);
+    if (
+      last !== undefined &&
+      (trailing.test(segment) || opening.test(last) || ascii(last, segment))
+    )
+      parts[parts.length - 1] = last + segment;
+    else parts.push(segment);
+  }
+  return parts;
+}
+
 export function formatTime(iso: string | null | undefined): string {
   if (!iso) return "";
   const date = new Date(iso);

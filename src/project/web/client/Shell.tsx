@@ -14,7 +14,7 @@ import { SystemMenu } from "./System.tsx";
 import { errorText } from "./data.ts";
 import { HOME_HASH, projectHash } from "./model/routes.ts";
 import { initTheme } from "./theme.ts";
-import { Button } from "./ui/index.tsx";
+import { Button, ProjectName } from "./ui/index.tsx";
 
 initTheme();
 
@@ -146,11 +146,11 @@ export function Shell({
                 </span>
                 {project && thread ? (
                   <a href={projectHash(project)} className="crumb-link" title={project}>
-                    {project}
+                    <ProjectName name={project} />
                   </a>
                 ) : (
                   <span className="crumb-current" title={project ?? "passkey の登録"}>
-                    {project ?? "passkey の登録"}
+                    {project ? <ProjectName name={project} /> : "passkey の登録"}
                   </span>
                 )}
               </>
