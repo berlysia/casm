@@ -39,6 +39,7 @@ import { route } from "./route.ts";
 import { handoffSummary } from "./handoff.ts";
 import { projectDiagnostics, unhandledRequests } from "./diagnostics.ts";
 import { holdLabel, requestLabels } from "./thread-state.ts";
+import { independentReview, independentReviewLabel } from "./independent-review.ts";
 import { outstandingLines } from "./delivery-state.ts";
 import { allThreads, newThread, recordLookup } from "./thread.ts";
 
@@ -78,11 +79,23 @@ export function deliverySummary(dir: string, project: string): string {
     "[casm hub] 未納品の残作業（案件・次の一手・担当）",
     `[casm hub] 現在の納品方針は ${automatic ? "auto" : "manual"}。ホスト検査は${!config.verify ? "未設定" : config.verify.screenshot ? "撮影あり" : "撮影なし"}。この Hub は verify --screenshot に対応しています。`,
     ...handoffSummary(dir, project, events).map((line) => quote(line)),
-    ...views.flatMap((v) =>
-      v.deliveryHold && v.state !== "done"
-        ? [quote(v.thread + " " + holdLabel(v.deliveryHold))]
-        : [],
-    ),
+    ...views.flatMap((v) => {
+      if (!v.deliveryHold || v.state === "done") return [];
+      const review = independentReview(events, v);
+      return [
+        quote(
+          v.thread +
+            " " +
+            holdLabel(v.deliveryHold) +
+            (review ? "　" + independentReviewLabel(review) : ""),
+        ),
+      ];
+    }),
+    ...(views.some((v) => independentReview(events, v)?.state === "missing")
+      ? [
+          '[casm hub] 「独立した点検が未手配」の案件は、このターンのうちに、書いた担当とは別の担当へ点検を起票する（thread.new に "work":"review" と "after":["対象"]）。点検の報告を確かめてから thread.reviewed を出す。',
+        ]
+      : []),
     ...views
       .filter((v) => v.role === "thread" && v.state === "blocked")
       .map((v) => quote(v.thread + " 待ち先 " + (v.waitFor ?? "unknown"))),
