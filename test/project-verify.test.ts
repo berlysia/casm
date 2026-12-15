@@ -18,7 +18,7 @@ import {
   setVerify,
   validVerify,
 } from "../src/project/store.ts";
-import type { Event } from "../src/project/store.ts";
+import type { Event, ProjectConfig } from "../src/project/store.ts";
 import { newThread, recordLookup, threadView } from "../src/project/thread.ts";
 import {
   putFromBranch,
@@ -26,7 +26,7 @@ import {
   shelfBytes,
   stageAttachment,
 } from "../src/project/files.ts";
-import type { SessionRecord } from "../src/state.ts";
+import { findRecord, type SessionRecord } from "../src/state.ts";
 import {
   runVerifyCommand,
   verifiedFor,
@@ -34,7 +34,10 @@ import {
   verifyKey,
   verifyOf,
 } from "../src/project/verify.ts";
-import { git } from "./helpers.ts";
+import { createWorktree, snapshot } from "../src/worktree.ts";
+import { reviewEvents, reviewHook } from "../src/project/review-hook.ts";
+import type { ThreadView } from "../src/project/types.ts";
+import { git, parentRecord, repo } from "./helpers.ts";
 import { human, hubOnce, projectBox, settle } from "./project-helpers.ts";
 
 const IDENTITY = {
@@ -257,6 +260,70 @@ for (const check of ["passed", "failed", "disabled", "skipped"] as const) {
   });
 }
 
+test("a review return prepares a local conflict only for the checked snapshot", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "casm-conflict-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const main = repo(root);
+  const branch = git(main, "branch", "--show-current");
+  const handle = parentRecord(root, null);
+  const record = findRecord(root, handle);
+  assert.ok(record);
+  const { casmId } = record;
+  const tree = createWorktree(root, main, casmId, process.env);
+  record.mode = "worktree";
+  record.write = true;
+  record.cwd = tree.path;
+  record.worktree = tree;
+  const file = join(tree.path, "README");
+  writeFileSync(file, "worker\n");
+  snapshot(record, process.env);
+  writeFileSync(join(main, "README"), "main\n");
+  git(main, "commit", "-am", "advance");
+  const config = { defaultBranch: branch, autonomy: { coordinatorTurns: 2 } } as ProjectConfig;
+  const view = { thread: "t", casmId, handle, autonomousWakes: 0 } as ThreadView;
+  const check = () => reviewHook(root, "demo", config, [], view, tree, process.env);
+  let decision = check();
+  assert.equal(decision.kind, "return");
+  const report = { kind: "report", origin: "hub" } as const;
+  const finalize = (overrides: Partial<ThreadView> = {}, events: Event[] = []) =>
+    reviewEvents(decision, report, events, { ...view, ...overrides }, config, record, process.env);
+  for (const overrides of [{ directTainted: true }, { tainted: true }, { autonomousWakes: 2 }])
+    assert.equal(finalize(overrides)[0]?.kind, "report");
+  const receipt = { v: 1, seq: 1, at: "", origin: "hub" } as const;
+  const approval: Event = { ...receipt, kind: "delivery.approved", thread: "t" };
+  assert.equal(finalize({}, [approval])[0]?.kind, "report");
+  const running: Event = { ...receipt, kind: "verify.started", about: "t" };
+  assert.equal(finalize({}, [running])[0]?.kind, "report");
+  git(main, "commit", "--allow-empty", "-m", "advance again");
+  const base = git(main, "rev-parse", "HEAD");
+  assert.equal(finalize()[0]?.kind, "report");
+  decision = check();
+  git(tree.path, "commit", "--allow-empty", "-m", "concurrent work");
+  assert.equal(finalize()[0]?.kind, "report");
+  const head = git(tree.path, "rev-parse", "HEAD");
+  tree.head = head;
+  assert.equal(finalize()[0]?.kind, "report");
+  decision = check();
+  writeFileSync(file, "local edit\n");
+  assert.equal(finalize()[0]?.kind, "report");
+  assert.equal(readFileSync(file, "utf8"), "local edit\n");
+  writeFileSync(file, "worker\n");
+  assert.deepEqual(
+    finalize().map((e) => e.stage ?? e.kind),
+    ["conflict", "message"],
+  );
+  assert.equal(git(tree.path, "rev-parse", "HEAD"), head);
+  assert.equal(git(tree.path, "rev-parse", "MERGE_HEAD"), base);
+  assert.match(readFileSync(file, "utf8"), /<<<<<<< HEAD/);
+  assert.equal(finalize()[0]?.kind, "report");
+  writeFileSync(file, "resolved\n");
+  snapshot(record, process.env);
+  assert.equal(tree.error, null);
+  assert.equal(git(tree.path, "show", "-s", "--format=%P"), head + " " + base);
+  assert.equal(git(main, "rev-parse", "HEAD"), base);
+  assert.equal(check().kind, "pass");
+});
+
 for (const scenario of ["ui", "conflict", "rejected", "budget"] as const) {
   test(`review hook returns work without waking coordinator: ${scenario}`, async () => {
     const box = projectBox(IDENTITY);
@@ -295,7 +362,7 @@ for (const scenario of ["ui", "conflict", "rejected", "budget"] as const) {
         await sweep();
         await finished(box, thread);
       }
-      const attempts = scenario === "budget" || scenario === "rejected" ? 1 : 2;
+      const attempts = scenario === "ui" ? 2 : 1;
       for (let n = 1; n <= attempts; n++) {
         if (threadView(box.dir, "demo", thread).turns === n) assert.equal(await sweep(), 1);
         const view = threadView(box.dir, "demo", thread);
@@ -313,6 +380,13 @@ for (const scenario of ["ui", "conflict", "rejected", "budget"] as const) {
               ? /指示行の拒否: not JSON/
               : /ラスタ画像/,
         );
+      }
+      if (scenario === "conflict") {
+        assert.match(box.logs().at(-1)!.args.at(-1)!, /衝突を worktree に展開/);
+        const events = readEvents(box.dir, "demo");
+        assert.ok(events.some((e) => e.thread === thread && e.stage === "conflict"));
+        assert.ok(!events.some((e) => e.kind === "delivery.approved"));
+        return;
       }
       // Only the worker can emit READY. A coordinator emitting it generates a new rejection.
       box.setResult("ok");

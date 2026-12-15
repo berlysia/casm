@@ -16,12 +16,15 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import {
+  acquireKeyedLock,
   acquireLock,
   ensureState,
   findRecord,
   firstLineOfPrompt,
   handleKey,
   hashPrompt,
+  keyedLockHeld,
+  lockOwnerAlive,
   PROMPT_FIRST_LINE_MAX_BYTES,
   readRecord,
   saveRecord,
@@ -119,6 +122,22 @@ test("a live PID with a different start time does not own a stale lock", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+test("opaque lock owners survive denied probes and expire only on ESRCH", (t) => {
+  const pid = process.pid + 1;
+  const start = "lock:" + randomUUID();
+  const probe = t.mock.method(process, "kill", () => {
+    throw Object.assign(new Error("denied"), { code: "EPERM" });
+  });
+  assert.equal(lockOwnerAlive(process.pid, start), false);
+  assert.equal(lockOwnerAlive(-1, start), false);
+  assert.equal(probe.mock.callCount(), 0);
+  assert.equal(lockOwnerAlive(pid, start), true);
+  assert.deepEqual(probe.mock.calls[0]!.arguments, [pid, 0]);
+  probe.mock.mockImplementation(() => {
+    throw Object.assign(new Error("gone"), { code: "ESRCH" });
+  });
+  assert.equal(lockOwnerAlive(pid, start), false);
+});
 test("live owner blocks and SIGKILL owner can be reclaimed", { timeout: 5000 }, async () => {
   const box = sandbox();
   const handle = "codex:abc";
@@ -127,7 +146,11 @@ test("live owner blocks and SIGKILL owner can be reclaimed", { timeout: 5000 }, 
     [
       "--input-type=module",
       "-e",
-      `import { acquireLock } from ${JSON.stringify(new URL("../src/state.ts", import.meta.url).href)}; acquireLock(process.argv[1], 'codex:abc'); console.log('ready'); setInterval(() => {}, 1000);`,
+      `import { acquireLock, acquireKeyedLock } from ${JSON.stringify(new URL("../src/state.ts", import.meta.url).href)};
+       acquireLock(process.argv[1], 'codex:abc');
+       acquireKeyedLock(process.argv[1], 'casm-hub');
+       console.log('ready');
+       setInterval(() => {}, 1000);`,
       box.dir,
     ],
     {
@@ -139,8 +162,12 @@ test("live owner blocks and SIGKILL owner can be reclaimed", { timeout: 5000 }, 
   try {
     await once(child.stdout, "data");
     assert.throws(() => acquireLock(box.dir, handle), { exitCode: 4 });
+    assert.equal(keyedLockHeld(box.dir, "casm-hub"), true);
+    assert.throws(() => acquireKeyedLock(box.dir, "casm-hub", { attempts: 1 }), { exitCode: 4 });
     child.kill("SIGKILL");
     await once(child, "close");
+    assert.equal(keyedLockHeld(box.dir, "casm-hub"), false);
+    acquireKeyedLock(box.dir, "casm-hub", { attempts: 1 })();
     const release = acquireLock(box.dir, handle);
     release();
   } finally {
