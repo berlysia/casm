@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,6 +13,7 @@ import { approvedDelivery } from "../src/project/delivery-state.ts";
 import { decisionsOf } from "../src/project/derive.ts";
 import { prepareDelivery } from "../src/project/delivery.ts";
 import { runHub } from "../src/project/hub.ts";
+import { recordHold } from "../src/project/hold.ts";
 import { newThread, threadView } from "../src/project/thread.ts";
 import { startVerifies, verifyOf } from "../src/project/verify.ts";
 import { createWebHandler } from "../src/project/web/server.ts";
@@ -83,6 +85,30 @@ test("only exact forward two-parent merges with disjoint raw changes qualify", (
   assert.ok(!ok(make(merge(work, rename), work, rename), rename));
   const conflict = commit("renamed", "X" + text.slice(1));
   assert.ok(!ok(make(tree, work, conflict), conflict));
+  const single = make(tree, work);
+  writeFileSync(join(repo, ".git/info/grafts"), [single, work, second].join(" ") + "\n");
+  assert.ok(!ok(single));
+});
+
+test("mechanical sync accepts more than 1 MiB of raw path records", (t) => {
+  const box = projectBox(IDENTITY);
+  t.after(box.cleanup);
+  const g = (...args: string[]) => git(box.repo, ...args);
+  const root = g("rev-parse", "HEAD");
+  writeFileSync(join(box.repo, "work"), "work");
+  const blob = g("hash-object", "-w", "work");
+  const tree = execFileSync("git", ["mktree"], {
+    cwd: box.repo,
+    encoding: "utf8",
+    input: Array.from(
+      { length: 11000 },
+      (_, i) => "100644 blob " + blob + "\tfile-" + i + "\n",
+    ).join(""),
+  }).trim();
+  const base = g("commit-tree", tree, "-p", root, "-m", "large update");
+  g("add", "work");
+  g("commit", "-m", "work");
+  assert.ok(canMechanicalSync(box.repo, g("rev-parse", "HEAD"), base, root));
 });
 
 type Box = Awaited<ReturnType<typeof fixture>>;
@@ -139,11 +165,26 @@ for (const success of [true, false])
       const current = w.plan();
       assert.equal(current.head, next.head);
       w.approve(old.id);
-      assert.deepEqual(approvedDelivery(w.events(), w.thread)?.plan, current);
+      const approval = approvedDelivery(w.events(), w.thread);
+      assert.deepEqual(approval?.plan, current);
+      assert.deepEqual(approval?.signedPlan, old);
+      w.run();
+      assert.ok(
+        w.events().some((e) => e.kind === "delivery.publishing" && e.approval === approval?.seq),
+      );
     } else {
       assert.equal(w.view().delivery?.review, undefined);
       assert.ok(queue.items.some((e) => e.kind === "stop"));
       assert.throws(() => w.approve(old.id));
+      const retry = setVerify(w.dir, "demo", { command: ["node", "-v"] });
+      startVerifies(w.dir, w.env, "demo", retry, [w.view()]);
+      await until(() => verifyOf(w.events(), w.thread)?.state === "passed", 10000);
+      assert.equal(w.view().delivery?.review?.head, next.head);
+      assert.ok(
+        threadView(w.dir, "demo", "coord").undelivered.some(
+          (e) => e.kind === "verify.finished" && e.ok === true,
+        ),
+      );
     }
   });
 
@@ -177,23 +218,53 @@ test("challenge follows an old preview and retains the signed plan across a seco
   assert.deepEqual(receipt?.plan, current);
 });
 
-test("a new turn breaks a preview chain", async (t) => {
+test("resume a committed preview sync while fetch is unavailable", async (t) => {
   const w = await fixture(t);
-  const old = w.plan();
-  reviewed(w, old.head);
-  w.advance("extra");
-  w.plan();
+  const plan = w.plan();
+  const base = w.advance("base-file");
+  git(w.repo, "fetch", "origin", "trunk");
   append(w.dir, "demo", {
-    kind: "turn.finished",
+    kind: "delivery.progress",
     origin: "hub",
     thread: w.thread,
-    turn: 2,
-    casmId: w.casmId,
-    status: "done",
+    stage: "updating",
+    plan,
+    planId: plan.id,
+    base,
   });
-  assert.equal(w.view().delivery?.review, undefined);
-  assert.throws(() => w.approve(old.id));
+  git(w.tree.path, "merge", "--no-ff", "-m", "sync", base);
+  const head = git(w.tree.path, "rev-parse", "HEAD");
+  w.run({ GIT_ALLOW_PROTOCOL: "https" });
+  assert.equal(w.view().delivery?.stage, "review", w.view().delivery?.reason ?? "");
+  assert.equal(readRecord(w.dir, w.casmId).worktree?.head, head);
+  assert.equal(w.plan().head, head);
 });
+
+for (const before of [false, true])
+  test("a new turn breaks a preview chain, before sync=" + before, async (t) => {
+    const w = await fixture(t);
+    const old = w.plan();
+    reviewed(w, old.head);
+    if (!before) {
+      w.advance("extra");
+      w.plan();
+    }
+    append(w.dir, "demo", {
+      kind: "turn.finished",
+      origin: "hub",
+      thread: w.thread,
+      turn: 2,
+      casmId: w.casmId,
+      status: "done",
+    });
+    if (before) {
+      assert.equal(w.view().delivery?.review?.head, old.head);
+      w.advance("extra");
+      w.plan();
+    }
+    assert.equal(w.view().delivery?.review, undefined);
+    if (!before) assert.throws(() => w.approve(old.id));
+  });
 
 for (const external of [false, true])
   test("BEHIND rechecks the new PR head in isolation, external=" + external, async (t) => {
@@ -265,15 +336,10 @@ for (const change of ["hold", "verify", "message"])
     const w = await fixture(t);
     w.approve(w.plan().id);
     if (change === "verify") setVerify(w.dir, "demo", { command: ["node", "-v"] });
-    else if (change === "hold")
-      append(w.dir, "demo", {
-        kind: "delivery.hold",
-        thread: w.thread,
-        origin: "human",
-        hold: true,
-        reason: "later",
-      });
-    else
+    else if (change === "hold") {
+      recordHold(w.dir, "demo", w.thread, true, "later", { assurance: "tty" });
+      assert.ok(approvedDelivery(w.events(), w.thread));
+    } else
       append(w.dir, "demo", { kind: "message", thread: w.thread, origin: "human", text: "later" });
     w.run();
     assert.equal(approvedDelivery(w.events(), w.thread), undefined);

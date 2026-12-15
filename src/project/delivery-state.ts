@@ -86,8 +86,9 @@ export function reviewChains(events: Event[], quiet?: Set<number>) {
       chain.previous.length &&
       chain.head === (e.kind === "verify.finished" ? checks.get(Number(e.started)) : e.commit)
     ) {
-      if (e.kind === "verify.skipped" || e.ok === true) quiet?.add(e.seq);
-      else chain.failed = true;
+      const failed = e.kind === "verify.finished" && e.ok !== true;
+      if (!failed && !chain.failed) quiet?.add(e.seq);
+      chain.failed = failed;
     }
   }
   return chains;
@@ -105,25 +106,31 @@ export function deliveryState(
   const head = record?.worktree?.head ?? record?.cloud?.head;
   if (head) delivery.head = head;
   const last = mine.findLast((e) => e.kind === "thread.reviewed" && e.from === "coord");
+  // A break only prevents carrying a review to another commit.
+  if (head && last?.head === head && typeof last.checks === "string") {
+    delivery.review = { head, at: last.at, checks: last.checks };
+    return delivery;
+  }
   const thread = last?.thread;
   const chain =
     thread && head
       ? reviewChains(events.filter((e) => e.thread === thread || e.about === thread)).get(thread)
       : undefined;
   if (chain?.failed && chain.head === head && delivery.stage === "review" && !delivery.reason)
-    return { ...status("review", "取り込み後のホスト検査に失敗しました"), head: chain.head };
-  if (
-    head &&
-    chain &&
-    !chain.failed &&
-    chain.head === head &&
-    (!chain.previous.length || !pending)
-  ) {
-    delivery.review = { head, at: chain.review.at, checks: String(chain.review.checks) };
-    if (chain.previous.length) {
-      delivery.syncedHeads = chain.previous;
-      delivery.review.originalHead = chain.previous[0]!;
-    }
+    return {
+      ...status("review", "取り込み後のホスト検査に失敗しました"),
+      head: chain.head,
+      // A retry still belongs to this sync, so its result need not wait for a new worker report.
+      syncedHeads: chain.previous,
+    };
+  if (head && chain?.head === head && chain.previous.length && !chain.failed && !pending) {
+    delivery.syncedHeads = chain.previous;
+    delivery.review = {
+      head,
+      at: chain.review.at,
+      checks: String(chain.review.checks),
+      originalHead: chain.previous[0]!,
+    };
   } else if (delivery.stage === "review" && !delivery.reason) {
     delivery.owner = "調整役";
     delivery.label = last ? "未納品（再確認待ち）" : "未納品（調整役の確認待ち）";

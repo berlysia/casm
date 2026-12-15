@@ -230,26 +230,29 @@ function editSharedFile(path: string, content: string) {
   git(path, "commit", "-m", "edit shared");
 }
 
-test("direct rejects clean merges touching different lines of the same file", async (t) => {
-  const w = await fixture(t);
-  direct(w);
-  const text = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
-  editSharedFile(w.other, text);
-  git(w.other, "push", "origin", "trunk");
-  w.plan();
-  editSharedFile(w.tree.path, text.replace("one", "ONE"));
-  const record = readRecord(w.dir, w.casmId);
-  record.worktree!.head = git(w.tree.path, "rev-parse", "HEAD");
-  saveRecord(w.dir, record);
-  const plan = w.plan();
-  w.approve(plan.id);
-  editSharedFile(w.other, text.replace("seven", "SEVEN"));
-  git(w.other, "push", "origin", "trunk");
-  w.run();
-  assert.match(w.view().delivery?.reason ?? "", /重な/);
-  assert.equal(w.events().at(-1)?.invalidated, true);
-  assert.equal(git(w.tree.path, "rev-parse", "HEAD"), plan.head);
-  const next = w.plan();
-  assert.notEqual(next.head, plan.head);
-  assert.throws(() => w.approve(plan.id), /納品案/);
-});
+for (const route of ["direct", "pr"])
+  test(route + " rejects clean merges touching different lines of the same file", async (t) => {
+    const w = await fixture(t);
+    if (route === "direct") direct(w);
+    const text = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
+    editSharedFile(w.other, text);
+    git(w.other, "push", "origin", "trunk");
+    w.plan();
+    editSharedFile(w.tree.path, text.replace("one", "ONE"));
+    const record = readRecord(w.dir, w.casmId);
+    record.worktree!.head = git(w.tree.path, "rev-parse", "HEAD");
+    saveRecord(w.dir, record);
+    const plan = w.plan();
+    w.approve(plan.id);
+    if (route === "pr") w.run({ WAIT_CHECKS: "1" });
+    editSharedFile(w.other, text.replace("seven", "SEVEN"));
+    git(w.other, "push", "origin", "trunk");
+    w.run(route === "pr" ? { PR_BEHIND: "1" } : {});
+    assert.match(w.view().delivery?.reason ?? "", /重な/);
+    assert.equal(w.events().at(-1)?.invalidated, true);
+    if (route === "pr") assert.ok(w.remote().startsWith(plan.head));
+    assert.equal(git(w.tree.path, "rev-parse", "HEAD"), plan.head);
+    const next = w.plan();
+    assert.notEqual(next.head, plan.head);
+    assert.throws(() => w.approve(plan.id), /納品案/);
+  });
