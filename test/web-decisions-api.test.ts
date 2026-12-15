@@ -331,7 +331,7 @@ test("coordinator can request hold at creation and later, but cannot release it"
   assert.equal(readEvents(box.dir, "demo").at(-1)?.kind, "protocol.rejected");
   assert.equal(threadView(box.dir, "demo", thread).deliveryHold?.reason, "既存");
   assert.ok(send({
-    kind: "thread.new", title: "新規", brief: "作業", agent: "codex",
+    kind: "thread.new", routeReason: "テスト", title: "新規", brief: "作業", agent: "codex",
     mode: "read-only", after: [thread], hold: true, holdReason: "起票時",
   }));
   assert.equal(await processRequests(box.dir, box.env, "demo", readConfig(box.dir, "demo")), 1);

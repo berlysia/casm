@@ -216,7 +216,11 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
       if (agent === "auto") {
         if (fields.work === undefined || fields.size === undefined)
           return "auto needs work and size";
-      } else if (!context.agents.includes(agent)) return "agent not allowed";
+      } else {
+        if (!context.agents.includes(agent)) return "agent not allowed";
+        // Naming an agent bypasses the router's share of usage, so the ledger keeps why.
+        if (fields.routeReason === undefined) return "named agent needs routeReason";
+      }
       const after = (fields.after as string[] | undefined) ?? [];
       if (typeof fields.handoffFrom === "string") {
         const problem = linkProblem(events, fields.handoffFrom);
@@ -250,6 +254,7 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         ...(fields.size === undefined ? {} : { size: fields.size }),
         ...(fields.model === undefined ? {} : { model: fields.model }),
         ...(fields.effort === undefined ? {} : { effort: fields.effort }),
+        ...(fields.routeReason === undefined ? {} : { routeReason: fields.routeReason }),
       };
     }
     case "thread.handoff": {

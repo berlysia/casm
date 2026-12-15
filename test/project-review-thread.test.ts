@@ -73,6 +73,7 @@ test("a review asked read-only starts in a worktree with the reviewed thread's o
   const say = coordinator(box.dir);
   const request = say({
     kind: "thread.new",
+    routeReason: "テスト",
     agent: "codex",
     title: "レビュー",
     brief: "読む",
@@ -90,6 +91,7 @@ test("a review asked read-only starts in a worktree with the reviewed thread's o
   // Without a review kind the requested mode stays as written, with nothing attached.
   const plain = say({
     kind: "thread.new",
+    routeReason: "テスト",
     agent: "codex",
     title: "調査",
     brief: "読む",
@@ -121,6 +123,7 @@ test("a review skips all images of a tainted thread unless explicitly requested"
   const later = shelve(box.dir, target, "agent", false);
   const review = {
     kind: "thread.new",
+    routeReason: "テスト",
     agent: "codex",
     title: "レビュー",
     brief: "読む",
@@ -163,6 +166,7 @@ test("a review that changed nothing closes on its report; other unchanged work s
   const say = coordinator(box.dir);
   const request = say({
     kind: "thread.new",
+    routeReason: "テスト",
     agent: "codex",
     title: "レビュー",
     brief: "読む",

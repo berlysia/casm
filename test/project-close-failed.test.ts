@@ -127,7 +127,14 @@ test("a failed launch stays failed for waiting dependents", async (t) => {
   assert.ok(!f.events().some((e) => e.kind === "thread.started" && e.thread === child));
   assert.match(f.view(child).reason!, /dependency failed/);
   assert.equal(
-    f.run({ kind: "thread.new", agent: "claude", title: "次", brief: "x", after: [source] }).kind,
+    f.run({
+      kind: "thread.new",
+      routeReason: "テスト",
+      agent: "claude",
+      title: "次",
+      brief: "x",
+      after: [source],
+    }).kind,
     "protocol.rejected",
   );
 });
@@ -428,7 +435,7 @@ for (const [name, input] of [
 test("dispatch feedback: accepted requests do not warn", (t) => {
   const f = fixture(t, "done");
   f.run(
-    { kind: "thread.new", agent: "codex", title: "確認", brief: "作業" },
+    { kind: "thread.new", routeReason: "テスト", agent: "codex", title: "確認", brief: "作業" },
     { kind: "thread.send", thread, text: "追加" },
   );
   assert.equal(
@@ -442,7 +449,7 @@ test("dispatch feedback: a partial failure is delivered once without replaying o
   const f = fixture(t, "done");
   f.add({ kind: "protocol.rejected", thread: "coord", origin: "agent", reason: "not JSON" });
   const denied = f.run(
-    { kind: "thread.new", agent: "codex", title: "調査", brief: "確認" },
+    { kind: "thread.new", routeReason: "テスト", agent: "codex", title: "調査", brief: "確認" },
     { kind: "thread.send", thread: "t-99999999", text: "追加" },
   );
   const coord = f.view("coord");

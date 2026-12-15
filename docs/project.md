@@ -248,6 +248,7 @@ casm thread new demo codex --after t-0123abcd -- "..."   # 相手が review_read
   - 依頼時点で外部資料を参照したことがあるスレッドは、参照前の画像も hub が撮った画面もすべて自動添付から外します。外したときはレビュー担当にその旨を知らせます。調整役が `files` に画像を指定すると、指定した分だけを外部資料として渡せます。
   - 作業枝にコミットも未コミットの変更もないまま review_ready を報告したレビュー担当は、hub が報告を調整役に届けると同時に閉じます（`thread.closed` に `unchanged: true`）。verify はかけず、採否も付けないので、承認待ちや未納品の一覧には残りません。変更があれば、通常の作業枝と同じく検査と納品の流れに乗ります。
 - **振り分けと記録**: 調整役が `thread.new` で `agent` に `auto` を指定すると、hub がルーターを呼びます。`work` と `size` も指定してください。担当を直接指定した場合はルーターを呼びません。
+  - 調整役が担当を名指しする（`agent` に `auto` 以外を書く）ときは、選んだ根拠を `"routeReason":"実機での検証が要る"` のように 1 行（空白だけを除く 1〜200 文字）で書きます。書かない起票は受理せず、直し方を調整役に返します。理由は帳簿の `thread.requested` に残ります。利用枠の配分をルーターに寄せ、名指しの根拠を後から確かめられるようにするためです（利用者の判断。2026-12-15）。名指しなら `handoffFrom`・`after`・`"work":"review"` を付けた起票にも要ります。`auto` の起票、人が `casm thread new` で立てるスレッド、hub が移送などで立てるスレッドには影響しません。
   - hub は `project.json` の `router.command` を優先します。指定がなければ `$XDG_CONFIG_HOME/casm/router`（通常は `~/.config/casm/router`）を実行します。
   - どちらもシェルを介さずに起動します。標準入力には `{"v":1,"kind":"impl","size":"S","title":"例","agents":["claude","codex"]}` のような JSON が 1 行届きます。
   - 作業場所あり（`mode` が `read-only` でない）の依頼では、hub は `agents` を、その端末で書き込みを許せる担当に絞ってから渡します。判定には worker の起動時と同じ表（各 adapter の `writeConfined` のうち、その OS の `verifiedVersion` が入っているもの）を使います。`claude-cloud` はクラウド側の枝に書くので候補に残します。たとえば macOS では agy が外れます。絞った結果が空なら、ルーターを呼ばずに `defaultAgent` を使います。
