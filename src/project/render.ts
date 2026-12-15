@@ -11,6 +11,8 @@ import { COORD } from "./store.ts";
 import type { Event, ProjectConfig } from "./store.ts";
 import type { DiagnosticsResponse } from "./web/types.ts";
 import {
+  holdLabel,
+  holdSource,
   requestLabels,
   requestNext,
   coordinatorRejection,
@@ -147,7 +149,7 @@ export function inboxText(
         block && (view.state === "waiting" || view.undelivered.length) ? line(block.summary) : null,
         view.handedTo ? "引き継ぎ済み → " + line(view.handedTo) : null,
         view.closedFailed ? FAILED_CLOSE_LABEL : null,
-        view.deliveryHold ? line("納品前に本人が確認　" + (view.deliveryHold.reason ?? "")) : null,
+        view.deliveryHold ? line(holdLabel(view.deliveryHold)) : null,
         view.delivery
           ? line(view.delivery.label + (view.delivery.reason ? " " + view.delivery.reason : ""))
           : null,
@@ -196,7 +198,7 @@ export function threadListText(list: ThreadView[], project = "<プロジェク�
       const marks = [
         view.handedTo ? "引き継ぎ済み → " + line(view.handedTo) : null,
         view.closedFailed ? FAILED_CLOSE_LABEL : null,
-        view.deliveryHold ? line("納品前に本人が確認　" + (view.deliveryHold.reason ?? "")) : null,
+        view.deliveryHold ? line(holdLabel(view.deliveryHold)) : null,
         view.delivery
           ? line(view.delivery.label + (view.delivery.reason ? " " + view.delivery.reason : ""))
           : null,
@@ -278,8 +280,14 @@ function eventSummary(event: Event): string {
       return `${field("about")} ${field("card")}`;
     case "card.answered":
       return `${field("card")} ${field("option")}（${field("label")}）`;
+    case "delivery.hold.refused":
+      return "納品前確認の申請を拒否　" + field("reason");
     case "delivery.hold":
-      return (event.hold ? "納品前に本人が確認" : "納品前確認を解除") + "　" + field("reason");
+      return (
+        (event.hold ? "納品前確認（" + holdSource(event) + "）" : "納品前確認を解除") +
+        "　" +
+        field("reason")
+      );
     case "delivery.publishing":
       return "既定の枝への取り込みを開始";
     case "thread.reviewed":

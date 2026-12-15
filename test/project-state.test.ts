@@ -720,7 +720,11 @@ test("hold survives replay and a changed head until the person releases it", asy
   const events = [created(), finished(1), ev("delivery.gate", { reason: "古い理由" }, "hub")];
   const view = () => deriveThread([...events], T, () => record("done", ["done"]));
   events.push(ev("delivery.hold", { from: "coord", hold: true, reason: "画像" }));
-  assert.match(automaticBlock(view()) ?? "", /画像/);
+  assert.match(automaticBlock(view()) ?? "", /調整役が指定.*画像/);
+  events.push(ev("delivery.hold", { hold: true, reason: "画像" }, "human"));
+  assert.match(automaticBlock(view()) ?? "", /本人が指定.*画像/);
+  events.push(ev("delivery.hold", { from: T, hold: true, reason: "画像" }));
+  assert.match(automaticBlock(view()) ?? "", /スレッドからの申請.*画像/);
   events.push(ev("delivery.approved", {}, "human"));
   events.push(ev("delivery.progress", { stage: "review", invalidated: true }, "hub"));
   assert.equal(view().deliveryHold?.reason, "画像");
@@ -731,21 +735,71 @@ test("hold survives replay and a changed head until the person releases it", asy
   assert.ok(!deliveryGate(events, T));
 });
 
+test("worker hold is only available to worktree threads", async () => {
+  const { holdEvents } = await import("../src/project/hold.ts");
+  const worker = { origin: "agent" as const, from: T, casmId: "A", turn: 1 };
+  for (const mode of ["read-only", "cloud", "in-place"]) {
+    const events = [{ ...created(), mode }];
+    assert.throws(() => holdEvents(events, T, "確認", worker), /worktree/);
+  }
+});
+
+test("worker hold cannot replace a hold or undo a release", async () => {
+  const { holdEvents } = await import("../src/project/hold.ts");
+  const { automaticBlock } = await import("../src/project/derive.ts");
+  const worker = { origin: "agent" as const, from: T, casmId: "A", turn: 1 };
+  const coord = { ...worker, from: "coord" };
+  const creation: Event = { ...created(), mode: "worktree" };
+  for (const actor of [
+    { origin: "human" as const, proof: { assurance: "tty" as const } },
+    coord,
+    worker,
+  ]) {
+    const events: Event[] = [creation];
+    const apply = (who: typeof actor, reason: string) => {
+      const changes = holdEvents(events, T, reason, who);
+      for (const change of changes) events.push(ev(change.kind, change, change.origin));
+      return changes.map((change) => change.kind);
+    };
+    const view = () => deriveThread([...events], T, () => null);
+    assert.deepEqual(apply(actor, "元の理由"), ["delivery.hold"]);
+    const original = view().deliveryHold;
+    assert.ok(original);
+    assert.deepEqual(apply(worker, "上書き"), ["delivery.hold.refused"]);
+    assert.deepEqual(view().deliveryHold, original);
+    assert.equal(events.findLast((e) => e.kind === "delivery.hold")?.seq, original.seq);
+    events.push(ev("delivery.hold", { hold: false }, "human"));
+    assert.deepEqual(apply(worker, "再申請"), ["delivery.hold.refused"]);
+    assert.equal(view().deliveryHold, null);
+    assert.equal(automaticBlock(view()), undefined);
+    assert.deepEqual(apply(coord, "改めて指定"), ["delivery.hold"]);
+    assert.equal(view().deliveryHold?.from, "coord");
+  }
+});
+
 test("hold atomically releases only automatic approvals, up to publication", async () => {
   const { holdEvents } = await import("../src/project/hold.ts");
   const { approvedDelivery, pendingApprovals } = await import("../src/project/delivery-state.ts");
-  const actor = { origin: "agent" as const, casmId: "coordinator", turn: 1 };
-  const creation = created();
+  const actor = { origin: "agent" as const, from: "coord", casmId: "coordinator", turn: 1 };
+  const creation: Event = { ...created(), mode: "worktree" };
   const auto = ev("delivery.approved", { auto: true }, "hub");
   const events = [creation, auto, ev("delivery.progress", { stage: "checks" }, "hub")];
-  const changes = holdEvents(events, T, "確認", actor);
+  const worker = { ...actor, from: T, casmId: "worker" };
+  assert.throws(() => holdEvents(events, T, "確認", { ...worker, from: "t-12345678" }), /自分/);
+  assert.throws(() => holdEvents(events, T, undefined, worker), /理由/);
+  const changes = holdEvents(events, T, "確認", worker);
+  assert.equal(changes[0]?.from, T);
   const replay = [...events, ...changes.map((e) => ev(e.kind, e, e.origin))];
   assert.equal(approvedDelivery(replay, T), undefined);
   assert.equal(pendingApprovals(replay).size, 0);
   assert.equal(replay.at(-1)?.stage, "review");
   assert.equal(deriveThread(replay, T, () => null).deliveryHold?.reason, "確認");
-  const signed = [...replay, ev("delivery.approved", { plan: {} }, "human")];
+  const signed = [creation, ev("delivery.approved", { plan: {} }, "human")];
   assert.equal(holdEvents(signed, T, undefined, actor).length, 1);
+  assert.deepEqual(
+    holdEvents(signed, T, "確認", worker).map((e) => e.kind),
+    ["delivery.hold"],
+  );
   for (const marker of [
     ev("delivery.publishing", {}, "hub"),
     ev("delivery.progress", { stage: "merging" }, "hub"),

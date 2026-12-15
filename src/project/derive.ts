@@ -1,6 +1,6 @@
 // casm project: thread and card state, derived from the ledger and each thread's casm record.
 // Nothing here writes; the hub and the CLI act on what this returns.
-import { resolveWait, readNotice, threadDisplay, turnRejection } from "./thread-state.ts";
+import { holdLabel, resolveWait, readNotice, threadDisplay, turnRejection } from "./thread-state.ts";
 import { queueIndex } from "./queue-state.ts";
 import {
   approvedDelivery,
@@ -44,6 +44,7 @@ export const KNOWN = new Set([
   "policy.changed",
   "verify.changed",
   "delivery.hold",
+  "delivery.hold.refused",
   "delivery.publishing",
   "delivery.gate",
   "project.archived",
@@ -548,6 +549,7 @@ function baseView(
           seq: hold.seq,
           at: hold.at,
           origin: hold.origin,
+          ...(typeof hold.from === "string" && { from: hold.from }),
           reason: typeof hold.reason === "string" ? hold.reason : null,
         }
       : null,
@@ -600,8 +602,7 @@ export function deliveryGate(
 }
 
 export function automaticBlock(view: ThreadView) {
-  if (view.deliveryHold)
-    return "納品前に本人が確認" + (view.deliveryHold.reason ? "　" + view.deliveryHold.reason : "");
+  if (view.deliveryHold) return holdLabel(view.deliveryHold);
   if (view.cards.some(isBlocking)) return "未回答のカードがあります";
   if (view.cards.some(isOpen)) return "推奨で進めたカードが未確認です";
   if (view.undelivered.length) return pendingInputReason;

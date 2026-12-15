@@ -1,4 +1,4 @@
-import { holdReason, inheritHold } from "./hold.ts";
+import { holdReason, holdReleased, inheritHold } from "./hold.ts";
 import { requireHoldSupport } from "./runtime.ts";
 import type { Attachment } from "./types.ts";
 import { projectMessages } from "./queue-view.ts";
@@ -244,6 +244,8 @@ export async function newThread(
           reason: holdReason(options.holdReason),
           ...(coord ? { origin: "agent", from: COORD } : { origin: "human", assurance: "tty" }),
         });
+      } else if (options.holdFrom && holdReleased(events, options.holdFrom)) {
+        created.holdReleased = true;
       }
       return [
         created,

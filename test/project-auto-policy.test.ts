@@ -511,8 +511,98 @@ test("an undelivered message during automatic checks returns to review and rerou
   assert.equal(w.view().state, "done");
 });
 
-test("hold is coordinator-only in the protocol and cannot be removed by an agent", async () => {
+test("worker hold excludes its own reviewed delivery from auto and tells the coordinator", async (t) => {
+  const { deliverySummary } = await import("../src/project/coordinator.ts");
+  const w = await fixture(t, '@casm {"kind":"hold.request","reason":"配色を確認"}\n');
+  const policy = enableAuto(w);
+  const held = w.events().find((e) => e.kind === "delivery.hold")!;
+  assert.equal(held.origin, "agent");
+  assert.equal(held.from, w.thread);
+  assert.equal(held.thread, w.thread);
+  assert.equal(held.casmId, w.casmId);
+  assert.equal(w.view().deliveryHold?.from, w.thread);
+  assert.match(deliverySummary(w.dir, "demo"), /スレッドからの申請.*配色を確認/);
+  w.run();
+  append(w.dir, "demo", {
+    kind: "thread.reviewed",
+    thread: w.thread,
+    origin: "agent",
+    from: "coord",
+    head: readRecord(w.dir, w.casmId).worktree!.head,
+    checks: "確認済み",
+  });
+  w.run();
+  assert.equal(
+    w.events().some((e) => e.kind === "delivery.approved"),
+    false,
+  );
+  const decision = decisionsOf(w.events(), [w.view()], policy).items.find(
+    (i) => i.kind === "delivery",
+  );
+  assert.match(decision?.reason ?? "", /スレッドからの申請.*配色を確認/);
+});
+
+test("worker hold preserves a pending release and cannot block auto after release", async (t) => {
+  const { ingestLive } = await import("../src/project/ingest.ts");
+  const { recordHold } = await import("../src/project/hold.ts");
+  const w = await fixture(t);
+  enableAuto(w);
+  const held = recordHold(w.dir, "demo", w.thread, true, "本人の指定", { assurance: "tty" });
+  const signed = { seq: held.seq, projectId: readConfig(w.dir, "demo").projectId! };
+  const request = () => {
+    const record = readRecord(w.dir, w.casmId);
+    const line = '@casm {"kind":"hold.request","reason":"上書き"}';
+    assert.ok(ingestLive(w.dir, record, line, false, { bytes: 0, lines: 0 }, new Map()));
+    assert.equal(w.events().at(-1)?.kind, "delivery.hold.refused");
+  };
+  request();
+  assert.equal(w.view().deliveryHold?.seq, held.seq);
+  assert.equal(w.view().deliveryHold?.reason, "本人の指定");
+  recordHold(w.dir, "demo", w.thread, false, undefined, { assurance: "passkey" }, signed);
+  request();
+  assert.equal(w.view().deliveryHold, null);
+  w.run();
+  assert.equal(w.view().state, "done");
+});
+
+test("worker hold rejects explicit targets, impersonation and release without changing the hold", async (t) => {
+  const { ingestLive } = await import("../src/project/ingest.ts");
+  const w = await fixture(t, '@casm {"kind":"hold.request","reason":"画像"}\n');
+  const held = w.view().deliveryHold;
+  assert.ok(held);
+  const record = readRecord(w.dir, w.casmId);
+  const other = "t-12345678";
+  append(w.dir, "demo", {
+    kind: "thread.created",
+    origin: "hub",
+    thread: other,
+    awaitingBase: true,
+  });
+  for (const extra of [
+    { thread: other },
+    { thread: w.thread },
+    { from: "coord" },
+    { hold: false },
+    { off: true },
+    { kind: "delivery.hold", hold: false },
+  ]) {
+    const line = "@casm " + JSON.stringify({ kind: "hold.request", reason: "再確認", ...extra });
+    assert.ok(ingestLive(w.dir, record, line, false, { bytes: 0, lines: 0 }, new Map()));
+    assert.equal(w.events().at(-1)?.kind, "protocol.rejected");
+    assert.deepEqual(w.view().deliveryHold, held);
+  }
+  assert.equal(w.events().filter((e) => e.kind === "delivery.hold").length, 1);
+});
+
+test("worker hold requires a reason and thread.hold remains coordinator-only", async () => {
   const { check } = await import("../src/project/protocol.ts");
+  const self = { kind: "hold.request", reason: "画像" };
+  assert.deepEqual(check(self, "thread"), self);
+  for (const extra of [{ thread: "t-12345678" }, { hold: false }, { off: true }, { from: "coord" }])
+    assert.equal(typeof check({ ...self, ...extra }, "thread"), "string");
+  assert.equal(typeof check(self, "coordinator"), "string");
+  for (const reason of [undefined, "", "  ", "a\nb", "a".repeat(501)])
+    assert.equal(typeof check({ ...self, reason }, "thread"), "string");
   const request = { kind: "thread.hold", thread: "t-12345678", reason: "画像を確認" };
   assert.deepEqual(check(request, "coordinator"), request);
   assert.equal(typeof check(request, "thread"), "string");

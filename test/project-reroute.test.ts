@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { append, readEvents, readConfig } from "../src/project/store.ts";
 import { controlQueue } from "../src/project/reroute.ts";
-import { holdEvents, inheritHold, recordHold } from "../src/project/hold.ts";
+import { holdEvents, holdReleased, inheritHold, recordHold } from "../src/project/hold.ts";
 import type { Event } from "../src/project/store.ts";
 import { deliveryGate } from "../src/project/derive.ts";
 import { threadDisplay } from "../src/project/thread-state.ts";
@@ -266,12 +266,48 @@ test("inheritHold reads the source's latest hold and keeps whoever set it", () =
   assert.equal(byCoord?.from, "coord");
   assert.equal(byCoord?.reason, undefined);
   assert.equal(byCoord?.casmId, undefined);
+  const worker = ev({ origin: "agent", from: thread, hold: true, reason: "画面を確認" });
+  const byWorker = run([worker]);
+  assert.equal(byWorker?.origin, "agent");
+  assert.equal(byWorker?.from, thread);
+  assert.equal(byWorker?.reason, "画面を確認");
+  const moved = ev({ ...byWorker });
+  assert.equal(inheritHold([moved], "t-88888888", moved.thread)?.from, thread);
   assert.equal(run([human, off]), undefined);
   assert.equal(run([]), undefined);
   assert.equal(inheritHold([human], "t-99999999", undefined), undefined);
   // Another thread's later hold is not the source's.
   assert.equal(run([human, off, elsewhere]), undefined);
   assert.deepEqual(run([human, elsewhere])?.inheritedFrom, { thread, seq: human.seq });
+});
+
+test("a released hold prevents worker requests across repeated moves", () => {
+  const events: Event[] = [
+    { v: 1, seq: 1, at: "", kind: "delivery.hold", thread, origin: "human", hold: false },
+  ];
+  let source = thread;
+  for (const target of ["t-99999999", "t-88888888"]) {
+    assert.equal(holdReleased(events, target), false);
+    assert.equal(holdReleased(events, source), true);
+    events.push({
+      v: 1,
+      seq: events.length + 1,
+      at: "",
+      kind: "thread.created",
+      thread: target,
+      origin: "hub",
+      mode: "worktree",
+      holdReleased: holdReleased(events, source),
+    });
+    const worker = { origin: "agent" as const, from: target, casmId: "worker", turn: 1 };
+    const changes = holdEvents(events, target, "再申請", worker);
+    assert.deepEqual(
+      changes.map((e) => e.kind),
+      ["delivery.hold.refused"],
+    );
+    assert.match(String(changes[0]?.reason), /解除/);
+    source = target;
+  }
 });
 
 // The hold is read from the source when the new thread is created, not when the move is asked.
@@ -286,9 +322,12 @@ const spawned = (b: ReturnType<typeof setup>, requestSeq: number | null) => {
 const spawn = (b: ReturnType<typeof setup>) =>
   processRequests(b.dir, b.env, "demo", readConfig(b.dir, "demo"));
 const coordHold = (b: ReturnType<typeof setup>, reason: string) =>
-  holdEvents(b.events(), thread, reason, { origin: "agent", casmId: "c", turn: 1 }).forEach((e) =>
-    append(b.dir, "demo", e),
-  );
+  holdEvents(b.events(), thread, reason, {
+    origin: "agent",
+    from: "coord",
+    casmId: "c",
+    turn: 1,
+  }).forEach((e) => append(b.dir, "demo", e));
 
 test("a hold set after the reroute request reaches the new thread under the person's name", async (t) => {
   const b = setup();
@@ -317,6 +356,11 @@ test("a hold lifted after the reroute request is not carried over", async (t) =>
   const next = spawned(b, moved.requestSeq);
   assert.equal(next.view.deliveryHold, null);
   assert.equal(next.hold, undefined);
+  const target = next.view.thread;
+  const worker = { origin: "agent" as const, from: target, casmId: "worker", turn: 1 };
+  const changes = holdEvents(b.events(), target, "再申請", worker);
+  assert.deepEqual(changes.map((e) => e.kind), ["delivery.hold.refused"]);
+  assert.match(String(changes[0]?.reason), /解除/);
 });
 
 test("a reason changed after the reroute request is the one carried over", async (t) => {
@@ -371,7 +415,9 @@ test("a handoff takes the source's current hold, else keeps the coordinator's ow
   // Without a hold of its own, the handoff is not held once the source is lifted.
   const bare = request();
   assert.equal(await spawn(b), 1);
-  assert.equal(spawned(b, bare.seq).view.deliveryHold, null);
+  const third = spawned(b, bare.seq);
+  assert.equal(third.view.deliveryHold, null);
+  assert.equal(holdReleased(b.events(), third.view.thread), true);
   await settle(b.dir);
 });
 

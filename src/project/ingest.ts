@@ -463,13 +463,19 @@ function eventsFor(
         continue;
       }
     }
-    if (proto.kind === "thread.hold") {
+    if (proto.kind === "thread.hold" || proto.kind === "hold.request") {
       const binding = context.record.project!;
       try {
-        if (binding.thread !== COORD || binding.role !== "coordinator")
+        const self = proto.kind === "hold.request";
+        if (self) {
+          if (binding.role !== "thread" || binding.thread === COORD)
+            throw new Error("作業スレッド専用です");
+        } else if (binding.thread !== COORD || binding.role !== "coordinator")
           throw new Error("調整役専用です");
         requireHoldSupport(context.dir);
-        const changes = holdEvents(events, String(proto.thread), proto.reason, {
+        const target = self ? binding.thread : String(proto.thread);
+        const changes = holdEvents(events, target, proto.reason, {
+          from: binding.thread,
           origin: "agent",
           casmId: context.record.casmId,
           turn: context.turn,

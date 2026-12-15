@@ -1,3 +1,4 @@
+import { holdSource } from "../../thread-state.ts";
 import { useState } from "react";
 import { needsAction, shortReason } from "./model/diagnostics.ts";
 import { BookOpen, FolderOpen, ListTree } from "lucide-react";
@@ -89,7 +90,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
           {t.handedTo && <Badge tone="teal">引き継ぎ済み → {t.handedTo}</Badge>}
           {t.deliveryHold && t.state !== "done" && (
             <Badge tone="amber" className="whitespace-nowrap">
-              納品前確認
+              納品前確認（{holdSource(t.deliveryHold)}）
             </Badge>
           )}
           {label ? (

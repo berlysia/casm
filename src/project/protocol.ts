@@ -132,6 +132,7 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       effort: { type: "enum", values: ["low", "medium", "high", "xhigh", "max"], optional: true },
     },
   },
+  "hold.request": { roles: ["thread"], fields: { reason: { type: "text", min: 1, max: 500 } } },
   "thread.hold": {
     roles: ["coordinator"],
     fields: {
@@ -220,6 +221,7 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(head))) return "bad head";
     return String(checks).trim() ? null : "bad checks";
   },
+  "hold.request": (value) => (String(value.reason).trim() ? null : "bad reason"),
   "thread.close": (value) => (String(value.reason).trim() ? null : "bad reason"),
   progress: (value) => {
     const items = value.items;

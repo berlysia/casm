@@ -1,6 +1,17 @@
 import type { Event, ThreadState, ThreadView } from "./types.ts";
 import type { DiagnosticBlock, ThreadDisplay } from "./web/types.ts";
 
+export function holdSource(hold: { origin: Event["origin"]; from?: unknown }) {
+  if (hold.origin === "human") return "本人が指定";
+  return typeof hold.from === "string" && hold.from !== "coord"
+    ? "スレッドからの申請"
+    : "調整役が指定";
+}
+
+export function holdLabel(hold: NonNullable<ThreadView["deliveryHold"]>) {
+  return "納品前に本人が確認（" + holdSource(hold) + "）" + (hold.reason ? "　" + hold.reason : "");
+}
+
 // Threads awaiting the person come first, followed by active and finished work.
 export const STATE_LABELS: Record<ThreadState, string> = {
   blocked: "停止中",

@@ -43,7 +43,13 @@ export async function openScene(page: Page, path = "") {
   };
   const running = {
     ...thread(runningId, runningTitle, "working"),
-    deliveryHold: { seq: 12, at, origin: "agent" as const, reason: "画面を本人が確認してから納品" },
+    deliveryHold: {
+      seq: 12,
+      at,
+      from: runningId,
+      origin: "agent" as const,
+      reason: "画面を本人が確認してから納品",
+    },
     createdSeq: 3,
     requestSeq: 2,
     cards: [card(9, runningId, "比較の軸はどうしますか")],
@@ -105,6 +111,15 @@ export async function openScene(page: Page, path = "") {
       event(3, "thread.created", { thread: runningId, agent: "codex" }),
       event(10, "thread.base", { thread: runningId, targetRef: "refs/heads/main", origin: "hub" }),
       event(11, "thread.started", { thread: runningId, origin: "hub" }),
+      event(running.deliveryHold.seq, "delivery.hold", {
+        ...running.deliveryHold,
+        thread: runningId,
+        hold: true,
+      }),
+      event(13, "delivery.hold.refused", {
+        thread: runningId,
+        reason: "納品前確認はすでに指定されています",
+      }),
     ]),
   });
   await page.goto(workspace + path);
@@ -134,7 +149,8 @@ export const scenes: Scene[] = [
       if (width === 390) await page.getByRole("tab", { name: /スレッド一覧/ }).click();
       const list = page.getByRole("region", { name: "スレッド一覧" });
       const held = list.getByRole("link", { name: runningTitle });
-      await expect(held.getByText("納品前確認", { exact: true })).toBeInViewport(whole);
+      await expect(held.getByText("納品前確認（スレッドからの申請）", { exact: true }))
+        .toBeInViewport(whole);
       const waiting = list.getByRole("link", { name: waitingTitle });
       await expect(waiting).toBeVisible();
       await expect(waiting).not.toContainText("納品前確認");
@@ -149,8 +165,9 @@ export const scenes: Scene[] = [
     path: "/t/" + runningId,
     take: async (page) => {
       const pane = subPane(page);
+      await expect(pane.getByText(/申請を受け付けませんでした.*すでに指定/)).toBeVisible();
       await pane.getByRole("tab", { name: /^差分/ }).click();
-      await expect(pane.getByText("納品前確認を指定中")).toBeInViewport(whole);
+      await expect(pane.getByText("納品前確認を指定中（スレッドからの申請）")).toBeInViewport(whole);
       await expect(pane.getByText("画面を本人が確認してから納品")).toBeInViewport(whole);
       await expect(pane.getByRole("button", { name: /passkey で納品前確認を解除/ }))
         .toBeInViewport(whole);
@@ -188,7 +205,7 @@ export const scenes: Scene[] = [
     },
   },
   {
-    label: "1440px　出来事の行（以前は内部のイベント名）",
+    label: "1440px　作業開始と納品前確認の申請受理・拒否",
     width: 1440,
     height: 844,
     path: "/t/" + runningId,
@@ -198,7 +215,7 @@ export const scenes: Scene[] = [
     },
   },
   {
-    label: "390px　ヘッダーとタブ、出来事の行",
+    label: "390px　ヘッダーとタブ、納品前確認の申請受理・拒否",
     width: 390,
     height: 844,
     path: "/t/" + runningId,
@@ -246,7 +263,12 @@ async function showConversation(page: Page) {
 async function showEvents(page: Page) {
   await expect(subPane(page).getByText("作業を開始しました", { exact: true })).toBeVisible();
   await unroll(page, subPane(page));
-  for (const text of ["作業の起点を決めました: main", "作業を開始しました"])
+  for (const text of [
+    "作業の起点を決めました: main",
+    "作業を開始しました",
+    "納品前確認（スレッドからの申請）: 画面を本人が確認してから納品",
+    "納品前確認の申請を受け付けませんでした: 納品前確認はすでに指定されています",
+  ])
     await expect(subPane(page).getByText(text, { exact: true })).toBeInViewport(whole);
 }
 

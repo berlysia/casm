@@ -38,7 +38,7 @@ import { memoryHead } from "./memory.ts";
 import { route } from "./route.ts";
 import { handoffSummary } from "./handoff.ts";
 import { projectDiagnostics, unhandledRequests } from "./diagnostics.ts";
-import { requestLabels } from "./thread-state.ts";
+import { holdLabel, requestLabels } from "./thread-state.ts";
 import { outstandingLines } from "./delivery-state.ts";
 import { allThreads, newThread, recordLookup } from "./thread.ts";
 
@@ -80,7 +80,7 @@ export function deliverySummary(dir: string, project: string): string {
     ...handoffSummary(dir, project, events).map((line) => quote(line)),
     ...views.flatMap((v) =>
       v.deliveryHold && v.state !== "done"
-        ? [quote(v.thread + " 納品前に本人が確認　" + (v.deliveryHold.reason ?? ""))]
+        ? [quote(v.thread + " " + holdLabel(v.deliveryHold))]
         : [],
     ),
     ...views
