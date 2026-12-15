@@ -34,19 +34,96 @@ export function clearedDeliveryBlock(
   const turn = events.findLast((e) => e.thread === block.thread && e.kind === "turn.finished");
   return ready && !!turn && turn.seq > block.seq && turn.status === "done";
 }
+export function breaksSync(e: Event) {
+  return (
+    ["thread.target", "thread.base", "turn.finished"].includes(e.kind) ||
+    (e.kind === "delivery.progress" &&
+      (e.invalidated === true ||
+        e.mechanicalSync === false ||
+        ["conflict", "stopped", "integrated"].includes(String(e.stage))))
+  );
+}
+
+// Replay only hub receipts. The read model must never run git.
+export function reviewChains(events: Event[], quiet?: Set<number>) {
+  const chains = new Map<
+    string,
+    { review: Event; head: string; previous: string[]; failed?: boolean }
+  >();
+  const checks = new Map<number, unknown>();
+  for (const e of events) {
+    if (e.kind === "verify.started") checks.set(e.seq, e.commit);
+    const verification = e.kind === "verify.finished" || e.kind === "verify.skipped";
+    const id = verification ? e.about : e.thread;
+    if (typeof id !== "string") continue;
+    if (
+      e.kind === "thread.reviewed" &&
+      e.from === "coord" &&
+      typeof e.head === "string" &&
+      typeof e.checks === "string"
+    ) {
+      chains.set(id, { review: e, head: e.head, previous: [] });
+      continue;
+    }
+    const chain = chains.get(id);
+    if (!chain) continue;
+    if (breaksSync(e)) chains.delete(id);
+    else if (e.kind === "delivery.progress" && e.origin === "hub" && e.mechanicalSync === true) {
+      if (
+        chain.failed ||
+        chain.head !== e.syncedFrom ||
+        typeof e.syncedHead !== "string" ||
+        chain.previous.length >= 32
+      ) {
+        chains.delete(id);
+        continue;
+      }
+      chain.previous.push(chain.head);
+      chain.head = e.syncedHead;
+      if (e.stage === "review" && !e.reason) quiet?.add(e.seq);
+    } else if (
+      verification &&
+      chain.previous.length &&
+      chain.head === (e.kind === "verify.finished" ? checks.get(Number(e.started)) : e.commit)
+    ) {
+      if (e.kind === "verify.skipped" || e.ok === true) quiet?.add(e.seq);
+      else chain.failed = true;
+    }
+  }
+  return chains;
+}
+
 export function deliveryState(
   mine: Event[],
   record: SessionRecord | null,
   state: ThreadState,
   pending = true,
+  events = mine,
 ): DeliveryStatus | undefined {
   const delivery = stageOf(mine, record, state, pending);
   if (!delivery) return;
   const head = record?.worktree?.head ?? record?.cloud?.head;
   if (head) delivery.head = head;
   const last = mine.findLast((e) => e.kind === "thread.reviewed" && e.from === "coord");
-  if (head && last?.head === head && typeof last.checks === "string") {
-    delivery.review = { head, at: last.at, checks: last.checks };
+  const thread = last?.thread;
+  const chain =
+    thread && head
+      ? reviewChains(events.filter((e) => e.thread === thread || e.about === thread)).get(thread)
+      : undefined;
+  if (chain?.failed && chain.head === head && delivery.stage === "review" && !delivery.reason)
+    return { ...status("review", "取り込み後のホスト検査に失敗しました"), head: chain.head };
+  if (
+    head &&
+    chain &&
+    !chain.failed &&
+    chain.head === head &&
+    (!chain.previous.length || !pending)
+  ) {
+    delivery.review = { head, at: chain.review.at, checks: String(chain.review.checks) };
+    if (chain.previous.length) {
+      delivery.syncedHeads = chain.previous;
+      delivery.review.originalHead = chain.previous[0]!;
+    }
   } else if (delivery.stage === "review" && !delivery.reason) {
     delivery.owner = "調整役";
     delivery.label = last ? "未納品（再確認待ち）" : "未納品（調整役の確認待ち）";
