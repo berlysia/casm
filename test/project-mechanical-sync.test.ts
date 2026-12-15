@@ -11,10 +11,11 @@ import { mechanicalBaseSync, canMechanicalSync } from "../src/project/adopt.ts";
 import { append, setVerify, policyOf, readConfig } from "../src/project/store.ts";
 import { approvedDelivery } from "../src/project/delivery-state.ts";
 import { decisionsOf } from "../src/project/derive.ts";
-import { prepareDelivery } from "../src/project/delivery.ts";
+import { deliveryPlan, prepareDelivery } from "../src/project/delivery.ts";
 import { runHub } from "../src/project/hub.ts";
 import { recordHold } from "../src/project/hold.ts";
 import { newThread, threadView } from "../src/project/thread.ts";
+import type { DeliveryPlan } from "../src/project/types.ts";
 import { startVerifies, verifyOf } from "../src/project/verify.ts";
 import { createWebHandler } from "../src/project/web/server.ts";
 import { createEnrollToken } from "../src/project/web/credentials.ts";
@@ -122,6 +123,30 @@ function reviewed(w: Box, head: string) {
     checks: "ok",
   });
 }
+// A reviewed head is not integrated while it waits for approval. Exercise the review chain
+// through a sync the hub had already started, which it finishes on the next sweep.
+function recordSync(dir: string, thread: string, plan: DeliveryPlan, base: string) {
+  const casmId = threadView(dir, "demo", thread).casmId!;
+  const copy = readRecord(dir, casmId).copy;
+  append(dir, "demo", {
+    kind: "delivery.progress",
+    origin: "hub",
+    thread,
+    stage: "updating",
+    plan,
+    planId: plan.id,
+    base,
+    proposalDescription: copy?.head === plan.head ? copy.description : "",
+  });
+}
+function hubSync(w: Box, base: string) {
+  git(w.repo, "fetch", "origin", "trunk");
+  const plan = w.plan();
+  assert.equal(git(w.tree.path, "rev-parse", "HEAD"), plan.head, "preview must not integrate");
+  recordSync(w.dir, w.thread, plan, base);
+  w.run();
+  return w.plan();
+}
 function noCopy(w: Box) {
   const record = readRecord(w.dir, w.casmId);
   delete record.copy;
@@ -136,8 +161,7 @@ for (const success of [true, false])
     const config = setVerify(w.dir, "demo", {
       command: ["node", "-e", "process.exit(" + Number(!success) + ")"],
     });
-    w.advance("aaa");
-    const next = w.plan();
+    const next = hubSync(w, w.advance("aaa"));
     assert.equal(old.message?.subject, next.message?.subject);
     assert.deepEqual(w.view().delivery?.syncedHeads, [old.head]);
     assert.throws(() => w.approve(old.id));
@@ -245,10 +269,7 @@ for (const before of [false, true])
     const w = await fixture(t);
     const old = w.plan();
     reviewed(w, old.head);
-    if (!before) {
-      w.advance("extra");
-      w.plan();
-    }
+    if (!before) hubSync(w, w.advance("extra"));
     append(w.dir, "demo", {
       kind: "turn.finished",
       origin: "hub",
@@ -259,8 +280,7 @@ for (const before of [false, true])
     });
     if (before) {
       assert.equal(w.view().delivery?.review?.head, old.head);
-      w.advance("extra");
-      w.plan();
+      hubSync(w, w.advance("extra"));
     }
     assert.equal(w.view().delivery?.review, undefined);
     if (!before) assert.throws(() => w.approve(old.id));
@@ -373,8 +393,7 @@ test("external sync skips checks until approval and preserves the recommendation
   const config = setVerify(w.dir, "demo", { command: ["node", "-e", "process.exit(0)"] });
   const old = w.plan();
   reviewed(w, old.head);
-  w.advance("extra");
-  const next = w.plan();
+  const next = hubSync(w, w.advance("extra"));
   startVerifies(w.dir, w.env, "demo", config, [w.view()]);
   assert.equal(w.view().delivery?.review?.head, next.head);
   assert.equal(w.view().cards.length, 1);
@@ -490,7 +509,12 @@ for (const sameTree of [false, true])
       writeFileSync(join(repo, file), sameTree ? readFileSync(join(before.path, file)) : "other");
       git(repo, "add", file);
       git(repo, "commit", "-m", "advance main");
-      const plan = prepareDelivery(dir, "demo", thread, env);
+      const preview = prepareDelivery(dir, "demo", thread, env);
+      assert.equal(preview.head, before.head, "preview must not integrate");
+      recordSync(dir, thread, preview, git(repo, "rev-parse", "main"));
+      await runHub(dir, env, hubOnce);
+      await settle(dir);
+      const plan = deliveryPlan(dir, "demo", thread, env);
       assert.notEqual(plan.head, before.head);
       assert.equal(
         git(repo, "rev-parse", plan.head + "^{tree}") === git(repo, "rev-parse", "main^{tree}"),
