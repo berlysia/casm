@@ -2,6 +2,7 @@
 import type { SessionRecord } from "../state.ts";
 import type { Worktree } from "../worktree.ts";
 import { candidateDiff, mergeConflicts, missingUiImage } from "./adopt.ts";
+import { rejectionDetail } from "./thread-state.ts";
 import { approvedDelivery } from "./delivery-state.ts";
 import { git, hasOrigin, isSshLocked, latestBase, repoGit, resumeLocationProblem } from "./git.ts";
 import type { SshGate } from "./ssh-watch.ts";
@@ -83,7 +84,12 @@ export function reviewHook(
       e.turn === view.turns,
   );
   for (const event of rejected)
-    problems.push("指示行の拒否: " + String(event.reason).slice(0, 300));
+    problems.push(
+      "指示行の拒否: " +
+        String(event.reason).slice(0, 300) +
+        " — " +
+        rejectionDetail(String(event.reason)),
+    );
   if (tree && !tree.removed && !tree.error) {
     if (ssh?.blocked(thread)) return { kind: "wait" };
     try {

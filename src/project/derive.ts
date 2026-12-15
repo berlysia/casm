@@ -606,7 +606,9 @@ export function automaticBlock(view: ThreadView) {
   if (view.cards.some(isBlocking)) return "未回答のカードがあります";
   if (view.cards.some(isOpen)) return "推奨で進めたカードが未確認です";
   if (view.undelivered.length) return pendingInputReason;
-  if (view.rejected) return "プロトコル拒否があります";
+  // Any rejected line in the thread's history, even one corrected later, keeps it out.
+  if (view.rejected)
+    return "受理されなかった @casm 行（プロトコル拒否）があるため、自動では取り込みません。本人の承認で納品できます";
   if (view.directTainted) return "スレッドが直接外部を参照しました";
 }
 

@@ -2,13 +2,20 @@
 // Agent-written strings are quoted line by line with "> ", so no agent text can start a line with
 // the hub's own markers ("[casm hub]", "[seq").
 import { externalSender } from "./message-source.ts";
-import { threadDisplay, turnRejection, rejectionNotice } from "./thread-state.ts";
+import {
+  threadDisplay,
+  turnRejection,
+  turnRejectionLines,
+  rejectionNotice,
+  explainRejection,
+} from "./thread-state.ts";
 import { createHash } from "node:crypto";
 import { isUtf8 } from "node:buffer";
 import { mkdtempSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { atomicWrite, ensurePrivateSubdir, failure, type SessionRecord } from "../state.ts";
 import { filesOf, rasterMime, shelfBytes } from "./files.ts";
+import { handoffs } from "./handoff-links.ts";
 import { pendingProposals } from "./memory.ts";
 import { coordinatorRejection } from "./thread-state.ts";
 import { splitLines } from "./protocol.ts";
@@ -257,6 +264,8 @@ export function eventBody(
           .map((id) => views.get(id))
           .filter((v): v is ThreadView => v?.state === "blocked" && !v.undelivered.length)
       : [];
+    const links = handoffs(all);
+    const handed = targets.some((v) => links.get(v.thread)?.to);
     return {
       text: [
         head +
@@ -265,9 +274,22 @@ export function eventBody(
             ? "検査設定または方針が変わりました。"
             : "調整役を待つ報告が届いてから15分以上経ちました。"),
         "停止理由と現在の設定を照合し、条件がそろった担当だけを thread.send で再開してください。設定変更は個別の納品承認ではありません。対応済みなら何もしません。",
-        ...targets.map((v) =>
-          quote(v.thread + " 待ち先 " + v.waitFor + "　" + clip(v.reason ?? "", 300)),
-        ),
+        ...(handed
+          ? [
+              '引き継ぎ先がある担当は再開せず、引き継ぎ先が完了して成果を確かめたら {"kind":"thread.close","thread":"元","handedTo":"引き継ぎ先","reason":"受け取った成果"} で「引き継ぎ済み」として閉じてください。拒否されたら理由に添えた次の一手に従います。',
+            ]
+          : []),
+        ...targets.map((v) => {
+          const to = links.get(v.thread)?.to;
+          return quote(
+            v.thread +
+              " 待ち先 " +
+              v.waitFor +
+              (to ? "　引き継ぎ先 " + to : "") +
+              "　" +
+              clip(v.reason ?? "", 300),
+          );
+        }),
       ].join("\n"),
       tainted: targets.some((v) => v.tainted),
     };
@@ -375,7 +397,15 @@ export function eventBody(
   }
   if (event.kind === "protocol.rejected" && event.action === "thread.close")
     return {
-      text: head + " [casm hub] 閉じられませんでした。\n" + quote(String(event.reason)),
+      text:
+        head +
+        " [casm hub] 閉じられませんでした。\n" +
+        quote(
+          String(event.reason) +
+            (explainRejection(String(event.reason))
+              ? "\n" + explainRejection(String(event.reason))
+              : ""),
+        ),
       tainted: false,
     };
   if (event.kind === "protocol.rejected" && event.feedback === true)
@@ -456,6 +486,14 @@ export function wakeBody(
           e.kind === "feedback.limit" && e.casmId === receipt.casmId && e.turn === receipt.turn,
       ));
   const rejection = current?.turnRejection && rejectionNotice(current.turnRejection);
+  // Every line the thread wrote last turn that was not accepted, whatever state it ended in,
+  // unless the hub's review return already carries them.
+  const reviewReturned = events.some(
+    (e) => e.reviewReturn === true && e.casmId === current?.casmId && e.turn === current?.turns,
+  );
+  const rejectedLines =
+    current && thread !== COORD && !reviewReturned ? turnRejectionLines(all, current) : [];
+  const stoppedWithout = rejection && !current?.cards.some(isOpen);
   const tainted = parts.some((part) => part.tainted);
   const body = {
     text: [
@@ -467,8 +505,18 @@ export function wakeBody(
               : "[casm hub] 直前ターンは新しい指示を届けるために中断された。作業ツリーの変更は残っている。状態を確かめてから、指示に合わせて続けること。",
           ]
         : []),
-      ...(rejection && !current?.cards.some(isOpen)
+      ...(stoppedWithout && !rejectedLines.length
         ? ["[casm hub] 前回の停止時に未回答のカードはありません。" + rejection.text]
+        : []),
+      ...(rejectedLines.length
+        ? [
+            "[casm hub] " +
+              (stoppedWithout ? "前回の停止時に未回答のカードはありません。" : "") +
+              "前のターンの @casm 行のうち、次の " +
+              rejectedLines.length +
+              " 件は受理されませんでした。受理済みの行は繰り返さず、必要な行だけを直して出し直してください。\n" +
+              rejectedLines.map((text) => "- " + text).join("\n"),
+          ]
         : []),
       ...(receipt
         ? [

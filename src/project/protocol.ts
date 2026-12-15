@@ -218,11 +218,11 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
       : "bad waitFor";
   },
   "thread.reviewed": ({ head, checks }) => {
-    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(head))) return "bad head";
-    return String(checks).trim() ? null : "bad checks";
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(head))) return "bad head: full commit hash";
+    return String(checks).trim() ? null : "bad checks: blank";
   },
-  "hold.request": (value) => (String(value.reason).trim() ? null : "bad reason"),
-  "thread.close": (value) => (String(value.reason).trim() ? null : "bad reason"),
+  "hold.request": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),
+  "thread.close": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),
   progress: (value) => {
     const items = value.items;
     if (!Array.isArray(items) || items.length < 1 || items.length > 30) return "bad items";
@@ -233,7 +233,7 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
       const { text, status } = item as Record<string, unknown>;
       if (typeof text !== "string" || text.length < 1 || text.length > 200) return "bad items";
       const problem = textProblem(text, false);
-      if (problem !== null) return problem;
+      if (problem !== null) return problem + " in items";
       if (status !== "done" && status !== "doing" && status !== "todo") return "bad items";
     }
     return null;
@@ -250,7 +250,7 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
       if (typeof consequence !== "string" || consequence.length < 1 || consequence.length > 200)
         return "bad options";
       const problem = textProblem(label, false) ?? textProblem(consequence, false);
-      if (problem !== null) return problem;
+      if (problem !== null) return problem + " in options";
       if (HUB_MARKS.some((mark) => label.includes(mark))) return "label carries a hub mark";
     }
     const recommended = value.recommended;
@@ -287,14 +287,18 @@ function checkFields(record: Record<string, unknown>, kind: string, role: Role):
       if (field.optional) continue;
       return `missing ${name}`;
     }
+    // Each reason names the field and the rule it broke, so the writer can fix
+    // that part alone (thread-state.ts explainRejection turns it into Japanese).
     if (field.type === "enum") {
-      if (typeof raw !== "string" || !field.values.includes(raw)) return `bad ${name}`;
+      if (typeof raw !== "string" || !field.values.includes(raw))
+        return `bad ${name}: one of ${field.values.join("|")}`;
     } else if (field.type === "thread") {
-      if (typeof raw !== "string" || !/^t-[0-9a-f]{8}$/.test(raw)) return `bad ${name}`;
+      if (typeof raw !== "string" || !/^t-[0-9a-f]{8}$/.test(raw)) return `bad ${name}: thread id`;
     } else if (field.type === "slug") {
-      if (typeof raw !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(raw)) return `bad ${name}`;
+      if (typeof raw !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(raw))
+        return `bad ${name}: slug`;
     } else if (field.type === "boolean") {
-      if (typeof raw !== "boolean") return "bad " + name;
+      if (typeof raw !== "boolean") return `bad ${name}: boolean`;
     } else if (field.type === "seqs") {
       if (
         !Array.isArray(raw) ||
@@ -302,9 +306,9 @@ function checkFields(record: Record<string, unknown>, kind: string, role: Role):
         new Set(raw).size !== raw.length ||
         raw.some((n) => !Number.isSafeInteger(n) || n < 1)
       )
-        return "bad seqs";
+        return "bad seqs: positive integers";
     } else if (field.type === "seq") {
-      if (!Number.isSafeInteger(raw) || (raw as number) < 1) return `bad ${name}`;
+      if (!Number.isSafeInteger(raw) || (raw as number) < 1) return `bad ${name}: positive integer`;
     } else if (field.type === "paths") {
       if (
         !Array.isArray(raw) ||
@@ -318,7 +322,7 @@ function checkFields(record: Record<string, unknown>, kind: string, role: Role):
             p.split("/").some((part) => !part || part === "." || part === ".."),
         )
       )
-        return "bad paths";
+        return "bad paths: relative paths";
     } else if (field.type === "files") {
       if (
         !Array.isArray(raw) ||
@@ -326,7 +330,7 @@ function checkFields(record: Record<string, unknown>, kind: string, role: Role):
         new Set(raw).size !== raw.length ||
         raw.some((path) => typeof path !== "string" || !validShelfPath(path))
       )
-        return "bad files";
+        return `bad files: shelf paths (max ${MAX_ATTACHMENTS})`;
     } else if (field.type === "threads") {
       if (
         !Array.isArray(raw) ||
@@ -334,15 +338,16 @@ function checkFields(record: Record<string, unknown>, kind: string, role: Role):
         raw.length > 8 ||
         raw.some((id) => typeof id !== "string" || !/^t-[0-9a-f]{8}$/.test(id))
       )
-        return `bad ${name}`;
+        return `bad ${name}: thread ids (1-8)`;
     } else {
-      if (typeof raw !== "string") return `bad ${name}`;
+      if (typeof raw !== "string") return `bad ${name}: not a string`;
       const size = field.bytes === true ? Buffer.byteLength(raw, "utf8") : raw.length;
       if (kind === "ask" && name === "question" && (size < field.min || size > field.max))
         return `question length ${size} (${field.min}-${field.max})`;
-      if (size < field.min || size > field.max) return `bad ${name}`;
+      if (size < field.min || size > field.max)
+        return `bad ${name}: ${field.bytes === true ? `${size} bytes` : `length ${size}`} (${field.min}-${field.max})`;
       const problem = textProblem(raw, field.newline === true);
-      if (problem !== null) return problem;
+      if (problem !== null) return `${problem} in ${name}`;
     }
   }
   const extra = extras[kind];
