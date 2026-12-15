@@ -1,3 +1,4 @@
+// Host checks run one at a time so that a crowded host does not fail tests that rely on timing.
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
