@@ -47,7 +47,8 @@ casm project verify casm-ui -- /bin/sh -ec 'pnpm install --frozen-lockfile && no
 
 ## 撮る画面を足す
 
-- 入口は `test/web-ui/verify-shot.ts` です。同じフォルダーの `*-scenes.ts` を名前順にすべて撮り、複数あれば縮小せず縦に並べます。
+- 入口は `test/web-ui/verify-shot.ts` です。同じフォルダーの `*-scenes.ts` を名前順にすべて撮り、複数あれば縮小せず縦に並べて、それぞれの上にファイル名を書きます。
+- hub が受け取る画像は 1 枚 8 MiB までです。場面がすべて収まらないときは、既定の枝（`origin/main` など）から変わった `*-scenes.ts` を先頭に置き、残りは名前順に収まる分だけ載せます。載せなかった場面の名前は画像の末尾と検査ログに出ます。載せなかった場面もテストは実行します。並べ方は `test/web-ui/verify-sheet.ts` にあります。
 - 画面を足すときは、`sceneSheet(browser)` を公開する `*-scenes.ts` を追加します。Playwright の Browser を受け取り、PNG の Buffer を返す関数です。試験用のデータだけを使います。
 - 並行する枝の衝突を避けるため、入口はどの枝でも同じ内容に保ちます。
 - 場面が 1 つもなければ失敗します。`--screenshot` は画像がないと検査に通らないためです。
@@ -65,5 +66,5 @@ casm project verify casm-ui -- /bin/sh -ec 'pnpm install --frozen-lockfile && no
 ## 最初の実行で確かめること
 
 - 1800 秒に収まるか。全体の所要時間は測っていません。`node --test` の対象のうち `project-hub`・`project-review-thread`・`web-push`・`project-web-notify` の 4 本は、手元でまとめて約 11 秒でした（`project-hub` が約 10 秒で、ほかは並行して終わります）。
-- PNG が上限の 8 MiB に収まり、文字を読めるか。
+- 文字を読めるか。PNG は上限の 8 MiB に収まるよう、載せる場面を選びます。
 - 対象の画面テストが Chromium で通るか。
