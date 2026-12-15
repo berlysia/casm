@@ -268,7 +268,7 @@ export function returnWork(
     "\n" +
     reason +
     (conflict
-      ? "。担当に git merge を頼まず、取り込み先との差分を確認し、必要な修正を thread.send で伝えてください。"
+      ? "。停止理由と取り込み先との差分を確認し、必要な対応を thread.send で伝えてください。"
       : "");
   if (attempts >= 2)
     return stop(conflict ? "衝突の自動展開は2回までです" : "通常の自動差し戻しは2回までです");

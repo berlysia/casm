@@ -413,7 +413,9 @@ test("a review return prepares a local conflict only for the checked snapshot", 
     { ...ordinary, seq: 2 },
   ];
   const both = [...oldConflict, { ...ordinary, seq: 3, reviewConflict: true }];
-  assert.match(String(finalize({}, both)[0]?.reviewIssue), /衝突の自動展開は2回/);
+  const stopped = String(finalize({}, both)[0]?.reviewIssue);
+  assert.match(stopped, /衝突の自動展開は2回.*停止理由と取り込み先との差分/);
+  assert.doesNotMatch(stopped, /git merge を頼まず/);
   const verifyFailure = { kind: "return", reason: "verify 失敗" } as const;
   const retry = (events: Event[]) =>
     reviewEvents(verifyFailure, report, events, view, config, record, process.env)[0]!;
