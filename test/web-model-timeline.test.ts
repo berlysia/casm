@@ -550,6 +550,11 @@ test("events that had no wording now say what happened", () => {
   );
   assert.equal(text("delivery.progress", { stage: "later" }), "納品の状況　状況を更新");
   assert.equal(text("delivery.approved", { auto: true }), "納品を自動で承認しました");
+  assert.equal(
+    text("delivery.deferred", { reason: "未配達の入力があるため、届いてから衝突を展開します" }),
+    "既定の枝との衝突の展開を見送っています: 未配達の入力があるため、届いてから衝突を展開します",
+  );
+  assert.ok(KNOWN.has("delivery.deferred"));
 });
 
 test("a thread's birth appears once in the coordinator pane, as its own row", () => {
