@@ -179,7 +179,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   web status [--json] | web restart   (restart: person only)
   hub run [--project <p>] [--once] [--max-concurrent <n>] [--max-human <n>] [--max-coordinators <n>]
   hub status [--json] | hub restart   (restart: person only)
-  upgrade [--no-pull]   (person only; pull, install, build, then restart a running web and hub on the new code)
+  upgrade [--no-pull | --rollback]   (person only; pull, install, build, then restart a running web and hub on the new code)
   coordinator renew <project>   (person only)
   coordinator set <project> --agent claude|codex|agy [--model <m>] [--effort <e>]   (person only)
   memory read <project> [<topic>]
@@ -383,10 +383,10 @@ ${START}
   upgrade: `casm upgrade — casm を更新し、動いている web と hub を新しいコードで再起動する（本人のみ）
 
 使い方:
-  casm upgrade [--no-pull]
+  casm upgrade [--no-pull | --rollback]
 
   casm を動かしている clone で次を順に実行する。途中で失敗したらそこで止まり、再起動はしない。
-    1. git pull --ff-only（--no-pull で省く。chezmoi apply が clone を更新した後など）
+    1. 変更のない main で origin/main を取得し、早送りする（更新済みなら --no-pull で省く）
     2. pnpm install --frozen-lockfile
     3. pnpm run build:web
     4. 動いている web と hub のうち、古いコードで動いているものを再起動する
@@ -395,7 +395,9 @@ ${START}
   hub を再起動しても動いているターンは切れない（エージェントは hub と別に動き、hub は起こしかけの
   ターンを渡し終えてから止まる）。
   結果は標準出力に JSON で出す（web・hub それぞれ restarted / current / stopped / failed）。
-  再起動に失敗したものがあると終了コード 4。
+  再起動後に稼働とコードの一致を確認する。失敗したものがあると終了コード 4。
+  --rollback は保存した直前の版に戻し、同じビルドと再起動を行う。
+  作業中の変更がある場合や帳簿の互換性を確認できない場合は復旧を中止する。
 
 例:
   casm upgrade
@@ -1136,10 +1138,16 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
   },
   upgrade: async (args) => {
     if (wantsHelp(args)) return help("upgrade");
-    const parsed = parse(args, [], ["--no-pull"]);
-    positionals(parsed, 0, "casm upgrade [--no-pull]");
+    const parsed = parse(args, [], ["--no-pull", "--rollback"]);
+    positionals(parsed, 0, "casm upgrade [--no-pull | --rollback]");
     requireHuman(process.env, tty(), "upgrade");
-    const result = await upgrade(ensureState(), { pull: !parsed.flags.has("--no-pull") });
+    const rollback = parsed.flags.has("--rollback");
+    if (rollback && parsed.flags.has("--no-pull"))
+      throw failure(2, "--rollback と --no-pull は併用できません");
+    const result = await upgrade(ensureState(), {
+      pull: !rollback && !parsed.flags.has("--no-pull"),
+      rollback,
+    });
     json(result);
     return result.web.state === "failed" || result.hub.state === "failed" ? 4 : 0;
   },

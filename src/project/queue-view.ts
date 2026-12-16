@@ -86,7 +86,11 @@ export function projectMessages(dir: string, project: string, all: Event[], look
   }
   function messages(v: ThreadView) {
     views.set(v.thread, v);
-    return { ...v, undelivered: v.undelivered.map((e) => (e.kind === "message" ? message(e) : e)) };
+    return {
+      ...v,
+      undelivered: v.undelivered.map((e) => (e.kind === "message" ? message(e) : e)),
+      ...(v.notices && { notices: v.notices.map(message) }),
+    };
   }
   return { view, message, messages, index };
 }

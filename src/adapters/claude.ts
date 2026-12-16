@@ -109,9 +109,20 @@ export const claude: Adapter = {
     if (value.type === "assistant" && Array.isArray(value.message?.content))
       for (const block of value.message.content) {
         if (block?.type === "tool_use" && typeof block.name === "string")
-          event.toolUses.push({ name: block.name, input: block.input });
+          event.toolUses.push({
+            name: block.name,
+            input: block.input,
+            ...(typeof block.id === "string" && { id: block.id }),
+          });
         if (block?.type === "text" && typeof block.text === "string") event.texts.push(block.text);
       }
+    if (value.type === "user" && Array.isArray(value.message?.content))
+      for (const block of value.message.content)
+        if (block?.type === "tool_result" && typeof block.tool_use_id === "string")
+          (event.toolResults ??= []).push({
+            id: block.tool_use_id,
+            error: block.is_error === true,
+          });
     return event;
   },
 };
@@ -122,7 +133,15 @@ type StreamLine = {
   session_id?: string;
   tools?: unknown[];
   message?: {
-    content?: { type?: string; name?: string; input?: unknown; text?: string }[];
+    content?: {
+      type?: string;
+      id?: string;
+      name?: string;
+      input?: unknown;
+      text?: string;
+      tool_use_id?: string;
+      is_error?: boolean;
+    }[];
     usage?: {
       input_tokens?: number;
       cache_read_input_tokens?: number;

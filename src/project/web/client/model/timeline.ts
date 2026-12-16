@@ -1,4 +1,4 @@
-import { externalSender } from "../../../message-source.ts";
+import { externalSender, isNotice } from "../../../message-source.ts";
 import {
   holdSource,
   coordinatorRejection,
@@ -223,7 +223,7 @@ function isQueueMessage(event: Event): event is QueueMessage {
   return event.kind === "message" && typeof event.canWithdraw === "boolean";
 }
 
-function messageItem(event: Event, pending: ReadonlySet<number>): ConversationItem {
+function messageItem(event: Event, pending: ReadonlySet<number>, closed = false): ConversationItem {
   if (event.deliveryState === "withdrawn")
     return {
       ...logItem(event),
@@ -235,6 +235,12 @@ function messageItem(event: Event, pending: ReadonlySet<number>): ConversationIt
   const undelivered = isQueueMessage(event)
     ? event.deliveryState === "queued"
     : pending.has(event.seq);
+  if (isNotice(event)) {
+    const status = undelivered || event.deliveryState === "redelivering"
+      ? closed ? "（未読のまま終了）" : "（次の再開時に配達・納品は止めません）"
+      : "";
+    return message(event, "調整役からの参考連絡" + status, "left", "relay");
+  }
   if (event.origin === "human") return message(event, "あなた", "right", null, undelivered);
   if (event.origin === "agent" && event.vouched === true)
     return message(event, externalSender(event.from), "right", "proxy", undelivered);
@@ -504,10 +510,27 @@ function coordinatorEvent(
       const action = { kind: "thread", thread, label: name } as const;
       if (event.kind === "verify.skipped")
         return divider(event, `${name} の確認は未実行`, "failed", action);
-      if (event.ok === true) return divider(event, `${name} の確認 通過`, "ok", action);
+      // A retried run says so, so a pass after a failure is never read as the first result.
+      const again = typeof event.retry === "number" ? "（やり直し）" : "";
+      if (event.ok === true)
+        return divider(event, `${name} の確認${again} 通過`, "ok", action);
       const exit = event.exitCode == null ? "" : `（exit ${event.exitCode}）`;
-      const text = `${name} の確認 失敗${exit}${reasonSuffix(event)}`;
+      const text = `${name} の確認${again} 失敗${exit}${reasonSuffix(event)}`;
       return divider(event, text, "failed", action);
+    }
+    case "verify.retry": {
+      const thread = String(event.about);
+      const name = owners.get(thread)?.title || thread;
+      const id = event.commit;
+      const commit = typeof id === "string" ? `（${id.slice(0, 8)}）` : "";
+      // The failure it repeats is the result just above; the reason says why it may be a fluke.
+      // No thread link: a linked divider is a one-line row that shrinks the name and lets a long
+      // reason run under the time. This plain one wraps, and the result rows still link.
+      return divider(
+        event,
+        `${name} の確認を、調整役が同じコミット${commit}でやり直します（前回は失敗）${reasonSuffix(event)}`,
+        "pending",
+      );
     }
     case "verify.started":
     case "verify.waiting":
@@ -646,7 +669,7 @@ function threadEvent(
       return items;
     }
     case "message":
-      return [messageItem(event, pending)];
+      return [messageItem(event, pending, view.state === "done")];
     case "post":
     case "reply":
       return [message(event, agentName)];
@@ -722,6 +745,7 @@ export function threadTimeline(
   showDetail = false,
 ): Conversation {
   const pending = new Set((view.undelivered ?? []).map((e) => e.seq));
+  for (const notice of view.notices ?? []) pending.add(notice.seq);
   const cards = new Map((view.cards ?? []).map((card) => [card.card, card]));
   const items = (Array.isArray(events) ? events : []).flatMap((e) =>
     threadEvent(e, view, cards, pending),

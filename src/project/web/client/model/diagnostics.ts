@@ -193,6 +193,7 @@ export function diagnosticFor(
     !!known?.display &&
     ((known.display.state === "awaiting_answer") !== (current.state === "awaiting_answer") ||
       known.display.answer !== current.answer ||
+      known.undelivered.total !== view.undelivered.length ||
       ((known.display.passiveWait || current.passiveWait || known.display.read || current.read) &&
         (known.display.state !== current.state || known.display.summary !== current.summary)) ||
       (known.display.state === "no_question") !== (current.state === "no_question") ||

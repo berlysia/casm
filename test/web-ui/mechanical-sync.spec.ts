@@ -1,13 +1,6 @@
+// CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 import { test } from "@playwright/test";
 import { showInheritedPreview, widths } from "./mechanical-sync-scenes.ts";
-
-test.use({
-  browserName: process.env.CASM_TEST_CHROMIUM ? "chromium" : "firefox",
-  launchOptions:
-    !process.env.CASM_TEST_CHROMIUM && process.env.FIREFOX_BIN
-      ? { executablePath: process.env.FIREFOX_BIN }
-      : {},
-});
 
 for (const width of widths)
   for (const screen of ["decisions", "thread"] as const)
