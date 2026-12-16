@@ -4,6 +4,7 @@ import { renderMermaid } from "./mermaid.ts";
 import cjk from "marked-cjk-friendly";
 import { lazy, useLayoutEffect, useRef } from "react";
 import { isMarkdownLinkAllowed, splitIds } from "./model/text.ts";
+import type { IdBadge } from "./model/links.ts";
 
 const marked = new Marked({ gfm: true, breaks: true }, cjk());
 const tags =
@@ -31,9 +32,23 @@ class MarkdownRenderer extends Renderer {
   }
 }
 
-// A known id becomes a button: `open` marks a question still waiting for the person.
-export type IdLink = { label: string; open?: boolean; go: () => void };
+// A known id becomes a button: `open` marks a question still waiting for the person. `badge`
+// shows beside the id where what it names stands now, read from the ledger.
+export type IdLink = { label: string; open?: boolean; badge?: IdBadge; go: () => void };
 export type LinkId = (id: string) => IdLink | null;
+
+function badgeElement(badge: IdBadge): HTMLElement {
+  const element = document.createElement("span");
+  element.className = `id-badge is-${badge.tone}`;
+  element.textContent = badge.text;
+  if (badge.detail) {
+    const detail = document.createElement("span");
+    detail.className = "id-badge-detail";
+    detail.textContent = ` ${badge.detail}`;
+    element.append(detail);
+  }
+  return element;
+}
 
 function keepIdsWhole(fragment: DocumentFragment, linkId?: LinkId) {
   const walker = document.createTreeWalker(fragment, NodeFilter.SHOW_TEXT);
@@ -46,8 +61,8 @@ function keepIdsWhole(fragment: DocumentFragment, linkId?: LinkId) {
     // Code spans and links keep their text; only prose ids open what they name.
     const plain = !node.parentElement?.closest("code, a, button");
     node.replaceWith(
-      ...splitIds(node.data).map((part, i) => {
-        if (i % 2 === 0) return part;
+      ...splitIds(node.data).flatMap((part, i): (string | HTMLElement)[] => {
+        if (i % 2 === 0) return [part];
         const link = plain ? linkId?.(part) : null;
         const id = document.createElement(link ? "button" : "span");
         id.className = "id-text";
@@ -59,7 +74,7 @@ function keepIdsWhole(fragment: DocumentFragment, linkId?: LinkId) {
           id.setAttribute("aria-label", `${part}　${link.label}`);
           id.addEventListener("click", link.go);
         }
-        return id;
+        return link?.badge ? [id, badgeElement(link.badge)] : [id];
       }),
     );
   }
