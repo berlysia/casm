@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { effectiveAccess, workerEnv } from "../src/board.ts";
 import { normalizedEnv, requestEnv, stripWorkerEnv } from "../src/env.ts";
+import { currentDepth } from "../src/state.ts";
 import { agyEnv, withoutSecrets } from "../src/profile.ts";
 import { agentMarked, isHuman, vouchedBySession } from "../src/project/human.ts";
 
@@ -36,6 +37,29 @@ test("old workers, empty aliases and conflicting settings normalize idempotently
     CASM_TEST_CHROMIUM: "1",
   });
   assert.deepEqual(normalizedEnv(env), env);
+});
+
+test("depth uses the stricter value in both orders and rejects masked invalid values", () => {
+  for (const [a, b] of [["CASM_", "PEDUM_"], ["PEDUM_", "CASM_"]] as const) {
+    const mixed = {
+      [a + "DEPTH"]: "2",
+      [b + "DEPTH"]: "1",
+      [a + "MAX_DEPTH"]: "3",
+      [b + "MAX_DEPTH"]: "0",
+    };
+    assert.equal(currentDepth(mixed), 2);
+    const env = normalizedEnv(mixed);
+    const child = requestEnv(mixed, 3, "claude:x");
+    for (const prefix of [a, b]) {
+      assert.equal(env[prefix + "DEPTH"], "2");
+      assert.equal(env[prefix + "MAX_DEPTH"], "0");
+      assert.equal(child[prefix + "MAX_DEPTH"], "0");
+    }
+    for (const key of ["DEPTH", "MAX_DEPTH"]) {
+      for (const bad of ["-1", "abc", "0.5", "9007199254740992"])
+        assert.throws(() => normalizedEnv({ ...mixed, [a + key]: bad }), { exitCode: 6 });
+    }
+  }
 });
 
 test("taint survives either spelling and board limits cannot be widened or masked", () => {

@@ -46,15 +46,47 @@ test(
       const resumed = box.logs()[1]!;
       assert.equal(resumed.args[1], "resume");
       assert.equal(resumed.pedum.self, resumed.self);
-      assert.equal(resumed.pedum.parent, "claude:new");
-      assert.equal(resumed.parent, "claude:new");
-      assert.equal(resumed.depth, "1");
-      assert.equal(resumed.pedum.depth, "1");
+      assert.equal(resumed.pedum.parent, "codex:parent");
+      assert.equal(resumed.parent, "codex:parent");
+      assert.equal(resumed.depth, "2");
+      assert.equal(resumed.pedum.depth, "2");
     } finally {
       box.cleanup();
     }
   },
 );
+test("an old launcher between new workers cannot enable a third generation", async (t) => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  await start({ agent: "claude", prompt: "first", cwd: box.root }, box.env, box.dir);
+  const first = box.logs()[0]!;
+  // Simulate the pre-PR launcher: it overwrites only CASM_* in the inherited environment.
+  const child = {
+    ...box.env,
+    PEDUM_SELF: first.pedum.self,
+    PEDUM_DEPTH: first.pedum.depth,
+    CASM_PARENT: first.self,
+    CASM_SELF: "codex:second",
+    CASM_DEPTH: "2",
+  };
+  const who = await cli(child, ["whoami"]);
+  assert.equal(who.code, 0, who.stderr);
+  assert.match(who.stdout, /codex:second/);
+  const spawn = ["spawn", "claude", "--read-only", "--", "third"];
+  const grandchild = await cli(child, spawn);
+  assert.equal(grandchild.code, 6, grandchild.stderr);
+  assert.match(grandchild.stderr, /CASM_DEPTH 2 >= CASM_MAX_DEPTH 2/);
+  for (const limits of [
+    { CASM_MAX_DEPTH: "2", PEDUM_MAX_DEPTH: "3" },
+    { CASM_MAX_DEPTH: "3", PEDUM_MAX_DEPTH: "2" },
+    { CASM_MAX_DEPTH: "bad", PEDUM_MAX_DEPTH: "3" },
+  ]) {
+    const result = await cli({ ...child, ...limits }, spawn);
+    assert.equal(result.code, 6, result.stderr);
+  }
+  assert.equal(box.logs().length, 1);
+});
+
 test("background wait resolves native alias and preserves record", { timeout: 20000 }, async () => {
   const box = sandbox({ FAKE_DELAY_MS: "40" });
   try {

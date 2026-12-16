@@ -3,7 +3,7 @@
 // `.casm/<casmId>/turn-<k>.json` to a claude/* branch. `casm __cloud-turn` is the child the
 // supervisor runs for one turn: it creates the session (or sends the message), then polls the
 // remote, and reports what it saw as JSON lines. It never writes the record; the supervisor owns it.
-import { setPair } from "./env.ts";
+import { setPair, workerValue } from "./env.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, mkdirSync } from "node:fs";
 import { delimiter, join } from "node:path";
@@ -357,9 +357,9 @@ async function poll(job: CloudJob, remote: string, seen: Record<string, string>)
 }
 
 export async function cloudTurn(env: NodeJS.ProcessEnv = process.env): Promise<void> {
-  const job = JSON.parse(env.PEDUM_CLOUD_JOB || env.CASM_CLOUD_JOB || "null") as CloudJob | null;
+  const job = JSON.parse(workerValue(env, "CLOUD_JOB") ?? "null") as CloudJob | null;
   if (job === null) throw new Error("CASM_CLOUD_JOB is not set");
-  const prompt = env.PEDUM_CLOUD_PROMPT || env.CASM_CLOUD_PROMPT || "";
+  const prompt = workerValue(env, "CLOUD_PROMPT") ?? "";
   let remote = job.remote;
   let seen = job.seenHeads;
   if (job.op === "create") {

@@ -1,3 +1,4 @@
+import { workerValue } from "./env.ts";
 import { parseHandle, validId } from "./handle.ts";
 import { currentDepth } from "./state.ts";
 
@@ -10,7 +11,7 @@ const ENV_CLUES: readonly [key: string, agent: string][] = [
 ];
 
 export function whoami(env: NodeJS.ProcessEnv = process.env): string | null {
-  const self = env.PEDUM_SELF || env.CASM_SELF;
+  const self = workerValue(env, "SELF");
   if (self !== undefined && self !== "") {
     parseHandle(self);
     return self;

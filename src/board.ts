@@ -2,7 +2,7 @@
 // Workers run inside each CLI's sandbox and cannot write ~/.local/share/agent-board, so the
 // supervisor (outside the sandbox) relays their "@agent-board {...}" lines with `agent-board relay`
 // and decides the trust tier from what it saw, never from the worker's own claim.
-import { boardCeiling, narrower, setPair } from "./env.ts";
+import { boardCeiling, narrower, setPair, workerValue } from "./env.ts";
 import { execFile, execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -57,7 +57,7 @@ export function noBoard(): BoardState {
 }
 
 function parentRecord(dir: string, env: NodeJS.ProcessEnv): SessionRecord | null {
-  const self = env.PEDUM_SELF || env.CASM_SELF;
+  const self = workerValue(env, "SELF");
   return self ? findRecord(dir, self) : null;
 }
 // The ceiling is the narrowest of the request, CASM_BOARD_ACCESS and the parent worker's record.
@@ -70,7 +70,7 @@ export function effectiveAccess(
   let access = requested;
   const ceiling = boardCeiling(env);
   if (ceiling) access = narrower(access, ceiling);
-  if (env.PEDUM_SELF || env.CASM_SELF) {
+  if (workerValue(env, "SELF")) {
     const parent = parentRecord(dir, env);
     access = narrower(access, parent?.board?.access ?? "none");
   }
@@ -133,7 +133,7 @@ export function resolveBoard(
   env: NodeJS.ProcessEnv,
   cwd: string,
 ): { id: string; callerTainted: boolean } {
-  let id = env.PEDUM_BOARD || env.CASM_BOARD || env.AGENT_BOARD;
+  let id = workerValue(env, "BOARD") || env.AGENT_BOARD;
   try {
     if (!id) id = callSync(["id"], env, cwd).trim();
   } catch (error) {
@@ -152,7 +152,7 @@ export function resolveBoard(
 
 // Whether the parent worker (CASM_SELF) carries a taint into a new or resumed child.
 export function inheritedTaint(env: NodeJS.ProcessEnv, dir: string): boolean {
-  const self = env.PEDUM_SELF || env.CASM_SELF;
+  const self = workerValue(env, "SELF");
   if (!self) return false;
   const parsed = parseHandle(self);
   if ("kind" in parsed || parsed.agent === "codex") return true;

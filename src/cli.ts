@@ -773,7 +773,7 @@ if (import.meta.main) {
     normalizeEnv(process.env);
   } catch (error) {
     process.stderr.write(`casm: ${errorMessage(error as Error)}\n`);
-    process.exit(2);
+    process.exit(error instanceof Error && "exitCode" in error && error.exitCode === 6 ? 6 : 2);
   }
   if (process.argv[2] === "_worker" && process.send !== undefined) {
     process.once("message", async () => {

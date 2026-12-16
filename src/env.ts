@@ -1,4 +1,4 @@
-import { failure } from "./state.ts";
+import { depthSetting, failure } from "./state.ts";
 
 export const accesses = ["rw", "write", "none"] as const;
 export type BoardAccess = (typeof accesses)[number];
@@ -85,10 +85,21 @@ export function setPair(env: NodeJS.ProcessEnv, key: string, value?: string): vo
   }
 }
 
+// Only CASM_ is refreshed at an old worker boundary. The identity and board
+// must refer to the same generation as the worker record used for permission checks.
+export function workerValue(env: NodeJS.ProcessEnv, key: string): string | undefined {
+  return env["CASM_" + key] || env["PEDUM_" + key] || undefined;
+}
+
 export function normalizeEnv(env: NodeJS.ProcessEnv): void {
   const limit = boardCeiling(env);
+  const depth = depthSetting(env, "DEPTH");
+  const maxDepth = depthSetting(env, "MAX_DEPTH");
   for (const key of known) {
     let value = env["PEDUM_" + key] || env["CASM_" + key];
+    if (workerKeys.includes(key)) value = workerValue(env, key);
+    if (key === "DEPTH") value = depth?.toString();
+    if (key === "MAX_DEPTH") value = maxDepth?.toString();
     if (key === "PROJECT_TAINTED" && projectTainted(env)) value = "1";
     if (key === "BOARD_ACCESS") value = limit;
     setPair(env, key, value);
@@ -115,7 +126,7 @@ export function requestEnv(
   from: string,
 ): NodeJS.ProcessEnv {
   const next = stripWorkerEnv(env);
-  setPair(next, "MAX_DEPTH", env.PEDUM_MAX_DEPTH || env.CASM_MAX_DEPTH);
+  setPair(next, "MAX_DEPTH", depthSetting(env, "MAX_DEPTH")?.toString());
   setPair(next, "BOARD_ACCESS", boardCeiling(env));
   if (projectTainted(env)) setPair(next, "PROJECT_TAINTED", "1");
   setPair(next, "DEPTH", String(depth));
