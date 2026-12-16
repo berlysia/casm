@@ -276,15 +276,15 @@ for (const conflict of [false, true]) {
     run();
     assert.equal(w.events().filter((e) => e.kind === "delivery.approved").length, 2);
     if (conflict) {
-      assert.equal(w.view().delivery?.stage, "review");
-      assert.match(w.view().delivery!.reason!, /衝突/);
+      assert.equal(w.view().delivery?.stage, "conflict");
+      const prompts = w.events().filter((e) => e.deliveryConflict === true);
+      assert.deepEqual(prompts.map((e) => e.thread), [w.thread]);
       assert.equal(approvedDelivery(w.events(), w.thread), undefined);
       assert.equal(w.remote(), "");
       assert.equal(git(w.tree.path, "rev-parse", "HEAD"), second.head);
-      assert.equal(git(w.tree.path, "status", "--porcelain"), "");
-      assert.equal(git(w.repo, "rev-parse", "origin/trunk^2"), plan.head);
-      assert.throws(() => w.plan(), /衝突解消中/);
       assert.match(git(w.tree.path, "ls-files", "-u"), /out.txt/);
+      assert.equal(git(w.repo, "rev-parse", "origin/trunk^2"), plan.head);
+      assert.throws(() => w.approve(second.id), { exitCode: 4 });
       writeFileSync(join(w.tree.path, "out.txt"), "resolved\n");
       const record = readRecord(w.dir, w.casmId);
       snapshot(record, w.env);
