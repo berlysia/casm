@@ -849,10 +849,22 @@
   }
 
   .delivery-row > .delivery-row-action {
-    flex: 0 1 auto;
+    /* Reserve the approval label's space through preview and loading. */
+    flex: 1 1 7rem;
     min-width: 0;
-    max-width: 100%;
+    max-width: min(14rem, 100%);
     margin-inline-start: auto;
+    container-type: inline-size;
+  }
+
+  @container (width < 10rem) {
+    .delivery-row-action > svg {
+      display: none;
+    }
+
+    .delivery-row-action > span {
+      font-size: 0.6875rem;
+    }
   }
 
   .delivery-row-toggle[aria-expanded="true"] svg {

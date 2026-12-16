@@ -17,7 +17,7 @@ import {
   useProjectEvents,
 } from "./data.ts";
 import { clearReading, restoredReading, saveReading } from "./reload-reading.ts";
-import { ChatScroll, readingPosition, type ReadingPosition } from "./ChatScroll.tsx";
+import { ChatScroll, readingPosition, rememberRow, type ReadingPosition } from "./ChatScroll.tsx";
 import { decisionQuery, type PolicySettings } from "./decision-data.ts";
 import {
   automaticDelivery,
@@ -246,7 +246,15 @@ export function Workspace({
     const node = localCard || mainPane.current?.querySelector(selector);
     if (node) {
       node.querySelector<HTMLElement>("button.option-btn")?.focus({ preventScroll: true });
-      node.scrollIntoView({ block: "center" });
+      const question = node.querySelector(".card-question");
+      const destination = question?.getClientRects().length ? question : node;
+      destination.scrollIntoView({ block: "center" });
+      const frame = node.closest<HTMLElement>(".chat-scroll");
+      if (frame && frame.scrollHeight > frame.clientHeight) {
+        const position = localCard && thread ? readingPosition(positions, thread) : follow;
+        position.current = false;
+        rememberRow(frame, position);
+      }
       node.classList.add("is-flash");
       window.setTimeout(() => node.classList.remove("is-flash"), 1600);
     }
