@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { eventBody } from "../src/project/body.ts";
 import { deliverySummary } from "../src/project/coordinator.ts";
 import { dependencyView, deriveThread } from "../src/project/derive.ts";
-import { handoffProblem, handoffs, linkProblem } from "../src/project/handoff.ts";
+import { handoffProblem, handoffs, linkProblem, neverLaunched } from "../src/project/handoff.ts";
 import { sweep } from "../src/project/hub.ts";
 import { ingestTurn } from "../src/project/ingest.ts";
 import { check } from "../src/project/protocol.ts";
@@ -243,6 +243,182 @@ test("only a clean worktree still on its recorded branch and base qualifies", (t
   tree.head = git(tree.path, "rev-parse", "HEAD");
   assert.ok(f.problem());
   assert.equal(git(tree.repo, "rev-parse", tree.branch), tree.head);
+});
+
+// The source failed to launch: no record, no turn. The successor's branch was adopted.
+function unlaunchedFixture() {
+  const f = fixture();
+  f.register();
+  f.events.splice(f.events.indexOf(f.source.state), 2);
+  f.records.delete(thread);
+  f.source.created.mode = "worktree";
+  f.add("thread.failed", { origin: "hub", reason: "no record" });
+  f.target.created.mode = f.target.record.mode = "worktree";
+  f.target.record.worktree = {
+    branch: "casm/target",
+    repo: "/repo",
+    path: "/work",
+    base: "b".repeat(40),
+    head: "c".repeat(40),
+    commits: 1,
+    removed: true,
+    error: null,
+  };
+  Object.assign(f.closed, {
+    verdict: "adopted",
+    merged: { branch: "casm/target", commit: "a".repeat(40) },
+    cleaned: true,
+    pushed: true,
+  });
+  let launched = false;
+  return {
+    ...f,
+    launch: () => (launched = true),
+    problem: () => handoffProblem(f.events, "demo", thread, to, f.lookup, undefined, () => !launched),
+  };
+}
+
+test("a source that never launched closes behind an adopted successor", () => {
+  const f = unlaunchedFixture();
+  assert.equal(f.problem(), undefined);
+  // The default probe confirms nothing, so the session check still refuses.
+  assert.match(handoffProblem(f.events, "demo", thread, to, f.lookup)!, /セッションを確認できません/);
+});
+
+for (const [name, change] of Object.entries<(f: ReturnType<typeof unlaunchedFixture>) => void>({
+  "successor not yet closed": (f) => (f.closed.kind = "post"),
+  "successor not adopted": (f) => delete f.closed.verdict,
+  "successor read-only": (f) => {
+    f.target.created.mode = f.target.record.mode = "read-only";
+    f.target.record.worktree = null;
+    delete f.closed.merged;
+  },
+  "successor discarded": (f) => (f.closed.verdict = "discarded"),
+  "successor delivery unfinished": (f) => (f.closed.cleaned = false),
+  "session exists": (f) => f.records.set(thread, f.source.record),
+  "branch or worktree created": (f) => f.launch(),
+  "a turn ran": (f) => f.add("turn.finished", { casmId: thread, turn: 1, status: "failed" }),
+  "a worker line exists": (f) => f.add("post", { casmId: thread, turn: 1, text: "途中" }),
+  "launch not failed": (f) => (f.events.find((e) => e.kind === "thread.failed")!.kind = "post"),
+  "launch deferred": (f) => f.add("thread.deferred", { origin: "hub" }),
+  "open card": (f) => f.add("ask", { origin: "hub", irreversible: true }),
+  "queued message": (f) => f.add("message", { from: "coord" }),
+  "delivery claim": (f) => f.add("queue.claimed", { seqs: [] }),
+  "waiting dependent": (f) => f.add("thread.created", { thread: "t-00000001", after: [thread] }),
+  "already closed": (f) => f.add("thread.closed", { origin: "human", verdict: "discarded" }),
+}))
+  test("never launched, keep original: " + name, () => {
+    const f = unlaunchedFixture();
+    change(f);
+    assert.ok(f.problem());
+  });
+
+test("never launched means no casm worktree directory and no casm branch", (t) => {
+  const b = sandbox();
+  t.after(b.cleanup);
+  const root = repo(b.root);
+  const casmId = "abcdef12-0000-4000-8000-000000000000";
+  const session = { casmId, mode: "worktree", cwd: root } as unknown as Event;
+  assert.equal(neverLaunched(b.dir, session, b.env), true);
+  assert.equal(neverLaunched(b.dir, { ...session, mode: "read-only" }, b.env), true);
+  assert.equal(neverLaunched(b.dir, { ...session, mode: "cloud" }, b.env), false);
+  assert.equal(neverLaunched(b.dir, { ...session, cwd: b.root + "/missing" }, b.env), false);
+  git(root, "branch", "casm/abcdef12");
+  assert.equal(neverLaunched(b.dir, session, b.env), false);
+  git(root, "branch", "-D", "casm/abcdef12");
+  assert.equal(neverLaunched(b.dir, session, b.env), true);
+  createWorktree(b.dir, root, casmId, b.env);
+  git(root, "branch", "-m", "casm/abcdef12", "renamed");
+  assert.equal(neverLaunched(b.dir, session, b.env), false);
+});
+
+test("the coordinator closes a source that never launched once its successor is merged", (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const { dir } = box;
+  const repoPath = join(box.root, "repo");
+  const coord = requireRecord(dir, parentRecord(dir, null));
+  coord.project = { name: "demo", role: "coordinator", thread: "coord" };
+  saveRecord(dir, coord);
+  append(dir, "demo", {
+    kind: "thread.created",
+    origin: "hub",
+    thread: "coord",
+    casmId: coord.casmId,
+    handle: coord.aliases[0],
+    role: "coordinator",
+    mode: coord.mode,
+  });
+  const casmId = "c00c49cb-0000-4000-8000-000000000000";
+  append(dir, "demo", {
+    kind: "thread.created",
+    origin: "hub",
+    thread,
+    casmId,
+    handle: "codex:casm-" + casmId,
+    role: "thread",
+    mode: "worktree",
+    cwd: repoPath,
+  });
+  append(dir, "demo", { kind: "thread.failed", origin: "hub", thread, reason: "no record" });
+  const target = requireRecord(dir, parentRecord(dir, null));
+  target.project = { name: "demo", role: "thread", thread: to };
+  target.mode = "worktree";
+  target.write = true;
+  target.worktree = {
+    branch: "casm/target",
+    repo: repoPath,
+    path: join(box.root, "work"),
+    base: "b".repeat(40),
+    head: "c".repeat(40),
+    commits: 1,
+    removed: true,
+    error: null,
+  };
+  target.turns.push({
+    status: "done",
+    reason: null,
+    result: null,
+    startedAt: null,
+    finishedAt: null,
+    promptFirstLine: null,
+    promptSha256: null,
+  });
+  saveRecord(dir, target);
+  const base = { thread: to, casmId: target.casmId };
+  append(dir, "demo", {
+    kind: "thread.created",
+    origin: "hub",
+    ...base,
+    handle: target.aliases[0],
+    role: "thread",
+    mode: "worktree",
+  });
+  append(dir, "demo", { kind: "state", origin: "agent", ...base, turn: 1, state: "review_ready" });
+  append(dir, "demo", { kind: "turn.finished", origin: "hub", ...base, turn: 1, status: "done" });
+  const run = (op: object) => {
+    assert.ok(ingestTurn(dir, coord, "@casm " + JSON.stringify(op), "done", null, false).ok);
+    return readEvents(dir, "demo").at(-2)!;
+  };
+  assert.equal(run(link).kind, "thread.handoff");
+  append(dir, "demo", {
+    kind: "thread.closed",
+    origin: "human",
+    thread: to,
+    verdict: "adopted",
+    merged: { branch: "casm/target", commit: "a".repeat(40) },
+    cleaned: true,
+    pushed: true,
+  });
+  git(repoPath, "branch", "casm/c00c49cb");
+  const refused = run(close);
+  assert.equal(refused.kind, "protocol.rejected");
+  assert.match(JSON.stringify(refused), /セッションを確認できません/);
+  git(repoPath, "branch", "-D", "casm/c00c49cb");
+  const end = run(close);
+  assert.equal(end.kind, "thread.closed", JSON.stringify(end));
+  assert.equal(end.handedTo, to);
+  assert.equal(deriveThread(readEvents(dir, "demo"), thread, () => null).state, "done");
 });
 
 test("ledger append rechecks a live lock and earlier lines, without changing manual policy", async (t) => {
