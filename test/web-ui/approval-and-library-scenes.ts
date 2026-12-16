@@ -1,10 +1,10 @@
 // Keep the five screens together on the verification sheet, even when the individual
 // regression scenes exceed its height budget. Use only the mocked workspace and plan.
-import { expect, type Browser, type Page } from "@playwright/test";
+import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 import { autoDeliveryLabel } from "../../src/project/auto-delivery.ts";
 import { cardsOf } from "../../src/project/derive.ts";
 import type { InboxResponse } from "../../src/project/web/types.ts";
-import { HEIGHT_LIMIT, SHEET_BUDGET } from "./verify-sheet.ts";
+import { SHEET_BUDGET } from "./verify-sheet.ts";
 import { at, base, event, project, response, thread } from "./shot-fixture.ts";
 import {
   challenge,
@@ -20,7 +20,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
   const pictures = await shelfPictures(browser);
   const widths = [1440, 320, 390, 430];
   const figures: string[] = [];
-  async function capture(page: Page, caption: string) {
+  async function capture(page: Page, caption: string, card?: Locator) {
     const width = page.viewportSize()!.width;
     const overflow = await page.evaluate(() => {
       const controls = document.querySelectorAll<HTMLElement>(
@@ -32,7 +32,19 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
     });
     expect(overflow, caption).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    const png = await page.screenshot({ animations: "disabled" });
+    // The expanded card can be taller than the phone. Capture its entire document
+    // rectangle at the original viewport width, with the sticky header back at the top.
+    const clip = await card?.evaluate((el) => {
+      window.scrollTo(0, 0);
+      const { top, bottom } = el.getBoundingClientRect();
+      const y = Math.floor(top);
+      return { x: 0, y, width: window.innerWidth, height: Math.ceil(bottom) - y };
+    });
+    const png = await page.screenshot({
+      animations: "disabled",
+      ...(clip && { fullPage: true, clip }),
+    });
+    if (clip) expect(png.readUInt32BE(20)).toBe(clip.height);
     figures.push(
       `<figure><figcaption>${width}px　${caption}</figcaption>` +
         `<img src="data:image/png;base64,${png.toString("base64")}"></figure>`,
@@ -54,13 +66,13 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       await page.getByRole("button", { name: "納品案を確認", exact: true }).click();
       const approve = page.getByRole("button", { name: "main への取り込みを承認" }).last();
       await expect(approve).toBeEnabled();
-      await approve.scrollIntoViewIfNeeded();
-      await capture(page, "納品案と承認");
+      const current = page.locator(".decision-list > li.is-current");
+      await expect(current.locator(".decision-reason")).toContainText("納品前確認");
+      await capture(page, "納品案と承認", current);
       await page.locator(".decision-summary").nth(1).click();
       const answer = page.getByRole("textbox", { name: "自由記述（任意）" });
       await answer.fill("スマートフォンでの読みやすさを優先してください。");
-      await answer.scrollIntoViewIfNeeded();
-      await capture(page, "質問への回答");
+      await capture(page, "質問への回答", current);
 
       // Show both revised labels in the workspace alongside the thread under review.
       const inbox = responses[base + "/inbox"] as InboxResponse;
@@ -102,8 +114,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
         proposals: [],
         cards: [],
       };
-      // The three workspace views need less height than the approval and question.
-      // Keep every viewport at its actual width and fit five rows below HEIGHT_LIMIT.
+      // The three workspace views fit in a shorter viewport.
       await page.setViewportSize({ width, height: 660 });
       await page.goto(secure + "/#/p/" + project);
       await page.reload();
@@ -144,7 +155,8 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
     );
     const png = await sheet.screenshot({ fullPage: true });
     expect(png.readUInt32BE(16)).toBe(sheetWidth);
-    expect(png.readUInt32BE(20)).toBeLessThanOrEqual(HEIGHT_LIMIT);
+    // verify-sheet allows the first changed scene to exceed its height target.
+    // Never truncate a card to meet that target. The byte limit still applies.
     expect(png.length).toBeLessThanOrEqual(SHEET_BUDGET);
     return png;
   } finally {
