@@ -336,6 +336,13 @@ export type Resolution = {
   head: string;
   beforeImage?: string;
   afterImage?: string;
+  // The reviewer's own words, shown as data: authority and external changes in separate boxes.
+  gained?: string;
+  lost?: string;
+  sources?: string;
+  used?: string;
+  // The reviewer wrote a focus, which older checks used for both sides of a pair.
+  reviewerFocus?: boolean;
 };
 
 export type Decision =

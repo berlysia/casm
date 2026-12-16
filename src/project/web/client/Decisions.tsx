@@ -476,6 +476,29 @@ function DecisionShots({
   );
 }
 
+// The reviewer's words stay plain text in their own box; a reason the hub decided on its own
+// still shows its boxes, marked as not written, so a missing account is visible.
+function scopes(resolution: Resolution) {
+  const groups: { name: string; boxes: [string, string | undefined][] }[] = [];
+  if (resolution.reason === "authority" || resolution.gained || resolution.lost)
+    groups.push({
+      name: "権限や操作の変化",
+      boxes: [
+        ["新しくできること", resolution.gained],
+        ["できなくなること", resolution.lost],
+      ],
+    });
+  if (resolution.reason === "external" || resolution.sources || resolution.used)
+    groups.push({
+      name: "外部参照の内容",
+      boxes: [
+        ["読んだ資料", resolution.sources],
+        ["使った箇所", resolution.used],
+      ],
+    });
+  return groups;
+}
+
 function DecisionDelivery({
   project,
   thread,
@@ -587,6 +610,22 @@ function DecisionDelivery({
             </div>
           ))}
         </div>
+        {scopes(resolution).map(({ name, boxes }) => (
+          <div key={name} className="resolution-scope" role="group" aria-label={name}>
+            {boxes.map(([label, text]) => (
+              <div key={label}>
+                <strong>{label}</strong>
+                {text ?? (
+                  <span className="resolution-missing">
+                    {resolution.reviewerFocus
+                      ? "欄を分けた記載なし。上の注意点に点検役の説明があります"
+                      : "点検役の記載なし"}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        ))}
         <p>
           <strong>変わらないこと</strong>　{resolution.unchanged}
         </p>

@@ -247,6 +247,14 @@ export function assessment(
     after: String(reviewed?.after ?? head.slice(0, 12)),
     unchanged: String(reviewed?.unchanged ?? "未確認"),
     opinion: reviewed ? reviewed.thread + "　" + reviewed.opinion : "独立した点検結果がありません",
+    ...Object.fromEntries(
+      (["gained", "lost", "sources", "used"] as const).flatMap((key) => {
+        const text: unknown = reviewed?.[key];
+        return typeof text === "string" ? [[key, text]] : [];
+      }),
+    ),
+    // Older checks described both sides in focus alone; the card points there instead.
+    ...(typeof reviewed?.focus === "string" && reviewed.focus !== "" && { reviewerFocus: true }),
     ...(beforeImage && { beforeImage }),
     ...(afterImage && { afterImage }),
     diff:

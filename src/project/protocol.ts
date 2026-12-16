@@ -107,6 +107,11 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       unchanged: { type: "text", min: 1, max: 300 },
       opinion: { type: "text", min: 1, max: 300 },
       focus: { type: "text", min: 1, max: 400, optional: true },
+      // authority: what becomes possible and what no longer is; external: sources and their use.
+      gained: { type: "text", min: 1, max: 300, optional: true },
+      lost: { type: "text", min: 1, max: 300, optional: true },
+      sources: { type: "text", min: 1, max: 300, optional: true },
+      used: { type: "text", min: 1, max: 300, optional: true },
     },
   },
   post: { roles: ["thread"], fields: { text: { type: "text", min: 1, max: 8000, newline: true } } },
@@ -287,8 +292,14 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
   },
   "resolution.check": (value) => {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(value.head))) return "bad head";
-    if (["authority", "external", "unknown"].includes(String(value.result)) && !value.focus)
-      return "missing focus";
+    // Either both fields of a pair, or the older single focus that described them together.
+    const pair = (a: unknown, b: unknown, names: string) => {
+      if (a || b) return a && b ? null : "missing " + names.replace(" and ", " or ");
+      return value.focus ? null : "missing " + names + ", or focus";
+    };
+    if (value.result === "authority") return pair(value.gained, value.lost, "gained and lost");
+    if (value.result === "external") return pair(value.sources, value.used, "sources and used");
+    if (value.result === "unknown" && !value.focus) return "missing focus";
     return null;
   },
   "thread.reviewed": ({ head, checks }) => {

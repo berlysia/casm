@@ -327,6 +327,26 @@ html:has(.decision-list) {
   margin-bottom: 0.25rem;
   color: var(--fg-secondary);
 }
+.resolution-scope {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.resolution-scope > div {
+  min-width: 0;
+  padding: 0.6rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.resolution-scope strong {
+  display: block;
+  margin-bottom: 0.25rem;
+  color: var(--fg-secondary);
+}
+.resolution-missing {
+  color: var(--fg-secondary);
+}
 .resolution-pair img {
   width: 100%;
 }

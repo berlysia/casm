@@ -25,6 +25,7 @@ function card(
   unchanged: string,
   opinion: string,
   focus = "",
+  scope: Pick<Resolution, "gained" | "lost" | "sources" | "used" | "reviewerFocus"> = {},
 ): Decision {
   return {
     kind: "delivery",
@@ -44,6 +45,7 @@ function card(
       head: "b".repeat(40),
       from: "a".repeat(40),
       diff: "- " + before + "\n+ " + after,
+      ...scope,
       ...(reason === "appearance" && { beforeImage, afterImage }),
     },
   };
@@ -112,7 +114,11 @@ const items: Decision[] = [
     "編集者も作成できます。",
     "リンクを無効にできるのは管理者だけです。",
     "編集者が管理者の確認を経ずに共有できます。",
-    "新しくできること　編集者による共有\nできなくなること　なし",
+    "編集者が作ったリンクも、管理者の確認なしで公開してよいですか？",
+    {
+      gained: "編集者が共有リンクを作り、外部の人に渡せます。",
+      lost: "なし。管理者の操作はすべて残ります。",
+    },
   ),
   card(
     "t-5e6f7081",
@@ -123,7 +129,11 @@ const items: Decision[] = [
     "例　2026-12-16",
     "どちらの形式でも入力できます。",
     "変更は入力例だけです。日付を保存する処理には影響しません。",
-    "読んだ資料　日付ライブラリの公式ガイド「日付の形式」\n使った箇所　設定画面の入力欄に添える例",
+    "公式ガイドの表記に合わせた入力例で進めますか？",
+    {
+      sources: "日付ライブラリの公式ガイド「日付の形式」",
+      used: "設定画面の入力欄に添える例だけです。",
+    },
   ),
   card(
     "t-6f708192",
@@ -135,6 +145,31 @@ const items: Decision[] = [
     "オンラインでは一度だけ送信します。",
     "通信が切れる状況を再現できず、重複送信の可能性が残ります。",
     "重複送信の可能性が残ったまま、この変更を入れますか？",
+  ),
+  // The hub judged the lines sensitive although the reviewer reported no change.
+  card(
+    "t-708192a3",
+    "古い下書きの整理",
+    "authority",
+    "衝突を解いた後の動きを確認してください",
+    "30 日後に一覧から隠します。",
+    "30 日後に一覧から隠します。",
+    "下書きの保存先は同じです。",
+    "衝突の両側を残しました。",
+    "承認・権限・削除・外部送信に関わる可能性があります",
+  ),
+  // A check recorded before the separate fields: the reviewer's account is in the focus.
+  card(
+    "t-8192a3b4",
+    "ヘルプの用語",
+    "external",
+    "ヘルプの用語を製品の用語集に合わせます",
+    "「保存先」",
+    "「フォルダ」",
+    "ヘルプの構成とリンク先は同じです。",
+    "変わるのは用語だけです。",
+    "読んだ資料　製品の用語集。使った箇所　ヘルプの見出しと本文の用語",
+    { reviewerFocus: true },
   ),
 ];
 
@@ -157,7 +192,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       try {
         const coord = thread("coord", "調整役", "idle");
         const service = { running: true, generation: "a", gitHead: null, updateAvailable: false };
-        const counts = { ask: 1, delivery: 5, stop: 0, total: 6, rechecking: 0 };
+        const counts = { ask: 1, delivery: 7, stop: 0, total: 8, rechecking: 0 };
         await serveWorkspace(
           page,
           {
@@ -210,6 +245,32 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
               await page.mouse.move(0, 0);
             }
             await expect(panel.locator("details")).not.toHaveAttribute("open", "");
+            const resolution = item.kind === "delivery" ? item.resolution : undefined;
+            const scope =
+              resolution?.reason === "authority"
+                ? ([
+                    "権限や操作の変化",
+                    "新しくできること",
+                    "gained",
+                    "できなくなること",
+                    "lost",
+                  ] as const)
+                : resolution?.reason === "external"
+                  ? (["外部参照の内容", "読んだ資料", "sources", "使った箇所", "used"] as const)
+                  : undefined;
+            await expect(panel.locator(".resolution-scope")).toHaveCount(scope ? 1 : 0);
+            if (scope && resolution) {
+              const [name, firstLabel, firstKey, secondLabel, secondKey] = scope;
+              const group = panel.getByRole("group", { name });
+              const missing = resolution.reviewerFocus
+                ? "欄を分けた記載なし。上の注意点に点検役の説明があります"
+                : "点検役の記載なし";
+              // Each box holds its own field, so swapped or dropped text fails here.
+              await expect(group.locator(":scope > div")).toHaveText([
+                firstLabel + (resolution[firstKey] ?? missing),
+                secondLabel + (resolution[secondKey] ?? missing),
+              ]);
+            }
             if (i >= 3) {
               const background = await panel
                 .locator("button")
