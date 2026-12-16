@@ -615,9 +615,7 @@ function DecisionDelivery({
             {boxes.map(([label, text]) => (
               <div key={label}>
                 <strong>{label}</strong>
-                {text ?? (
-                  <span className="resolution-missing">点検役の記載なし</span>
-                )}
+                {text ?? <span className="resolution-missing">点検役の記載なし</span>}
               </div>
             ))}
           </div>

@@ -235,14 +235,14 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
             const reason = item.kind === "delivery" ? item.resolution?.reason : undefined;
             const scope =
               reason === "authority"
-                ? ["権限や操作の変化", "新しくできること", "できなくなること"]
+                ? (["権限や操作の変化", ["新しくできること", "できなくなること"]] as const)
                 : reason === "external"
-                  ? ["外部参照の内容", "読んだ資料", "使った箇所"]
+                  ? (["外部参照の内容", ["読んだ資料", "使った箇所"]] as const)
                   : undefined;
             await expect(panel.locator(".resolution-scope")).toHaveCount(scope ? 1 : 0);
             if (scope) {
               const group = panel.getByRole("group", { name: scope[0] });
-              await expect(group.locator("strong")).toHaveText(scope.slice(1));
+              await expect(group.locator("strong")).toHaveText([...scope[1]]);
               const told =
                 item.kind === "delivery" &&
                 [item.resolution?.gained, item.resolution?.sources].some(Boolean);
