@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { wakeBody } from "../src/project/body.ts";
-import { automaticBlock, cardsOf, deriveThread } from "../src/project/derive.ts";
+import { automaticBlock, cardsOf, deriveThread, KNOWN } from "../src/project/derive.ts";
 import { wakeDecision } from "../src/project/diagnostics.ts";
 import { runHub } from "../src/project/hub.ts";
 import { say } from "../src/project/human.ts";
@@ -347,4 +347,139 @@ test("the coordinator's wake body carries a stall signal's text exactly once", (
   assert.equal(times(/帳簿から hub が計算した兆候です/), 1);
   assert.equal(times(/納品が同じ理由で 12 分止まっています/), 1);
   assert.equal(times(new RegExp(`\\[seq ${start.seq}\\]`)), 1);
+});
+
+test("a delivery gate whose check is queued or running is a proper wait, counted from its end", () => {
+  const gate = ev("delivery.gate", { thread: "t-1", reason: "最新コミットの verify が通過していません" }, 0);
+  const waiting = ev("verify.waiting", { thread: "coord", about: "t-1", reason: "ほかの検査の終了待ち" }, 0);
+  const views = [coord, view({})];
+  // Queued for the host check slot (the shape of the 10-minute signs during check queues).
+  assert.deepEqual(detectStalls([gate, waiting], views, T0 + 30 * 60_000), []);
+  const started = ev("verify.started", { thread: "coord", about: "t-1" }, 31);
+  assert.deepEqual(detectStalls([gate, waiting, started], views, T0 + 40 * 60_000), []);
+  // The check ended without lifting the gate: count from its end, not from the gate.
+  const finished = ev("verify.finished", { thread: "coord", about: "t-1", started: started.seq, ok: false }, 42);
+  const all = [gate, waiting, started, finished];
+  assert.deepEqual(detectStalls(all, views, T0 + 50 * 60_000), []);
+  const [sign] = detectStalls(all, views, T0 + 53 * 60_000);
+  assert.equal(sign?.key, "gate:t-1");
+  assert.match(sign!.reason, /11 分止まっています/);
+});
+
+test("a thread blocked on the hub's sync is a sign with the way out; a screenshot wait is not", () => {
+  // The shape of a worker that could not merge main and waits for the hub to do it.
+  const declare = (waitFor: string, reason: string) =>
+    ev("state", { thread: "t-1", origin: "agent", casmId: "c-1", turn: 2, state: "blocked", waitFor, reason }, 0);
+  const sync = "隔離環境では ORIG_HEAD を更新できず、hub による main の同期と衝突の展開を待っています";
+  const toHub = declare("hub", sync);
+  const blocked = (waitFor: string, reason: string, fields: Partial<ThreadView> = {}) =>
+    view({ state: "blocked", waitFor, reason, turns: 2, ...fields });
+  assert.deepEqual(detectStalls([toHub], [coord, blocked("hub", sync)], T0 + 4 * 60_000), []);
+  const [sign] = detectStalls([toHub], [coord, blocked("hub", sync)], T0 + 6 * 60_000);
+  assert.equal(sign?.sign, "hub_wait");
+  assert.equal(sign?.key, `hub_wait:t-1:${toHub.seq}`);
+  assert.match(sign!.reason, /review_ready の案件だけ/);
+  // The way out follows the build: thread.sync where the hub knows it, a fresh report otherwise.
+  const next = KNOWN.has("thread.sync")
+    ? /次の操作: thread\.sync で t-1 への既定の枝の取り込みを hub に一度だけ頼む/
+    : /次の操作: thread\.send で、作業枝を変えずに state review_ready/;
+  assert.match(sign!.reason, next);
+  // The same wait named as the coordinator's, but about the hub's sync.
+  const toCoord = declare("coordinator", "Git の管理領域への書き込みが拒否されたため、hub による main の同期を待っています");
+  const coordWait = blocked("coordinator", String(toCoord.reason));
+  assert.equal(detectStalls([toCoord], [coord, coordWait], T0 + 6 * 60_000)[0]?.sign, "hub_wait");
+  // Proper waits: the coordinator's judgment, input already queued, a conflict being expanded,
+  // a screenshot the hub was asked for.
+  const judge = declare("coordinator", "調整役の判断待ち");
+  assert.deepEqual(detectStalls([judge], [coord, blocked("coordinator", "調整役の判断待ち")], T0 + 60 * 60_000), []);
+  const queued = blocked("hub", sync, { undelivered: [ev("message", { thread: "t-1" })] });
+  assert.deepEqual(detectStalls([toHub], [coord, queued], T0 + 60 * 60_000), []);
+  const stage = { stage: "conflict" as const, label: "", next: "", owner: "hub", reason: null };
+  assert.deepEqual(detectStalls([toHub], [coord, blocked("hub", sync, { delivery: stage })], T0 + 60 * 60_000), []);
+  const shot = declare("hub", "撮影待ち");
+  const request = ev("preview.requested", { thread: "t-1", origin: "agent", casmId: "c-1", turn: 2 }, 0);
+  const shooting = blocked("hub", "撮影待ち");
+  assert.deepEqual(detectStalls([shot, request], [coord, shooting], T0 + 60 * 60_000), []);
+  // Once the screenshot is back and nothing else comes, the hub has nothing left to do.
+  const done = ev("preview.finished", { thread: "t-1", request: request.seq, ok: true }, 1);
+  const [after] = detectStalls([shot, request, done], [coord, shooting], T0 + 60 * 60_000);
+  assert.equal(after?.sign, "hub_wait");
+  assert.match(after!.reason, /途中撮影だけ/);
+});
+
+test("a reply to the coordinator with posts only and no state is a sign carrying the answer", () => {
+  // The shape of a check the coordinator asked for, answered by a post, the turn ending idle.
+  const ask = ev("message", { thread: "t-1", origin: "agent", from: "coord", text: "集計を確かめて" }, 0);
+  const delivered = ev("delivered", { thread: "t-1", casmId: "c-1", turn: 3, seqs: [ask.seq] }, 0);
+  const post = ev("post", { thread: "t-1", origin: "agent", casmId: "c-1", turn: 3, text: "承認 N に自動の案件が残ります。derive.ts の除外が原因です" }, 1);
+  const finished = ev("turn.finished", { thread: "t-1", casmId: "c-1", turn: 3, status: "done" }, 1);
+  const idle = view({ state: "idle", turns: 3 });
+  const events = [ask, delivered, post, finished];
+  assert.deepEqual(detectStalls(events, [coord, idle], T0 + 2 * 60_000), []);
+  const [sign] = detectStalls(events, [coord, idle], T0 + 4 * 60_000);
+  assert.equal(sign?.sign, "reply");
+  assert.equal(sign?.key, "reply:t-1:c-1:3");
+  assert.match(sign!.reason, /最後の post: 「承認 N に自動の案件が残ります。derive\.ts の除外が原因です」/);
+  assert.match(sign!.reason, /次の操作:/);
+  // A turn that declared a state is reported; a notice needs no answer; queued input wakes it.
+  const declared = ev("state", { thread: "t-1", origin: "agent", casmId: "c-1", turn: 3, state: "review_ready" }, 1);
+  assert.deepEqual(detectStalls([...events, declared], [coord, idle], T0 + 60 * 60_000), []);
+  const notice = { ...ask, notice: true } as Event;
+  assert.deepEqual(detectStalls([notice, delivered, post, finished], [coord, idle], T0 + 60 * 60_000), []);
+  const fromThread = { ...ask, from: "t-2" } as Event;
+  assert.deepEqual(detectStalls([fromThread, delivered, post, finished], [coord, idle], T0 + 60 * 60_000), []);
+  const queued = view({ state: "idle", turns: 3, undelivered: [ev("message", { thread: "t-1" })] });
+  assert.deepEqual(detectStalls(events, [coord, queued], T0 + 60 * 60_000), []);
+});
+
+test("a waiting thread whose after target went idle without a state is a sign", () => {
+  const h = (c: string) => c.repeat(40);
+  const target = (turn: number, head: string, min: number) =>
+    ev("turn.finished", { thread: "t-1", casmId: "c-1", turn, status: "done", head }, min);
+  const waiter = view({ thread: "t-2", casmId: null, state: "waiting", after: ["t-1"], turns: 0 });
+  // The target never declared a state: nobody moves it, and t-2 never starts.
+  const idle = view({ state: "idle", turns: 1 });
+  const bare = [target(1, h("a"), 0)];
+  assert.deepEqual(detectStalls(bare, [coord, idle, waiter], T0 + 60_000), []);
+  const [sign] = detectStalls(bare, [coord, idle, waiter], T0 + 3 * 60_000);
+  assert.equal(sign?.sign, "after");
+  assert.deepEqual(sign?.targets, ["t-2", "t-1"]);
+  assert.match(sign!.reason, /t-2 は t-1 が review_ready か完了になるのを待って始まりません/);
+  // It reported review_ready, then only answered a message on the same head: t-2 starts on it.
+  const ready = ev("state", { thread: "t-1", origin: "agent", casmId: "c-1", turn: 1, state: "review_ready" }, 0);
+  const standing = [ready, target(1, h("a"), 0), target(2, h("a"), 1)];
+  const answered = view({ state: "idle", turns: 2 });
+  assert.deepEqual(detectStalls(standing, [coord, answered, waiter], T0 + 60 * 60_000), []);
+  // After that report the branch moved without a new state: stuck again.
+  const moved = [ready, target(1, h("a"), 0), target(2, h("b"), 1)];
+  assert.equal(detectStalls(moved, [coord, answered, waiter], T0 + 60 * 60_000)[0]?.sign, "after");
+  // Proper waits: the target still works or waits on a person.
+  const working = view({ state: "working", turns: 1 });
+  assert.deepEqual(detectStalls(bare, [coord, working, waiter], T0 + 60 * 60_000), []);
+  const onPerson = view({ state: "blocked", waitFor: "human", turns: 1 });
+  assert.deepEqual(detectStalls(bare, [coord, onPerson, waiter], T0 + 60 * 60_000), []);
+});
+
+test("a thread.sync the hub dropped or never took is a sign; a handled one is not", () => {
+  // Read from the raw ledger, so this holds whether or not this build lists the kind.
+  const request = ev("thread.sync", { thread: "t-1", origin: "agent", from: "coord", worker: "c-1", workerTurn: 2, head: "a".repeat(40) }, 0);
+  const waiting = view({ state: "blocked", waitFor: "coordinator", reason: "取り込めません", turns: 2 });
+  // Still in place and unhandled: a sign only after a while.
+  assert.deepEqual(detectStalls([request], [coord, waiting], T0 + 4 * 60_000), []);
+  const [late] = detectStalls([request], [coord, waiting], T0 + 6 * 60_000);
+  assert.equal(late?.key, `sync:t-1:${request.seq}`);
+  assert.match(late!.reason, /6 分たっても処理されていません/);
+  // The conditions broke before the hub took it: the hub skips it without a word.
+  const moved = view({ state: "blocked", waitFor: "coordinator", turns: 3 });
+  const [skipped] = detectStalls([request], [coord, moved], T0 + 3 * 60_000);
+  assert.match(skipped!.reason, /担当のターンが進みました。担当には何も届いていません/);
+  const queued = view({ state: "blocked", waitFor: "coordinator", turns: 2, undelivered: [ev("message", { thread: "t-1" })] });
+  assert.match(detectStalls([request], [coord, queued], T0 + 3 * 60_000)[0]!.reason, /未配達の発言/);
+  const progress = ev("delivery.progress", { thread: "t-1", stage: "review" }, 1);
+  assert.match(detectStalls([request, progress], [coord, waiting], T0 + 3 * 60_000)[0]!.reason, /納品の状況が記録/);
+  // Handled (any receipt naming the request), superseded by review_ready, or closed: no sign.
+  const receipt = ev("message", { thread: "t-1", from: "coord", syncRequest: request.seq, text: "取り込みました" }, 1);
+  assert.deepEqual(detectStalls([request, receipt], [coord, moved], T0 + 60 * 60_000), []);
+  assert.deepEqual(detectStalls([request], [coord, view({ state: "review_ready", turns: 3 })], T0 + 60 * 60_000), []);
+  assert.deepEqual(detectStalls([request], [coord, view({ state: "done", turns: 3 })], T0 + 60 * 60_000), []);
 });
