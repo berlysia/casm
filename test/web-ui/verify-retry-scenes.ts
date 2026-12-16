@@ -1,7 +1,6 @@
 // The coordinator's conversation when a check failed for a reason unrelated to the branch and
 // the coordinator asked the hub to check the same commit once more: the first failure, the
-// request with its reason, and the retried result all stay in view. The retried result counts
-// the tests the first run failed and names the one that also failed elsewhere (flaky).
+// request with its reason, and the retried result all stay in view.
 // Fixture data only; whoever runs it owns the browser and decides where the PNG goes.
 import { expect, type Browser, type Page } from "@playwright/test";
 import {
@@ -18,9 +17,6 @@ const id = "t-7c31d0a2";
 const title = "一覧の絞り込みを保存する";
 const commit = "418c2660".padEnd(40, "0");
 const reason = "時間切れで、落ちたテストは変更と無関係";
-// The first run failed two tests; one of them also failed in another thread's check.
-const slow = { file: "test/web-ui/list-filter.spec.ts", name: "絞り込みを保存して戻る" };
-const other = { file: "test/project-store.test.ts", name: "保存の競合を待つ" };
 export const widths = [1440, 390] as const;
 
 export async function showRetriedCheck(page: Page) {
@@ -54,8 +50,6 @@ export async function showRetriedCheck(page: Page) {
       retry: 4,
       ok: true,
       exitCode: 0,
-      retriedTests: [slow, other],
-      flakyTests: [{ ...slow, checks: [1], threads: ["t-2b90e1f4"] }],
     }),
   ];
   await serveWorkspace(page, {
@@ -79,7 +73,7 @@ export async function showRetriedCheck(page: Page) {
   for (const text of [
     title + " の確認 失敗: timed out after 1800s",
     `前回失敗した ${title} の確認を、調整役が同じコミット（418c2660）でやり直します: ${reason}`,
-    `${title} の確認（やり直し） 通過 — 最初に落ちたテスト 2 件。揺れているテスト: ${slow.file} › ${slow.name}`,
+    title + " の確認（やり直し） 通過",
   ])
     await expect(pane.getByText(text, { exact: true })).toBeVisible();
 }
@@ -96,7 +90,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       await showRetriedCheck(page);
       const png = await page.screenshot({ animations: "disabled" });
       figures.push(
-        `<figure><figcaption>調整役の会話　${width}px　枝と関係ない失敗と、同じコミットの検査のやり直し（落ちたテストと揺れ）</figcaption><img src="data:image/png;base64,${png.toString("base64")}"></figure>`,
+        `<figure><figcaption>調整役の会話　${width}px　枝と関係ない失敗と、同じコミットの検査のやり直し</figcaption><img src="data:image/png;base64,${png.toString("base64")}"></figure>`,
       );
     } finally {
       await page.close();

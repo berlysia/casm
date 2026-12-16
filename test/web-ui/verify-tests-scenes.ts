@@ -1,0 +1,164 @@
+// The coordinator's conversation when check results name tests: a retry that passed counts the
+// tests its first run failed and names the one that also failed in another check (flaky), and a
+// later failure of another thread names the same flaky test. Both rows wrap inside the frame,
+// keep the thread's name and stay apart from the time.
+// Fixture data only; whoever runs it owns the browser and decides where the PNG goes.
+import { expect, type Browser, type Locator, type Page } from "@playwright/test";
+import {
+  base,
+  event,
+  response,
+  serveWorkspace,
+  staticHash,
+  thread,
+  workspace,
+} from "./shot-fixture.ts";
+
+const id = "t-7c31d0a2";
+const title = "一覧の絞り込みを保存する";
+const otherId = "t-2b90e1f4";
+const otherTitle = "通知の画面の並びを直す";
+const commit = "418c2660".padEnd(40, "0");
+const slow = { file: "test/web-ui/list-filter.spec.ts", name: "絞り込みを保存して戻る" };
+const store = { file: "test/project-store.test.ts", name: "保存の競合を待つ" };
+const other0 = "b".repeat(40);
+const other1 = "c".repeat(40);
+export const widths = [1440, 390] as const;
+
+const passed = `${title} の確認（やり直し） 通過 — 最初に落ちたテスト 2 件。揺れているテスト: ${slow.file} › ${slow.name}`;
+const failed = `${otherTitle} の確認 失敗（exit 1） — 揺れているテスト: ${slow.file} › ${slow.name}`;
+
+// The whole text inside the frame, with no sideways overflow, and the text clear of the time.
+async function fits(row: Locator) {
+  const body = row.locator(".sys-body");
+  const words = body.locator(".sys-text");
+  const time = body.locator("time");
+  await expect(words).toBeInViewport({ ratio: 0.98 });
+  expect(await body.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const [a, b] = [(await words.boundingBox())!, (await time.boundingBox())!];
+  const apart =
+    a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+  expect(apart).toBe(true);
+}
+
+export async function showFailedTests(page: Page) {
+  const coord = thread("coord", "調整役", "idle");
+  const worker = thread(id, title, "review_ready");
+  const other = thread(otherId, otherTitle, "review_ready");
+  const service = { running: true, generation: "a", updateAvailable: false };
+  const events = [
+    event(1, "message", { origin: "human", text: "絞り込みを保存できるようにしてください。" }),
+    // Another thread's check failed the test first.
+    event(2, "verify.started", { origin: "hub", about: otherId, commit: other0 }),
+    event(3, "verify.finished", {
+      origin: "hub",
+      about: otherId,
+      started: 2,
+      ok: false,
+      exitCode: 1,
+      failedTests: [slow],
+    }),
+    // This thread's check failed it too; the retry of the same commit passed.
+    event(4, "verify.started", { origin: "hub", about: id, commit }),
+    event(5, "verify.finished", {
+      origin: "hub",
+      about: id,
+      started: 4,
+      ok: false,
+      exitCode: 1,
+      failedTests: [slow, store],
+    }),
+    event(6, "verify.retry", {
+      origin: "agent",
+      thread: "coord",
+      about: id,
+      commit,
+      failed: 5,
+      reason: "落ちたテストは変更と無関係",
+    }),
+    event(7, "verify.started", { origin: "hub", about: id, commit, retry: 6 }),
+    event(8, "verify.finished", {
+      origin: "hub",
+      about: id,
+      started: 7,
+      retry: 6,
+      ok: true,
+      exitCode: 0,
+      retriedTests: [slow, store],
+      flakyTests: [{ ...slow, checks: [3], threads: [otherId] }],
+    }),
+    // A later check of the other thread fails the same test, now known to be flaky.
+    event(9, "verify.started", { origin: "hub", about: otherId, commit: other1 }),
+    event(10, "verify.finished", {
+      origin: "hub",
+      about: otherId,
+      started: 9,
+      ok: false,
+      exitCode: 1,
+      failedTests: [slow],
+      flakyTests: [{ ...slow, checks: [3, 5], threads: [otherId, id] }],
+    }),
+  ];
+  await serveWorkspace(page, {
+    "/api/system": { staticHash, web: service, hub: service },
+    "/api/models": { agents: [] },
+    [base + "/diagnostics"]: null,
+    [base + "/files"]: { files: [] },
+    [base + "/memory"]: { topics: [] },
+    [base + "/decisions/summary"]: { counts: { total: 0, ask: 0, stop: 0, delivery: 0 } },
+    [base + "/inbox"]: {
+      threads: [coord, worker, other],
+      hub: service,
+      replies: [],
+      coordinator: { agent: "codex", model: null, effort: null },
+    },
+    [base + "/threads/coord"]: response(coord, events),
+    [base + "/threads/" + id]: response(worker, []),
+    [base + "/threads/" + otherId]: response(other, []),
+  });
+  await page.goto(workspace);
+  const pane = page.locator(".pane-main");
+  for (const text of [passed, failed])
+    await expect(pane.getByText(text, { exact: true })).toBeVisible();
+  for (const text of [passed, failed]) {
+    const row = pane.locator(".sys-divider").filter({ hasText: text });
+    await expect(row).toHaveCount(1);
+    await row.scrollIntoViewIfNeeded();
+    await fits(row);
+  }
+}
+
+export async function sceneSheet(browser: Browser): Promise<Buffer> {
+  const figures: string[] = [];
+  for (const width of widths) {
+    const page = await browser.newPage({
+      viewport: { width, height: 844 },
+      locale: "ja-JP",
+      colorScheme: "light",
+    });
+    try {
+      await showFailedTests(page);
+      const png = await page.screenshot({ animations: "disabled" });
+      figures.push(
+        `<figure><figcaption>調整役の会話　${width}px　落ちたテストと揺れているテストを添えた検査の結果</figcaption><img src="data:image/png;base64,${png.toString("base64")}"></figure>`,
+      );
+    } finally {
+      await page.close();
+    }
+  }
+  const sheet = await browser.newPage({ viewport: { width: 1878, height: 900 } });
+  try {
+    await sheet.setContent(`<!doctype html><style>
+      body {display:grid;grid-template-columns:1440px 390px;gap:16px;margin:16px;background:#555}
+      figure {margin:0} figcaption {color:white;font:600 14px sans-serif;margin-bottom:4px} img {display:block}
+    </style>${figures.join("")}`);
+    await sheet
+      .locator("img")
+      .evaluateAll((images) =>
+        Promise.all(images.map((image) => (image as HTMLImageElement).decode())),
+      );
+    return await sheet.screenshot({ fullPage: true });
+  } finally {
+    await sheet.close();
+  }
+}

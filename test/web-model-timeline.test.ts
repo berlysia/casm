@@ -793,12 +793,21 @@ test("a passing retry counts the tests its first failure named and names the fla
   ];
   const coord = view({ thread: "coord", role: "coordinator" });
   const inbox = { threads: [view({ createdSeq: null })] };
-  const texts = coordinatorTimeline(inbox, { view: coord, events }).items.map(
-    (item) => (item as { text?: string }).text,
-  );
-  assert.deepEqual(texts, [
-    "調査 の確認（やり直し） 通過 — 最初に落ちたテスト 2+ 件。揺れているテスト: test/a.test.ts › slow one",
-    "調査 の確認 失敗（exit 1） — 揺れているテスト: test/a.test.ts › slow one、test/a.test.ts › b ほか 1 件",
-    "調査 の確認（やり直し） 通過",
+  const rows = coordinatorTimeline(inbox, { view: coord, events }).items.map((item) => {
+    const { text, action } = item as { text?: string; action?: unknown };
+    return { text, linked: action != null };
+  });
+  // A row with tests wraps without the thread link (a linked row is fixed to one line); a row
+  // without tests keeps the link.
+  assert.deepEqual(rows, [
+    {
+      text: "調査 の確認（やり直し） 通過 — 最初に落ちたテスト 2+ 件。揺れているテスト: test/a.test.ts › slow one",
+      linked: false,
+    },
+    {
+      text: "調査 の確認 失敗（exit 1） — 揺れているテスト: test/a.test.ts › slow one、test/a.test.ts › b ほか 1 件",
+      linked: false,
+    },
+    { text: "調査 の確認（やり直し） 通過", linked: true },
   ]);
 });

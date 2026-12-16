@@ -529,11 +529,15 @@ function coordinatorEvent(
         return divider(event, `${name} の確認は未実行`, "failed", action);
       // A retried run says so, so a pass after a failure is never read as the first result.
       const again = typeof event.retry === "number" ? "（やり直し）" : "";
+      // Test names make the row long. A linked divider is a one-line row that shrinks the name
+      // and lets the text run under the time, so a row with tests drops the link and wraps.
+      const tests = testsSuffix(event);
+      const link = tests ? null : action;
       if (event.ok === true)
-        return divider(event, `${name} の確認${again} 通過${testsSuffix(event)}`, "ok", action);
+        return divider(event, `${name} の確認${again} 通過${tests}`, "ok", link);
       const exit = event.exitCode == null ? "" : `（exit ${event.exitCode}）`;
-      const text = `${name} の確認${again} 失敗${exit}${reasonSuffix(event)}${testsSuffix(event)}`;
-      return divider(event, text, "failed", action);
+      const text = `${name} の確認${again} 失敗${exit}${reasonSuffix(event)}${tests}`;
+      return divider(event, text, "failed", link);
     }
     case "verify.retry": {
       const thread = String(event.about);
