@@ -57,6 +57,11 @@ const INTERNAL_EVENTS = new Set([
   "recorder.failed",
   "protocol.rejected",
 ]);
+// The hub's own notes (derive.ts UNLISTED). The event they lead to has its line, so they never
+// show, not even in the detail log.
+const HUB_NOTES = new Set(["memory.deferred", "thread.handed", "capture.retention"]);
+const listed = (events: Event[]) =>
+  Array.isArray(events) ? events.filter((event) => !HUB_NOTES.has(event.kind)) : [];
 const REPORT_DIVIDER_STATES = new Set(["review_ready", "failed", "paused", "done"]);
 export const UNDELIVERED_LABEL = "未配達";
 export const THREAD_CREATED_PREFIX = "スレッド作成　";
@@ -97,7 +102,10 @@ type Item =
   | { kind: "brief"; text: string }
   // A note a session leaves for the next one. It is written for the agent, so the conversation
   // folds it to one line and opens the whole text on request.
-  | { kind: "handoff"; summary: string; text: string };
+  | { kind: "handoff"; summary: string; text: string }
+  // What a finished turn said outside its reply. It never reached the person as a reply, so it
+  // folds to a line that says so; while the turn runs, nothing of it shows.
+  | { kind: "aside"; summary: string; text: string };
 
 export type ConversationItem = Item & { seq: number; at: string | null };
 export type Conversation = {
@@ -263,6 +271,17 @@ function handoffItem(event: Event, who: string): ConversationItem {
     summary: who + HANDOFF_SUFFIX,
     text: String(event.text ?? ""),
   };
+}
+
+function asideItem(
+  event: Event,
+  who: string,
+  asides: ThreadResponse["asides"],
+): ConversationItem[] {
+  const text = event.kind === "turn.finished" && asides?.[event.seq];
+  return text
+    ? [{ kind: "aside", seq: event.seq, at: event.at, summary: who + "の返信ではない発言", text }]
+    : [];
 }
 
 function cardItem(card: Card, owner: CardOwner): ConversationItem {
@@ -599,6 +618,74 @@ function coordinatorEvent(
   return INTERNAL_EVENTS.has(event.kind) ? logItem(event) : notice(event);
 }
 
+// A line that only says where a thread or its check stands, or folds words that were no reply. What may need a person stays out:
+// a notice with its own button, a request still waiting to start, and a failure or pause that
+// names no thread (the coordinator's own, a refused instruction, a red CI run).
+function isStatusLine(item: ConversationItem): boolean {
+  if (item.kind === "aside") return true;
+  if (item.kind !== "divider") return false;
+  const { action, tone } = item;
+  if (action?.kind === "thread") return true;
+  if (action?.kind === "thread-request") return !action.wait;
+  return action === null && tone !== null && tone !== "failed" && tone !== "paused";
+}
+
+// Splits a conversation into blocks: neighbouring status lines share one, all else stands alone.
+export function statusRuns(items: readonly ConversationItem[]): ConversationItem[][] {
+  const blocks: ConversationItem[][] = [];
+  let run: ConversationItem[] | null = null;
+  for (const item of items) {
+    const status = isStatusLine(item);
+    if (status && run) run.push(item);
+    else {
+      const block = [item];
+      blocks.push(block);
+      run = status ? block : null;
+    }
+  }
+  return blocks;
+}
+
+// What a folded run says about its lines, the ones worth opening it for first.
+const RUN_LABELS = {
+  failed: "失敗",
+  paused: "一時停止",
+  review_ready: "確認待ち",
+  waiting: "待機",
+  done: "完了",
+  ok: "通過",
+  created: "作成",
+  requested: "作成依頼",
+  aside: "返信以外の発言",
+} as const;
+export type RunCount = { key: keyof typeof RUN_LABELS; label: string; count: number };
+
+function runKey(item: ConversationItem): RunCount["key"] {
+  if (item.kind === "aside") return "aside";
+  if (item.kind !== "divider" || item.action?.kind === "thread-request") return "requested";
+  switch (item.tone) {
+    case null:
+      return "created";
+    case "failed":
+    case "paused":
+    case "review_ready":
+    case "done":
+    case "ok":
+      return item.tone;
+    default:
+      return "waiting";
+  }
+}
+
+export function runCounts(run: readonly ConversationItem[]): RunCount[] {
+  const counts = new Map<RunCount["key"], number>();
+  for (const item of run) counts.set(runKey(item), (counts.get(runKey(item)) ?? 0) + 1);
+  return (Object.keys(RUN_LABELS) as RunCount["key"][]).flatMap((key) => {
+    const count = counts.get(key);
+    return count ? [{ key, label: RUN_LABELS[key], count }] : [];
+  });
+}
+
 function conversation(
   items: ConversationItem[],
   view: ThreadResponse["view"],
@@ -614,7 +701,7 @@ function conversation(
 
 export function coordinatorTimeline(
   inbox: Pick<InboxResponse, "threads" | "approvalThreads">,
-  { view, events }: Pick<ThreadResponse, "view" | "events">,
+  { view, events, asides }: Pick<ThreadResponse, "view" | "events" | "asides">,
   showDetail = false,
   diagnostic?: Pick<DiagnosticsResponse["coordinator"], "pendingRequests" | "block">,
 ): Conversation & { waitingCards: Card[]; waitingDeliveries: string[] } {
@@ -624,7 +711,7 @@ export function coordinatorTimeline(
   const waitingCards: Card[] = [];
   const waitingDeliveries: string[] = [];
   const approvals = inbox.approvalThreads && new Set(inbox.approvalThreads);
-  const list = Array.isArray(events) ? events : [];
+  const list = listed(events);
   const waiting = new Map(diagnostic?.pendingRequests.map((r) => [r.seq, r]));
   // The conversation can refresh before the diagnostics response.
   if (waiting.size) {
@@ -642,6 +729,7 @@ export function coordinatorTimeline(
       diagnostic?.block,
     );
     if (item) items.push(item);
+    items.push(...asideItem(event, "調整役", asides));
   }
 
   for (const owner of inbox.threads) {
@@ -703,13 +791,15 @@ export function coordinatorTimeline(
   return { ...conversation(items, view, showDetail), waitingCards, waitingDeliveries };
 }
 
+const threadName = (view: ThreadView) => (view.agent ? `スレッド（${view.agent}）` : "スレッド");
+
 function threadEvent(
   event: Event,
   view: ThreadResponse["view"],
   cards: ReadonlyMap<string, Card>,
   pending: ReadonlySet<number>,
 ): ConversationItem[] {
-  const agentName = view.agent ? `スレッド（${view.agent}）` : "スレッド";
+  const agentName = threadName(view);
   switch (event.kind) {
     case "preview.requested":
       return [divider(event, "画面の撮影を依頼しました")];
@@ -805,14 +895,15 @@ function threadEvent(
 }
 
 export function threadTimeline(
-  { view, events }: Pick<ThreadResponse, "view" | "events">,
+  { view, events, asides }: Pick<ThreadResponse, "view" | "events" | "asides">,
   showDetail = false,
 ): Conversation {
   const pending = new Set((view.undelivered ?? []).map((e) => e.seq));
   for (const notice of view.notices ?? []) pending.add(notice.seq);
   const cards = new Map((view.cards ?? []).map((card) => [card.card, card]));
-  const items = (Array.isArray(events) ? events : []).flatMap((e) =>
-    threadEvent(e, view, cards, pending),
-  );
+  const items = listed(events).flatMap((e) => [
+    ...threadEvent(e, view, cards, pending),
+    ...asideItem(e, threadName(view), asides),
+  ]);
   return conversation(items, view, showDetail);
 }

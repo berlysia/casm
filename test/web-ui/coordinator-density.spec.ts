@@ -7,6 +7,7 @@ import {
   at,
   base,
   event,
+  openStatusRuns,
   project,
   response,
   serveWorkspace,
@@ -117,6 +118,7 @@ for (const width of [360, 390]) {
     const head = pane.locator(".pane-head");
     await expect(pane.getByRole("heading", { name: "調整役" })).toBeAttached();
     // The short word on screen must not join the name, or a reader hears both.
+    await openStatusRuns(pane);
     const detail = pane.getByRole("checkbox", { name: "詳細ログを表示", exact: true });
     await expect(detail).toBeVisible();
     await expect(detail).toHaveAccessibleName("詳細ログを表示");
@@ -224,6 +226,7 @@ test("the narrow thread pane shows the short word without adding it to the detai
   await fixture(page);
   await page.goto(workspace);
   const coordinator = page.getByRole("region", { name: "調整役との会話" });
+  await openStatusRuns(coordinator);
   await coordinator
     .locator(".conversation-scroll")
     .getByRole("separator")

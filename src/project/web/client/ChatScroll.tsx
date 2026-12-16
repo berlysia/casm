@@ -35,7 +35,8 @@ export function rememberRow(el: HTMLElement, position: ReadingPosition) {
   }
   const row = rows[lo];
   if (row) {
-    position.anchor = row.dataset.row!;
+    // A folded run names every line it holds. Its first name lasts while the run grows.
+    position.anchor = row.dataset.row!.split(" ")[0]!;
     position.offset = row.getBoundingClientRect().top - top;
   }
 }
@@ -67,7 +68,7 @@ export function ChatScroll({
         if (force || changed || resume) el.scrollTop = content;
       } else {
         const row =
-          position.anchor && el.querySelector<HTMLElement>(`[data-row="${position.anchor}"]`);
+          position.anchor && el.querySelector<HTMLElement>(`[data-row~="${position.anchor}"]`);
         if (row) {
           el.scrollTop +=
             row.getBoundingClientRect().top - el.getBoundingClientRect().top - position.offset;

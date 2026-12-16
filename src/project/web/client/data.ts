@@ -181,6 +181,7 @@ export function threadQuery(p: string, id: string, detail = false) {
         ...(delta && {
           olderBefore: current.olderBefore ?? null,
           replySources: { ...current.replySources, ...fresh.replySources },
+          asides: { ...current.asides, ...fresh.asides },
         }),
       };
     },
@@ -219,6 +220,7 @@ export async function loadOlder(
           ],
           olderBefore: page.olderBefore ?? null,
           replySources: { ...current.replySources, ...page.replySources },
+          asides: { ...current.asides, ...page.asides },
         }
       : current,
   );

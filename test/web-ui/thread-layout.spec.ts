@@ -73,7 +73,8 @@ for (const [width, height] of [
     );
     await page.goto(workspace + "/t/" + worker.thread);
     const pane = page.locator(".pane-sub");
-    await expect(pane.locator(".live-progress")).toContainText("操作テスト");
+    await expect(pane.locator(".working")).toBeVisible();
+    await expect(pane.getByText(/操作テスト/)).toHaveCount(0);
     await expect(page.getByText(/外を読んだ|外部参照あり/)).toHaveCount(0);
     const scroll = pane.locator(".chat-scroll");
     await page.screenshot({ path: info.outputPath("thread.png") });

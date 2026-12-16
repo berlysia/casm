@@ -29,7 +29,7 @@ import { coordinatorTimeline } from "./model/timeline.ts";
 import { CoordinatorModel } from "./Models.tsx";
 import { Shell } from "./Shell.tsx";
 import { Library } from "./Library.tsx";
-import { LiveMessageTarget, WorkingSlot } from "./LiveOutput.tsx";
+import { WorkingSlot } from "./LiveOutput.tsx";
 import { PaneDivider } from "./PaneDivider.tsx";
 import { ThreadList } from "./ThreadList.tsx";
 import type { DecisionsResponse } from "../../types.ts";
@@ -92,7 +92,6 @@ export function Workspace({
   const pending = useRef<{ id: string; section: Section } | null>(null);
   const passkey = useRef<AbortController | null>(null);
   const [signing, setSigning] = useState(false);
-  const [liveMessageTarget, setLiveMessageTarget] = useState<HTMLDivElement | null>(null);
   const activeActions = useRef(new Map<string, ThreadAction>());
   const [inFlightByThread, setInFlightByThread] = useState<ReadonlyMap<string, ThreadAction>>(
     () => new Map(),
@@ -423,23 +422,20 @@ export function Workspace({
                     )
                   }
                 >
-                  <LiveMessageTarget value={liveMessageTarget}>
-                    <ChatScroll
-                      position={follow}
-                      footer={
-                        <WorkingSlot
-                          working={conversation.working}
-                          thread="coord"
-                          turn={view.turns}
-                          progress={conversation.progress}
-                          main
-                        />
-                      }
-                    >
-                      <Chat data={coord} conversation={conversation} diagnostic={diagnostic} main />
-                      <div ref={setLiveMessageTarget} />
-                    </ChatScroll>
-                  </LiveMessageTarget>
+                  <ChatScroll
+                    position={follow}
+                    footer={
+                      <WorkingSlot
+                        working={conversation.working}
+                        thread="coord"
+                        turn={view.turns}
+                        progress={conversation.progress}
+                        main
+                      />
+                    }
+                  >
+                    <Chat data={coord} conversation={conversation} diagnostic={diagnostic} main />
+                  </ChatScroll>
                 </Composer>
               </section>
               <PaneDivider side="main" />

@@ -578,7 +578,7 @@ for (const width of [760, 900, 1099, 1440]) {
 }
 
 for (const width of [320, 390, 900]) {
-  test(`expanded live work log and Markdown at ${width}px`, async ({ page }) => {
+  test(`expanded live work log at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     const { coord, diagnostics } = await fixture(page);
     coord.state = "working";
@@ -609,15 +609,8 @@ for (const width of [320, 390, 900]) {
       }),
     );
     await page.goto(workspace);
-    const live = page.locator(".pane-main .live-progress");
-    await expect(live.getByRole("heading", { name: "変更内容" })).toBeVisible();
-    await horizontalScroll(live.locator("pre").first());
-    await horizontalScroll(live.locator(".md-table-scroll"));
-    await fits(page, "ライブログ内の Markdown");
-    if (width === 390 && process.env.CASM_CAPTURE_MOBILE_SHOTS) {
-      await live.locator(".msg-bubble").scrollIntoViewIfNeeded();
-      await capture(page, "overflow-chat-390");
-    }
+    await expect(page.locator(".pane-main .working")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "変更内容" })).toHaveCount(0);
     await page.locator(".pane-main .working-toggle").click();
     await expect(page.locator(".pane-main .working-panel pre")).toHaveText(url);
     await fits(page, "展開した作業ログ");

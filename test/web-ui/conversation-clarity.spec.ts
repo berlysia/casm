@@ -9,7 +9,7 @@ import {
   sceneSheet,
   waitingTitle,
 } from "./conversation-clarity-scenes.ts";
-import { shots } from "./shot-fixture.ts";
+import { openStatusRuns, shots } from "./shot-fixture.ts";
 
 test.use({
   colorScheme: "light",
@@ -77,6 +77,7 @@ for (const width of [1440, 390]) {
     await openScene(page);
     const main = page.getByRole("region", { name: "調整役との会話" });
     const row = (title: string) => main.locator(".thread-start").filter({ hasText: title });
+    await openStatusRuns(main);
     await expect(row(runningTitle).locator(".badge")).toHaveText("作業中");
     await expect(row(waitingTitle).locator(".badge")).toHaveText("開始待ち");
     for (const title of [runningTitle, waitingTitle]) {

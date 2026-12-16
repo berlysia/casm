@@ -1,5 +1,5 @@
 import { webStaticHash } from "../../src/project/runtime.ts";
-import type { Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import type { Event, ThreadView } from "../../src/project/types.ts";
 import type { ThreadResponse } from "../../src/project/web/types.ts";
@@ -46,6 +46,13 @@ export function event(seq: number, kind: string, data: Partial<Event>): Event {
 }
 export function response(view: ThreadView, events: Event[]): ThreadResponse {
   return { view, events, diff: null, images: [], verify: null, verifyCommand: null };
+}
+
+// Neighbouring status lines fold to one line. Opens every run, for checks of the lines inside.
+export async function openStatusRuns(pane: Locator) {
+  await expect(pane.locator("[data-row]").first()).toBeVisible();
+  const folded = pane.locator('.status-run-toggle[aria-expanded="false"]');
+  while (await folded.count()) await folded.first().click();
 }
 
 export async function serveWorkspace(

@@ -7,6 +7,7 @@ import type { Card } from "../../src/project/types.ts";
 import {
   at,
   event,
+  openStatusRuns,
   origin,
   response,
   serveWorkspace,
@@ -378,6 +379,7 @@ async function unroll(page: Page, pane: Locator) {
 async function showConversation(page: Page) {
   const rows = mainPane(page).locator(".thread-start");
   const cards = mainPane(page).locator(".msg-card");
+  await openStatusRuns(mainPane(page));
   // The states arrive after the rows.
   await expect(rows.locator(".badge")).toHaveCount(2);
   await expect(cards).toHaveCount(2);
