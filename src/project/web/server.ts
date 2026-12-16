@@ -457,6 +457,29 @@ export async function createWebHandler(
       return pendingSummary(view, diagnostics.threads[view.thread]?.block);
     };
   }
+  function readyDecisions(
+    p: string,
+    events: ReturnType<typeof readEvents>,
+    config: ReturnType<typeof readConfig>,
+    views: ThreadView[],
+    pending = pendingReasons(p, events, views),
+  ) {
+    const wait = hubRuntime(dir)?.sshWait;
+    return holdUnprepared(
+      decisionsOf(
+        events,
+        views,
+        decisionPolicy(config, events),
+        wait?.state.locked
+          ? { operations: wait.operations[p] ?? [], command: wait.state.command }
+          : null,
+        pending,
+      ),
+      events,
+      views,
+      config,
+    );
+  }
   const system = () => systemStatus(dir, options.sourceRoot);
   const routes: Route[] = [
     {
@@ -465,23 +488,9 @@ export async function createWebHandler(
       run: ([name, resource]) => {
         const p = project(name!);
         const events = readEvents(dir, p);
-        const wait = hubRuntime(dir)?.sshWait;
         const config = readConfig(dir, p);
         const views = allThreads(dir, p, events);
-        const result = holdUnprepared(
-          decisionsOf(
-            events,
-            views,
-            decisionPolicy(config, events),
-            wait?.state.locked
-              ? { operations: wait.operations[p] ?? [], command: wait.state.command }
-              : null,
-            pendingReasons(p, events, views),
-          ),
-          events,
-          views,
-          config,
-        );
+        const result = readyDecisions(p, events, config, views);
         return resource === "decisions/summary"
           ? { counts: result.counts, cursor: result.cursor }
           : result;
@@ -772,6 +781,16 @@ export async function createWebHandler(
         const mode = policy.delivery.mode;
         const authorized = policy.authorized;
         const pending = pendingReasons(p, all, threads);
+        // Only reviewed deliveries can be jump targets. Keep their IDs on the
+        // same snapshot as the conversation, even when a stale gate remains.
+        const candidates = threads.filter(
+          (view) => view.delivery?.review && view.delivery.owner === "人",
+        );
+        const approvalThreads = candidates.length
+          ? readyDecisions(p, all, metadata, candidates, pending).items.flatMap((item) =>
+              item.kind === "delivery" && !item.recheck && item.thread ? [item.thread] : [],
+            )
+          : undefined;
         for (const view of threads) {
           // The conversation shows a recheck exactly where the decision list does.
           if (
@@ -798,6 +817,7 @@ export async function createWebHandler(
             archived: { projectId: metadata.projectId, revision: metadata.revision },
           }),
           ...inboxJson(threads, all),
+          ...(approvalThreads && { approvalThreads }),
           hub: { running: keyedLockHeld(dir, "casm-hub") },
           coordinator: {
             agent: metadata.coordinator,

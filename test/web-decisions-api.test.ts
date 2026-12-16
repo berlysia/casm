@@ -13,6 +13,7 @@ import {
   setVerify,
 } from "../src/project/store.ts";
 import { createEnrollToken } from "../src/project/web/credentials.ts";
+import { coordinatorTimeline } from "../src/project/web/client/model/timeline.ts";
 import { createWebHandler } from "../src/project/web/server.ts";
 import { ingestLive } from "../src/project/ingest.ts";
 import { deliverySummary } from "../src/project/coordinator.ts";
@@ -246,6 +247,11 @@ test("manual delivery is visible from coordinator review until the signed plan i
     ),
   );
   const path = "/api/p/demo/decisions";
+  async function jumps() {
+    const inbox = await webJson(server, "/api/p/demo/inbox");
+    const coord = inbox.threads.find((v: { thread: string }) => v.thread === "coord");
+    return coordinatorTimeline(inbox, { view: coord, events: [] }).waitingDeliveries;
+  }
   async function automation() {
     const inbox = await webJson(server, "/api/p/demo/inbox");
     return inbox.threads.find((v: { thread: string }) => v.thread === w.thread).delivery.automation;
@@ -343,12 +349,35 @@ test("manual delivery is visible from coordinator review until the signed plan i
   const image = "UI 変更のラスタ画像がスレッドの棚にありません";
   append(w.dir, "demo", { kind: "delivery.gate", origin: "hub", thread: w.thread, reason: image });
   assert.equal((await webJson(server, path)).items[0].reason, image);
+  assert.deepEqual(await jumps(), [w.thread]);
   setVerify(w.dir, "demo", { command: ["true"], screenshot: true });
-  for (const reason of [
-    "最新コミットの verify が通過していません",
-    image,
-  ]) {
-    append(w.dir, "demo", { kind: "delivery.gate", origin: "hub", thread: w.thread, reason });
+  const jumpsByWait: string[][] = [];
+  for (const reason of [image, "最新コミットの verify が通過していません"]) {
+    if (reason !== image) {
+      append(w.dir, "demo", { kind: "delivery.gate", origin: "hub", thread: w.thread, reason });
+      const started = append(w.dir, "demo", {
+        kind: "verify.started",
+        origin: "hub",
+        about: w.thread,
+        commit: head,
+        commandKey: JSON.stringify({ command: ["true"], screenshot: true }),
+      });
+      append(w.dir, "demo", {
+        kind: "verify.finished",
+        origin: "hub",
+        about: w.thread,
+        started: started.seq,
+        ok: true,
+      });
+      append(w.dir, "demo", {
+        kind: "file.put",
+        origin: "hub",
+        thread: w.thread,
+        started: started.seq,
+        path: w.thread + "/verify-passed.png",
+      });
+    }
+    jumpsByWait.push(await jumps());
     const hidden = await webJson(server, path);
     assert.deepEqual(hidden.items, []);
     assert.equal(hidden.preparing, undefined);
@@ -359,10 +388,12 @@ test("manual delivery is visible from coordinator review until the signed plan i
     assert.equal(await recheck(), undefined);
     moveHead(head);
   }
+  assert.deepEqual(jumpsByWait, [[], []], "撮影待ちと検査通過後の古い理由は承認への移動先に含めない");
   setVerify(w.dir, "demo", undefined);
   const reason = "保護パスに変更があります";
   append(w.dir, "demo", { kind: "delivery.gate", origin: "hub", thread: w.thread, reason });
   assert.deepEqual(await automation(), { state: "excluded", reason });
+  assert.deepEqual(await jumps(), [w.thread]);
   // A protected path leaves the approval to the person, so both show the recheck again.
   moveHead("b".repeat(40));
   assert.equal((await webJson(server, path)).counts.rechecking, 1);

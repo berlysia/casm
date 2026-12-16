@@ -566,7 +566,7 @@ function conversation(
 }
 
 export function coordinatorTimeline(
-  inbox: Pick<InboxResponse, "threads">,
+  inbox: Pick<InboxResponse, "threads" | "approvalThreads">,
   { view, events }: Pick<ThreadResponse, "view" | "events">,
   showDetail = false,
   diagnostic?: Pick<DiagnosticsResponse["coordinator"], "pendingRequests" | "block">,
@@ -576,6 +576,7 @@ export function coordinatorTimeline(
   const items: ConversationItem[] = [];
   const waitingCards: Card[] = [];
   const waitingDeliveries: string[] = [];
+  const approvals = inbox.approvalThreads && new Set(inbox.approvalThreads);
   const list = Array.isArray(events) ? events : [];
   const waiting = new Map(diagnostic?.pendingRequests.map((r) => [r.seq, r]));
   // The conversation can refresh before the diagnostics response.
@@ -638,7 +639,8 @@ export function coordinatorTimeline(
       at: null,
       owner,
     });
-    if (awaitsDeliveryApproval(owner)) waitingDeliveries.push(owner.thread);
+    if (awaitsDeliveryApproval(owner) && (!approvals || approvals.has(owner.thread)))
+      waitingDeliveries.push(owner.thread);
   });
   if (!owners.has("coord")) {
     for (const card of view.cards ?? []) {
