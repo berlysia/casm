@@ -33,6 +33,7 @@ import {
 } from "./delivery-state.ts";
 import { deliveryGate, isOpen } from "./derive.ts";
 import { contentMerged } from "./content-merged.ts";
+import { changedFiles, destinationOf, orderApprovals } from "./delivery-order.ts";
 import { automaticBlock, deriveThread } from "./derive.ts";
 import { fallbackSubject, publication, pullBody } from "./change-message.ts";
 import {
@@ -1648,12 +1649,8 @@ export function resumeDeliveries(
   // A waiting head (including an SSH or worker lock) keeps its place across sweeps.
   const active = new Set<Event>();
   const destinations = new Set<string>();
-  for (const approval of approvals.values()) {
-    const plan = approval.plan as DeliveryPlan;
-    const destination = JSON.stringify([
-      plan.intermediate ? plan.repo : (plan.remoteId ?? plan.repo),
-      plan.target,
-    ]);
+  for (const approval of orderApprovals(events, [...approvals.values()], views, changedFiles(env))) {
+    const destination = destinationOf(approval.plan as DeliveryPlan);
     if (!destinations.has(destination)) active.add(approval);
     destinations.add(destination);
     if (automatic) break;
