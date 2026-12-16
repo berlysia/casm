@@ -66,6 +66,13 @@ test("darwin agy keeps the gate closed and isolates HOME, temp, OAuth and quipu 
   assert.notEqual(prepare("two").env.HOME, home);
   assert.deepEqual(plan.exposedWritable, [work, home]);
   assert(plan.hiddenExtra.includes(state));
+  const sibling = join(state, "..", "pedum");
+  assert(plan.hiddenExtra.includes(sibling));
+  const other = join(box.root, "other-state");
+  mkdirSync(other);
+  symlinkSync(other, sibling);
+  assert.throws(() => prepare("one", other), /Unsafe agy/);
+  assert(prepare("one").plan.hiddenExtra.includes(other));
   const launch = sandboxed(plan, "agy", [], "darwin");
   assert.equal(launch.command, "/usr/bin/sandbox-exec");
   const profile = launch.args[1]!;
