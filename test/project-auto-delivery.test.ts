@@ -205,3 +205,12 @@ test("a recheck the decision list no longer shows reads as automatic in the CLI 
   assert.match(threadListText([v], "demo"), /自動で入ります（取り込みの順番待ち）/);
   assert.match(inboxText("demo", [v], events), /手で納品するとき:/);
 });
+
+test("a conflict left for the coordinator reads as its judgement, not the hub's next pass", () => {
+  const deferred = (reason: string) => event("delivery.deferred", { thread: id, reason });
+  const capped = deferred("衝突の自動展開が上限に達したため、調整役の判断を待っています");
+  assert.equal(marked([approved(), capped], view()).auto, "調整役の判断待ち");
+  // The thread's next turn replaces the deferral.
+  const turn = event("turn.finished", { thread: id, status: "done" });
+  assert.equal(marked([approved(), capped, turn], view()).auto, "取り込みの順番待ち");
+});

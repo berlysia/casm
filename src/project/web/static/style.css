@@ -2443,6 +2443,18 @@
     flex: none;
   }
 
+  /* The wait is what the line says: on a narrow screen it wraps whole and the title gives way. */
+  .delivery-auto-wait .sys-thread-row .sys-text {
+    flex: 1 1 auto;
+  }
+
+  .delivery-auto-wait .delivery-auto-label {
+    flex: 0 1 auto;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   .sys-review_ready .sys-body {
     border-color: var(--accent-border);
     background-color: var(--accent-bg);

@@ -22,7 +22,12 @@ const CHECKS = new Set([
   "最新コミットの verify が通過していません",
   "UI 変更のラスタ画像がスレッドの棚にありません",
 ]);
+// Why the hub left a conflict unexpanded (delivery.ts, delivery.deferred).
+const CONFLICT_WAIT = "衝突の自動展開が上限に達したため、調整役の判断を待っています";
 const WAITS: Record<string, string> = {
+  [CONFLICT_WAIT]: "調整役の判断待ち",
+  "未配達の入力があるため、届いてから衝突を展開します": "入力の配達待ち",
+  "確認待ちのカードがあるため、確認されてから衝突を展開します": "カードの確認待ち",
   [pendingInputReason]: "入力の配達待ち",
   未回答のカードがあります: "質問の回答待ち",
   推奨で進めたカードが未確認です: "カードの確認待ち",
@@ -37,6 +42,18 @@ export function autoDeliveryLabel(wait: string) {
   return "自動で入ります（" + wait + "）";
 }
 
+// The reason of a deferral still standing: one the thread's next turn or delivery step replaces.
+function deferredReason(events: Event[], thread: string) {
+  const last = events.findLast(
+    (e) =>
+      e.thread === thread &&
+      ["delivery.deferred", "turn.finished", "delivery.progress", "delivery.approved"].includes(
+        e.kind,
+      ),
+  );
+  return last?.kind === "delivery.deferred" ? String(last.reason) : undefined;
+}
+
 // What an automatic delivery waits for, in a few words.
 function waitOf(
   events: Event[],
@@ -48,6 +65,8 @@ function waitOf(
   // A card or an input the hub has yet to hand over holds it before any gate is written.
   const block = automaticBlock(view);
   if (block) return WAITS[block] ?? "準備待ち";
+  const deferred = deferredReason(events, view.thread);
+  if (deferred) return WAITS[deferred] ?? "準備待ち";
   const check = verifyOf(events, view.thread);
   if (check?.state === "running" && check.commit === view.delivery?.head) return "検査中";
   if (verifyWaitOf(events, view.thread)) return "検査の順番待ち";

@@ -72,7 +72,10 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
     return (
       <div
         role="status"
-        className="sys-divider sys-ok delivery-auto"
+        // Waiting reads grey like any passive wait; only the hub's own run stays green.
+        className={
+          auto ? "sys-divider delivery-auto delivery-auto-wait" : "sys-divider sys-ok delivery-auto"
+        }
         data-card={`delivery:${owner.thread}`}
       >
         <div className="sys-body sys-thread-row">
