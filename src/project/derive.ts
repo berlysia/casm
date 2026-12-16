@@ -845,7 +845,7 @@ export function deliveryAutomation(
   return { state: "waiting" };
 }
 
-type DecisionPolicy = AutonomyPolicy & { authorized?: boolean; verify?: VerifyConfig | null };
+export type DecisionPolicy = AutonomyPolicy & { authorized?: boolean; verify?: VerifyConfig | null };
 
 export function decisionPolicy(config: ProjectConfig, events: Event[]) {
   return {
@@ -867,7 +867,11 @@ const automaticWaits = new Set([
   "最新コミットの verify が通過していません",
 ]);
 
-function approvalReason(view: ThreadView, policy: DecisionPolicy, gate?: Record<string, unknown>) {
+export function approvalReason(
+  view: ThreadView,
+  policy: DecisionPolicy,
+  gate?: Record<string, unknown>,
+) {
   if (view.deliveryHold) return holdLabel(view.deliveryHold);
   if (policy.delivery.mode === "manual") return view.delivery?.next;
   if (policy.authorized === false)

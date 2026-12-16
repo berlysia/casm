@@ -256,11 +256,24 @@ test("manual delivery is visible from coordinator review until the signed plan i
     const inbox = await webJson(server, "/api/p/demo/inbox");
     return inbox.threads.find((v: { thread: string }) => v.thread === w.thread).delivery.automation;
   }
+  // What the inbox and the thread list say about the delivery, which must agree.
+  async function shown() {
+    const inbox = await webJson(server, "/api/p/demo/inbox");
+    const { auto, label } = inbox.threads.find(
+      (v: { thread: string }) => v.thread === w.thread,
+    ).delivery;
+    const listed = (await webJson(server, "/api/p/demo/threads")).find(
+      (v: { thread: string }) => v.thread === w.thread,
+    ).delivery;
+    assert.deepEqual({ auto: listed.auto, label: listed.label }, { auto, label });
+    return { auto, label };
+  }
   async function recheck(): Promise<string | undefined> {
     const inbox = await webJson(server, "/api/p/demo/inbox");
     return inbox.threads.find((v: { thread: string }) => v.thread === w.thread).delivery.recheck;
   }
   assert.deepEqual(await automation(), { state: "manual" });
+  assert.equal((await shown()).auto, undefined);
   const coord = findRecord(w.dir, parentRecord(w.dir, null))!;
   coord.project = { name: "demo", role: "coordinator", thread: "coord" };
   append(w.dir, "demo", {
@@ -336,6 +349,10 @@ test("manual delivery is visible from coordinator review until the signed plan i
     { ...config, policyRevision: config.policyRevision ?? 0 },
   );
   assert.deepEqual(await automation(), { state: "waiting" });
+  assert.deepEqual(await shown(), {
+    auto: "取り込みの順番待ち",
+    label: "自動で入ります（取り込みの順番待ち）",
+  });
   // The hub takes this one in by itself: neither the list nor the conversation shows a recheck.
   const moveHead = (to: string) => {
     const record = readRecord(w.dir, w.casmId);
@@ -350,8 +367,11 @@ test("manual delivery is visible from coordinator review until the signed plan i
   append(w.dir, "demo", { kind: "delivery.gate", origin: "hub", thread: w.thread, reason: image });
   assert.equal((await webJson(server, path)).items[0].reason, image);
   assert.deepEqual(await jumps(), [w.thread]);
+  // Without screenshots in the check, the missing picture is the person's to judge.
+  assert.equal((await shown()).auto, undefined);
   setVerify(w.dir, "demo", { command: ["true"], screenshot: true });
   const jumpsByWait: string[][] = [];
+  const waits: unknown[] = [];
   for (const reason of [image, "最新コミットの verify が通過していません"]) {
     if (reason !== image) {
       append(w.dir, "demo", { kind: "delivery.gate", origin: "hub", thread: w.thread, reason });
@@ -378,6 +398,7 @@ test("manual delivery is visible from coordinator review until the signed plan i
       });
     }
     jumpsByWait.push(await jumps());
+    waits.push((await shown()).auto);
     const hidden = await webJson(server, path);
     assert.deepEqual(hidden.items, []);
     assert.equal(hidden.preparing, undefined);
@@ -386,14 +407,20 @@ test("manual delivery is visible from coordinator review until the signed plan i
     moveHead("b".repeat(40));
     assert.equal((await webJson(server, path)).counts.rechecking, 0);
     assert.equal(await recheck(), undefined);
+    waits.push((await shown()).auto);
     moveHead(head);
   }
   assert.deepEqual(jumpsByWait, [[], []], "撮影待ちと検査通過後の古い理由は承認への移動先に含めない");
+  // The same decision list names what the automatic delivery waits for.
+  // The stale reason outlives the passed check; only the hub's next pass is left.
+  // A head the coordinator has not checked is back with it, not the hub (再確認待ち).
+  assert.deepEqual(waits, ["撮影待ち", undefined, "取り込みの順番待ち", undefined]);
   setVerify(w.dir, "demo", undefined);
   const reason = "保護パスに変更があります";
   append(w.dir, "demo", { kind: "delivery.gate", origin: "hub", thread: w.thread, reason });
   assert.deepEqual(await automation(), { state: "excluded", reason });
   assert.deepEqual(await jumps(), [w.thread]);
+  assert.deepEqual(await shown(), { auto: undefined, label: "未納品（承認待ち）" });
   // A protected path leaves the approval to the person, so both show the recheck again.
   moveHead("b".repeat(40));
   assert.equal((await webJson(server, path)).counts.rechecking, 1);

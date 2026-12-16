@@ -47,16 +47,15 @@ import {
 import { deleteTopic, topicSnapshot, topicEntries } from "../memory.ts";
 import { verifyConfig, verifyOf, verifyWaitOf } from "../verify.ts";
 import { holdUnprepared } from "../decision-ready.ts";
+import { markAutomaticDeliveries, settleRechecks } from "../auto-delivery.ts";
 import { pendingSummary } from "../thread-state.ts";
 import type { ThreadView } from "../types.ts";
 import { projectDiagnostics } from "../diagnostics.ts";
 import { recordRenew } from "../coordinator.ts";
 import {
-  awaitsRecheck,
   decisionsOf,
   deliveryAutomation,
   decisionPolicy,
-  deliveryGate,
   isOpen,
   takesText,
 } from "../derive.ts";
@@ -784,25 +783,26 @@ export async function createWebHandler(
         const pending = pendingReasons(p, all, threads);
         // Only reviewed deliveries can be jump targets. Keep their IDs on the
         // same snapshot as the conversation, even when a stale gate remains.
-        const candidates = threads.filter(
-          (view) => view.delivery?.review && view.delivery.owner === "人",
+        const candidates = new Set(
+          threads
+            .filter((view) => view.delivery?.review && view.delivery.owner === "人")
+            .map((view) => view.thread),
         );
-        const approvalThreads = candidates.length
-          ? readyDecisions(p, all, metadata, candidates, pending).items.flatMap((item) =>
-              item.kind === "delivery" && !item.recheck && item.thread ? [item.thread] : [],
+        // One decision list labels what the hub takes in alone and counts what needs the person.
+        const decided = readyDecisions(p, all, metadata, threads, pending);
+        const approvalThreads = candidates.size
+          ? decided.items.flatMap((item) =>
+              item.kind === "delivery" &&
+              !item.recheck &&
+              item.thread &&
+              candidates.has(item.thread)
+                ? [item.thread]
+                : [],
             )
           : undefined;
+        // The conversation shows a recheck exactly where the decision list does.
+        settleRechecks(all, threads, metadata);
         for (const view of threads) {
-          // The conversation shows a recheck exactly where the decision list does.
-          if (
-            view.delivery?.recheck &&
-            !awaitsRecheck(
-              view,
-              policy,
-              deliveryGate(all, view.thread, view.undelivered.length > 0),
-            )
-          )
-            delete view.delivery.recheck;
           if (!view.delivery || metadata.archivedAt) continue;
           view.delivery.automation = deliveryAutomation(
             all,
@@ -813,6 +813,7 @@ export async function createWebHandler(
             pending,
           );
         }
+        if (!metadata.archivedAt) markAutomaticDeliveries(all, threads, metadata, decided);
         return {
           ...(metadata.archivedAt && {
             archived: { projectId: metadata.projectId, revision: metadata.revision },
@@ -836,7 +837,20 @@ export async function createWebHandler(
     {
       method: "GET",
       pattern: /^\/api\/p\/([^/]+)\/threads$/,
-      run: ([name]) => threadListJson(allThreads(dir, project(name!))),
+      run: ([name]) => {
+        const p = project(name!);
+        const events = readEvents(dir, p);
+        const settings = readConfig(dir, p);
+        const list = settleRechecks(events, allThreads(dir, p, events), settings);
+        if (!settings.archivedAt)
+          markAutomaticDeliveries(
+            events,
+            list,
+            settings,
+            readyDecisions(p, events, settings, list),
+          );
+        return threadListJson(list);
+      },
     },
     {
       method: "GET",

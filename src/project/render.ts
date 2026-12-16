@@ -176,7 +176,10 @@ export function inboxText(
       const thread = line(view.thread);
       if (state === "review_ready") {
         if (view.branch) out.push(`    ブランチ: ${line(view.branch)}`);
-        out.push(`    納品案を確認: casm thread close ${project} ${thread} --verdict adopted`);
+        // The hub takes it in alone; the command stays for delivering it by hand.
+        out.push(
+          `    ${view.delivery?.auto ? "手で納品するとき" : "納品案を確認"}: casm thread close ${project} ${thread} --verdict adopted`,
+        );
       }
       if (state === "paused")
         out.push(`    再開: casm thread send ${project} ${thread} -- "<発言>"`);

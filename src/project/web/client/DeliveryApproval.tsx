@@ -67,11 +67,17 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
       </div>
     );
   // The hub takes these in without a person, so one line says what happens and opens the thread.
-  if (!recheck && (automation?.state === "waiting" || automation?.state === "running"))
+  // The client may already hold one the hub is about to take in (automaticDelivery); its wait
+  // still reads from the decision list.
+  const auto = !recheck && automation?.state !== "running" && owner.delivery?.auto;
+  if (auto || (!recheck && (automation?.state === "waiting" || automation?.state === "running")))
     return (
       <div
         role="status"
-        className="sys-divider sys-ok delivery-auto"
+        // Waiting reads grey like any passive wait; only the hub's own run stays green.
+        className={
+          auto ? "sys-divider delivery-auto delivery-auto-wait" : "sys-divider sys-ok delivery-auto"
+        }
         data-card={`delivery:${owner.thread}`}
       >
         <div className="sys-body sys-thread-row">
@@ -86,9 +92,13 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
               {name}
             </AsyncButton>
             <span className="delivery-auto-label">
-              {automation.state === "running" ? "自動統合中" : "自動統合は有効・取り込み待ち"}
+              {automation?.state === "running"
+                ? "自動統合中"
+                : auto
+                  ? owner.delivery!.label
+                  : "自動統合は有効・取り込み待ち"}
             </span>
-            {label && <ThreadProcessingBadge id={owner.thread} />}
+            {label && !auto && <ThreadProcessingBadge id={owner.thread} />}
           </span>
           {verify && (
             <Badge tone={verify === "passed" ? "green" : verify === "failed" ? "red" : "subtle"}>

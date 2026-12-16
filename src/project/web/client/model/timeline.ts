@@ -667,7 +667,9 @@ export function coordinatorTimeline(
       // Back with the coordinator: the card stays and says why it cannot be approved yet.
       // The inbox keeps recheck only where the decision list shows it (awaitsRecheck).
       (owner.role === "thread" && !!owner.branch && !!owner.delivery?.recheck) ||
-      (owner.delivery?.automation?.state === "waiting" && !!owner.delivery.review),
+      (owner.delivery?.automation?.state === "waiting" && !!owner.delivery.review) ||
+      // The hub takes it in alone: one quiet line says what it waits for.
+      (owner.role === "thread" && !!owner.branch && !!owner.delivery?.auto),
   );
   deliveries.forEach((owner, index) => {
     const report = list.findLast((e) => e.kind === "report" && e.about === owner.thread);

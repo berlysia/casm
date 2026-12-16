@@ -74,6 +74,7 @@ export function awaitsDeliveryApproval(
     owner.delivery?.owner === "人" &&
     !!owner.delivery.review &&
     owner.delivery.automation?.state !== "waiting" &&
+    !owner.delivery.auto &&
     APPROVAL_STAGES.has(owner.delivery.stage) &&
     !["working", "waiting", "done"].includes(owner.state)
   );

@@ -2,6 +2,7 @@
 // the person answers cards. Answers go through answer(), so the person check (a terminal and no
 // agent marks) still applies: run from an agent, the line is refused with exit 13's message.
 import { projectDiagnostics } from "./diagnostics.ts";
+import { markProjectDeliveries } from "./auto-delivery.ts";
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -47,8 +48,15 @@ export function isHubRunning(dir: string): boolean {
 
 export function screen(dir: string, project: string, note: string): string {
   const events = readEvents(dir, project);
-  const list = allThreads(dir, project, events);
-  const text = inboxText(project, list, events, readConfig(dir, project), {
+  const config = readConfig(dir, project);
+  const list = markProjectDeliveries(
+    dir,
+    project,
+    events,
+    allThreads(dir, project, events),
+    config,
+  );
+  const text = inboxText(project, list, events, config, {
     hubRunning: isHubRunning(dir),
     diagnostics: projectDiagnostics(dir, project, events, list),
   });

@@ -4,6 +4,7 @@ import { controlQueue, queueAction } from "./reroute.ts";
 import { createInterface } from "node:readline/promises";
 import { describePlan } from "./types.ts";
 import { projectDiagnostics } from "./diagnostics.ts";
+import { markProjectDeliveries } from "./auto-delivery.ts";
 import { prepareDelivery } from "./delivery.ts";
 import { resolve as resolvePath } from "node:path";
 import { localAgentName } from "../envelope.ts";
@@ -918,8 +919,15 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       const parsed = parse(rest, [], ["--json"]);
       const [project] = positionals(parsed, 1, "casm thread list <project> [--json]");
       checkName(project!);
-      readConfig(dir, project!);
-      const list = allThreads(dir, project!);
+      const config = readConfig(dir, project!);
+      const events = readEvents(dir, project!);
+      const list = markProjectDeliveries(
+        dir,
+        project!,
+        events,
+        allThreads(dir, project!, events),
+        config,
+      );
       if (parsed.flags.has("--json")) json(threadListJson(list));
       else process.stdout.write(threadListText(list, project!));
       return 0;
@@ -1049,11 +1057,18 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     checkName(project!);
     const dir = ensureState();
     const events = readEvents(dir, project!);
-    const list = allThreads(dir, project!, events);
+    const config = readConfig(dir, project!);
+    const list = markProjectDeliveries(
+      dir,
+      project!,
+      events,
+      allThreads(dir, project!, events),
+      config,
+    );
     if (parsed.flags.has("--json")) json(inboxJson(list, events));
     else
       process.stdout.write(
-        inboxText(project!, list, events, readConfig(dir, project!), {
+        inboxText(project!, list, events, config, {
           diagnostics: projectDiagnostics(dir, project!, events, list),
         }),
       );
