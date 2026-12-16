@@ -62,9 +62,8 @@ node test/web-ui/project-create.ts
 
 `--api` は付けません。`shot-fixture.ts` の `serveWorkspace` が画面と固定のAPI応答を返し、別の接続先へのリクエストを遮断します。実際のhubやプロジェクトは使いません。
 
-`shots/project-create-details.png` には架空の `my-app` と調整役の設定が、`shots/project-create-empty.png` には候補がない場合の案内が写ります。
-
-モバイル版の `shots/project-create-mobile.png` も更新されます。公開前に名前とパスが撮影コードの固定値に一致することを確認します。
+- `shots/project-create-details.png` には架空の `my-app` と調整役の設定が、`shots/project-create-empty.png` には候補がない場合の案内が写ります。
+- モバイル版の `shots/project-create-mobile.png` も更新されます。公開前に名前とパスが撮影コードの固定値に一致することを確認します。
 
 ホスト検査では `docs-project-scenes.ts` が同じ2場面を並べます。左では作成でき、右では設定例が出て作成できないことを確認します。検査画像に載る条件は次の節のとおりです。
 
@@ -81,15 +80,16 @@ node test/web-ui/project-create.ts
 
 ## ホストへの影響
 
-| 項目 | 影響の範囲 |
-| --- | --- |
-| 権限 | 全作業ブランチに適用され、sandbox外のhub権限で実行。`verify-shot.ts` がなければ検査に失敗 |
-| 通信先 | npmレジストリ、Playwright配布元、手元のpnpmを包む検査ツールがあればその一覧の取得先 |
-| 導入物 | ヘッドレスChromium（約206 MB）とffmpeg（約3 MB）をmacOSでは `~/Library/Caches/ms-playwright/` へ保存（同版は再取得せず、不要な旧ブラウザは削除される場合あり） |
-| worktree外への書き込み | 上のブラウザに加え、pnpm保管庫・キャッシュ・一時ディレクトリ |
-| worktree内への書き込み | `node_modules`・`.web-dist`・`.tmp`（いずれもGit対象外） |
-| 納品時 | hubが状態ディレクトリへ一時複製を作り依存導入から再実行し、検査後に削除 |
-| ポート | `web-server.test.ts`、`project-web-notify.test.ts` の `ntfySender` テスト、一部画面テストが127.0.0.1のポートを一時開放 |
+| 項目                   | 影響の範囲                                                                                                                                                     |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ブラウザ               | この設定のホスト検査と撮影はChromium。developの公開検査では、スマホ幅の一部をWebKitでも検査                                                                    |
+| 権限                   | 全作業ブランチに適用され、sandbox外のhub権限で実行。`verify-shot.ts` がなければ検査に失敗                                                                      |
+| 通信先                 | npmレジストリ、Playwright配布元、手元のpnpmを包む検査ツールがあればその一覧の取得先                                                                            |
+| 導入物                 | ヘッドレスChromium（約206 MB）とffmpeg（約3 MB）をmacOSでは `~/Library/Caches/ms-playwright/` へ保存（同版は再取得せず、不要な旧ブラウザは削除される場合あり） |
+| worktree外への書き込み | Chromiumとffmpegに加え、pnpm保管庫・キャッシュ・一時ディレクトリ                                                                                               |
+| worktree内への書き込み | `node_modules`・`.web-dist`・`.tmp`（いずれもGit対象外）                                                                                                       |
+| 納品時                 | hubが状態ディレクトリへ一時複製を作り依存導入から再実行し、検査後に削除                                                                                        |
+| ポート                 | `web-server.test.ts`、`project-web-notify.test.ts` の `ntfySender` テスト、一部画面テストが127.0.0.1のポートを一時開放                                         |
 
 ## 最初の実行で確かめること
 

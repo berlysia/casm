@@ -2,11 +2,11 @@
 
 [spawn](usage.md#起動) で編集を頼む前に、使うCLIとOSの組み合わせを確認します。casmは、書き込み先を制限できることを実機で確認した組み合わせにだけ編集を許可します。
 
-| ローカルのworker | Linuxでの編集 | macOSでの編集 |
-| --- | --- | --- |
-| Claude Code・Codex | 可 | 可 |
-| Antigravity・OpenCode Go | 可 | 不可 |
-| Grok | 不可 | 不可 |
+| ローカルのworker         | Linuxでの編集 | macOSでの編集 |
+| ------------------------ | ------------- | ------------- |
+| Claude Code・Codex       | 可            | 可            |
+| Antigravity・OpenCode Go | 可            | 不可          |
+| Grok                     | 不可          | 不可          |
 
 編集できない組み合わせで調査を頼むときは、明示的に `--read-only` を付けます。読み取りや外部との通信には別の制約があります。[権限と制約](#権限と制約) も確認してください。
 
@@ -14,11 +14,11 @@
 
 ## workerの書き込みとプロファイル
 
-| 指定 | 書く場所 | 使いどころ |
-| --- | --- | --- |
-| なし（既定） | workerごとのgit worktreeとブランチ `casm/<casmId の先頭 8 桁>` | 通常の分担。手元の未コミットの変更を分けて作業します |
-| `--read-only` | `--cwd` で編集を禁止する設定を使います。macOSのagyでは動作未確認です | 調査・レビュー。複数のworkerで同じ場所を共有できます |
-| `--in-place` | `--cwd`（git worktreeの最上位）に直接書きます | 書き手が1人と分かっているときだけ。旧名 `--write` も受け付けます |
+| 指定          | 書く場所                                                             | 使いどころ                                                       |
+| ------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| なし（既定）  | workerごとのgit worktreeとブランチ `casm/<casmId の先頭 8 桁>`       | 通常の分担。手元の未コミットの変更を分けて作業します             |
+| `--read-only` | `--cwd` で編集を禁止する設定を使います。macOSのagyでは動作未確認です | 調査・レビュー。複数のworkerで同じ場所を共有できます             |
+| `--in-place`  | `--cwd`（git worktreeの最上位）に直接書きます                        | 書き手が1人と分かっているときだけ。旧名 `--write` も受け付けます |
 
 既定では `--cwd` のリポジトリの `HEAD` から `$XDG_STATE_HOME/casm/worktrees/<casmId>` にworktreeを作ります。呼び出し元の未コミットの変更は見えません。
 
@@ -39,7 +39,7 @@
 - 役割の文は `$XDG_CONFIG_HOME/casm/worker-instructions.md`（無ければcasmの既定の文）です。claudeには `--append-system-prompt` で、codexにはworker用の `AGENTS.md` として渡します。
 - Claude Code（2.1.332）: `--restricted` で利用者・プロジェクト設定、hook、CLAUDE.mdを読み込みません。
 - Codex: `$XDG_STATE_HOME/casm/codex-home/` を `CODEX_HOME` にして `--ignore-rules` 付きで起動し、利用者の `~/.codex/`（AGENTS.md・hooks.json・rules・skills・config.toml）を読みません。
-- 0.166.0の `codex debug prompt-input` で `--ignore-user-config` と `project_doc_max_bytes=0` では `$CODEX_HOME/AGENTS.md` が残ることを確認したためです。
+  - 専用の `CODEX_HOME` を使うのは、`--ignore-user-config` と `project_doc_max_bytes=0` でも `$CODEX_HOME/AGENTS.md` が読み込まれるためです。Codex 0.166.0の `codex debug prompt-input` で確認しました。
   - `auth.json` は利用者ファイルへのsymlinkで共有し、通常ファイルへ置き換わっていたら次回起動で戻して `reason` に記します。履歴は利用者のcodexに出ません。
   - 旧版の `workerHome` がないレコードは利用者の `CODEX_HOME` のまま再開します。
 
@@ -62,8 +62,7 @@ OpenCodeのworkerが受け付けるのは、OpenCode Goのモデル（`--model o
 - 書き込むworkerはOSのsandboxの中で起動します。Linuxでは `bwrap` を使います。macOSでは書き込みを許可していません。
   - 全体は読むだけです。書けるのは、workerのworktree、`/tmp`（Linuxでは空のtmpfs）、opencodeのdata・cache・stateの `opencode` ディレクトリだけです。ネットワークは使えます。
   - 資格情報の置き場（`~/.ssh`・`~/.aws`・`~/.gnupg`・`~/.config/gh`・`~/.claude`・`~/.codex`・`~/.netrc` など）、casmの記録、agent-boardの保存先、`XDG_RUNTIME_DIR` は、空に見えるか読めません。対象は `src/sandbox.ts` の `HIDDEN_HOME_PATHS` を参照してください。
-- [共有掲示板](usage.md#共有掲示板agent-board) に投稿した内容に外部由来の可能性があるかどうかを、Claude Codeと同じくツールの呼び出し履歴から判定します。
-- `webfetch`・`websearch`・`codesearch`、`curl`・`wget`・`gh` で始まるbashを呼んだworkerの投稿には、外部由来の可能性を示す段階2のラベルが付きます。
+- Claude Codeと同じく、ツールの履歴で[共有掲示板の投稿を判定](usage.md#投稿が段階2になる条件)します。`webfetch`・`websearch`・`codesearch` やbashでの `curl`・`wget`・`gh` の呼び出し以降は段階2です。
 
 ### Antigravity（`agy`）のworker
 
@@ -73,7 +72,7 @@ OpenCodeのworkerが受け付けるのは、OpenCode Goのモデル（`--model o
 - `agy --version` の確認と起動の両方で、秘密変数と `ANTIGRAVITY_*` 変数を環境から除きます。`CASM_*` も制御用6変数（`CASM_SELF` 等）だけを残します。
 - Linuxでは両モードを `bwrap` で隔離します。対象は `~/.gemini`・`~/.agents`・`HIDDEN_HOME_PATHS`・`XDG_RUNTIME_DIR` です。
 - worker状態は `~/.gemini/antigravity-cli` へbindし、`antigravity-oauth-token` を読取専用で重ねる構成です。
-- `/` は読取専用bindとなるため、隠蔽対象外のホストファイルは読めます。また `antigravity-oauth-token` は両モードで読取専用bindされます。通信も開いたままのため、書込みモードは信頼済みのbriefに限って使い、共有掲示板の段階は常に2とします。
+- `/` は読取専用bindとなるため、隠蔽対象外のホストファイルは読めます。また `antigravity-oauth-token` は両モードで読取専用bindされます。通信も可能なので、書き込みは信頼できる依頼に限ります。[共有掲示板の判定条件](usage.md#投稿が段階2になる条件)はツールごとに異なります。
 - macOSでは書き込み先の制限を未確認（`writeConfined.darwin.verifiedVersion = null`）のため書込みモードは終了コード5で拒否します。
 - macOSの `--read-only` はOS sandboxなしで実行され、ホーム隔離とdeny動作は未検証です。
 
@@ -81,9 +80,10 @@ OpenCodeのworkerが受け付けるのは、OpenCode Goのモデル（`--model o
 
 プロジェクトのworktreeで隔離のために検査や撮影ができない場合は、本人が設定する [verifyの撮影機能](project.md#検査と撮影をまとめる)を使えます。
 
-プロジェクトの依頼を届ける [hub](project.md#プロジェクトを作る) が確認待ちのブランチで実行します。本人が途中利用も有効にしていれば、[作業途中に検査と撮影を依頼](project.md#作業途中で画面を確認する)し、次のターンで画像を確認できます。
+- プロジェクトの依頼を届ける [hub](project.md#プロジェクトを作る) が確認待ちのブランチで実行します。本人が途中利用も有効にしていれば、[作業途中に検査と撮影を依頼](project.md#作業途中で画面を確認する)し、次のターンで画像を確認できます。
+- workerのlocalhost接続や待ち受けの権限は変わりません。
 
-workerのlocalhost接続や待ち受けの権限は変わりません。
+### CLIごとの隔離と書き込み条件
 
 Claude Code（2.1.332）は `--restricted`、`--strict-mcp-config`、`--permission-mode dontAsk`、sandboxを有効にする設定で起動します。
 
@@ -100,11 +100,11 @@ macOSは `codex-cli 0.167.1` と `2.1.332 (Claude Code)` です。
 
 ### OSごとに確認した書き込み範囲
 
-| Codexの環境 | worktree外への書き込み |
-| --- | --- |
-| Linux（`codex sandbox`） | 直接・symlink・相対パスと `~/.codex/config.toml` への追記はEROFS。一時ディレクトリ（`/tmp`）には書き込み可 |
-| macOS（`codex exec -s workspace-write` と `exec resume -c sandbox_mode="workspace-write"`） | 絶対・相対・symlink経由、`~/.codex/casm-probe-test.txt`、シェルからの `~/.codex/config.toml` への追記は `operation not permitted`。worktree内は成功 |
-| Linux 0.172.0（cloudのUbuntu 24.04、`codex sandbox -P :workspace -C <worktree>`） | 絶対・`../`・外向きsymlink、`$HOME`、`CODEX_HOME` の `config.toml`、`.git/` は `Read-only file system`。worktree内と `/tmp` は成功。モデル経由の `codex exec` は未確認 |
+| Codexの環境                                                                                 | worktree外への書き込み                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Linux（`codex sandbox`）                                                                    | 直接・symlink・相対パスと `~/.codex/config.toml` への追記はEROFS。一時ディレクトリ（`/tmp`）には書き込み可                                                             |
+| macOS（`codex exec -s workspace-write` と `exec resume -c sandbox_mode="workspace-write"`） | 絶対・相対・symlink経由、`~/.codex/casm-probe-test.txt`、シェルからの `~/.codex/config.toml` への追記は `operation not permitted`。worktree内は成功                    |
+| Linux 0.172.0（cloudのUbuntu 24.04、`codex sandbox -P :workspace -C <worktree>`）           | 絶対・`../`・外向きsymlink、`$HOME`、`CODEX_HOME` の `config.toml`、`.git/` は `Read-only file system`。worktree内と `/tmp` は成功。モデル経由の `codex exec` は未確認 |
 
 macOSで `--ignore-user-config` を省くと、`codex` CLI自体は作業ディレクトリの `[projects."..."]` trust項目を `~/.codex/config.toml` に記録します。
 
@@ -112,12 +112,12 @@ macOSで `--ignore-user-config` を省くと、`codex` CLI自体は作業ディ�
 
 両OSともsandboxを設定し、`--restricted --strict-mcp-config`、`--tools Read,Grep,Glob,Edit,Write,Bash`、`--allowedTools "Read,Grep,Glob,Edit(./**),Write(./**),Bash"` で起動しました。
 
-| 操作・制約 | macOS（`spawn`・`resume`） | Linux（2.1.332、cloudのUbuntu 24.04、bubblewrap 0.9） |
-| --- | --- | --- |
-| worktree内で成功 | `Write`・`Edit`・`Bash` | Write・Bash |
-| `--restricted` が拒否 | 外部（絶対・相対・symlink先）と `~/.claude/settings.json` へのファイル操作 | 外部へのWrite（絶対・外向きsymlink） |
-| OSが拒否 | 外部へのBash書き込み（`operation not permitted`） | 外部へのBash書き込み（絶対・`../`・`$HOME`、`Read-only file system`） |
-| `dontAsk` が拒否 | symlink・`~/.claude/` へのBash書き込み、`.git/` へのWrite | `.git/` へのWrite・Bash、symlink経由のBash |
+| 操作・制約            | macOS（`spawn`・`resume`）                                                 | Linux（2.1.332、cloudのUbuntu 24.04、bubblewrap 0.9）                 |
+| --------------------- | -------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| worktree内で成功      | `Write`・`Edit`・`Bash`                                                    | Write・Bash                                                           |
+| `--restricted` が拒否 | 外部（絶対・相対・symlink先）と `~/.claude/settings.json` へのファイル操作 | 外部へのWrite（絶対・外向きsymlink）                                  |
+| OSが拒否              | 外部へのBash書き込み（`operation not permitted`）                          | 外部へのBash書き込み（絶対・`../`・`$HOME`、`Read-only file system`） |
+| `dontAsk` が拒否      | symlink・`~/.claude/` へのBash書き込み、`.git/` へのWrite                  | `.git/` へのWrite・Bash、symlink経由のBash                            |
 
 Linuxでは `/tmp/claude` で始まるパス（`/tmp/claude-0/...` など）を一時領域として書き込めます。上記の基準内です。
 
@@ -152,8 +152,12 @@ workerは専用プロセスグループで動きます。既定の実行期限�
 書き込みを有効にしたworkerがtimeoutしても、それまでの変更はworktreeに残ります。
 その場合は `reason` にも変更が残る旨を含めます。CLIのエラーは再試行せず、stderrの末尾2000文字を理由として保存します。
 
+### workerの入れ子の上限
+
 workerに `CASM_SELF`・`CASM_PARENT`・`CASM_DEPTH` を渡します。深さは親の値に1を加えます。
 未設定の親の深さは0、`CASM_MAX_DEPTH` の既定は2です。
 上限以上の環境からの起動は拒否しますが、環境変数を書き換えるworkerの連鎖は防げません。
+
+### OpenCodeに送る情報
 
 casmはOpenCodeに送る内容の機密区分を自動で判定しません。送ってよい範囲（OpenCode Goは自分の非公開まで）は、casmを呼ぶ側が判断します。

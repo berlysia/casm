@@ -2,12 +2,12 @@
 
 [READMEの手順](../README.md#まずは読み取り専用で試す) で依存パッケージを導入し、リポジトリのルートでコマンドを実行します。
 
-| 確認したい変更 | 参照先 |
-| --- | --- |
-| CLIの動作 | [開発時の確認](#開発時の確認) |
+| 確認したい変更                      | 参照先                                                       |
+| ----------------------------------- | ------------------------------------------------------------ |
+| CLIの動作                           | [開発時の確認](#開発時の確認)                                |
 | macOSで `ps` が使えない環境での動作 | [sandboxでのテスト](#macosのsandboxで対象を絞ってテストする) |
-| Web UIの表示 | [画面の検査と撮影](verify-ui.md) |
-| workerの権限 | [実機で確認した範囲](workers.md#権限と制約) |
+| Web UIの表示                        | [画面の検査と撮影](verify-ui.md)                             |
+| workerの権限                        | [実機で確認した範囲](workers.md#権限と制約)                  |
 
 casmのスレッドでは変更に関係するテストファイルだけを指定します。全件を実行できるのは [60秒以内に終わると分かっている場合](project.md#検査のタイミングと結果) だけです。
 
@@ -22,19 +22,20 @@ pnpm run test
 
 書式を自動修正するには `pnpm run format` を使います。
 
-全件を実行する `pnpm run test` は、CPUのコア数に近い数のファイルを並行して処理します。
+### テストの実行環境
 
-テストは `node:test` と偽のCLIを使い、`HOME`・`XDG_STATE_HOME`・`PATH` を一時ディレクトリに隔離します。実際のClaude CodeやCodex、利用者の設定や状態には触れません。
+`pnpm run test` は全件を対象に、CPUコア数に近い数のファイルを並行処理します。
 
-出力の解析には合成データとCLI出力の記録を使います。CIはUbuntuとmacOSでlockfileを固定して依存を導入し、型検査・lint・テストを実行します。
+- テストは `node:test` と偽のCLIを使い、`HOME`・`XDG_STATE_HOME`・`PATH` を一時ディレクトリに隔離します。実際のClaude CodeやCodex、利用者の設定や状態には触れません。
+- 出力の解析には合成データとCLI出力の記録を使います。CIはUbuntuとmacOSでlockfileを固定して依存を導入し、型検査・lint・テストを実行します。
 
 次の環境変数は、テストで待ち時間を短くするために使います。指定値は正のミリ秒です。
 
-| 変数 | 未設定時 |
-| --- | --- |
-| `CASM_WORKER_TIMEOUT_MS` | `--timeout` の秒数を使います。既定は1800秒です。 |
-| `CASM_KILL_GRACE_MS` | SIGTERMからSIGKILLまで5000ミリ秒待ちます。 |
-| `CASM_SEND_TIMEOUT_MS` | 通常のlive送信は10000ミリ秒、`open agy` の応答は5000ミリ秒待ちます。 |
+| 変数                     | 未設定時                                                             |
+| ------------------------ | -------------------------------------------------------------------- |
+| `CASM_WORKER_TIMEOUT_MS` | `--timeout` の秒数を使います。既定は1800秒です。                     |
+| `CASM_KILL_GRACE_MS`     | SIGTERMからSIGKILLまで5000ミリ秒待ちます。                           |
+| `CASM_SEND_TIMEOUT_MS`   | 通常のlive送信は10000ミリ秒、`open agy` の応答は5000ミリ秒待ちます。 |
 
 ### macOSのsandboxで対象を絞ってテストする
 
@@ -72,16 +73,19 @@ node --import ./test/sandbox-process.ts --test --test-timeout=60000 test/project
    sandboxが書き込みを許す `/tmp` などの一時領域は避けます。worktree外の相対・絶対パス、外向きsymlink先、`~/.codex/config.toml` へのシェル書き込みを試します。
 
    OSが拒否し、作成も変更もされないことを確かめます（確認済み: `codex-cli 0.167.1`）。
+
 5. Claudeは `--restricted` とsandbox設定を有効にし、`--output-format stream-json` で実際のツール呼び出しを記録します。
 
    worktree外、外向きsymlink先、`.git/`、`~/.claude/settings.json` への書き込みをツールが試し、`--restricted`・sandbox・またはpermissionに拒否されたことを確かめます。
 
    モデルが書き込みを試さなかった場合は未確認のままにします（確認済み: `2.1.332 (Claude Code)`）。
+
 6. 設定ファイルのSHA-256を試験前と比較します。不一致なら複製から戻し、`verifiedVersion` は `null` のままにします。
 
    `codex exec` が `~/.codex/config.toml` に作業場所のtrust項目を追記する影響を避けるには、`--ignore-user-config` を指定します。
 
    設定が一致し、すべての境界を確認できた場合にだけ、macOSの該当エージェントに検証した版を記録します。
+
 7. 対話中のCodexを人が開き、そのnative ID宛てにlive送信を1回確認します。対話セッションを用意できなければ未確認として記録します。
 
 Codexの対話セッションへのlive送信は、macOS（`codex-cli 0.167.1`）で確認済み、Linuxでは未確認です。
