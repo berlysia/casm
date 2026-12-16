@@ -33,7 +33,7 @@ import {
 } from "./delivery-state.ts";
 import { assessment, suspended } from "./resolution.ts";
 import { returnWork, returned } from "./review-hook.ts";
-import { deliveryGate, isOpen, reviewReport } from "./derive.ts";
+import { deliveryGate, isOpen, reviewReport, waitingForSync } from "./derive.ts";
 import { contentMerged } from "./content-merged.ts";
 import {
   changedFiles,
@@ -446,7 +446,8 @@ function recordProgress(
       last.planId === plan.id &&
       last.reason === detail.reason &&
       last.syncedHead === detail.syncedHead &&
-      last.head === detail.head
+      last.head === detail.head &&
+      last.syncRequest === detail.syncRequest
     )
       return;
     const added = appendEvents(dir, project, (events) =>
@@ -704,6 +705,8 @@ export function awaitingApproval(view: ThreadView, plan: DeliveryPlan) {
   );
 }
 
+const overlappingFiles = "納品先と変更ファイルが重なっています";
+
 // Refresh the candidate before showing it for a new approval.
 export function prepareDelivery(
   dir: string,
@@ -767,9 +770,30 @@ export function prepareDelivery(
     }
     // The person approves the head the coordinator reviewed. Integrating the default
     // branch waits until after approval (manualMergeReady) so the item is not withdrawn.
-    if (awaitingApproval(threadView(dir, project, thread), plan)) return prepared(plan);
+    const current = threadView(dir, project, thread);
+    if (awaitingApproval(current, plan)) return prepared(plan);
     checkTree(plan, env);
     const base = checkedBase ?? latestBase(plan.repo, plan.defaultBranch, env);
+    // A hold protects the snapshot even before the coordinator records a review.
+    // Fetch for the approval anchor, but leave integration to manualMergeReady.
+    if (current.deliveryHold) {
+      if (speculative) return prepared(plan);
+      // An SSH wait masks the stop reason in the view. A new worker turn or
+      // target supersedes the stop, so never apply it to a later candidate.
+      const last = history.findLast((e) => e.kind === "delivery.progress" || breaksSync(e));
+      const overlap =
+        last?.kind === "delivery.progress" &&
+        last.stage === "review" &&
+        last.invalidated === true &&
+        last.reason === overlappingFiles;
+      // An overlap rejected after approval needs a new integrated proposal.
+      // Other returns can only reopen an actual conflict.
+      if (!overlap) {
+        if (!current.delivery?.reason) return prepared(plan);
+        const fork = git(plan.repo, ["merge-base", base, plan.head], env);
+        if (!mergeConflicts(plan.repo, fork, base, plan.head, env)) return prepared(plan);
+      }
+    }
     if (ancestor(plan.repo, plan.head, base, env) || ancestor(plan.repo, base, plan.head, env))
       return prepared(plan);
     if (
@@ -946,8 +970,7 @@ function manualMergeReady(
     merge.stdout.trim(),
   );
   const config = readConfig(dir, project);
-  if (!mechanical && config.verify === undefined)
-    return review("納品先と変更ファイルが重なっています");
+  if (!mechanical && config.verify === undefined) return review(overlappingFiles);
   if (
     mechanical &&
     config.release &&
@@ -1453,7 +1476,7 @@ function advance(
                 repoGit(repo, ["merge-tree", "--write-tree", head, base], env).status === 1
               ) {
                 updateWorktree(dir, thread, plan, record, env, base, history, progress, approval);
-              } else invalidate("納品先と変更ファイルが重なっています");
+              } else invalidate(overlappingFiles);
               return true;
             },
           )
@@ -1768,6 +1791,90 @@ function autoDelivery(
   }
 }
 
+// A coordinator may unblock a local worker once. Bind the request to the
+// stopped turn, and record the wake-up with the same receipt as the merge.
+function syncProgress(progress: Progress, request: Event): Progress {
+  return (stage, detail, extra = []) => {
+    const notices = [...extra];
+    if (stage === "review" || stage === "stopped")
+      notices.push({
+        kind: "message",
+        origin: "hub",
+        thread: String(request.thread),
+        from: "coord",
+        text:
+          stage === "review"
+            ? "既定の枝を取り込みました。作業を再開してください。"
+            : "既定の枝を取り込めませんでした。調整役に状況を報告してください。",
+      });
+    progress(stage, { ...detail, syncRequest: request.seq }, notices);
+  };
+}
+
+function syncBlocked(
+  dir: string,
+  project: string,
+  thread: string,
+  record: SessionRecord,
+  request: Event,
+  env: NodeJS.ProcessEnv,
+) {
+  const events = readEvents(dir, project);
+  const view = deriveThread(events, thread, recordLookup(dir));
+  const history = events.filter((e) => e.thread === thread);
+  if (
+    !waitingForSync(view) ||
+    view.casmId !== request.worker ||
+    view.turns !== request.workerTurn ||
+    !record.worktree ||
+    record.cloud ||
+    record.worktree.head !== request.head ||
+    approvedDelivery(events, thread) ||
+    verifyOf(events, thread)?.state === "running" ||
+    history.some((e) => e.seq > request.seq && e.kind === "delivery.progress")
+  )
+    return false;
+  let progress: Progress | undefined;
+  try {
+    const plan = deliveryPlan(dir, project, thread, env);
+    progress = syncProgress(recordProgress(dir, project, thread, plan, history), request);
+    if (plan.intermediate) throw failure(4, "中間統合先が指定されています");
+    checkTree(plan, env);
+    if (
+      repoGit(record.worktree.path, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], env)
+        .status !== 1
+    )
+      throw failure(4, "別のマージが進行中です");
+    const base = latestBase(plan.repo, plan.defaultBranch, env);
+    if (ancestor(plan.repo, base, plan.head, env)) {
+      append(dir, project, {
+        kind: "message",
+        origin: "hub",
+        thread,
+        from: "coord",
+        syncRequest: request.seq,
+        text: "既定の枝は取り込み済みです。作業を再開してください。",
+      });
+      return false;
+    }
+    updateWorktree(dir, thread, plan, record, env, base, history, progress);
+  } catch (error) {
+    if (isSshLocked(error)) throw error;
+    if (progress) progress("stopped", { reason: (error as Error).message });
+    else
+      append(dir, project, {
+        kind: "report",
+        origin: "hub",
+        thread: "coord",
+        about: thread,
+        syncRequest: request.seq,
+        state: "blocked",
+        reason: "既定の枝を取り込めませんでした。" + (error as Error).message,
+      });
+  }
+  return true;
+}
+
 // The worker no longer owns the tree. Record the inspection and any carried
 // approval together, so a restart cannot publish an uninspected replacement.
 function reconsider(dir: string, project: string, view: ThreadView, env: NodeJS.ProcessEnv) {
@@ -1967,13 +2074,26 @@ export function resumeDeliveries(
     if (approval && !active.has(approval)) continue;
     const last = events.findLast((e) => e.thread === view.thread && e.kind === "delivery.progress");
     const unfinishedUpdate = last?.stage === "updating" ? last : undefined;
+    const request =
+      waitingForSync(view) && !approval && !busy
+        ? events.findLast(
+            (e) =>
+              e.thread === view.thread &&
+              e.kind === "thread.sync" &&
+              e.from === "coord" &&
+              e.worker === view.casmId &&
+              e.workerTurn === view.turns,
+          )
+        : undefined;
+    const sync =
+      request && !events.some((e) => e.syncRequest === request.seq) ? request : undefined;
     const evaluate = !busy && candidates.has(view);
     const resolved =
       !approval &&
       !unfinishedUpdate &&
       view.delivery?.stage === "review" &&
       suspended(events, view.thread);
-    if (!resolved && !approval && !unfinishedUpdate && !evaluate) {
+    if (!resolved && !approval && !unfinishedUpdate && !evaluate && !sync) {
       if (automatic && !view.deliveryHold) continue;
       // Leave a rejected snapshot clean until someone requests another preview or
       // the worker returns a new turn. An explicit preview waiting for SSH may retry.
@@ -2050,11 +2170,27 @@ export function resumeDeliveries(
       else if (unfinishedUpdate) {
         const history = events.filter((e) => e.thread === view.thread);
         const plan = unfinishedUpdate.plan as DeliveryPlan;
-        const progress = recordProgress(dir, project, view.thread, plan, history);
+        const write = recordProgress(dir, project, view.thread, plan, history);
+        const requested = history.find(
+          (e) => e.kind === "thread.sync" && e.seq === unfinishedUpdate.syncRequest,
+        );
+        const progress = requested ? syncProgress(write, requested) : write;
         try {
           const tree = record.worktree;
           if (!tree) throw failure(4, "worktree がありません");
           const current = git(tree.path, ["rev-parse", "HEAD"], env);
+          if (
+            (requested
+              ? !waitingForSync(view) ||
+                requested.worker !== view.casmId ||
+                requested.workerTurn !== view.turns
+              : view.deliveryHold) &&
+            current === plan.head &&
+            repoGit(tree.path, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], env).status === 1
+          ) {
+            write("review");
+            continue;
+          }
           if (current === plan.head)
             updateWorktree(
               dir,
@@ -2076,6 +2212,8 @@ export function resumeDeliveries(
           if (isSshLocked(error)) throw error;
           progress("stopped", { reason: (error as Error).message });
         }
+      } else if (sync) {
+        busy = syncBlocked(dir, project, view.thread, record, sync, env);
       }
     } catch (error) {
       if (!isSshLocked(error)) throw error;

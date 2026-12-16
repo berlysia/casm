@@ -477,9 +477,11 @@ export function startVerifies(
       ["working", "waiting", "done", "failed"].includes(view.state)
     )
       continue;
-    const updated =
-      events.findLast((e) => e.thread === view.thread && e.kind === "delivery.progress")?.stage ===
-      "review";
+    const progress = events.findLast(
+      (e) => e.thread === view.thread && e.kind === "delivery.progress",
+    );
+    // A requested sync wakes a blocked worker who still has work to do.
+    const updated = progress?.stage === "review" && !progress.syncRequest;
     if (view.state !== "review_ready" && !updated && !retryAsked(view, events)) continue;
     if (view.delivery?.stage === "conflict") continue;
     let worktree;

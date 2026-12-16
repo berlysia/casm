@@ -338,6 +338,8 @@ function notice(event: Event): ConversationItem {
       return divider(event, `作業の起点を決めました${branchSuffix(event)}`);
     case "thread.target":
       return divider(event, `取り込み先を変更しました${branchSuffix(event)}`);
+    case "thread.sync":
+      return divider(event, "調整役が既定の枝を作業枝に取り込むよう依頼しました");
     case "thread.interrupt":
     case "coord.interrupt":
       return divider(event, "届いた投稿を渡すため、作業中のターンに割り込みました");

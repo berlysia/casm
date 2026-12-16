@@ -1255,7 +1255,7 @@ test("a tainted review with a fake image queues only one return across sweeps", 
   }
 });
 
-test("hold prepares the new base before inherited checks and screenshot, including another sweep", async (t) => {
+test("hold keeps inherited checks and screenshot on the worker head across base advances", async (t) => {
   const { fixture } = await import("./project-delivery-fixture.ts");
   const { append, policyOf, setPolicy } = await import("../src/project/store.ts");
   const { recordHold } = await import("../src/project/hold.ts");
@@ -1276,6 +1276,7 @@ test("hold prepares the new base before inherited checks and screenshot, includi
     tainted: true,
     taintSource: "inherited",
   });
+  const head = w.tree.head!;
   const base = w.advance("updated");
   const current = setVerify(w.dir, "demo", {
     command: node(`process.stdout.write(Buffer.from('${png}', 'base64'))`),
@@ -1284,12 +1285,17 @@ test("hold prepares the new base before inherited checks and screenshot, includi
   const sweep = () => runHub(w.dir, w.env, { ...hubOnce, maxConcurrent: 0 });
   await sweep();
   const result = await finished(w, w.thread);
-  const head = w.view().delivery!.head!;
-  assert.equal(git(w.tree.path, "rev-parse", head + "^2"), base);
+  assert.equal(git(w.tree.path, "rev-parse", "origin/trunk"), base);
+  assert.equal(git(w.tree.path, "rev-parse", "HEAD"), head);
+  assert.equal(w.view().delivery!.head, head);
   assert.ok(verifiedFor(w.events(), w.thread, head, current));
   assert.ok(result.screenshot);
+  const image = w.events().find((e) => e.kind === "file.put" && e.path === result.screenshot);
+  assert.equal(image?.commit, head);
+  w.advance("another-update");
   await sweep();
   assert.equal(w.plan().head, head);
+  assert.equal(git(w.tree.path, "rev-parse", "HEAD"), head);
   assert.equal(w.events().filter((e) => e.kind === "verify.started").length, 1);
   assert.equal(
     w.events().some((e) => e.kind === "delivery.approved"),

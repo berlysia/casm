@@ -19,7 +19,9 @@ import { prepareDelivery, resumeDeliveries } from "../src/project/delivery.ts";
 import { startVerifies, verifyOf } from "../src/project/verify.ts";
 import { snapshot } from "../src/worktree.ts";
 import { readRecord, saveRecord } from "../src/state.ts";
-import { cli, git, until } from "./helpers.ts";
+import { cli, git, parentRecord, until } from "./helpers.ts";
+import { requireRecord } from "../src/run.ts";
+import { ingestLive } from "../src/project/ingest.ts";
 import { putFromBranch } from "../src/project/files.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -243,10 +245,19 @@ test("review checks wait only for approvals to the same destination", async (t) 
   await until(() => verifyOf(w.events(), second.thread)?.state === "passed", 10000);
 });
 
-for (const mode of ["auto", "manual", "awaiting approval", "exhausted"] as const) {
+for (const mode of ["auto", "manual", "held", "awaiting approval", "exhausted"] as const) {
   test("a conflict after the review report returns once without publishing: " + mode, async (t) => {
     const w = await fixture(t);
     if (mode === "auto" || mode === "exhausted") enableAuto(w);
+    if (mode === "held") {
+      enableAuto(w);
+      append(w.dir, "demo", {
+        kind: "delivery.hold",
+        origin: "human",
+        thread: w.thread,
+        hold: true,
+      });
+    }
     if (mode === "exhausted") {
       for (let i = 0; i < 2; i++) {
         const message = append(w.dir, "demo", {
@@ -772,7 +783,28 @@ test("worker hold requires a reason and thread.hold remains coordinator-only", a
   assert.equal(typeof check(create, "thread"), "string");
 });
 
-test("hold survives policy changes and fresh reads, prepares before preview and allows signed delivery", async (t) => {
+function coordinatorInput(w: Awaited<ReturnType<typeof fixture>>) {
+  const handle = parentRecord(w.dir, null);
+  const coord = requireRecord(w.dir, handle);
+  coord.project = { name: "demo", thread: "coord", role: "coordinator" };
+  coord.cwd = w.repo;
+  saveRecord(w.dir, coord);
+  append(w.dir, "demo", {
+    kind: "thread.created",
+    origin: "hub",
+    thread: "coord",
+    role: "coordinator",
+    handle,
+    casmId: coord.casmId,
+  });
+  return (proto: object) => {
+    const line = "@casm " + JSON.stringify(proto);
+    assert.ok(ingestLive(w.dir, coord, line, false, { bytes: 0, lines: 0 }, new Map()));
+    return w.events().at(-1)!;
+  };
+}
+
+test("hold preserves the worker head before review through sweeps, preview and signed delivery", async (t) => {
   const w = await fixture(t);
   const { recordHold } = await import("../src/project/hold.ts");
   enableAuto(w);
@@ -790,16 +822,26 @@ test("hold survives policy changes and fresh reads, prepares before preview and 
   w.advance("new-base");
   w.run();
   const head = readRecord(w.dir, w.casmId).worktree!.head;
-  assert.notEqual(head, w.tree.head);
-  assert.equal(w.view().deliveryHold?.reason, "画像を確認");
+  assert.equal(head, w.tree.head);
+  assert.equal(w.plan().head, head);
+  w.advance("later-base");
   append(w.dir, "demo", {
+    kind: "delivery.prepare",
+    origin: "hub",
+    thread: w.thread,
+    waiting: true,
+  });
+  w.run();
+  assert.equal(git(w.tree.path, "rev-parse", "HEAD"), head);
+  assert.ok(!w.events().some((e) => e.stage === "updating"));
+  assert.equal(w.view().deliveryHold?.reason, "画像を確認");
+  const receipt = coordinatorInput(w)({
     kind: "thread.reviewed",
     thread: w.thread,
-    origin: "agent",
-    from: "coord",
     head,
     checks: "確認済み",
   });
+  assert.equal(receipt.kind, "thread.reviewed", JSON.stringify(receipt));
   w.run();
   assert.equal(w.events().some((e) => e.kind === "delivery.approved"), false);
   assert.equal(decisionsOf(w.events(), [w.view()], policy).counts.delivery, 1);
@@ -808,6 +850,107 @@ test("hold survives policy changes and fresh reads, prepares before preview and 
   w.approve(plan.id);
   w.run();
   assert.equal(w.view().state, "done");
+});
+
+test("only the coordinator can request one sync of a blocked local worker", async (t) => {
+  const w = await fixture(t, '@casm {"kind":"hold.request","reason":"確認"}\n');
+  enableAuto(w);
+  const { check } = await import("../src/project/protocol.ts");
+  const proto = { kind: "thread.sync", thread: w.thread };
+  assert.equal(typeof check(proto, "thread"), "string");
+  const send = coordinatorInput(w);
+  const request = () => send(proto);
+  assert.equal(request().kind, "protocol.rejected");
+  append(w.dir, "demo", {
+    kind: "state",
+    thread: w.thread,
+    origin: "agent",
+    turn: w.view().turns,
+    casmId: w.casmId,
+    state: "blocked",
+    waitFor: "hub",
+  });
+  const base = w.advance("needed");
+  w.run();
+  assert.equal(git(w.tree.path, "rev-parse", "HEAD"), w.tree.head);
+  const accepted = request();
+  assert.equal(accepted.kind, "thread.sync", JSON.stringify(accepted));
+  w.run();
+  assert.equal(git(w.tree.path, "rev-parse", "HEAD^2"), base);
+  assert.ok(w.view().deliveryHold);
+  assert.ok(w.view().undelivered.some((e) => e.kind === "message"));
+  const config = setVerify(w.dir, "demo", { command: ["node", "-v"] });
+  startVerifies(w.dir, w.env, "demo", config, [w.view()]);
+  assert.equal(verifyOf(w.events(), w.thread), null);
+  w.advance("later");
+  w.run();
+  assert.equal(w.events().filter((e) => e.stage === "updating").length, 1);
+  assert.equal(w.remote(), "");
+});
+
+test("identical failures of distinct sync requests each wake the blocked worker once", async (t) => {
+  const w = await fixture(t);
+  const send = coordinatorInput(w);
+  append(w.dir, "demo", {
+    kind: "state",
+    thread: w.thread,
+    origin: "agent",
+    turn: w.view().turns,
+    casmId: w.casmId,
+    state: "blocked",
+    waitFor: "hub",
+  });
+  writeFileSync(join(w.tree.path, "dirty.txt"), "local changes");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const request = send({ kind: "thread.sync", thread: w.thread });
+    assert.equal(request.kind, "thread.sync");
+    w.run();
+    const stopped = w.events().findLast((e) => e.stage === "stopped");
+    assert.equal(stopped?.syncRequest, request.seq);
+    assert.match(String(stopped?.reason), /worktree/);
+    const messages = w.view().undelivered.filter((e) => e.kind === "message");
+    assert.equal(messages.length, 1);
+    append(w.dir, "demo", {
+      kind: "delivered",
+      origin: "hub",
+      thread: w.thread,
+      seqs: [messages[0]!.seq],
+    });
+    w.run();
+    assert.equal(w.events().filter((e) => e.stage === "stopped").length, attempt + 1);
+  }
+});
+
+test("a sync request expires when a later worker turn stops on the same head", async (t) => {
+  const w = await fixture(t);
+  const send = coordinatorInput(w);
+  const turn = w.view().turns;
+  const stop = (turn: number) =>
+    append(w.dir, "demo", {
+      kind: "state",
+      origin: "agent",
+      thread: w.thread,
+      casmId: w.casmId,
+      turn,
+      state: "blocked",
+      waitFor: "coordinator",
+    });
+  stop(turn);
+  assert.equal(send({ kind: "thread.sync", thread: w.thread }).kind, "thread.sync");
+  stop(turn + 1);
+  append(w.dir, "demo", {
+    kind: "turn.finished",
+    origin: "hub",
+    thread: w.thread,
+    casmId: w.casmId,
+    turn: turn + 1,
+    status: "done",
+  });
+  assert.equal(w.view().state, "blocked");
+  w.advance("newer");
+  w.run();
+  assert.equal(git(w.tree.path, "rev-parse", "HEAD"), w.tree.head);
+  assert.ok(!w.events().some((e) => e.stage === "updating"));
 });
 
 test("hold survives separate hub processes and release resumes automatic delivery", async (t) => {
