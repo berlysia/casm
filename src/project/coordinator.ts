@@ -170,7 +170,7 @@ export function openQuestionLines(views: ThreadView[]): string[] {
   );
   if (!open.length) return [];
   return [
-    "[casm hub] 未回答の自分の問い（人の画面ではカードとして残る。催促や言及では番号を書き、問いを reply で書き直さない。答えが別の形で届いたら ask.withdraw で取り下げる）",
+    "[casm hub] 未回答の自分の問い（人の画面ではカードとして残る。催促は ask.remind で出し、言及では番号を書き、問いを reply で書き直さない。答えが別の形で届いたら ask.withdraw で取り下げる）",
     ...open.map((card) => quote(`${card.card} ${clip(card.question, 120)}`)),
   ];
 }

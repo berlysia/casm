@@ -108,6 +108,9 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
     roles: ["thread", "coordinator"],
     fields: { card: { type: "card" }, reason: { type: "text", min: 1, max: 300 } },
   },
+  // A reminder about a card. It never reaches the person, who already sees the card; the hub
+  // answers the writer from the ledger on its next wake (unanswered, or answered with which).
+  "ask.remind": { roles: ["thread", "coordinator"], fields: { card: { type: "card" } } },
   state: {
     roles: ["thread"],
     fields: {
