@@ -403,12 +403,19 @@ export function readNotice(
   );
   if (!decision || pending.some((e) => !e.readAction)) return;
   const name = "「" + decision.readPath + "」";
+  if (decision.readCode === "unsupported")
+    return {
+      state: "read_setup",
+      summary:
+        name +
+        "を渡せません。この OS では資料の読み取り申請を使えません（Linux のみ）。sharedReadRoot を設定しても変わりません。棚にある資料なら thread.send の files で渡せます。",
+    };
   if (decision.readCode === "unconfigured")
     return {
       state: "read_setup",
       summary:
         name +
-        "を渡せません。プロジェクトの管理者が project.json に sharedReadRoot を設定した後、スレッドに再申請を依頼してください。",
+        "を渡せません。プロジェクトの管理者が project.json に sharedReadRoot を設定した後、スレッドに再申請を依頼してください。申請できるのは ~/.local/state/shared-tmp/<sharedReadRoot>/ の下だけで、記憶や状態ディレクトリは対象外です。",
     };
   const expired = decision.readAction === "grant" && Number(decision.expiresAt) <= now;
   const refused = events.some((e) => e.kind === "read.refused" && e.about === decision.seq);
