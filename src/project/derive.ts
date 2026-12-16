@@ -351,6 +351,27 @@ export function reviewReport(events: Event[], view: ThreadView) {
   );
 }
 
+// A thread that reported review_ready and then only answered messages, without a new state line
+// and without moving its branch, still stands on that report. Such a turn derives as idle, so
+// threads waiting on it through after would otherwise never start. Turns recorded before
+// turn.finished carried the head cannot show the branch stayed put, so they do not count.
+export function standsReady(events: Event[], view: ThreadView): boolean {
+  if (view.state === "review_ready") return true;
+  if (view.state !== "idle" || view.turns === 0 || view.casmId === null) return false;
+  const mine = events.filter((e) => e.thread === view.thread && e.casmId === view.casmId);
+  const declared = mine.findLast((e) => e.kind === "state");
+  if (declared?.state !== "review_ready" || typeof declared.turn !== "number") return false;
+  const finished = mine.filter((e) => e.kind === "turn.finished");
+  const reported = finished.find((e) => e.turn === declared.turn);
+  if (reported?.status !== "done" || !("head" in reported)) return false;
+  const later = finished.filter((e) => (e.turn as number) > (declared.turn as number));
+  return (
+    later.length > 0 &&
+    later.at(-1)!.turn === view.turns &&
+    later.every((e) => e.status === "done" && "head" in e && e.head === reported.head)
+  );
+}
+
 // Events delivered to a thread on waking: messages, card answers and (for coord) reports.
 function deliverable(event: Event, thread: string, cards: Map<string, Card>): boolean {
   if ((event.kind === "thread.closed" || event.kind === "thread.handoff") && event.from === COORD)
