@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { acquireKeyedLock, atomicWrite, isMissing, privateRead } from "../../state.ts";
 import { hubRuntime } from "../runtime.ts";
 import { automaticBlock, decisionsOf, visible } from "../derive.ts";
+import { holdUnprepared } from "../decision-ready.ts";
 import { pendingInputReason } from "../delivery-state.ts";
 import {
   COORD,
@@ -163,14 +164,20 @@ function decisionContext(dir: string, project: string, events: Event[], after: n
   const config = readConfig(dir, project);
   const policy = policyOf(config);
   const views = allThreads(dir, project, events);
-  const items = decisionsOf(
+  // Nothing waits on the person while the coordinator checks again or the checks before an
+  // approval still run: no notice, no seen mark.
+  const items = holdUnprepared(
+    decisionsOf(
+      events,
+      views,
+      policy,
+      wait?.state.locked
+        ? { operations: wait.operations[project] ?? [], command: wait.state.command }
+        : null,
+    ),
     events,
     views,
-    policy,
-    wait?.state.locked
-      ? { operations: wait.operations[project] ?? [], command: wait.state.command }
-      : null,
-    // Nothing waits on the person while the coordinator checks again: no notice, no seen mark.
+    config,
   ).items.filter((item) => !(item.kind === "delivery" && item.recheck));
   const authorized = autoAuthorized(config, events);
   const byThread = new Map(views.map((view) => [view.thread, view]));
