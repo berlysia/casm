@@ -169,6 +169,7 @@ async function shoot(page: Page, list: ThreadView[], width: number, after: boole
   await expect(row).toContainText(after ? autoDeliveryLabel("検査待ち") : "未納品（承認待ち）");
   await expect(row).toHaveClass(after ? /^(?!.*needs-you)/ : /needs-you/);
   const groups = page.locator(".pane-list .group .group-head");
+  await expect(groups).toHaveCount(2);
   if (after) {
     // 1: the one the hub holds in its queue reads the same grey wait, not "自動取り込み待ち…".
     for (const [line, wait] of [
@@ -183,13 +184,14 @@ async function shoot(page: Page, list: ThreadView[], width: number, after: boole
       expect(box.x + box.width).toBeLessThanOrEqual(width);
     }
     // 2: both sit apart from "確認待ち", which counts only the held one, as the tab does.
-    await expect(groups).toHaveText([/^確認待ち1 件$/, /^自動で入る2 件$/]);
-    await expect(page.locator(".pane-list .group-attention .group-head")).toHaveText(
-      /^確認待ち1 件$/,
-    );
+    await expect(groups.filter({ hasText: /^自動で入る2 件$/ })).toHaveCount(1);
+    const attention = page.locator(".pane-list .group-attention");
+    await expect(attention.locator(".group-head")).toHaveText(/^確認待ち1 件$/);
+    await expect(attention.locator(".thread-row")).toContainText(held.title!);
   } else {
     await expect(longRow.locator(".thread-processing")).toHaveText("自動取り込み待ち…");
-    await expect(groups).toHaveText([/^確認待ち2 件$/, /^処理中1 件$/]);
+    await expect(groups.filter({ hasText: /^確認待ち2 件$/ })).toHaveCount(1);
+    await expect(groups.filter({ hasText: /^処理中1 件$/ })).toHaveCount(1);
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     width,
