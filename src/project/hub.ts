@@ -83,6 +83,7 @@ import { reviewEvents, reviewHook, returned } from "./review-hook.ts";
 import { coordinationCheck } from "./coordination.ts";
 import { stallSignals } from "./stall.ts";
 import { missingRelays } from "./relay.ts";
+import { advanceRelease } from "./release.ts";
 import { startPreviews } from "./preview.ts";
 import { retryAsked, retryCleared, startVerifies, verifyConfig, verifyOf } from "./verify.ts";
 import { collectClaims, retractStale, steerRunning } from "./steer.ts";
@@ -327,7 +328,7 @@ function reportAndClose(
               unchanged: true,
               head: snapshot.worktree.head,
             }
-          : observedDelivery(snapshot, config.defaultBranch, env, ssh)
+          : observedDelivery(snapshot, config.release ?? config.defaultBranch, env, ssh)
         : null;
     const decision =
       candidate.state === "review_ready" && !observed && !reviewReport(initialEvents, candidate)
@@ -523,7 +524,8 @@ function queueWakes(
       priority: priorityOf(view.thread, pending),
       at: pending[0]!.at,
       interrupt: pending.some((e) => e.interrupt === true),
-      run: (slot) => wake(dir, env, project, config, view, pending, slot),
+      // Notices ride along without changing the priority, age or attachment budget of a wake.
+      run: (slot) => wake(dir, env, project, config, view, pending.concat(view.notices ?? []), slot),
     });
   }
 }
@@ -845,6 +847,14 @@ async function prepare(
           (verifyCandidate(view, review.events) || retryAsked(view, review.events)),
       ),
     );
+    if (config.release && !ssh?.blocked("release")) {
+      try {
+        advanceRelease(dir, project, env);
+      } catch (error) {
+        if (isSshLocked(error)) ssh?.wait("release", error);
+        else options.report?.(project + " 公開検査: " + errorMessage(error as Error));
+      }
+    }
     try {
       startPreviews(dir, env, project, review.events);
     } catch (error) {
@@ -899,7 +909,8 @@ async function prepare(
     // wait is registered against the operation that needs the key first.
     return () => {
       try {
-        if (!ssh?.blocked("checkout")) observeCheckout(config.repo, config.defaultBranch, env);
+        if (!ssh?.blocked("checkout"))
+          observeCheckout(config.repo, config.release ?? config.defaultBranch, env);
       } catch (error) {
         if (isSshLocked(error)) ssh?.wait("checkout", error);
         options.report?.(project + " の既定の枝を確認できません: " + errorMessage(error as Error));

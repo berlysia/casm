@@ -1,40 +1,50 @@
-// Puts the scene sheets of verify-shot.ts into one PNG that the hub accepts. The hub keeps one
-// PNG of at most FILE_BYTES per check, and the scenes grow with every screen added, so the
-// picture cannot hold all of them at full size. Sheets stay at one image pixel per CSS pixel so
-// the text stays readable; instead, the scenes this branch changed come first, the others follow
-// while they fit, and the picture ends with the names of the scenes left out. Every scene has
-// still run its checks by then; only its picture is left out.
+// Puts the scene sheets of verify-shot.ts into one PNG that the hub accepts. The picture is
+// what a person and a reviewer look at to judge the branch, so it shows only the scenes this
+// branch changed, at one image pixel per CSS pixel so the text stays readable, and stops at
+// HEIGHT_LIMIT so the picture can be looked over at once. The other scenes are named at the end;
+// every scene has still run its checks by then, only its picture is left out. FILE_BYTES, the
+// hub's limit for one PNG, still holds.
 import type { Browser } from "@playwright/test";
 import { spawnSync } from "node:child_process";
 import { FILE_BYTES } from "../../src/project/files.ts";
 
 export type Sheet = { name: string; png: Buffer; changed: boolean };
-export type Picture = { png: Buffer; shown: string[]; left: string[] };
+export type Picture = { png: Buffer; shown: string[]; left: string[]; unchanged: string[] };
+export type Plan = { shown: Sheet[]; left: Sheet[]; unchanged: Sheet[] };
 
-// What the sheets themselves may take, so captions, the list of left-out scenes and encoding
+// What the sheets themselves may take, so captions, the lists of names and encoding
 // differences between the sheets and the joined picture still fit under FILE_BYTES.
 export const SHEET_BUDGET = Math.floor(FILE_BYTES * 0.9);
+// The joined sheets stop at this many CSS pixels from the top, so the picture stays small
+// enough to look over. A first sheet taller than this is still shown, so a changed screen is
+// never reduced to its name alone.
+export const HEIGHT_LIMIT = 4000;
 
-// Changed scenes first, then the rest, each in name order; a sheet that would pass the budget is
-// left out and the next one is tried, so a small scene is not dropped for a large one.
+// A PNG keeps its width in bytes 16-19 and its height in bytes 20-23.
+const widthOf = (png: Buffer) => png.readUInt32BE(16);
+const heightOf = (png: Buffer) => png.readUInt32BE(20);
+
+// The changed sheets in name order, while they fit both the byte budget and the height limit;
+// a sheet that does not fit is left out and the next one is tried, so a small scene is not
+// dropped for a large one. Unchanged sheets are only named.
 export function planSheets(
   sheets: Sheet[],
-  budget = SHEET_BUDGET,
-): { shown: Sheet[]; left: Sheet[] } {
-  const ordered = [
-    ...sheets.filter((sheet) => sheet.changed),
-    ...sheets.filter((sheet) => !sheet.changed),
-  ];
+  { budget = SHEET_BUDGET, height = HEIGHT_LIMIT }: { budget?: number; height?: number } = {},
+): Plan {
   const shown: Sheet[] = [];
   const left: Sheet[] = [];
-  let used = 0;
-  for (const sheet of ordered) {
-    if (used + sheet.png.length <= budget) {
+  let bytes = 0;
+  let tall = 0;
+  for (const sheet of sheets.filter((one) => one.changed)) {
+    const fitsBytes = bytes + sheet.png.length <= budget;
+    const fitsHeight = shown.length === 0 || tall + heightOf(sheet.png) <= height;
+    if (fitsBytes && fitsHeight) {
       shown.push(sheet);
-      used += sheet.png.length;
+      bytes += sheet.png.length;
+      tall += heightOf(sheet.png);
     } else left.push(sheet);
   }
-  return { shown, left };
+  return { shown, left, unchanged: sheets.filter((one) => !one.changed) };
 }
 
 // Scene files that differ from the default branch, in the worktree or in commits not yet on it.
@@ -67,25 +77,22 @@ export function changedScenes(cwd: string, names: string[]): Set<string> {
   return new Set(names.filter((name) => changed.has(name)));
 }
 
-// One above the other, each under its file name, then the names of the scenes left out. A
-// joined picture over FILE_BYTES drops its last shown scene and is joined again.
+// A heading, the shown sheets one above the other under their file names, then the names of
+// the scenes left out. A joined picture over FILE_BYTES drops its last shown scene and is
+// joined again; with no scene to show the picture is the heading and the names alone.
 export async function joinSheets(browser: Browser, sheets: Sheet[]): Promise<Picture> {
-  let { shown, left } = planSheets(sheets);
+  let { shown, left, unchanged } = planSheets(sheets);
   for (;;) {
-    if (shown.length === 0)
-      throw new Error(
-        "どの場面の画像も " +
-          FILE_BYTES +
-          " バイトに収まりません: " +
-          sheets.map((sheet) => `${sheet.name}（${sheet.png.length} バイト）`).join("、"),
-      );
-    const png = await stack(browser, shown, left);
+    const png = await stack(browser, { shown, left, unchanged });
     if (png.length <= FILE_BYTES)
       return {
         png,
         shown: shown.map((sheet) => sheet.name),
         left: left.map((sheet) => sheet.name),
+        unchanged: unchanged.map((sheet) => sheet.name),
       };
+    if (shown.length === 0)
+      throw new Error("場面の名前だけの画像も " + FILE_BYTES + " バイトに収まりません");
     left = [shown.at(-1)!, ...left];
     shown = shown.slice(0, -1);
   }
@@ -93,26 +100,34 @@ export async function joinSheets(browser: Browser, sheets: Sheet[]): Promise<Pic
 
 const escape = (text: string) =>
   text.replace(/[&<>]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[char]!);
+const nameList = (sheets: Sheet[]) => escape(sheets.map((sheet) => sheet.name).join("、"));
 
-async function stack(browser: Browser, shown: Sheet[], left: Sheet[]): Promise<Buffer> {
-  // A PNG keeps its width in bytes 16-19.
-  const width = Math.max(640, ...shown.map((sheet) => sheet.png.readUInt32BE(16)));
-  const page = await browser.newPage({ viewport: { width, height: 900 }, locale: "ja-JP" });
+export function heading({ shown, left, unchanged }: Plan): string {
+  const all = shown.length + left.length + unchanged.length;
+  const changed = shown.length + left.length;
+  if (changed === 0) return `この枝で変えた場面はありません（全 ${all} 場面のテストは実行済み）`;
+  return `この枝で変えた場面 ${changed} 個のうち ${shown.length} 個を等倍で載せています（全 ${all} 場面のテストは実行済み）`;
+}
+
+async function stack(browser: Browser, plan: Plan): Promise<Buffer> {
+  const { shown, left, unchanged } = plan;
+  const width = Math.max(640, ...shown.map((sheet) => widthOf(sheet.png)));
+  const page = await browser.newPage({ viewport: { width, height: 100 }, locale: "ja-JP" });
   try {
-    const parts = shown.map(
-      (sheet) =>
-        `<h2>${escape(sheet.name)}${sheet.changed ? "（この枝で変更）" : ""}</h2>` +
-        `<img src="data:image/png;base64,${sheet.png.toString("base64")}">`,
-    );
-    if (left.length > 0)
+    const parts = [`<h1>${escape(heading(plan))}</h1>`];
+    for (const sheet of shown)
       parts.push(
-        "<p>画像の上限（8 MiB）に収まらず載せなかった場面（テストは実行済み）: " +
-          escape(left.map((sheet) => sheet.name).join("、")) +
-          "</p>",
+        `<h2>${escape(sheet.name)}</h2>` +
+          `<img src="data:image/png;base64,${sheet.png.toString("base64")}">`,
       );
+    if (left.length > 0)
+      parts.push(`<p>画像の上限に収まらず載せなかった、この枝で変えた場面: ${nameList(left)}</p>`);
+    if (unchanged.length > 0)
+      parts.push(`<p>この枝で変えていない場面（画像は省略）: ${nameList(unchanged)}</p>`);
     await page.setContent(
       "<!doctype html><style>body { margin: 0; font: 16px sans-serif; } img { display: block; }" +
-        " h2, p { margin: 0; padding: 8px 12px; font-size: 16px; background: #222; color: #fff; }" +
+        " h1, h2, p { margin: 0; padding: 8px 12px; font-size: 16px; overflow-wrap: anywhere; }" +
+        " h1, h2 { background: #222; color: #fff; } p { background: #eee; color: #111; }" +
         `</style>${parts.join("")}`,
     );
     await page

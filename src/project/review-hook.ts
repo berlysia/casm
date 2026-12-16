@@ -11,6 +11,7 @@ import type { SshGate } from "./ssh-watch.ts";
 import type { Event, NewEvent, ProjectConfig } from "./store.ts";
 import type { ThreadView } from "./types.ts";
 import { movedDuringCheck, verifyConfig, verifyKey, verifyOf } from "./verify.ts";
+import { withSeen } from "./taint-basis.ts";
 
 type Conflict = { branch: string; base: string; tree: Worktree };
 
@@ -176,7 +177,7 @@ export function reviewHook(
   if (captureDeferred)
     return {
       kind: "escalate",
-      reason: "外部資料を参照したため、検査と撮影には納品案の承認が必要です",
+      reason: withSeen("外部資料を参照したため、検査と撮影には納品案の承認が必要です", view),
       docsOnly,
     };
   // A future prereview can return the same decision here, before the locked append.

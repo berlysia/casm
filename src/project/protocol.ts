@@ -203,6 +203,7 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
   "thread.send": {
     roles: ["coordinator"],
     fields: {
+      notice: { type: "boolean", optional: true },
       thread: { type: "thread" },
       files: { type: "files", optional: true },
       text: { type: "text", min: 1, max: 8000, newline: true },
@@ -268,6 +269,10 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
   },
   "thread.new": ({ routeReason }) =>
     routeReason === undefined || String(routeReason).trim() ? null : "bad routeReason: blank",
+  "thread.send": ({ notice, files }) =>
+    notice === true && files !== undefined
+      ? "参考連絡に files は付けられません。通常の依頼で送ってください"
+      : null,
   "thread.close": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),
   "verify.retry": ({ head, reason }) => {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(head))) return "bad head: full commit hash";

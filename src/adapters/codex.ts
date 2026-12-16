@@ -5,7 +5,10 @@ type Event = {
   type?: string;
   thread_id?: string;
   item?: {
+    id?: string;
     type?: string;
+    status?: string;
+    exit_code?: unknown;
     text?: string;
     command?: unknown;
     query?: unknown;
@@ -103,8 +106,20 @@ export const codex: Adapter = {
       typeof value.item.text === "string"
     )
       event.texts.push(value.item.text);
-    if ((value.type === "item.started" || value.type === "item.completed") && value.item)
-      event.toolUses.push(...toolUses(value.item));
+    if ((value.type === "item.started" || value.type === "item.completed") && value.item) {
+      const id = typeof value.item.id === "string" ? value.item.id : undefined;
+      const uses = toolUses(value.item);
+      event.toolUses.push(...uses.map((use) => (id === undefined ? use : { ...use, id })));
+      if (value.type === "item.completed" && id !== undefined && uses.length)
+        event.toolResults = [
+          {
+            id,
+            error:
+              value.item.status === "failed" ||
+              (typeof value.item.exit_code === "number" && value.item.exit_code !== 0),
+          },
+        ];
+    }
     return event;
   },
 };

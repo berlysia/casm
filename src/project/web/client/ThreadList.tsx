@@ -1,6 +1,7 @@
 import { holdSource, othersHoldDelivery } from "../../thread-state.ts";
 import { Fragment, useState } from "react";
 import { needsAction, shortReason } from "./model/diagnostics.ts";
+import { pendingAnswerNotice, pendingPreview } from "../../message-source.ts";
 import { BookOpen, FolderOpen, ListTree } from "lucide-react";
 import { AsyncButton, Badge, IdText, Phrases, StateBadge } from "./ui/index.tsx";
 import type { ThreadView } from "../../types.ts";
@@ -63,7 +64,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
     [
       block && shortReason(block),
       (display.passiveWait || display.state === "no_question" || display.read || display.answer) &&
-        display.summary,
+        (display.answer === "pending" ? pendingAnswerNotice : display.summary),
     ]
       .filter(Boolean)
       .join(" · ");
@@ -123,6 +124,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
           <div
             className="thread-row-hint"
             data-guidance={
+              !!t.undelivered.length ||
               !!display.passiveWait ||
               display.state === "no_question" ||
               !!display.read ||
@@ -137,6 +139,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
             {[
               undelivered.total > 0 && `届け待ち ${undelivered.total} 件`,
               waits || hint,
+              t.undelivered[0] && pendingPreview(t.undelivered[0]),
               verifyState === "running" && block?.kind !== "verify_running" && "verify 実行中",
             ]
               .filter(Boolean)

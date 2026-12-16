@@ -199,6 +199,20 @@ test("automatic delivery rechecks an integrated head and serializes approvals th
   assert.equal(w.events().filter((e) => e.kind === "delivery.approved").length, 1);
 });
 
+test("an unread coordinator notice does not block automatic delivery or survive closure", async (t) => {
+  const w = await fixture(t);
+  enableAuto(w);
+  append(w.dir, "demo", {
+    kind: "message", origin: "agent", thread: w.thread, from: "coord", notice: true, text: "参考",
+  });
+  assert.equal(w.view().notices?.length, 1);
+  w.run();
+  w.run();
+  assert.equal(w.view().state, "done");
+  assert.equal(w.view().notices, undefined);
+  assert.equal(w.events().some((e) => e.kind === "delivery.gate"), false);
+});
+
 for (const [gate, expected] of [
   ["direct", /直接外部/],
   ["conflict", /衝突/],
@@ -254,6 +268,7 @@ for (const [gate, expected] of [
     });
     const reason = decisionsOf(w.events(), [w.view()], policy).items[0]!.reason;
     assert.match(reason, expected);
+    if (gate === "mail") assert.match(reason, /未配達.*本人.*「wait」/);
     assert.deepEqual(deliveryAutomation(w.events(), w.view(), "auto", true, false), {
       state: "excluded",
       reason,

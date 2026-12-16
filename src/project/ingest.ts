@@ -32,6 +32,7 @@ import { holdEvents, holdReason } from "./hold.ts";
 import { requireHoldSupport } from "./runtime.ts";
 import { appendEvents, COORD, LEDGER_VERSION, readConfig } from "./store.ts";
 import type { Event, NewEvent } from "./store.ts";
+import { ledgerBasis, type TaintBasisInput } from "./taint-basis.ts";
 
 export type IngestResult = { result: string | null; note: string | null; ok: boolean };
 // Lines (trimmed) already taken during the turn, with how many times each was seen.
@@ -408,6 +409,7 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         origin: "agent",
         thread: fields.thread as string,
         text: fields.text,
+        ...(fields.notice === true && { notice: true }),
         from: COORD,
         taintSource: context.taintSource === "direct" ? "inherited" : null,
         tainted: context.taintSource === "direct",
@@ -926,6 +928,7 @@ export function ingestTurn(
     budget?: Budget;
     live?: LiveLines;
     usage?: { contextTokens: number } | null;
+    taintBasis?: TaintBasisInput;
   } = {},
 ): IngestResult {
   const binding = record.project!;
@@ -959,6 +962,8 @@ export function ingestTurn(
           tainted: context.tainted,
           taintSource: context.taintSource,
           ...(options.inherited && { inherited: true }),
+          ...(context.taintSource === "direct" &&
+            options.taintBasis && { taintBasis: ledgerBasis(options.taintBasis) }),
         },
       ];
     });

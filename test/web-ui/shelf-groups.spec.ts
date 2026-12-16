@@ -15,8 +15,6 @@ import {
 
 test.use({
   baseURL: origin,
-  browserName: "firefox",
-  launchOptions: process.env.FIREFOX_BIN ? { executablePath: process.env.FIREFOX_BIN } : {},
 });
 
 const titles = [
