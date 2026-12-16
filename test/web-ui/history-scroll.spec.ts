@@ -90,6 +90,15 @@ async function fixture(page: Page) {
 const end = (scroll: Locator) =>
   scroll.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
 const top = (scroll: Locator) => scroll.evaluate((el) => el.scrollTop);
+async function scrollToHistory(scroll: Locator) {
+  await expect(scroll).toBeVisible();
+  // Like keyboard scrolling, focus the pane first so ChatScroll cancels
+  // any pending restoration before we move away from the latest message.
+  await scroll.focus();
+  await scroll.evaluate((el) => {
+    el.scrollTop = 10;
+  });
+}
 const offset = (row: Locator) =>
   row.evaluate(
     (el) =>
@@ -120,9 +129,7 @@ for (const width of [360, 390, 900]) {
     await expect(scroll.locator("[data-row]")).toHaveCount(50);
     await expect.poll(() => end(scroll)).toBeLessThanOrEqual(1);
     expect(reads).toContain("?limit=50");
-    await scroll.evaluate((el) => {
-      el.scrollTop = 10;
-    });
+    await scrollToHistory(scroll);
     const jump = sub.getByRole("button", { name: "最新へ" });
     await expect(jump).toBeVisible();
     const anchor = scroll.locator('[data-seq="1251"]');
@@ -203,9 +210,7 @@ test("an in-flight SSE refresh retains the older page opened while reading", asy
   const main = page.locator(".pane-main");
   const scroll = main.locator(".chat-scroll");
   await expect(scroll.locator("[data-row]")).toHaveCount(50);
-  await scroll.evaluate((el) => {
-    el.scrollTop = 8;
-  });
+  await scrollToHistory(scroll);
   await expect(main.getByRole("button", { name: "最新へ" })).toBeVisible();
   const row = scroll.locator('[data-seq="251"]');
   const y = await offset(row);
@@ -255,9 +260,7 @@ test("CLI upgrade reloads a visible thread once and restores a row from older hi
   const scroll = page.locator(".pane-sub .chat-scroll");
   await expect(scroll.locator("[data-row]")).toHaveCount(50);
   await expect(scroll.locator('[data-seq="1280"]')).toBeInViewport();
-  await scroll.evaluate((el) => {
-    el.scrollTop = 10;
-  });
+  await scrollToHistory(scroll);
   await scroll.getByRole("button", { name: "古いログを読み込む" }).click();
   await expect(scroll.locator("[data-row]")).toHaveCount(100);
   const row = scroll.locator('[data-seq="1220"]');
