@@ -140,7 +140,7 @@ export function previousReport(
   return Math.max(reported, typeof handed?.upTo === "number" ? handed.upTo : 0);
 }
 // Written when a waiting thread starts with its dependencies' posts up to `upTo` in its brief. It
-// is no input and no state, so it stays out of the visible ledger (derive.ts KNOWN).
+// is no input and no state, so it stays out of the visible ledger (derive.ts UNLISTED, not KNOWN).
 export const HANDED = "thread.handed";
 export function mergedLine(event: Event | undefined): string | null {
   const merged = event?.merged as

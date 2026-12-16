@@ -126,6 +126,18 @@ test("manual: an existing comparison review needs explicit pairing, then closes 
   assert.ok(f.problem());
 });
 
+test("a successor that started after a dependency still lets the source close", () => {
+  const f = fixture();
+  f.register();
+  // The hub writes this when a thread waiting on `after` starts (thread.ts).
+  f.add("thread.handed", { origin: "hub", thread: to, after: ["t-00000001"], upTo: 1 });
+  assert.equal(f.problem(), undefined);
+  // Kinds this version does not know still keep the source open, and the refusal names them.
+  f.add("thread.unheard", { origin: "hub", thread: to });
+  assert.match(f.problem()!, /未対応の帳簿記録があります.*thread\.unheard/);
+  assert.doesNotMatch(f.problem()!, /thread\.handed/);
+});
+
 test("a branch successor needs an adopted result with delivery completed", () => {
   const f = fixture();
   f.register();
@@ -393,6 +405,14 @@ test("the coordinator closes a source that never launched once its successor is 
     handle: target.aliases[0],
     role: "thread",
     mode: "worktree",
+  });
+  // The successor waited on another thread, so the hub noted what its brief quoted.
+  append(dir, "demo", {
+    kind: "thread.handed",
+    origin: "hub",
+    thread: to,
+    after: ["t-00000001"],
+    upTo: 1,
   });
   append(dir, "demo", { kind: "state", origin: "agent", ...base, turn: 1, state: "review_ready" });
   append(dir, "demo", { kind: "turn.finished", origin: "hub", ...base, turn: 1, status: "done" });

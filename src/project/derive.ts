@@ -157,6 +157,21 @@ export const KNOWN = new Set([
   "handoff",
   "compact.started",
 ]);
+// Kinds this version writes but keeps out of the visible ledger: no input, state or timeline item.
+// Checks that refuse records they cannot read accept these too (handoff.ts).
+export const UNLISTED = new Set([
+  // body.ts HANDED: how far a waiting thread's brief quoted its dependencies' posts.
+  "thread.handed",
+  // capture-retention.ts: the person's setting for cleaning shelf images.
+  "capture.retention",
+]);
+// Records of a kind or version this build cannot read.
+export function unreadable(events: Event[]): Event[] {
+  return events.filter(
+    (event) =>
+      !(event.v <= LEDGER_VERSION && (KNOWN.has(event.kind) || UNLISTED.has(event.kind))),
+  );
+}
 // Wakes that only answer the coordinator's ledger.read, not counted per input from the person.
 export const FREE_LOOKUP_WAKES = 3;
 export function visible(events: Event[]): Event[] {
