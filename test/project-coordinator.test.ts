@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { renew } from "../src/project/coordinator.ts";
 import { answer, say, vouchedBySession } from "../src/project/human.ts";
 import { runHub } from "../src/project/hub.ts";
-import { ingestLive, ingestTurn, type LiveLines } from "../src/project/ingest.ts";
+import { ingestLive, ingestTurn, recoverDeferredMemory, type LiveLines } from "../src/project/ingest.ts";
 import { processProposals, topicBody } from "../src/project/memory.ts";
 import { inboxText } from "../src/project/render.ts";
 import { append, readEvents } from "../src/project/store.ts";
@@ -617,5 +617,66 @@ test("live memory precedes thread creation and survives an interrupted turn", as
   assert.equal(rejected.length, 1);
   assert.equal(rejected[0]?.action, "memory.delete");
   assert.equal(rejected[0]?.feedback, true);
+  assert.match(String(rejected[0]?.reason), /割り込み.*tmp.*削除/);
+});
+
+test("hub recovers deferred memory once when the supervisor dies before final ingest", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  box.setResult("ok");
+  say(box.dir, "demo", "調整", {}, human, false);
+  await cycle(box);
+  const record = readRecord(box.dir, kinds(box, "thread.created")[0]!.casmId as string);
+  record.status = "running";
+  record.pid = null;
+  record.processStart = null;
+  saveRecord(box.dir, record);
+  const live: LiveLines = new Map();
+  const budget = { bytes: 0, lines: 0 };
+  const write = { kind: "memory.propose", topic: "tmp", op: "append", temporary: true, why: "記録" };
+  for (const input of [
+    { ...write, text: "先" },
+    { kind: "memory.delete", topic: "tmp", why: "整理" },
+    { ...write, text: "後" },
+    { ...write, text: "後" },
+  ])
+    assert.ok(ingestLive(box.dir, record, line(input), false, budget, live));
+  assert.equal(kinds(box, "memory.proposed").length, 1);
+  // No ingestTurn and no access to the supervisor's live map on either sweep.
+  await cycle(box);
+  await cycle(box);
+  assert.ok(kinds(box, "delivered").length >= 2);
+  assert.equal(topicBody(box.dir, "demo", "tmp"), "先\n後\n後\n");
+  assert.equal(kinds(box, "memory.delete.requested").length, 0);
+  const rejected = kinds(box, "protocol.rejected");
+  assert.equal(rejected.length, 1);
+  assert.equal(rejected[0]?.action, "memory.delete");
+  assert.equal(rejected[0]?.feedback, true);
+  assert.match(String(rejected[0]?.reason), /管理プロセス.*tmp.*削除/);
+  assert.ok(prompts(box).some((prompt) => /管理プロセス.*tmp.*削除/.test(prompt)));
+  const writes = kinds(box, "memory.proposed");
+  assert.deepEqual(writes.map((e) => e.tainted), [false, true, true]);
+  assert.ok(writes[0]!.seq < rejected[0]!.seq && rejected[0]!.seq < writes[1]!.seq);
+});
+
+test("forced interruption resolves receipts before a hub with an older ledger can replay them", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  box.setResult("ok");
+  say(box.dir, "demo", "調整", {}, human, false);
+  await cycle(box);
+  const record = readRecord(box.dir, kinds(box, "thread.created")[0]!.casmId as string);
+  const input = [
+    line({ kind: "memory.delete", topic: "tmp", why: "整理" }),
+    line({ kind: "memory.propose", topic: "tmp", op: "append", text: "残す", why: "記録" }),
+  ].join("\n");
+  assert.ok(ingestLive(box.dir, record, input, true, { bytes: 0, lines: 0 }, new Map()));
+  const snapshot = readEvents(box.dir, "demo");
+  assert.ok(ingestTurn(box.dir, record, null, "interrupted", null, false).ok);
+  recoverDeferredMemory(box.dir, "demo", snapshot);
+  assert.deepEqual(kinds(box, "memory.proposed").map((e) => e.tainted), [true]);
+  assert.equal(kinds(box, "memory.delete.requested").length, 0);
+  const rejected = kinds(box, "protocol.rejected");
+  assert.equal(rejected.length, 1);
   assert.match(String(rejected[0]?.reason), /割り込み.*tmp.*削除/);
 });

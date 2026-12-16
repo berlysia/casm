@@ -161,6 +161,8 @@ export const KNOWN = new Set([
 // Kinds this version writes but keeps out of the visible ledger: no input, state or timeline item.
 // Checks that refuse records they cannot read accept these too (handoff.ts).
 export const UNLISTED = new Set([
+  // ingest.ts: only the resolved memory operation is visible.
+  "memory.deferred",
   // body.ts HANDED: how far a waiting thread's brief quoted its dependencies' posts.
   "thread.handed",
   // capture-retention.ts: the person's setting for cleaning shelf images.
