@@ -253,7 +253,8 @@ test("the hub wakes the coordinator for a start, uncounted, and lets an end ride
     await settle(box.dir);
     return woke;
   };
-  box.setResult("ok");
+  // The coordinator answers the person, so the stall start is the only input of the next wake.
+  box.setResult('@casm {"kind":"reply","text":"了解"}');
   say(box.dir, "demo", "開始", {}, human, false);
   assert.equal(await cycle(), 1);
   const signal = (phase: string, reason: string) => ({

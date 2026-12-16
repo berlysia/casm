@@ -190,7 +190,8 @@ test("the coordinator may name a thread's model and effort; project.json names i
 test("switching the coordinator takes effect at its next wake, with the ledger digest", async () => {
   const box = projectBox({}, { agents: ["claude", "codex"] });
   try {
-    box.setResult("ok");
+    // The coordinator answers each message, so only new input has something to deliver.
+    box.setResult('@casm {"kind":"reply","text":"了解"}');
     say(box.dir, "demo", "はじめて", {}, human, false);
     await runHub(box.dir, box.env, hubOnce);
     await settle(box.dir);

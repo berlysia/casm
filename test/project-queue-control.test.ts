@@ -16,6 +16,7 @@ import { git, until, IDENTITY } from "./helpers.ts";
 import { projectBox, hubOnce, settle } from "./project-helpers.ts";
 
 const owner = "test-owner";
+const REPLY = '@casm {"kind":"reply","text":"了解"}';
 const worker = "t-12345678";
 for (const thread of ["coord", worker]) {
   for (const proxy of [false, true]) {
@@ -89,6 +90,8 @@ for (const thread of ["coord", worker]) {
 test("a reserved wake conflicts, an unlaunched claim recovers, and a launched turn is reconciled once", async (t) => {
   const box = projectBox();
   t.after(box.cleanup);
+  // The coordinator answers, so a later wake could only come from redelivering the claim.
+  box.setResult(REPLY);
   const msg = recordMessage(box.dir, "demo", "coord", "hello", { assurance: "tty" });
   const view = threadView(box.dir, "demo", "coord");
   const target = { casmId: "acac0000-0000-4000-8000-000000000001", turn: 1, prompt: "hello" };
@@ -231,6 +234,8 @@ setInterval(()=>{}, 2000);`,
 test("an interrupted coordinator replays its first prompt once and delivers the promoted proxy reply", async (t) => {
   const box = projectBox(IDENTITY, { coordinator: "claude" });
   t.after(box.cleanup);
+  // The replayed turn answers, so a later wake could only come from replaying it again.
+  box.setResult(REPLY);
   const first = recordMessage(box.dir, "demo", "coord", "continue original investigation", {
     assurance: "tty",
   });
