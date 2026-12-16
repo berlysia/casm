@@ -271,6 +271,85 @@ test("resolution comparison rejects edits outside a conflict, invented lines and
   }
 });
 
+test("even a same verdict cannot carry approval across sensitive conflict lines", (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const run = (...args: string[]) => git(box.repo, ...args);
+  const start = run("rev-parse", "HEAD");
+  const commit = (text: string, ...parents: string[]) => {
+    writeFileSync(join(box.repo, "work.ts"), text);
+    run("add", "work.ts");
+    return run(
+      "commit-tree",
+      run("write-tree"),
+      ...parents.flatMap((p) => ["-p", p]),
+      "-m",
+      "test",
+    );
+  };
+  const base = commit("update();\n", start);
+  const thread = "t-00000001";
+  const reviewer = "t-00000002";
+  const event = { v: 1, at: "", thread, origin: "hub" } as const;
+  for (const [line, expected] of [
+    ["fs.rmSync(path);", "authority"],
+    ["spawnSync(command);", "authority"],
+    ["readSecret();", "authority"],
+    ["readToken();", "authority"],
+    ["check(actor);", "authority"],
+    ["check(event.origin);", "authority"],
+    ["check(signedBy);", "authority"],
+    ["format(original, refactor, scaleFactor);", "same"],
+  ] as const) {
+    const first = commit(line + "\n", start);
+    const head = commit(line + "\nupdate();\n", first, base);
+    const comparison = assessment(
+      [
+        {
+          ...event,
+          seq: 1,
+          kind: "delivery.approved",
+          origin: "human",
+          plan: { repo: box.repo, head: first },
+        },
+        { ...event, seq: 2, kind: "delivery.progress", stage: "conflict", approval: 1, base },
+        {
+          ...event,
+          seq: 3,
+          kind: "thread.requested",
+          thread: "coord",
+          origin: "agent",
+          workKind: "review",
+          after: [thread],
+        },
+        { ...event, seq: 4, kind: "thread.created", thread: reviewer, requestSeq: 3 },
+        {
+          ...event,
+          seq: 5,
+          kind: "resolution.check",
+          origin: "agent",
+          thread: reviewer,
+          about: thread,
+          head,
+          result: "same",
+        },
+        {
+          ...event,
+          seq: 6,
+          kind: "report",
+          thread: "coord",
+          about: reviewer,
+          state: "review_ready",
+        },
+      ],
+      thread,
+      head,
+      process.env,
+    );
+    assert.equal(comparison?.reason, expected, line);
+  }
+});
+
 test("independent comparisons require a full head and a specific question for uncertainty", () => {
   const data = {
     kind: "resolution.check",

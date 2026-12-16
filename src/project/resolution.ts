@@ -44,8 +44,26 @@ export function reviewerFor(events: Event[], reviewer: string, target: string) {
   );
 }
 
-const sensitive =
+const sensitiveOperation =
   /grant|access|role|policy|allow|deny|認可|許可|消去|送る|承諾|承認|chmod|chown|deploy|exec|curl|smtp|postmessage|approv|authoriz|permission|privilege|access.control|credential|passkey|webauthn|\bauth|delete|unlink|remove|\brm\b|rmdir|fetch|request|https?:|send|upload|publish|\bpush\b|権限|削除|外部送信|送信|公開/i;
+
+// Keep short names separate from ordinary words such as format, refactor and original.
+function sensitive(text: string) {
+  return (
+    sensitiveOperation.test(text) ||
+    /\brmSync|rimraf|rmtree|trash|purge|erase|wipe|truncateSync|\btruncate\b|\bdrop\b|抹消|破棄/i.test(
+      text,
+    ) ||
+    /spawn|child[_-]?process|\bfork\b|subprocess|\bshell\b|プロセス実行/i.test(text) ||
+    /secret|token|password|passwd|passphrase|private[_-]?key|api[_-]?key|bearer|秘密|機密|認証情報/i.test(
+      text,
+    ) ||
+    /Actor\b/.test(text) ||
+    /\bactor|\borigin\b|\bhuman\b|\bowner\b|principal|identity|signer|signed[_-]?by|signature|assurance|\bproof\b|vouched|user[_-]?id|本人|署名者/i.test(
+      text,
+    )
+  );
+}
 
 // The unchanged prefix and suffix of each conflict must remain byte-identical.
 // Match each line once, allowing the worker to interleave the two sides.
@@ -105,7 +123,7 @@ export function inspectResolution(
     return result.stdout;
   };
   for (const path of files) {
-    if (sensitive.test(path)) return "承認・権限・削除・外部送信に関わる可能性があります";
+    if (sensitive(path)) return "承認・権限・削除・外部送信に関わる可能性があります";
     if (
       !/^100644 blob /.test(read("ls-tree", tree, "--", ":(literal)" + path)) ||
       !/^100644 blob /.test(read("ls-tree", head, "--", ":(literal)" + path))
@@ -113,7 +131,7 @@ export function inspectResolution(
       return unknown;
     const marked = blob(tree, path);
     const result = blob(head, path);
-    if (sensitive.test(result) && !sensitive.test(marked))
+    if (sensitive(result) && !sensitive(marked))
       return "承認・権限・削除・外部送信に関わる可能性があります";
     let offset = 0,
       remaining = result,
@@ -122,10 +140,7 @@ export function inspectResolution(
       /^<<<<<<< [^\n]*\n([\s\S]*?)^=======\n([\s\S]*?)^>>>>>>> [^\n]*\n/gm,
     )) {
       const [block, left, right] = match;
-      if (
-        sensitive.test(block!) ||
-        sensitive.test(marked.slice(Math.max(0, match.index - 200), match.index))
-      )
+      if (sensitive(block!) || sensitive(marked.slice(Math.max(0, match.index - 200), match.index)))
         return "承認・権限・削除・外部送信に関わる可能性があります";
       if (!left || !right || /^(<<<<<<<|=======|>>>>>>>)/m.test(left + right)) return unknown;
       const prefix = marked.slice(offset, match.index);
