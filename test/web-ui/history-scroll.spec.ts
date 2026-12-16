@@ -1,3 +1,4 @@
+// CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { eventPage } from "../../src/project/web/history.ts";
 import {
@@ -227,4 +228,54 @@ test("an in-flight SSE refresh retains the older page opened while reading", asy
   await expect(scroll.locator("[data-row]")).toHaveCount(101);
   await expect.poll(() => offset(row)).toBeCloseTo(y, 0);
   await expect(scroll.locator('[data-seq="201"]')).toBeAttached();
+});
+
+test("CLI upgrade reloads a visible thread once and restores a row from older history", async ({
+  page,
+}) => {
+  await fixture(page);
+  const url = secure + "/#/p/" + project + "/t/t-00000001?seq=1280";
+  const restart = Promise.withResolvers<void>();
+  let streams = 0;
+  let documents = 0;
+  page.on("request", (request) => {
+    if (request.resourceType() === "document") documents++;
+  });
+  await page.route("**/api/events", async (route) => {
+    const first = ++streams === 1;
+    if (!first) await restart.promise;
+    const web = { generation: first ? "a" : "b", running: true, updateAvailable: false };
+    const snapshot = { staticHash: first ? staticHash : "new", web, hub: web };
+    await route.fulfill({
+      contentType: "text/event-stream",
+      body: `retry: ${first ? 50 : 600000}\n\nevent: system\ndata: ${JSON.stringify(snapshot)}\n\n`,
+    });
+  });
+  await page.goto(url);
+  const scroll = page.locator(".pane-sub .chat-scroll");
+  await expect(scroll.locator("[data-row]")).toHaveCount(50);
+  await expect(scroll.locator('[data-seq="1280"]')).toBeInViewport();
+  await scroll.evaluate((el) => {
+    el.scrollTop = 10;
+  });
+  await scroll.getByRole("button", { name: "古いログを読み込む" }).click();
+  await expect(scroll.locator("[data-row]")).toHaveCount(100);
+  const row = scroll.locator('[data-seq="1220"]');
+  await row.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await expect(row).toBeInViewport();
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  await expect.poll(() => streams).toBe(2);
+  expect(await page.evaluate(() => document.hidden)).toBe(false);
+  const y = await offset(row);
+  const loaded = page.waitForEvent("load");
+  restart.resolve();
+  await loaded;
+  await expect(page).toHaveURL(url);
+  await expect(row).toBeInViewport();
+  await expect.poll(() => offset(row)).toBeCloseTo(y, 0);
+  // Even if the server still serves the old HTML, do not reload again.
+  await expect(page.locator(".static-update-label")).toHaveCount(1);
+  await page.waitForTimeout(650);
+  expect(documents).toBe(2);
+  expect(streams).toBe(3);
 });
