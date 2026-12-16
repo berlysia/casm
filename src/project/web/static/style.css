@@ -517,11 +517,6 @@
   .msg-left .open-mention {
     order: 1;
   }
-  .attention-banner:not([hidden]) {
-    padding: 0.4rem 0.75rem;
-    background: var(--amber-bg);
-    color: var(--amber-fg);
-  }
   .delivery-notice {
     padding: 0.45rem 0.8rem;
     font-size: 0.84rem;
