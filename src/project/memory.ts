@@ -162,9 +162,12 @@ function write(dir: string, project: string, change: Change, origin: "hub" | "hu
     (prior === null
       ? change.temporary === true
       : change.temporary !== false && prior.temporary);
+  // Like the person's mark, the external mark stays once a topic has it: a later clean write
+  // can keep or rephrase what was read outside, so a deletion card must still show it.
+  const tainted = change.tainted === true || prior?.tainted === true ? " tainted" : "";
   const author = origin === "human"
-    ? "person"
-    : `seq=${change.proposal} thread=${change.thread ?? "?"}${change.tainted ? " tainted" : ""}`;
+    ? `person${tainted}`
+    : `seq=${change.proposal} thread=${change.thread ?? "?"}${tainted}`;
   const person = origin === "hub" && prior?.person ? " person" : "";
   const header = `<!-- source: ${author}${person}${temporary ? " temporary" : ""} -->\n`;
   atomicWrite(
