@@ -65,6 +65,15 @@ export function verifyConfig(config: ProjectConfig): VerifyConfig | null {
   return verify && validVerify(verify) ? verify : null;
 }
 
+// project.json names a check the hub cannot read. No check can pass until the person fixes it,
+// so this is a stop for the person, not a wait the hub clears on its own.
+export const VERIFY_CONFIG_INVALID =
+  "検査の設定（project.json の verify）が読めないため、検査を実行できません。設定を直してください";
+
+export function verifyConfigInvalid(config: ProjectConfig): boolean {
+  return config.verify !== undefined && verifyConfig(config) === null;
+}
+
 // Bind the check to the argument vector, including whitespace inside individual arguments.
 export function verifiedFor(
   events: Event[],
