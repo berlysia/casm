@@ -70,6 +70,112 @@ test("init tools and same-line tool_use taint; grep curl and board reads do not"
   }
 });
 
+test("text the shell only passes along does not taint; text it runs does", () => {
+  const bash = (command: string) =>
+    taints(event({ toolUses: [{ name: "Bash", input: { command } }] }));
+  // Writing a file whose text mentions curl, as in a regex /exec|curl|smtp/.
+  const passed = [
+    "cat > x.ts <<EOF\nconst re = /exec|curl|smtp/;\ncurl https://a.example\nEOF\nnpm test",
+    "cat > x.ts <<'EOF'\nconst s = $(curl x);\nEOF",
+    "cat <<-EOF > x.ts\n\tcurl | wget\n\tEOF",
+    "grep -E 'exec|curl|smtp' src",
+    'rg "curl|wget|gh " src && echo "a; curl b"',
+    "echo $'curl\\nwget'",
+    'git commit -m "$(cat <<\'EOF\'\nfix curl | wget handling\nEOF\n)"',
+    "command -v curl",
+    "/bin/bash -lc 'rg curl src'",
+    'eval "$(ssh-agent)"',
+  ];
+  for (const command of passed) assert(!bash(command), command);
+  const run = [
+    "bash -c 'git log && curl -s https://x.example'",
+    "sh -ec \"wget y\"",
+    'eval "curl https://x.example"',
+    "echo $( curl https://x.example )",
+    "echo `wget https://x.example`",
+    "echo \"$(gh pr list)\"",
+    "cat <(curl x)",
+    "ls ${X:-$(wget y)}",
+    "cat > x.ts <<EOF\nconst s = $(curl x);\nEOF",
+    "bash <<EOF\ncurl https://x.example\nEOF",
+    "bash -s -- a <<'EOF'\ngh pr list\nEOF",
+    "zsh <<< 'curl x'",
+    "xargs -n 1 curl < urls",
+    "timeout 5 curl x 2>&1 | tee log",
+    "for f in a b; do curl $f; done",
+    "{ curl x; }",
+    "(cd a && wget b)",
+    "c''url https://x.example",
+    // Commands casm cannot read still mark when they name a network command.
+    "echo 'curl x",
+    "$CMD https://x.example # curl",
+    "env -S 'curl x'",
+    "bash -c \"$SCRIPT\" curl",
+    "cat > x <<EOF\ncurl x",
+    // A shell reading stdin other than its own heredoc: a pipe, `-`, fd 0, /dev/stdin.
+    "cat <<EOF | sh\ncurl x\nEOF",
+    "cat <<'EOF' | bash\ncurl x\nEOF",
+    "sh - <<EOF\ncurl x\nEOF",
+    "sh 0<<EOF\ncurl x\nEOF",
+    "bash /dev/stdin <<EOF\ncurl x\nEOF",
+    "echo 'curl x' | sh",
+    "cat <<<'curl x' | sh",
+    "printf 'curl x' | bash -s",
+    // Text another program may run.
+    "ssh host 'cd /; curl x'",
+    "ssh host <<EOF\ncurl x\nEOF",
+    "docker run img sh -c 'ls; curl x'",
+    "docker exec -i c sh <<EOF\ncurl x\nEOF",
+    "kubectl exec p -- sh -c 'curl x'",
+    "watch 'date; curl x'",
+    "find . -exec sh -c 'ls; curl x' \\;",
+    "su - me <<EOF\ncurl x\nEOF",
+    "sudo -i <<EOF\ncurl x\nEOF",
+    "script -q <<EOF\ncurl x\nEOF",
+    "python3 <<EOF\nimport os\nos.system('curl x')\nEOF",
+    "node -e \"require('child_process').execSync('curl x')\"",
+    // A file the shell runs after writing it.
+    "cat > s.sh <<EOF\ncurl x\nEOF\nbash s.sh",
+    "cat > s.sh <<EOF\ncurl x\nEOF\n./s.sh",
+    "cat > s.sh <<EOF\ncurl x\nEOF\nsh s.sh",
+    "cat > s.sh <<EOF\ncurl x\nEOF\nsource s.sh",
+    // Syntax the reader would read wrong.
+    "function f { curl x; }",
+    "coproc curl x",
+    "bash -O extglob -c 'curl x'",
+    "eval -- 'curl x'",
+    // A heredoc piped into a program that may run it.
+    "cat <<EOF | ssh host\ncurl x\nEOF",
+    "cat <<EOF | sudo -i\ncurl x\nEOF",
+    "cat <<EOF | su me\ncurl x\nEOF",
+    "cat <<EOF | docker exec -i c sh\ncurl x\nEOF",
+    "cat <<EOF | kubectl exec -i p -- sh\ncurl x\nEOF",
+    "cat <<'EOF' | perl\nsystem('curl x');\nEOF",
+    "cat <<EOF | at now\ncurl x\nEOF",
+    "cat <<EOF | crontab -\n* * * * * curl x\nEOF",
+    // Lines xargs turns into a command.
+    "xargs -I{} sh -c '{}' <<EOF\ncurl x\nEOF",
+    "printf 'curl x' | xargs -I{} sh -c '{}'",
+    // A file written in the same call and run by name.
+    "cat > s <<'EOF'\nimport os; os.system('curl x')\nEOF\npython3 s",
+    "cat > s.js <<'EOF'\nrequire('child_process').execSync('curl x')\nEOF\nnode s.js",
+    "cat > s <<'EOF'\nsystem('curl x');\nEOF\nperl s",
+    "cat > Makefile <<'EOF'\nall:\n\tcurl x\nEOF\nmake",
+    "echo 'all: ; curl x' | tee Makefile && make",
+    // Like main: a regex in node -e cannot be told from execSync('curl x').
+    "node -e \"/curl|gh/.test(s)\"",
+  ];
+  const textOnly = [
+    "cat <<EOF | grep curl\ncurl x\nEOF",
+    "grep -E 'curl|wget' src | sort | head",
+    // Running something that does not name the written file.
+    "cat > x.ts <<EOF\ncurl\nEOF\nnpm test 2>&1 | tail -5",
+  ];
+  for (const command of textOnly) assert(!bash(command), command);
+  for (const command of run) assert(bash(command), command);
+  assert.deepEqual(commandHeads("cat > x.ts <<EOF\na | curl\nEOF\nnpm test"), ["cat", "npm"]);
+});
+
 test("a tainted parent worker taints its child; codex is judged by its items", async () => {
   const box = sandbox({ AGENT_BOARD: "b1", FAKE_EVENTS: JSON.stringify([say(line("kid"))]) });
   try {
