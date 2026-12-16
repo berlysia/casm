@@ -7,7 +7,7 @@ import {
   isOpen,
   isThreadRequest,
   relaysOf,
-  visible,
+  unreadable,
   type RecordLookup,
 } from "./derive.ts";
 import { approvedDelivery } from "./delivery-state.ts";
@@ -255,7 +255,17 @@ export function handoffProblem(
   const problem = linkProblem(events, thread, to, links);
   if (problem) return problem;
   const pair = events.filter((e) => e.thread === thread || e.thread === to);
-  if (visible(pair).length !== pair.length) return "未対応の帳簿記録があります";
+  const unread = unreadable(pair);
+  if (unread.length)
+    return (
+      "未対応の帳簿記録があります（" +
+      unread
+        .slice(0, 3)
+        .map((e) => `#${e.seq} ${e.kind} v${e.v}`)
+        .join("、") +
+      (unread.length > 3 ? ` ほか ${unread.length - 3} 件` : "") +
+      "）"
+    );
   if (waitingAfter(events, thread)) return "元を after で待つ依頼があります";
   const queue = queueIndex(events);
   const relays = relaysOf(events);
