@@ -15,7 +15,11 @@ import {
   openCardsOf,
   takesText,
 } from "../src/project/web/client/model/cards.ts";
-import { autoWaitOf, canQueueAutomaticDelivery } from "../src/project/web/client/model/delivery.ts";
+import {
+  autoWaitOf,
+  canQueueAutomaticDelivery,
+  resolutionScopes,
+} from "../src/project/web/client/model/delivery.ts";
 import { diagnosticFor } from "../src/project/web/client/model/diagnostics.ts";
 import {
   ATTENTION_STATES,
@@ -30,6 +34,31 @@ import {
   workerThreads,
 } from "../src/project/web/client/model/status.ts";
 import { verifySummary } from "../src/project/web/client/model/verify.ts";
+
+test("only legacy accounts point readers to the focus", () => {
+  const mixed = resolutionScopes({
+    reason: "external",
+    gained: "編集者も共有できる",
+    lost: "なし",
+    reviewerFocus: true,
+  });
+  assert.deepEqual(
+    mixed.groups.map((group) => group.name),
+    ["権限や操作の変化", "外部参照の内容"],
+  );
+  assert.deepEqual(mixed.groups[1]!.boxes, [
+    ["読んだ資料", undefined],
+    ["使った箇所", undefined],
+  ]);
+  assert.equal(mixed.missing, "この欄への記載なし");
+  for (const reason of ["authority", "external"] as const) {
+    assert.equal(
+      resolutionScopes({ reason, reviewerFocus: true }).missing,
+      "欄を分けた記載なし。上の注意点に点検役の説明があります",
+    );
+  }
+  assert.equal(resolutionScopes({ reason: "authority" }).missing, "点検役の記載なし");
+});
 
 test("thread states have Japanese labels and attention ranks, with an unknown-state fallback", () => {
   const expected = [

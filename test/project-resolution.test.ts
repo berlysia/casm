@@ -635,7 +635,7 @@ test("the reviewer's authority and source accounts reach the card as separate da
   const base = commit("update();\n", start);
   const first = commit("fs.rmSync(path);\n", start);
   const head = commit("fs.rmSync(path);\nupdate();\n", first, base);
-  const judge = (fields: Record<string, string>) =>
+  const judge = (fields: Record<string, string>, direct = false) =>
     assessment(
       [
         {
@@ -675,6 +675,7 @@ test("the reviewer's authority and source accounts reach the card as separate da
           about: reviewer,
           state: "review_ready",
         },
+        ...(direct ? [{ ...event, seq: 7, kind: "message", taintSource: "direct" }] : []),
       ],
       thread,
       head,
@@ -708,6 +709,16 @@ test("the reviewer's authority and source accounts reach the card as separate da
   assert.equal(silent?.gained, undefined);
   assert.equal(silent?.lost, undefined);
   assert.equal(silent?.reviewerFocus, undefined);
+  const question = "共有してよいですか？";
+  const modern = { result: "authority", gained: "共有できる", lost: "なし", focus: question };
+  const mixed = judge(modern, true);
+  assert.equal(mixed?.reason, "external");
+  assert.ok(mixed.focus.includes(question));
+  assert.equal(mixed.reviewerFocus, undefined);
+  assert.equal(judge(modern)?.reviewerFocus, undefined);
+  assert.equal(judge({ result: "unknown", focus: question }, true)?.reviewerFocus, undefined);
+  const source = judge({ result: "external", focus: "公式ガイドを入力例に使用" }, true);
+  assert.equal(source?.reviewerFocus, true);
   // An older check kept both sides in focus; the card says where to read them.
   const older = judge({ result: "authority", focus: "削除できる。できなくなることはない" });
   assert.equal(older?.gained, undefined);

@@ -26,6 +26,7 @@ import { decisionHash, decisionQuery, useDecisionAction } from "./decision-data.
 import { ReviewNotice, DeliveryNotice, DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
 import { DecisionPolicy } from "./DecisionPolicy.tsx";
 import { cardOptions, takesText } from "./model/cards.ts";
+import { resolutionScopes } from "./model/delivery.ts";
 import { CardWords, cardWords } from "./CardWords.tsx";
 import { projectBase, projectHash, threadHash } from "./model/routes.ts";
 import { shelfName } from "./model/shelf.ts";
@@ -476,29 +477,6 @@ function DecisionShots({
   );
 }
 
-// The reviewer's words stay plain text in their own box; a reason the hub decided on its own
-// still shows its boxes, marked as not written, so a missing account is visible.
-function scopes(resolution: Resolution) {
-  const groups: { name: string; boxes: [string, string | undefined][] }[] = [];
-  if (resolution.reason === "authority" || resolution.gained || resolution.lost)
-    groups.push({
-      name: "権限や操作の変化",
-      boxes: [
-        ["新しくできること", resolution.gained],
-        ["できなくなること", resolution.lost],
-      ],
-    });
-  if (resolution.reason === "external" || resolution.sources || resolution.used)
-    groups.push({
-      name: "外部参照の内容",
-      boxes: [
-        ["読んだ資料", resolution.sources],
-        ["使った箇所", resolution.used],
-      ],
-    });
-  return groups;
-}
-
 function DecisionDelivery({
   project,
   thread,
@@ -579,6 +557,7 @@ function DecisionDelivery({
         setNote("");
       });
     const primary = resolution.reason === "behavior" || resolution.reason === "appearance";
+    const { groups, missing } = resolutionScopes(resolution);
     return (
       <section className="resolution" aria-label="承認後の変更">
         <strong>
@@ -593,7 +572,12 @@ function DecisionDelivery({
             }[resolution.reason]
           }
         </strong>
-        {resolution.focus && <p className="resolution-focus">{resolution.focus}</p>}
+        {resolution.focus && (
+          <p className="resolution-focus">
+            <strong>注意点</strong>
+            {resolution.focus}
+          </p>
+        )}
         <div className="resolution-pair">
           {(
             [
@@ -610,18 +594,12 @@ function DecisionDelivery({
             </div>
           ))}
         </div>
-        {scopes(resolution).map(({ name, boxes }) => (
+        {groups.map(({ name, boxes }) => (
           <div key={name} className="resolution-scope" role="group" aria-label={name}>
             {boxes.map(([label, text]) => (
               <div key={label}>
                 <strong>{label}</strong>
-                {text ?? (
-                  <span className="resolution-missing">
-                    {resolution.reviewerFocus
-                      ? "欄を分けた記載なし。上の注意点に点検役の説明があります"
-                      : "点検役の記載なし"}
-                  </span>
-                )}
+                {text ?? <span className="resolution-missing">{missing}</span>}
               </div>
             ))}
           </div>

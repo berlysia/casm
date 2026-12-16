@@ -246,6 +246,13 @@ export function assessment(
     )?.path as string | undefined;
   const beforeImage = shot(old.head),
     afterImage = shot(head);
+  // The protocol requires focus in place of the pair only for the reviewer's own verdict.
+  const focusDescribesScope =
+    reviewed?.result === reason &&
+    typeof reviewed.focus === "string" &&
+    reviewed.focus !== "" &&
+    ((reason === "authority" && !reviewed.gained && !reviewed.lost) ||
+      (reason === "external" && !reviewed.sources && !reviewed.used));
   const focus = [
     issue,
     reason === "unknown" && reviewed?.result === "same" ? "この解消結果で進めますか？" : "",
@@ -271,8 +278,7 @@ export function assessment(
         return typeof text === "string" ? [[key, text]] : [];
       }),
     ),
-    // Older checks described both sides in focus alone; the card points there instead.
-    ...(typeof reviewed?.focus === "string" && reviewed.focus !== "" && { reviewerFocus: true }),
+    ...(focusDescribesScope && { reviewerFocus: true }),
     ...(beforeImage && { beforeImage }),
     ...(afterImage && { afterImage }),
     diff:
