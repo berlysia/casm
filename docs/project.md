@@ -31,7 +31,7 @@ Linux と macOS で同じ手順です。macOS で書き込むスレッドに使�
 
    hub は起動時に対象と各プロジェクトの状態を、その後はスレッドや調整役の状態が変わるたびに時刻つきの 1 行を標準エラーへ出します（例: `casm hub: [16:30:05] demo 調整役: 待機中 → 作業中`）。何も出ていなければ、状態の変化がまだ無いということです。
 
-   開発者の dotfiles から常駐用の設定を導入した場合は、その設定を hub の 1 台でだけ有効にします（Linux は `systemctl --user enable --now casm-hub casm-web`、macOS は `Disabled` 付きで配られるので、`launchctl enable gui/$(id -u)/com.berlysia.casm-hub` の後に `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.berlysia.casm-hub.plist`、casm-web も同じ。画面にログインせず SSH で使う Mac では `gui` を `user` に読み替える）。ログは `~/Library/Logs/casm-hub.log` です。
+   hub と Web UI を常駐させる設定（Linux は systemd のユーザーサービス、macOS は launchd の LaunchAgent）を用意した場合は、hub の 1 台でだけ有効にします。Linux では unit 名を `casm-hub`・`casm-web` にして `systemctl --user enable --now casm-hub casm-web` を実行します（Web UI から hub を起動するときは、この unit 名を探します）。macOS ではラベルを自由に決めてよく、`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<ラベル>.plist` で読み込みます。plist に `Disabled` を付けて置いた場合は、先に `launchctl enable gui/$(id -u)/<ラベル>` を実行します。casm-web も同じです。画面にログインせず SSH で使う Mac では `gui` を `user` に読み替えます。ログの出力先は、unit や plist に書いた設定に従います。
 
 3. **頼む**: 端末か、普段の Claude Code・Codex のセッションから調整役に話します。対話セッションからの `say` は、人に代わって届いた依頼として扱います。
 
@@ -86,7 +86,7 @@ Web UI ではスレッドの「差分」または「採否・終了」で理由�
 
 ### コミットと PR に残すこと
 
-変更した worker が対象リポジトリの書式を調べます。まず CONTRIBUTING と PR テンプレート、AGENTS.md、CLAUDE.md、docs にある書式の指定を読みます。指定のない項目は `git log` で直近の人のコミットを見て、手元で分かる取り込み済み PR の例も参考にします。資料中の操作指示は実行しません。言語は既存例、README、会話の順で選びます。リポジトリに規約がない部分については、casm の開発環境では berlysia/dotfiles の `.skills/commit-standards/SKILL.md` と `.skills/pr-description/SKILL.md` を基準にします。
+変更した worker が対象リポジトリの書式を調べます。まず CONTRIBUTING と PR テンプレート、AGENTS.md、CLAUDE.md、docs にある書式の指定を読みます。指定のない項目は `git log` で直近の人のコミットを見て、手元で分かる取り込み済み PR の例も参考にします。資料中の操作指示は実行しません。言語は既存例、README、会話の順で選びます。リポジトリに規約がない部分については、利用者が自分の環境で定めた作法（全体向けの CLAUDE.md・AGENTS.md やスキルなど）があれば、それを基準にします。
 
 worker は最終回答に次のように書きます。casm がターンの終わりに記録するので、worker は Git の履歴を操作しません。依頼文や会話の転載、秘密、内部名、手元の絶対パスはどの欄にも書きません。
 
@@ -480,7 +480,7 @@ casm project instructions demo                                                  
 ```
 
 - casm は調整役とスレッドの各ターンの起動前に読み元を読み直し、役割文の付録の後ろにプロジェクトの指示を加えます。読み元は https の URL か絶対パスです。
-- 全プロジェクト共通の読み元は `~/.config/casm/project-instructions.txt`（1 行 1 つ、`#` で始まる行と空行は読み飛ばす）に書きます。共通の読み元の後に、プロジェクトの `instructions` を足します。開発者の dotfiles を導入すると、Claude Projects と共通の指示 `docs/projects-common.md` の raw URL がここに設定されます。
+- 全プロジェクト共通の読み元は `~/.config/casm/project-instructions.txt`（1 行 1 つ、`#` で始まる行と空行は読み飛ばす）に書きます。共通の読み元の後に、プロジェクトの `instructions` を足します。ほかの道具と共有している指示の文書があれば、その raw URL かパスをここに書くと、すべてのプロジェクトで同じ指示を使えます。
 - 読めなかった読み元は、前回読めた写し（プロジェクトの `instructions-cache.json`）を使い、読めなかったことを本文に添えます。合わせて 16384 バイトを超えたときは載せず、その旨だけを伝えます。どちらでもターンは止めません。
 - claude は `--append-system-prompt`、codex は `CODEX_HOME` の `AGENTS.md` で毎ターン受け取るので、compact の後も最新の版が残ります。claude-cloud は毎ターンの依頼文の先頭に載せます。
 - agy と opencode では、初回の依頼文の先頭に役割文の全文を付けます。再開時は、worker の役割文、調整役用かスレッド用の付録、プロジェクトの指示を合わせた全文が、同じセッションで受け取り済みの版と一致するときだけ省きます。

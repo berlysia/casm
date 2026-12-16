@@ -324,7 +324,7 @@ export async function start(
   )
     throw failure(
       2,
-      `opencode workers take an OpenCode Go model (--model ${OPENCODE_MODEL_PREFIX}<name>[#variant]); free models and Sarashina go through \`delegation offload\``,
+      `opencode workers take an OpenCode Go model (--model ${OPENCODE_MODEL_PREFIX}<name>[#variant]); free models and Sarashina are refused, since what is sent to them may be used for training or kept`,
     );
   const cloud = options.agent === CLOUD_AGENT;
   if (cloud) refuseCloudOptions(options);

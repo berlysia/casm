@@ -36,7 +36,7 @@ test("opencode workers take only OpenCode Go models", async () => {
     ]) {
       const run = await cli(box.env, ["spawn", "opencode", "--read-only", ...model, "--", "hi"]);
       assert.equal(run.code, 2);
-      assert.match(run.stderr, /delegation offload/);
+      assert.match(run.stderr, /free models and Sarashina are refused/);
     }
     assert.equal(box.logs().length, 0);
   } finally {
