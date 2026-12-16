@@ -2454,6 +2454,14 @@
     min-width: 0;
   }
 
+  /* A linked line with a free-length reason wraps like a plain one: the whole title stays, and the
+     text flows on the next lines beside the time instead of under it. */
+  .sys-thread-wrap .sys-thread-title {
+    max-width: 100%;
+    text-align: start;
+    vertical-align: baseline;
+  }
+
   .delivery-auto-label {
     flex: none;
     white-space: nowrap;
@@ -2549,8 +2557,97 @@
     white-space: nowrap;
   }
 
+  .status-run-chevron {
+    transition: transform 180ms ease;
+  }
+
   .status-run-toggle[aria-expanded="true"] .status-run-chevron {
     transform: rotate(90deg);
+  }
+
+  /* An open run's lines hang from its heading on a rail, indented under the arrow, so they read
+     as its contents and not as lines of their own. They unfold and fold in height and opacity. */
+  .status-run-block {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  /* The column is the conversation's width, never the lines' one-line width: a line keeps its
+     ellipsis and the rail never widens the pane. */
+  .status-run-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transition:
+      grid-template-rows 180ms ease,
+      opacity 180ms ease;
+  }
+
+  @starting-style {
+    .status-run-body {
+      grid-template-rows: 0fr;
+      opacity: 0;
+    }
+  }
+
+  .status-run-body[data-closing] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+
+  /* The clip is what lets the height fold; its margin keeps a jump's outline in view. */
+  .status-run-clip {
+    min-width: 0;
+    min-height: 0;
+    overflow: clip;
+    overflow-clip-margin: 0.4rem;
+  }
+
+  .status-run-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin-inline-start: 0.55rem;
+    padding: 0.5rem 0 0 0.75rem;
+    border-inline-start: 2px solid var(--border-strong);
+  }
+
+  .status-run-rows > [data-seq] {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border-radius: 0.65rem;
+    transition: box-shadow 0.2s ease;
+  }
+
+  /* The label line keeps a line's padding and border width, so its time stands where the
+     others do; only the frame around the words shows. */
+  .run-aside {
+    min-width: 0;
+    padding-bottom: 0.45rem;
+    border: 1px solid var(--border);
+    border-radius: 0.45rem;
+    background-color: var(--bg-subtle);
+  }
+
+  .run-aside-head .sys-body {
+    border-color: transparent;
+    background: none;
+  }
+
+  .run-aside-text {
+    padding-inline: 0.5rem;
+    font-size: 0.8rem;
+    word-break: break-word;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .status-run-chevron,
+    .status-run-body {
+      transition: none;
+    }
   }
 
   .status-run-counts {

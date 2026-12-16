@@ -69,7 +69,9 @@ export const THREAD_CREATED_PREFIX = "スレッド作成　";
 type CardOwner = Pick<ThreadView, "thread" | "role" | "title" | "state">;
 export type DeliveryOwner = CardOwner & Pick<ThreadView, "branch" | "targetRef" | "delivery">;
 export type DividerAction =
-  | { kind: "thread"; thread: string; label: string }
+  // A linked line is one line whose title gives way. One that ends in a free-length reason wraps
+  // instead, so the reason never runs under the time or squeezes the title away.
+  | { kind: "thread"; thread: string; label: string; wrap?: true }
   | { kind: "thread-request"; title: string; agent: string | null; wait?: string }
   | { kind: "diff" }
   | { kind: "file"; path: string };
@@ -584,7 +586,7 @@ function coordinatorEvent(
       const exit = event.exitCode == null ? "" : `（exit ${event.exitCode}）`;
       const reason = event.reason ? ": " + verifyReason(String(event.reason)) : "";
       const text = `${name} の検査${again} 失敗${exit}${reason}${tests}`;
-      return divider(event, text, "failed", link);
+      return divider(event, text, "failed", link && reason ? { ...link, wrap: true } : link);
     }
     case "verify.retry": {
       const thread = String(event.about);

@@ -53,6 +53,12 @@ export async function openStatusRuns(pane: Locator) {
   await expect(pane.locator("[data-row]").first()).toBeVisible();
   const folded = pane.locator('.status-run-toggle[aria-expanded="false"]');
   while (await folded.count()) await folded.first().click();
+  // Runs unfold over a short transition; measure and shoot only the final layout.
+  await pane
+    .locator(".status-run-body")
+    .evaluateAll((bodies) =>
+      Promise.all(bodies.flatMap((body) => body.getAnimations()).map((a) => a.finished)),
+    );
 }
 
 export async function serveWorkspace(
