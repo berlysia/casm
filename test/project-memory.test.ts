@@ -168,7 +168,10 @@ test("an index over the limit is cut at a line and names the topics left out", (
       thread.includes(`${missing.length} 件が上に載っていない: ${missing.join(", ")}。`),
       thread,
     );
-    assert.ok(thread.includes(join(memoryDir(box.dir, "demo"), "MEMORY.md")));
+    // Workers cannot open the memory directory, so the head points to memory.read, not a path.
+    assert.ok(!thread.includes(memoryDir(box.dir, "demo")), thread);
+    assert.match(thread, /上に載っていない topic も memory\.read で本文を取り寄せられる/);
+    assert.match(thread, /\{"kind":"memory\.read","topic":"slug"\}/);
     assert.match(thread, /記憶の整理は調整役が引き受ける/);
     assert.match(memoryHead(box.dir, "demo", "coordinator")!, /調整役は記憶の整理/);
 
