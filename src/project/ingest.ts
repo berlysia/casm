@@ -691,8 +691,16 @@ function eventsFor(
       }
       if (out.some((e) => e.kind === "preview.requested")) continue;
       const previous = events.findLast((e) => e.thread === thread && e.kind === "preview.requested");
-      if (previous && !events.some((e) => e.kind === "preview.finished" && e.request === previous.seq))
+      if (previous && !events.some((e) => e.kind === "preview.finished" && e.request === previous.seq)) {
+        out.push(
+          rejectOperation(
+            context,
+            proto,
+            "前の撮影依頼が終わっていないため受け付けません。前の結果を待ってから依頼してください",
+          ),
+        );
         continue;
+      }
       out.push({
         ...base(context),
         kind: "preview.requested",

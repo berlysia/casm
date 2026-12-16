@@ -573,6 +573,21 @@ function updateWorktree(
   }
 }
 
+// Record a reason once. The same reason is written again only after the thread or its
+// delivery moved on (a new turn, a delivery stage or an approval).
+export function deferral(events: Event[], thread: string, reason: string): NewEvent[] {
+  const last = events.findLast(
+    (e) =>
+      e.thread === thread &&
+      ["delivery.deferred", "turn.finished", "delivery.progress", "delivery.approved"].includes(
+        e.kind,
+      ),
+  );
+  return last?.kind === "delivery.deferred" && last.reason === reason
+    ? []
+    : [{ kind: "delivery.deferred", origin: "hub", thread, reason }];
+}
+
 // reviewHook owns the first return. A later base advance must not require a new
 // worker turn just to trigger that hook again. Both automatic paths hold the worker lock.
 function returnLateConflict(
@@ -591,22 +606,29 @@ function returnLateConflict(
     const config = readConfig(dir, project);
     const current = deriveThread(latest, thread, recordLookup(dir));
     const report = reviewReport(latest, current);
+    // A moved thread, a running check or an approval decides on its own next sweep.
     if (
       !record.worktree ||
       !report ||
-      report.conflictDeferred ||
       current.state !== "review_ready" ||
       current.delivery?.stage !== "review" ||
       current.casmId !== view.casmId ||
       current.turns !== view.turns ||
-      current.undelivered.length ||
-      current.cards.some(isOpen) ||
       returned(latest, current) ||
       approvedDelivery(latest, thread) ||
       verifyOf(latest, thread)?.state === "running" ||
       deliveryPlan(dir, project, thread, env).id !== plan.id
     )
       return [];
+    // These can hold for many sweeps, so say why the conflict stays unexpanded.
+    const waiting = report.conflictDeferred
+      ? "衝突の自動展開が上限に達したため、調整役の判断を待っています"
+      : current.undelivered.length
+        ? "未配達の入力があるため、届いてから衝突を展開します"
+        : current.cards.some(isOpen)
+          ? "確認待ちのカードがあるため、確認されてから衝突を展開します"
+          : null;
+    if (waiting) return deferral(latest, thread, waiting);
     if (automatic) {
       if (!autoAuthorized(config, latest)) return [];
       autoReady(current, record);

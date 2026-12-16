@@ -378,6 +378,8 @@ function notice(event: Event): ConversationItem {
     }
     case "delivery.gate":
       return divider(event, `自動納品を見送りました${reason}`, "pending");
+    case "delivery.deferred":
+      return divider(event, `既定の枝との衝突の展開を見送っています${reason}`, "pending");
     case "resolution.check":
       return divider(event, "点検役が承認時と衝突解消後の比較結果を報告しました");
     case "delivery.resolution":

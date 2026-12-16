@@ -614,10 +614,15 @@ test("capture mode reserves the screenshot before and after the hub writes it", 
   try {
     mkdirSync(join(dir, "projects", "demo"), { mode: 0o700, recursive: true });
     const thread = "t-12345678";
+    // A repository of its own keeps the test independent of the working directory.
+    const source = repo(dir);
+    writeFileSync(join(source, "package.json"), '{"name":"demo"}\n');
+    git(source, "add", "package.json");
+    git(source, "commit", "--quiet", "-m", "package");
     const record = {
       mode: "worktree",
       project: { name: "demo", thread },
-      worktree: { repo: process.cwd(), branch: "HEAD" },
+      worktree: { repo: source, branch: "HEAD" },
     } as SessionRecord;
     const put = (path: string) => putFromBranch(dir, record, path, "package.json", false);
     const reject = () => {
@@ -647,7 +652,7 @@ test("capture mode reserves the screenshot before and after the hub writes it", 
       data,
     );
     reject();
-    const expected = git(".", "show", "HEAD:package.json");
+    const expected = git(source, "show", "HEAD:package.json");
     for (const path of ["summary.json", "verify-result.png", "archive/verify-42.png"]) {
       const result = put(path);
       assert.equal(typeof result, "object", String(result));
