@@ -21,6 +21,8 @@ export type ParsedOutput = {
   // Input tokens of the last model call (cache reads and writes included), when the CLI reports
   // them; casm project uses it to decide when the coordinator compacts.
   usage?: { contextTokens: number } | null;
+  // The model the CLI says it ran, when its output names it (claude's init line).
+  model?: string | null;
 };
 export type Capabilities = {
   supports: { live: boolean; mailbox: boolean };

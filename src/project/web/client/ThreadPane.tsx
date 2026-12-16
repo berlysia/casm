@@ -332,7 +332,12 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
           <details key={id}>
             <summary>詳細</summary>
             <div className="marks">
-              <AgentModel agent={view.agent} model={view.model} effort={view.effort} />
+              <AgentModel
+                agent={view.agent}
+                model={view.model}
+                effort={view.effort}
+                ranModel={view.ranModel ?? null}
+              />
               {[id, view.branch, view.turns > 0 && view.turns + " ターン"].map(
                 (v, i) =>
                   v && (

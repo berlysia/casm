@@ -252,6 +252,7 @@ if (cmd.startsWith("torifune")) {
             subtype: "init",
             session_id: nativeId,
             tools: JSON.parse(process.env.FAKE_TOOLS || '["Read"]'),
+            ...(process.env.FAKE_MODEL && { model: process.env.FAKE_MODEL }),
           });
           for (const event of JSON.parse(process.env.FAKE_EVENTS || "[]") as object[])
             emitEvent(event);

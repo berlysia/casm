@@ -357,6 +357,7 @@ export function Workspace({
                             ? null
                             : { agent: view.agent, model: view.model, effort: view.effort }
                         }
+                        ranModel={view.ranModel ?? null}
                         configured={inbox.coordinator}
                       />
                     </div>
