@@ -9,6 +9,7 @@
 import { chromium, firefox, type Browser } from "@playwright/test";
 import { readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { firefoxJapanese, japanesePages } from "./japanese-locale.ts";
 import { changedScenes, joinSheets, type Sheet } from "./verify-sheet.ts";
 
 type SceneModule = { sceneSheet: (browser: Browser) => Promise<Buffer> };
@@ -21,11 +22,14 @@ if (names.length === 0)
   throw new Error("撮影する場面がありません。test/web-ui/<名前>-scenes.ts を追加してください");
 const { changed, standIn } = changedScenes(fileURLToPath(dir), names);
 
-const browser = process.env.CASM_TEST_CHROMIUM
-  ? await chromium.launch()
-  : await firefox.launch({
-      ...(process.env.FIREFOX_BIN && { executablePath: process.env.FIREFOX_BIN }),
-    });
+const browser = japanesePages(
+  process.env.CASM_TEST_CHROMIUM
+    ? await chromium.launch()
+    : await firefox.launch({
+        ...firefoxJapanese,
+        ...(process.env.FIREFOX_BIN && { executablePath: process.env.FIREFOX_BIN }),
+      }),
+);
 let picture: Buffer;
 try {
   const sheets: Sheet[] = [];

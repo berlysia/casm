@@ -1,6 +1,7 @@
 // Run after build:web with node test/web-ui/phase-one-shots.ts. No listening port is required.
 import { chromium, expect, firefox, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
+import { firefoxJapanese, japanesePages } from "./japanese-locale.ts";
 import { join } from "node:path";
 import {
   base,
@@ -101,11 +102,14 @@ const stdout = process.argv.indexOf("--stdout");
 const selected = stdout === -1 ? undefined : process.argv[stdout + 1];
 if (stdout !== -1 && !selected) throw new Error("--stdout requires a screenshot name");
 let capture: Buffer | undefined;
-const browser = process.argv.includes("--firefox")
-  ? await firefox.launch({
-      ...(process.env.FIREFOX_BIN && { executablePath: process.env.FIREFOX_BIN }),
-    })
-  : await chromium.launch({ channel: "chromium" });
+const browser = japanesePages(
+  process.argv.includes("--firefox")
+    ? await firefox.launch({
+        ...firefoxJapanese,
+        ...(process.env.FIREFOX_BIN && { executablePath: process.env.FIREFOX_BIN }),
+      })
+    : await chromium.launch({ channel: "chromium" }),
+);
 try {
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 },
