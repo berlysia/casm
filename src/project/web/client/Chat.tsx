@@ -698,7 +698,15 @@ function Row({
         return <ThreadRequested action={item.action} at={item.at} />;
       return (
         <div role="separator" className={`sys-divider${item.tone ? " sys-" + item.tone : ""}`}>
-          <div className={item.action?.kind === "thread" ? "sys-body sys-thread-row" : "sys-body"}>
+          <div
+            className={
+              item.action?.kind !== "thread"
+                ? "sys-body"
+                : item.action.wrap
+                  ? "sys-body sys-thread-wrap"
+                  : "sys-body sys-thread-row"
+            }
+          >
             <span className="sys-main">
               <DividerText text={item.text} action={item.action} />
               {item.action?.kind === "file" && <OpenShelfFile path={item.action.path} />}

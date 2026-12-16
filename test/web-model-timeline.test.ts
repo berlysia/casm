@@ -379,7 +379,8 @@ test("the coordinator shows verification outcomes with a link target and shows s
       at,
       text: "調査 の検査 失敗（exit 0）: 検査中に作業ブランチが更新されました（開始 f922255 → 終了 71a59a9）",
       tone: "failed",
-      action: { kind: "thread", thread: "worker", label: "調査" },
+      // A reason has no set length, so the linked line wraps instead of squeezing the title.
+      action: { kind: "thread", thread: "worker", label: "調査", wrap: true },
     },
   ]);
   assert.equal(coordinatorTimeline(inbox, data, true).items[0]?.kind, "log");
@@ -418,7 +419,7 @@ test("the coordinator sees a retried check after the failure it repeats, with th
       at,
       text: "調査 の検査 失敗: timed out after 900s",
       tone: "failed",
-      action,
+      action: { ...action, wrap: true },
     },
     {
       kind: "divider",

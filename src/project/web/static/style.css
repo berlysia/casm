@@ -2454,6 +2454,14 @@
     min-width: 0;
   }
 
+  /* A linked line with a free-length reason wraps like a plain one: the whole title stays, and the
+     text flows on the next lines beside the time instead of under it. */
+  .sys-thread-wrap .sys-thread-title {
+    max-width: 100%;
+    text-align: start;
+    vertical-align: baseline;
+  }
+
   .delivery-auto-label {
     flex: none;
     white-space: nowrap;
