@@ -13,6 +13,7 @@ import { threadView } from "./thread.ts";
 import { cliPath } from "../proc.ts";
 import { errorMessage, processMatches, processStart, readRecord } from "../state.ts";
 import { reviewReport, type ThreadView } from "./derive.ts";
+import { withSeen } from "./taint-basis.ts";
 import {
   autoAuthorized,
   appendEvents,
@@ -502,7 +503,7 @@ export function startVerifies(
           commit,
           command,
           commandKey,
-          reason: "外部資料を参照したため、納品案の承認後にホストで検査します",
+          reason: withSeen("外部資料を参照したため、納品案の承認後にホストで検査します", view),
         },
       ]);
       continue;

@@ -12,6 +12,7 @@ import {
 } from "./delivery-state.ts";
 import { createHash } from "node:crypto";
 import { filesOf } from "./files.ts";
+import { directTaintReason, directTaints } from "./taint-basis.ts";
 import type { SessionRecord } from "../state.ts";
 import { COORD, LEDGER_VERSION } from "./store.ts";
 import type { AutonomyPolicy } from "./store.ts";
@@ -642,6 +643,7 @@ function baseView(
         e.taintSource === "direct" ||
         (e.kind === "turn.finished" && e.tainted === true && e.taintSource !== "inherited"),
     ),
+    directTaints: directTaints(provenance),
     tainted: provenance.some((e) => e.tainted === true),
     turns: turnsFinished.length,
     lastHumanSeq,
@@ -693,7 +695,7 @@ export function automaticBlock(view: ThreadView) {
   // Any rejected line in the thread's history, even one corrected later, keeps it out.
   if (view.rejected)
     return "受理されなかった @casm 行（プロトコル拒否）があるため、自動では取り込みません。本人の承認で納品できます";
-  if (view.directTainted) return "スレッドが直接外部を参照しました";
+  if (view.directTainted) return directTaintReason(view.directTaints ?? []);
 }
 
 function excluded(reason: string): DeliveryAutomation {
