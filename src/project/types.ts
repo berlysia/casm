@@ -323,9 +323,26 @@ export type Decision =
       recheck?: string;
     })
   | (DecisionBase & { kind: "stop"; stage: string });
+// An approval held back until the checks before it are done (decision-ready.ts).
+export type Preparing = {
+  thread: string;
+  title: string;
+  reason: string;
+  since: string | null;
+  stalled: boolean;
+};
 export type DecisionsResponse = {
   items: Decision[];
-  // total leaves out the items waiting for the coordinator's recheck, counted in rechecking.
-  counts: { ask: number; delivery: number; stop: number; total: number; rechecking?: number };
+  // total leaves out the items waiting for the coordinator's recheck, counted in rechecking,
+  // and the approvals still being prepared, counted in preparing.
+  counts: {
+    ask: number;
+    delivery: number;
+    stop: number;
+    total: number;
+    rechecking?: number;
+    preparing?: number;
+  };
+  preparing?: Preparing[];
   cursor: number;
 };
