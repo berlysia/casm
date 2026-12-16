@@ -351,7 +351,7 @@ test("manual delivery is visible from coordinator review until the signed plan i
   assert.deepEqual(await automation(), { state: "waiting" });
   assert.deepEqual(await shown(), {
     auto: "取り込みの順番待ち",
-    label: "自動で入ります（取り込みの順番待ち）",
+    label: "自動取り込み待ち（取り込みの順番待ち）",
   });
   // The hub takes this one in by itself: neither the list nor the conversation shows a recheck.
   const moveHead = (to: string) => {

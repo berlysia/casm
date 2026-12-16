@@ -1,5 +1,6 @@
 import {
   formatPlanGroups,
+  MISSING_UI_IMAGE,
   MISSING_UI_IMAGE_REASONS,
   planGroups,
   type DeliveryPlan,
@@ -121,8 +122,7 @@ export const recheckNote =
 // itself; the mapping stays for reasons the event log recorded in the earlier wording.
 export function deliveryText(text: string): string {
   if (text.startsWith("自動で入ります（")) return text.replace("自動で入ります", "自動取り込み待ち");
-  if (MISSING_UI_IMAGE_REASONS.includes(text))
-    return "このスレッドに画面の画像が保存されていません";
+  if (MISSING_UI_IMAGE_REASONS.includes(text)) return MISSING_UI_IMAGE;
   if (text === "検査の画像が棚にありません") return "検査で撮影した画像が保存されていません";
   if (/^作業(枝|ブランチ)が更新されたため、調整役が確認中です。/.test(text)) return recheckNote;
   return text

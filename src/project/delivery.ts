@@ -519,10 +519,10 @@ function updateWorktree(
       saveRecord(dir, record);
     }
     const message = record.cloud
-      ? "cloud の作業枝に origin/" +
+      ? "クラウドの作業ブランチに origin/" +
         plan.defaultBranch +
         " を取り込み、衝突を解消してテストし、通常のターンの成果として返してください。"
-      : "既定の枝との衝突を worktree に展開しました。ファイルを編集して衝突を解消し、テストして review_ready を報告してください。git add と統合コミットは hub が行います。";
+      : "デフォルトブランチとの衝突を worktree に展開しました。ファイルを編集して衝突を解消し、テストして review_ready を報告してください。git add と統合コミットは hub が行います。";
     progress(
       "conflict",
       { head: plan.head, base, ...(approval && !approval.auto && { approval: approval.seq }) },
@@ -1813,8 +1813,8 @@ function syncProgress(progress: Progress, request: Event): Progress {
         from: "coord",
         text:
           stage === "review"
-            ? "既定の枝を取り込みました。作業を再開してください。"
-            : "既定の枝を取り込めませんでした。調整役に状況を報告してください。",
+            ? "デフォルトブランチを取り込みました。作業を再開してください。"
+            : "デフォルトブランチを取り込めませんでした。調整役に状況を報告してください。",
       });
     progress(stage, { ...detail, syncRequest: request.seq }, notices);
   };
@@ -1862,7 +1862,7 @@ function syncBlocked(
         thread,
         from: "coord",
         syncRequest: request.seq,
-        text: "既定の枝は取り込み済みです。作業を再開してください。",
+        text: "デフォルトブランチは取り込み済みです。作業を再開してください。",
       });
       return false;
     }

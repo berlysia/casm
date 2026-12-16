@@ -36,7 +36,7 @@ const WAITS: Record<string, string> = {
 };
 
 export function autoDeliveryLabel(wait: string) {
-  return "自動で入ります（" + wait + "）";
+  return "自動取り込み待ち（" + wait + "）";
 }
 
 // The reason of a deferral still standing: one the thread's next turn or delivery step replaces.

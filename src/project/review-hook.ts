@@ -369,7 +369,7 @@ export function returnWork(
       // The check this return rests on, so the same result never returns the thread twice.
       ...(verifySeq !== undefined && { verifySeq }),
       text: conflict
-        ? "既定の枝との衝突を worktree に展開しました。\n" + decision.reason
+        ? "デフォルトブランチとの衝突を worktree に展開しました。\n" + decision.reason
         : decision.reason,
       tainted: view.tainted,
     },

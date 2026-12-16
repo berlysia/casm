@@ -217,7 +217,7 @@ export type PlanGroup = { title: string; rows: PlanRow[] };
 
 // Why a UI change cannot be adopted yet. Delivery gates already in the event log keep the
 // earlier wording, so readers that match the reason accept both.
-export const MISSING_UI_IMAGE = "UI 変更のラスタ画像がスレッドのファイル一覧にありません";
+export const MISSING_UI_IMAGE = "このスレッドに画面の画像が保存されていません";
 export const MISSING_UI_IMAGE_REASONS: readonly string[] = [
   MISSING_UI_IMAGE,
   "UI 変更のラスタ画像がスレッドの棚にありません",

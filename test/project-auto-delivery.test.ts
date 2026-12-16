@@ -100,15 +100,15 @@ test("a delivery waiting for its own check reads as automatic everywhere", () =>
   const events = [approved(), gate("最新コミットの verify が通過していません")];
   const delivery = marked(events, v);
   assert.equal(delivery.auto, "検査待ち");
-  assert.equal(delivery.label, "自動で入ります（検査待ち）");
+  assert.equal(delivery.label, "自動取り込み待ち（検査待ち）");
   // The web's attention list, tab count and coordinator card all leave it out.
   assert.equal(othersHoldDelivery(delivery), true);
   assert.equal(awaitsPersonOn(v, { state: "review_ready", action: null }), false);
   assert.equal(awaitsDeliveryApproval(v), false);
   // The CLI says the same and keeps the command for delivering by hand.
-  assert.match(threadListText([v], "demo"), /自動で入ります（検査待ち）/);
+  assert.match(threadListText([v], "demo"), /自動取り込み待ち（検査待ち）/);
   const inbox = inboxText("demo", [v], events);
-  assert.match(inbox, /自動で入ります（検査待ち）/);
+  assert.match(inbox, /自動取り込み待ち（検査待ち）/);
   assert.match(inbox, /手で納品するとき: casm thread close demo t-0000000a --verdict adopted/);
   assert.doesNotMatch(inbox, /納品案を確認:/);
 });
@@ -154,7 +154,7 @@ test("what needs the person keeps the approval label", () => {
   for (const [name, v, events, mode] of cases) {
     const delivery = marked(events, v, mode);
     assert.equal(delivery.auto, undefined, name);
-    assert.doesNotMatch(delivery.label, /自動で入ります/, name);
+    assert.doesNotMatch(delivery.label, /自動取り込み待ち/, name);
   }
   // The approval line and the command stay as they were.
   const held = view();
@@ -202,7 +202,7 @@ test("a recheck the decision list no longer shows reads as automatic in the CLI 
   const delivery = marked(events, v);
   assert.equal(delivery.recheck, undefined);
   assert.equal(delivery.auto, "取り込みの順番待ち");
-  assert.match(threadListText([v], "demo"), /自動で入ります（取り込みの順番待ち）/);
+  assert.match(threadListText([v], "demo"), /自動取り込み待ち（取り込みの順番待ち）/);
   assert.match(inboxText("demo", [v], events), /手で納品するとき:/);
 });
 
