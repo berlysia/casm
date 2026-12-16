@@ -394,7 +394,7 @@ function Question({
             {main &&
               (coordinator ? (
                 <Badge tone="amber">
-                  {card.origin === "hub" ? "hub からの確認" : "調整役からの質問"}
+                  {card.origin === "hub" ? "確認カード" : "調整役からの質問"}
                 </Badge>
               ) : (
                 <>

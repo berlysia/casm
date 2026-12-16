@@ -13,7 +13,7 @@ export function ThreadProcessingBadge({ id }: { id: string }) {
   ) : null;
 }
 
-// "自動で入ります（検査待ち）" wraps only before its bracket, never inside a word of the wait.
+// "自動取り込み待ち（検査待ち）" wraps only before its bracket, never inside a word of the wait.
 export function AutoWaitText({ label }: { label: string }) {
   const at = label.indexOf("（");
   if (at <= 0) return <span className="auto-wait-part">{label}</span>;

@@ -374,8 +374,8 @@ test("a delivery the hub takes in alone reads as its grey wait until the hub run
   } as const;
   // Held by the hub in its queue: still the wait, not the processing mark.
   const queuedAuto = { delivery: { ...delivery, automation: { state: "waiting" as const } } };
-  assert.equal(autoWaitOf(queuedAuto), "自動で入ります（取り込みの順番待ち）");
-  assert.equal(autoWaitOf({ delivery }), "自動で入ります（取り込みの順番待ち）");
+  assert.equal(autoWaitOf(queuedAuto), "自動取り込み待ち（取り込みの順番待ち）");
+  assert.equal(autoWaitOf({ delivery }), "自動取り込み待ち（取り込みの順番待ち）");
   // The hub's own run, a recheck, the person's own action, or no auto mark keep their marks.
   assert.equal(
     autoWaitOf({ delivery: { ...delivery, automation: { state: "running" as const } } }),

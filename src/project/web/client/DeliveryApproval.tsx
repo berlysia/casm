@@ -96,7 +96,7 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
               {automation?.state === "running" ? (
                 "自動統合中"
               ) : auto ? (
-                <AutoWaitText label={owner.delivery!.label} />
+                <AutoWaitText label={deliveryText(owner.delivery!.label)} />
               ) : (
                 "自動統合は有効・取り込み待ち"
               )}
