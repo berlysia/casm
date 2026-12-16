@@ -125,8 +125,8 @@ export function inspectResolution(
   for (const path of files) {
     if (sensitive(path)) return "承認・権限・削除・外部送信に関わる可能性があります";
     if (
-      !/^100644 blob /.test(read("ls-tree", tree, "--", ":(literal)" + path)) ||
-      !/^100644 blob /.test(read("ls-tree", head, "--", ":(literal)" + path))
+      !read("ls-tree", tree, "--", ":(literal)" + path).startsWith("100644 blob ") ||
+      !read("ls-tree", head, "--", ":(literal)" + path).startsWith("100644 blob ")
     )
       return unknown;
     const marked = blob(tree, path);

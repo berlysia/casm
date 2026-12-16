@@ -376,6 +376,10 @@ function notice(event: Event): ConversationItem {
     }
     case "delivery.gate":
       return divider(event, `自動納品を見送りました${reason}`, "pending");
+    case "resolution.check":
+      return divider(event, "点検役が承認時と衝突解消後の比較結果を報告しました");
+    case "delivery.resolution":
+      return divider(event, "承認時と衝突解消後の差分と判定結果を記録しました");
     case "delivery.rechecked":
       return divider(event, "承認済みの納品案に変わりがないことを確かめました");
     case "delivery.audit":
