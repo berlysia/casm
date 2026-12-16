@@ -30,6 +30,8 @@ export default defineConfig({
   projects,
   use: {
     viewport: { width: 1440, height: 900 },
+    // Japanese text falls back to Japanese glyphs, not to the en-US default's Chinese ones.
+    locale: "ja-JP",
     ignoreHTTPSErrors: true,
   },
 });

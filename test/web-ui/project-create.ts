@@ -7,12 +7,16 @@ import { createWebHandler } from "../../src/project/web/server.ts";
 import { createEnrollToken } from "../../src/project/web/credentials.ts";
 import { readConfig } from "../../src/project/store.ts";
 import { projectBox, webJson } from "../project-helpers.ts";
+import { firefoxJapanese, japanesePages } from "./japanese-locale.ts";
 import { serveWorkspace, shots, staticHash } from "./shot-fixture.ts";
 
 const real = process.argv.includes("--api");
-const browser = await firefox.launch({
-  ...(process.env.FIREFOX_BIN && { executablePath: process.env.FIREFOX_BIN }),
-});
+const browser = japanesePages(
+  await firefox.launch({
+    ...firefoxJapanese,
+    ...(process.env.FIREFOX_BIN && { executablePath: process.env.FIREFOX_BIN }),
+  }),
+);
 const origin = "https://hub.test";
 const box = projectBox();
 try {
