@@ -1,5 +1,6 @@
 import type { DeliveryStatus, Event, ThreadState, ThreadView } from "./types.ts";
 import type { DiagnosticBlock, ThreadDisplay } from "./web/types.ts";
+import { pendingAnswerNotice, pendingPreview } from "./message-source.ts";
 
 export function holdSource(hold: { origin: Event["origin"]; from?: unknown }) {
   if (hold.origin === "human") return "本人が指定";
@@ -534,6 +535,20 @@ function passiveWait(view: ThreadView): [keyof typeof WAIT_LABELS, string] {
   return ["thread_wait", name + "は" + status + "です。" + next];
 }
 
+export function pendingSummary(view: ThreadView, block?: DiagnosticBlock | null) {
+  const first = view.undelivered[0];
+  const others = view.undelivered.length - 1;
+  if (!first) return "";
+  const why = block?.kind === "ready_soon" ? block.resolution : block?.summary;
+  return (
+    "未配達　" +
+    pendingPreview(first) +
+    (others ? ` ほか${others}件` : "") +
+    " · " +
+    (why ?? "担当の再開待ちです。")
+  );
+}
+
 export function threadDisplay(
   view: ThreadView,
   block: DiagnosticBlock | null = null,
@@ -580,7 +595,7 @@ export function threadDisplay(
   }
   if (view.undelivered.some((e) => e.kind === "card.answered")) {
     base.answer = "pending";
-    base.summary = "回答を受け付けました。スレッドへの配達待ちです。再回答は不要です。";
+    base.summary = pendingAnswerNotice + pendingSummary(view, block);
   }
   if (view.undelivered.length && !["working", "waiting"].includes(view.state))
     return delivering
@@ -589,7 +604,7 @@ export function threadDisplay(
           ...base,
           state: "resume_pending",
           label: "再開待ち",
-          summary: base.answer ? base.summary : (block?.summary ?? "入力の配達待ちです。"),
+          summary: base.answer ? base.summary : pendingSummary(view, block),
         };
   if (view.state === "working" && view.receivedAnswer && !base.answer)
     return { ...base, answer: "working", summary: "回答が届き、作業中です。" };

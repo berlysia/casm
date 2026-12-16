@@ -409,6 +409,7 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         origin: "agent",
         thread: fields.thread as string,
         text: fields.text,
+        ...(fields.notice === true && { notice: true }),
         from: COORD,
         taintSource: context.taintSource === "direct" ? "inherited" : null,
         tainted: context.taintSource === "direct",
