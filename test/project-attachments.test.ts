@@ -266,7 +266,8 @@ writeFileSync(1, '{"type":"thread.started","thread_id":"codex-test"}\\n{"type":"
 test("the Hub reserves bounded turns and gives a promoted attachment priority", async (t) => {
   const box = projectBox();
   t.after(box.cleanup);
-  box.setResult("ok");
+  // Answer each message so the next claim holds only the other pending message.
+  box.setResult('@casm {"kind":"reply","text":"了解"}');
   const pending = ["a", "b"].map((group) => {
     const ids = ["1", "2", "3"].map(
       (n) => stageAttachment(box.dir, "demo", group + n, Buffer.from(group + n)).id,
