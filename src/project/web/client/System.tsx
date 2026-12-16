@@ -114,6 +114,8 @@ export function SystemMenu() {
   const webRestarted = manualRestarted || upgrade.completed;
   const [blocked, setBlocked] = useState(false);
   const composing = useRef(false);
+  const reloading = useRef(false);
+  const [retry, setRetry] = useState(false);
   const say = useStatus();
 
   const reloadBlocked = () =>
@@ -124,10 +126,19 @@ export function SystemMenu() {
     formEdited();
 
   const reload = () => {
-    if (reloadBlocked()) return;
-    if (window.dispatchEvent(new Event("casm-save-drafts", { cancelable: true })))
-      location.reload();
-    else say("下書きを退避できませんでした", "error");
+    if (reloading.current || reloadBlocked()) return;
+    if (!window.dispatchEvent(new Event("casm-save-drafts", { cancelable: true }))) {
+      setRetry(true);
+      say("下書きを退避できませんでした", "error");
+      return;
+    }
+    reloading.current = true;
+    window.dispatchEvent(new Event("casm-save-reading"));
+    if (changed) {
+      // A stale HTML response must not trigger another reload of this entry.
+      history.replaceState({ ...history.state, casmReload: state?.staticHash }, "");
+    }
+    location.reload();
   };
 
   useEffect(() => {
@@ -150,16 +161,13 @@ export function SystemMenu() {
     const check = () => {
       const locked = busy || reloadBlocked();
       setBlocked(locked);
-      if (
-        !locked &&
-        (webRestarted || (document.hidden && !document.querySelector('[data-drafts="true"]')))
-      )
+      if (!locked && !retry && (!changed || history.state?.casmReload !== state?.staticHash))
         reload();
     };
     check();
     const timer = setInterval(check, 300);
     return () => clearInterval(timer);
-  }, [changed, busy, webRestarted]);
+  }, [changed, busy, webRestarted, retry, state?.staticHash]);
 
   async function restart(target: "web" | "hub") {
     const generation = state?.[target].generation;
@@ -215,7 +223,7 @@ export function SystemMenu() {
 
   return (
     <>
-      {changed && !busy && !webRestarted && (
+      {!busy && (retry || (changed && !webRestarted)) && (
         <button
           type="button"
           disabled={busy || blocked}
