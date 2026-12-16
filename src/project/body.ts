@@ -46,6 +46,36 @@ export function quote(text: string): string {
 export function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}…`;
 }
+// The hub's reading of GitHub CI (ci.ts). Names and gh's error come from outside, so they are quoted.
+function ciBody(event: Event, head: string): { text: string; tainted: boolean } {
+  const branch = String(event.branch ?? "");
+  if (event.status === "unreadable")
+    return {
+      text:
+        `${head} [casm hub] 枝 ${branch} の GitHub CI の結果を読めなくなった。赤になっても届かない状態。gh の資格情報か権限（Actions の読み取り）を人に確かめてもらう\n` +
+        quote(clip(String(event.reason ?? ""), 300)),
+      tainted: false,
+    };
+  if (event.status === "readable")
+    return {
+      text: `${head} [casm hub] 枝 ${branch} の GitHub CI の結果をまた読めるようになった`,
+      tainted: false,
+    };
+  const jobs = Array.isArray(event.jobs) && event.jobs.length ? event.jobs.join(", ") : "";
+  const detail = [
+    `workflow: ${String(event.workflow)}`,
+    `run: ${String(event.url)}`,
+    `commit: ${String(event.sha)}（${String(event.trigger)}、${String(event.runAt)}）`,
+    ...(jobs ? [`失敗した job: ${clip(jobs, 300)}`] : []),
+  ].join("\n");
+  return {
+    text:
+      event.status === "failed"
+        ? `${head} [casm hub] 枝 ${branch} の GitHub CI が赤（${String(event.conclusion)}）になった。原因を確かめ、直す担当を決める。既に担当がいれば重ねて立てない\n${quote(detail)}`
+        : `${head} [casm hub] 枝 ${branch} の GitHub CI が緑に戻った\n${quote(detail)}`,
+    tainted: false,
+  };
+}
 // A post may be as long as the protocol allows, and a thread may post more than once between two
 // notices (or start a new turn before the hub reports the last one), so a notice quotes every post
 // after `after`, oldest first, the latest under `last`. Over the total, the newest posts stay and
@@ -484,6 +514,7 @@ export function eventBody(
       tainted: targets.some((v) => v.tainted),
     };
   }
+  if (event.kind === "ci.status" && event.origin === "hub") return ciBody(event, head);
   if (event.kind === "report") {
     const about = views.get(event.about as string);
     const lines = [

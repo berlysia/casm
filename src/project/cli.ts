@@ -64,6 +64,8 @@ import {
   setPolicy,
   setInstructions,
   setVerify,
+  setCi,
+  type CiConfig,
   readEvents,
 } from "./store.ts";
 import { checkSource, commonSources } from "./project-instructions.ts";
@@ -149,6 +151,8 @@ function positionals(parsed: Parsed, count: number, usage: string): string[] {
   return parsed.positionals;
 }
 
+const CI_USAGE =
+  "casm project ci <name> [--off | --default | [--branch <b>] [--workflow <w>] [--interval <min>]]";
 export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--coordinator-model <m>] [--coordinator-effort <e>] [--agents <a,b,...>]
   project list [--all|--archived] [--json]
   project archive|unarchive <name>
@@ -158,6 +162,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--delivery auto|manual] [--route pr|direct]
   project verify <name> [--off | [--timeout <sec>] [--screenshot [--preview]] -- <command> [args...]]   (person only; the hub runs it on each review_ready branch)
   project instructions <name> [--off | -- <https-url|absolute-path>...]   (person only; read again on every turn)
+  ${CI_USAGE.slice("casm ".length)}   (changes: person only; the hub tells the coordinator when GitHub CI turns red)
   thread hold <project> <thread> [--off] [--reason <t>]
   thread new <project> <agent> [--hold [--hold-reason <t>]] [--title <t>] [--after <thread>]... [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
   thread reroute <project> <thread> <seq[,seq...]> [--now]
@@ -214,6 +219,7 @@ ${START}
   casm project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--delivery auto|manual] [--route pr|direct] （変更は本人のみ）
   casm project verify <name> [--off | [--timeout <sec>] [--screenshot [--preview]] -- <command> [args...]]   （本人のみ）
   casm project instructions <name> [--off | -- <https の URL|絶対パス>...]   （本人のみ）
+  ${CI_USAGE}   （変更は本人のみ）
 
   <name> は小文字英数字とハイフンで 1〜40 文字（先頭は英数字）。
   --coordinator は調整役のエージェント（既定 claude）、--agents はスレッドに使ってよい
@@ -234,6 +240,12 @@ ${START}
 
   instructions は、このプロジェクトの調整役とスレッドが毎ターン読み直す指示の読み元。
   ~/.config/casm/project-instructions.txt（1 行 1 つ）の共通の読み元の後に足す。
+
+  ci は、hub が GitHub の CI の結果を読み、赤になったとき・緑に戻ったとき・読めなくなったときに
+  調整役へ知らせる設定。origin が github.com なら既定で有効で、origin/HEAD の枝の各 workflow の
+  最新の完了した実行を 30 分ごとに見る。読むのは hub の gh（PR の納品と同じ資格情報）。
+  --branch で見る枝、--workflow で workflow（ファイル名か名前）、--interval で間隔（分、5 以上）を
+  変える。--off で止め、--default で既定に戻す。オプションなしなら現在の設定を表示する。
 
 例:
   casm project init my-app --cwd ~/src/my-app
@@ -654,6 +666,50 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       json({ project: name, verify: next.verify });
       return 0;
     }
+    if (sub === "ci") {
+      const parsed = parse(
+        rest,
+        ["--branch", "--workflow", "--interval"],
+        ["--off", "--default"],
+      );
+      const [name] = positionals(parsed, 1, CI_USAGE);
+      const dir = ensureState();
+      const branch = value(parsed, "--branch");
+      const workflow = value(parsed, "--workflow");
+      const interval = value(parsed, "--interval");
+      const off = parsed.flags.has("--off");
+      const reset = parsed.flags.has("--default");
+      const options = branch !== undefined || workflow !== undefined || interval !== undefined;
+      if ((off || reset) && (options || (off && reset)))
+        throw failure(2, "--off and --default take no other options");
+      if (!off && !reset && !options) {
+        json({ project: name, ci: readConfig(dir, name!).ci ?? null });
+        return 0;
+      }
+      requireHuman(process.env, tty(), "project ci");
+      const minutes = interval === undefined ? undefined : Number(interval);
+      if (minutes !== undefined && !(Number.isInteger(minutes) && minutes >= 5))
+        throw failure(2, "--interval takes whole minutes, 5 or more, e.g. --interval 30");
+      // Options given change only themselves; turning on again drops --off.
+      const kept: CiConfig = { ...readConfig(dir, name!).ci };
+      delete kept.off;
+      const next = setCi(
+        dir,
+        name!,
+        reset
+          ? undefined
+          : off
+            ? { off: true }
+            : {
+                ...kept,
+                ...(branch === undefined ? {} : { branch }),
+                ...(workflow === undefined ? {} : { workflow }),
+                ...(minutes === undefined ? {} : { intervalSec: minutes * 60 }),
+              },
+      );
+      json({ project: name, ci: next.ci ?? null });
+      return 0;
+    }
     if (sub === "archive" || sub === "unarchive" || sub === "delete") {
       const parsed = parse(rest, [], sub === "delete" ? ["--yes"] : []);
       const [name] = positionals(parsed, 1, `casm project ${sub} <name>`);
@@ -673,7 +729,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     if (sub !== "init" && sub !== "propose")
       throw failure(
         2,
-        `usage: casm project init|list|archive|unarchive|delete|propose|verify ... (unknown subcommand: ${sub})`,
+        `usage: casm project init|list|archive|unarchive|delete|propose|verify|ci ... (unknown subcommand: ${sub})`,
       );
     const parsed = parse(
       rest,
