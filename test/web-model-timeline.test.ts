@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { KNOWN, type Card, type ThreadView } from "../src/project/derive.ts";
+import { KNOWN, UNLISTED, type Card, type ThreadView } from "../src/project/derive.ts";
 import type { Event } from "../src/project/store.ts";
 import {
   coordinatorTimeline,
@@ -524,6 +524,35 @@ test("no conversation shows a ledger event by its internal name", () => {
         assert.ok(!item.text.includes(kind), item.text);
         assert.doesNotMatch(item.text, /#5|hub|対応していない/, kind);
       }
+});
+
+for (const kind of UNLISTED)
+  test(`the hub's own ${kind} note never shows, even in the detail log`, () => {
+    const note = event(5, kind, { operation: { kind: "memory.delete", topic: "old" }, text: "x" });
+    const coord = view({ thread: "coord", role: "coordinator" });
+    for (const detail of [false, true]) {
+      assert.deepEqual(threadTimeline({ view: view(), events: [note] }, detail).items, []);
+      assert.deepEqual(
+        coordinatorTimeline({ threads: [] }, { view: coord, events: [note] }, detail).items,
+        [],
+      );
+    }
+  });
+
+test("a deferred memory deletion shows its request and result, not the hub's note", () => {
+  const coord = view({ thread: "coord", role: "coordinator" });
+  const events = [
+    event(5, "memory.deferred", { operation: { kind: "memory.delete", topic: "old" } }),
+    event(6, "memory.delete.requested", { topic: "old" }),
+    event(7, "memory.deleted", { topic: "old" }),
+    event(8, "memory.rejected", { topic: "old" }),
+  ];
+  assert.deepEqual(
+    coordinatorTimeline({ threads: [] }, { view: coord, events }).items.map((item) =>
+      item.kind === "divider" ? item.text : item.kind,
+    ),
+    ["記憶の削除依頼　old", "記憶の削除: old", "記憶の却下: old"],
+  );
 });
 
 test("events that had no wording now say what happened", () => {

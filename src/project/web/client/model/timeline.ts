@@ -57,6 +57,11 @@ const INTERNAL_EVENTS = new Set([
   "recorder.failed",
   "protocol.rejected",
 ]);
+// The hub's own notes (derive.ts UNLISTED). The event they lead to has its line, so they never
+// show, not even in the detail log.
+const HUB_NOTES = new Set(["memory.deferred", "thread.handed", "capture.retention"]);
+const listed = (events: Event[]) =>
+  Array.isArray(events) ? events.filter((event) => !HUB_NOTES.has(event.kind)) : [];
 const REPORT_DIVIDER_STATES = new Set(["review_ready", "failed", "paused", "done"]);
 export const UNDELIVERED_LABEL = "未配達";
 export const THREAD_CREATED_PREFIX = "スレッド作成　";
@@ -689,7 +694,7 @@ export function coordinatorTimeline(
   const waitingCards: Card[] = [];
   const waitingDeliveries: string[] = [];
   const approvals = inbox.approvalThreads && new Set(inbox.approvalThreads);
-  const list = Array.isArray(events) ? events : [];
+  const list = listed(events);
   const waiting = new Map(diagnostic?.pendingRequests.map((r) => [r.seq, r]));
   // The conversation can refresh before the diagnostics response.
   if (waiting.size) {
@@ -876,7 +881,7 @@ export function threadTimeline(
   const pending = new Set((view.undelivered ?? []).map((e) => e.seq));
   for (const notice of view.notices ?? []) pending.add(notice.seq);
   const cards = new Map((view.cards ?? []).map((card) => [card.card, card]));
-  const items = (Array.isArray(events) ? events : []).flatMap((e) =>
+  const items = listed(events).flatMap((e) =>
     threadEvent(e, view, cards, pending),
   );
   return conversation(items, view, showDetail);
