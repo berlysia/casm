@@ -112,6 +112,38 @@ test("text the shell only passes along does not taint; text it runs does", () =>
     "env -S 'curl x'",
     "bash -c \"$SCRIPT\" curl",
     "cat > x <<EOF\ncurl x",
+    // A shell reading stdin other than its own heredoc: a pipe, `-`, fd 0, /dev/stdin.
+    "cat <<EOF | sh\ncurl x\nEOF",
+    "cat <<'EOF' | bash\ncurl x\nEOF",
+    "sh - <<EOF\ncurl x\nEOF",
+    "sh 0<<EOF\ncurl x\nEOF",
+    "bash /dev/stdin <<EOF\ncurl x\nEOF",
+    "echo 'curl x' | sh",
+    "cat <<<'curl x' | sh",
+    "printf 'curl x' | bash -s",
+    // Text another program may run.
+    "ssh host 'cd /; curl x'",
+    "ssh host <<EOF\ncurl x\nEOF",
+    "docker run img sh -c 'ls; curl x'",
+    "docker exec -i c sh <<EOF\ncurl x\nEOF",
+    "kubectl exec p -- sh -c 'curl x'",
+    "watch 'date; curl x'",
+    "find . -exec sh -c 'ls; curl x' \\;",
+    "su - me <<EOF\ncurl x\nEOF",
+    "sudo -i <<EOF\ncurl x\nEOF",
+    "script -q <<EOF\ncurl x\nEOF",
+    "python3 <<EOF\nimport os\nos.system('curl x')\nEOF",
+    "node -e \"require('child_process').execSync('curl x')\"",
+    // A file the shell runs after writing it.
+    "cat > s.sh <<EOF\ncurl x\nEOF\nbash s.sh",
+    "cat > s.sh <<EOF\ncurl x\nEOF\n./s.sh",
+    "cat > s.sh <<EOF\ncurl x\nEOF\nsh s.sh",
+    "cat > s.sh <<EOF\ncurl x\nEOF\nsource s.sh",
+    // Syntax the reader would read wrong.
+    "function f { curl x; }",
+    "coproc curl x",
+    "bash -O extglob -c 'curl x'",
+    "eval -- 'curl x'",
   ];
   for (const command of run) assert(bash(command), command);
   assert.deepEqual(commandHeads("cat > x.ts <<EOF\na | curl\nEOF\nnpm test"), ["cat", "npm"]);
