@@ -2,8 +2,11 @@
 // one line and says why only for the one that has sat still for a while. Fixture data only, for
 // verify-shot.ts and decision-preparing.spec.ts.
 import { expect, type Browser, type Page } from "@playwright/test";
-import type { Decision, DecisionsResponse } from "../../src/project/types.ts";
-import { base, origin, project, response, serveWorkspace, staticHash, thread } from "./shot-fixture.ts";
+import { decisionsOf } from "../../src/project/derive.ts";
+import { holdUnprepared } from "../../src/project/decision-ready.ts";
+import type { ProjectConfig } from "../../src/project/store.ts";
+import type { Decision, DecisionsResponse, ThreadView } from "../../src/project/types.ts";
+import { at, base, event, origin, project, response, serveWorkspace, staticHash, thread } from "./shot-fixture.ts";
 
 const secure = origin.replace("http:", "https:");
 const ready: Decision = {
@@ -46,7 +49,7 @@ export const decisions: DecisionsResponse = {
 
 export async function openPreparing(page: Page, data: DecisionsResponse = decisions) {
   const coord = thread("coord", "調整役", "idle");
-  const views = [ready, ...(data.preparing ?? [])].map((entry) =>
+  const views = [...data.items, ...(data.preparing ?? [])].map((entry) =>
     thread(entry.thread!, entry.title, "review_ready"),
   );
   const service = { running: true, generation: "a", gitHead: null, updateAvailable: false };
@@ -76,32 +79,92 @@ export async function openPreparing(page: Page, data: DecisionsResponse = decisi
   return region;
 }
 
+// Replay the same reviewed work through both lists. Before filtering, every
+// gate produced an approval, including the two still waiting for a check.
+export function comparison() {
+  const automatic = {
+    thread: "t-a1b362de",
+    title: "検査を通過した自動取り込みの案件",
+  };
+  const wait = "最新コミットの verify が通過していません";
+  const views = [automatic, ready, ...decisions.preparing!].map(({ thread: id, title }) => {
+    const view: ThreadView = thread(id!, title, "review_ready");
+    const head = id!.slice(2).repeat(5);
+    view.delivery = {
+      stage: "review", label: "未納品", next: wait, owner: "本人", reason: null,
+      head, review: { head, at, checks: "差分を確認しました" },
+    };
+    if (id === ready.thread || id === stalled.thread)
+      view.deliveryHold = { seq: 1, at, origin: "human", reason: "画面を本人が確認" };
+    return view;
+  });
+  const verify = { command: ["true"] };
+  const events = views.map((view, i) =>
+    event(i + 1, "delivery.gate", {
+      origin: "hub", thread: view.thread, reason: wait,
+    }),
+  );
+  for (const view of views.slice(0, 2)) {
+    const started = events.length + 1;
+    events.push(event(started, "verify.started", {
+      about: view.thread, commit: view.delivery!.head, commandKey: JSON.stringify(verify.command),
+    }));
+    events.push(event(started + 1, "verify.finished", { about: view.thread, started, ok: true }));
+  }
+  const requestSeq = events.length + 1;
+  events.push(event(requestSeq, "thread.requested", { workKind: "review", after: [ready.thread] }));
+  events.push(event(events.length + 1, "thread.created", { thread: "t-81c0f3aa", requestSeq }));
+  events.push(event(events.length + 1, "thread.closed", { thread: "t-81c0f3aa" }));
+  const policy = {
+    delivery: { mode: "auto" as const }, authorized: true, verify,
+    spawnPolicy: "auto" as const, autonomousSpawnLimit: 1, coordinatorTurns: 10,
+  };
+  const config = { verify } as ProjectConfig;
+  const now = Date.parse(at) + 31 * 60_000;
+  const after = decisionsOf(events, views, policy);
+  // Reconstruct the former list by retaining every gate as an approval.
+  const before = decisionsOf(events, views, { ...policy, delivery: { mode: "manual" } });
+  return {
+    before: holdUnprepared(before, events, views, config, now),
+    after: holdUnprepared(after, events, views, config, now),
+  };
+}
+
 export async function sceneSheet(browser: Browser): Promise<Buffer> {
   const figures: string[] = [];
-  for (const width of [1440, 390]) {
-    const page = await browser.newPage({
-      viewport: { width, height: 844 },
-      colorScheme: "light",
-      locale: "ja-JP",
-      timezoneId: "Asia/Tokyo",
-    });
-    try {
-      await openPreparing(page);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-      const shot = await page.screenshot({ animations: "disabled" });
-      figures.push(
-        `<figure><figcaption>${width}px　準備中の承認と、長く止まった理由</figcaption>` +
-          `<img src="data:image/png;base64,${shot.toString("base64")}"></figure>`,
-      );
-    } finally {
-      await page.close();
+  const { before, after } = comparison();
+  expect(after.counts.delivery).toBe(1);
+  expect(after.counts.preparing).toBe(1);
+  for (const [caption, data] of [
+    ["変更前　検査済みの自動案件にも承認を表示", before],
+    ["変更後　本人の承認が必要な案件だけを表示", after],
+  ] as const) {
+    for (const width of [1440, 390]) {
+      const page = await browser.newPage({
+        viewport: { width, height: 844 },
+        colorScheme: "light",
+        locale: "ja-JP",
+        timezoneId: "Asia/Tokyo",
+      });
+      try {
+        await openPreparing(page, data);
+        await expect(page.locator(".decision-total")).toContainText(`未判断 ${data.counts.total} 件`);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        const shot = await page.screenshot({ animations: "disabled" });
+        figures.push(
+          `<figure><figcaption>${width}px　${caption}</figcaption>` +
+            `<img src="data:image/png;base64,${shot.toString("base64")}"></figure>`,
+        );
+      } finally {
+        await page.close();
+      }
     }
   }
-  const sheet = await browser.newPage({ viewport: { width: 1440 + 390 + 48, height: 900 } });
+  const sheet = await browser.newPage({ viewport: { width: 1440 + 390 + 48, height: 1800 } });
   try {
     await sheet.setContent(
       `<!doctype html><style>
-        body { display: flex; align-items: flex-start; gap: 16px; margin: 16px; background: #555; }
+        body { display: grid; grid-template-columns: 1440px 390px; align-items: start; gap: 16px; margin: 16px; background: #555; }
         figure { margin: 0; }
         figcaption { margin-bottom: 4px; color: #fff; font: 600 14px sans-serif; }
         img { display: block; }
