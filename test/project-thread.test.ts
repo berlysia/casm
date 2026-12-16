@@ -237,15 +237,15 @@ test("project threads get the appendix on start and resume", async () => {
     assert.match(agents, /自分の変更を残したまま担当箇所を編集/);
     assert.match(
       agents,
-      /hub が既定の枝との衝突を展開したら.*統合コミットは hub に任せ.*ask で求めない/,
+      /hub がデフォルトブランチとの衝突を展開したら.*統合コミットは hub に任せ.*ask で求めない/,
     );
     assert.match(agents, /git rebase.*worker は実行しない.*ask/);
     assert.match(
       agents,
-      /hub が衝突を展開しておらず、調整役か人が既定の枝の取り込みを頼んだときに限り.*git merge --no-ff --no-commit で origin\/<既定の枝>（origin がなければ <既定の枝>）を取り込み.*ask なしで進めてよい/,
+      /hub が衝突を展開しておらず、調整役か人がデフォルトブランチの取り込みを頼んだときに限り.*git merge --no-ff --no-commit で origin\/<デフォルトブランチ>（origin がなければ <デフォルトブランチ>）を取り込み.*ask なしで進めてよい/,
     );
     assert.match(agents, /共用の \.git への書き込みを含む.*fetch はせず、頼まれていないのに自分から取り込まない/);
-    assert.match(agents, /既定の枝やほかの枝への merge、push、PR、履歴の書き換え.*今までどおり確かめる/);
+    assert.match(agents, /デフォルトブランチやほかのブランチへの merge、push、PR、履歴の書き換え.*今までどおり確かめる/);
   } finally {
     box.cleanup();
   }

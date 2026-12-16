@@ -54,7 +54,7 @@ const history: Event[] = [
 
 test("by number: readable records come back quoted, internal ones are named as missing", () => {
   const result = lookup(history, { seqs: [3, 7, 8, 99] }, 100);
-  assert.match(result.text, /^\[casm hub\] 帳簿の参照結果（番号 #3 #7 #8 #99。1 件/);
+  assert.match(result.text, /^\[casm hub\] イベントログの参照結果（番号 #3 #7 #8 #99。1 件/);
   assert.match(result.text, /^> #3 2026-12-15 10:20Z カード c-2（t-0123abcd）に人が答えた: 選択肢 2（B 案）$/m);
   assert.match(result.text, /読める記録がない番号: #7 #8 #99/);
   assert.doesNotMatch(result.text, /cred-1|passkey/);
@@ -73,7 +73,7 @@ test("by word and thread: the card, its answer and the merge are found", () => {
 test("attachments and shelf files are never opened, only named", () => {
   const text = lookup(history, { seqs: [4, 5] }, 100).text;
   assert.match(text, /人→調整役: 画面を見てから決めたい（添付 1 件。中身は渡さない）/);
-  assert.match(text, /棚に置いた: shots\/secret\.png（中身は渡さない）/);
+  assert.match(text, /ファイル一覧に保存した: shots\/secret\.png（中身は渡さない）/);
   assert.doesNotMatch(text, /att-secret-1|out\/secret\.png/);
   // Fields outside the list never leak through a default.
   for (const event of history)
@@ -131,7 +131,7 @@ test("each readable kind reads the fields its writer records", () => {
     ],
     [
       { kind: "thread.closed", origin: "hub", thread: "t-0123abcd", unchanged: true },
-      "t-0123abcd を閉じた　作業枝に変更がないため報告の受領で終了",
+      "t-0123abcd を閉じた　作業ブランチに変更がないため報告の受領で終了",
     ],
     [
       { kind: "thread.closed", origin: "agent", thread: "t-0123abcd", from: "coord", handedTo: "t-456789ab", reason: "成果を受領" },
@@ -218,7 +218,7 @@ test("only the coordinator may ask, with at least one condition", () => {
 
 test("the role text tells the coordinator to check past facts in the ledger first", () => {
   const role = projectAppendix({ name: "demo", thread: "coord", role: "coordinator" });
-  assert.match(role, /過去の事実.*ledger\.read で帳簿を引いて確かめる/);
+  assert.match(role, /過去の事実.*ledger\.read でイベントログを引いて確かめる/);
   assert.match(role, /\{"kind":"ledger\.read"/);
   assert.doesNotMatch(projectAppendix({ name: "demo", thread: "t-0123abcd", role: "thread" }), /ledger\.read/);
 });
@@ -260,7 +260,7 @@ test("a coordinator's ledger.read wakes it next turn with the records", (t) => {
   assert.ok(view.undelivered.some((e) => e.seq === request.seq));
   const views = new Map([["coord", view]]);
   const body = wakeBody("demo", "coord", view.undelivered, cardsOf(events), views, events);
-  assert.match(body.text, new RegExp(`\\[seq ${request.seq}\\] \\[casm hub\\] 帳簿の参照結果`));
+  assert.match(body.text, new RegExp(`\\[seq ${request.seq}\\] \\[casm hub\\] イベントログの参照結果`));
   assert.match(body.text, new RegExp(`> #${said} .*調整役→人: カードは未回答です`));
   // The same body is what the hub hands over; nothing else renders the request.
   assert.equal(eventBody(request, cardsOf(events), views, events).tainted, false);

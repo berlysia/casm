@@ -118,7 +118,7 @@ export function explainRejection(reason: string): string | null {
     };
     if (rules[rule!]) return rules[rule!]!;
     const files = /^shelf paths \(max (\d+)\)$/.exec(rule!);
-    if (files) return `${field} には重複のない棚相対パスを ${files[1]} 件まで並べてください。`;
+    if (files) return `${field} には重複のないファイル一覧の相対パスを ${files[1]} 件まで並べてください。`;
   }
   m = /^(forbidden character|newline not allowed)(?: in ([\w.]+))?$/.exec(code);
   if (m) {
@@ -175,13 +175,13 @@ export function explainRejection(reason: string): string | null {
     "thread busy":
       "担当が動いているか、終わっているため、検査をやり直せません。担当が止まってから出し直してください。",
     "stale verify head":
-      '"head" が担当の作業枝の最新のコミットと一致しません。未納品の残作業にある最新の head を省略せずに書いてください。枝が進んだなら、hub が新しいコミットを検査します。',
+      '"head" が担当の作業ブランチの最新のコミットと一致しません。未納品の残作業にある最新の head を省略せずに書いてください。作業ブランチが更新されたなら、hub が新しいコミットを検査します。',
     "verify needs approval":
       "外部資料を参照した案件の検査は、納品案の承認の後に走ります。やり直しは頼めません。",
     "verify running":
       "検査が走っているか、ほかの検査の終了を待っています。結果が届いてから判断してください。",
     "no failed verify for head":
-      "この head の最新の検査は失敗していません（未実行・通過・見送り・承認後の検査のいずれか）。やり直せるのは、作業枝の最新コミットで失敗した検査だけです。",
+      "この head の最新の検査は失敗していません（未実行・通過・見送り・承認後の検査のいずれか）。やり直せるのは、作業ブランチの最新コミットで失敗した検査だけです。",
     "verify retry used":
       "同じコミットと同じ検査設定のやり直しは 1 回までで、すでに使っています。やり直しても落ちたので、出力の要点を添えて thread.send で担当に直しを頼んでください。",
   };
@@ -408,7 +408,7 @@ export function readNotice(
       state: "read_setup",
       summary:
         name +
-        "を渡せません。この OS では資料の読み取り申請を使えません（Linux のみ）。sharedReadRoot を設定しても変わりません。棚にある資料なら thread.send の files で渡せます。",
+        "を渡せません。この OS では資料の読み取り申請を使えません（Linux のみ）。sharedReadRoot を設定しても変わりません。ファイル一覧にある資料なら thread.send の files で渡せます。",
     };
   if (decision.readCode === "unconfigured")
     return {

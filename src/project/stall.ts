@@ -180,14 +180,14 @@ function hubWait(events: Event[], v: ThreadView, now: number): Detected | null {
   const whom = forHub ? "hub" : "調整役（hub の処理）";
   // Builds that know thread.sync let the coordinator ask the hub for the merge directly.
   const next = KNOWN.has("thread.sync")
-    ? `thread.sync で ${v.thread} への既定の枝の取り込みを hub に一度だけ頼む`
-    : "thread.send で、作業枝を変えずに state review_ready で報告し直すよう頼む（hub が取り込み、衝突があれば展開して担当に返します）";
+    ? `thread.sync で ${v.thread} へのデフォルトブランチの取り込みを hub に一度だけ頼む`
+    : "thread.send で、作業ブランチを変えずに state review_ready で報告し直すよう頼む（hub が取り込み、衝突があれば展開して担当に返します）";
   return {
     sign: "hub_wait",
     key: `hub_wait:${v.thread}:${declared!.seq}`,
     targets: [v.thread],
     reason: sync
-      ? `${v.thread} は「${clipped(reason)}」と報告して${whom}を待っています。hub が自分から既定の枝を取り込み、衝突を展開するのは review_ready の案件だけで、blocked のままでは動きません。次の操作: ${next}`
+      ? `${v.thread} は「${clipped(reason)}」と報告して${whom}を待っています。hub が自分からデフォルトブランチを取り込み、衝突を展開するのは review_ready の案件だけで、blocked のままでは動きません。次の操作: ${next}`
       : `${v.thread} は「${clipped(reason)}」と報告して hub を待っています。hub が blocked の案件に行うのは依頼された途中撮影だけで、その依頼もないため動きません。次の操作: 何を待っているかを確かめ、thread.send で再開か報告のし直しを頼む`,
   };
 }
@@ -280,7 +280,7 @@ function droppedSyncs(history: Event[], byId: Map<string, ThreadView>, now: numb
       sign: "sync",
       key: `sync:${thread}:${request.seq}`,
       targets: [thread],
-      reason: `調整役が頼んだ ${thread} への既定の枝の取り込み（thread.sync、[seq ${request.seq}]）を、hub は行っていません。${why ?? `${Math.floor((now - Date.parse(request.at)) / 60_000)} 分たっても処理されていません`}。担当には何も届いていません。次の操作: 担当の今の状態を確かめ、まだ取り込みが要るなら、担当が hub か調整役を待って止まっていることを確かめてから thread.sync を出し直す`,
+      reason: `調整役が頼んだ ${thread} へのデフォルトブランチの取り込み（thread.sync、[seq ${request.seq}]）を、hub は行っていません。${why ?? `${Math.floor((now - Date.parse(request.at)) / 60_000)} 分たっても処理されていません`}。担当には何も届いていません。次の操作: 担当の今の状態を確かめ、まだ取り込みが要るなら、担当が hub か調整役を待って止まっていることを確かめてから thread.sync を出し直す`,
     });
   }
   return found;
@@ -399,7 +399,7 @@ export function detectStalls(history: Event[], views: ThreadView[], now = Date.n
       sign: "timeouts",
       key: "timeouts",
       targets: ids,
-      reason: `${ids.length} つの枝の最新の検査が時間切れで落ちています（このプロジェクトで実行中の検査 ${running} 件、順番待ち ${checkWaits(history).length} 件）。検査はホスト全体で同時に1件なので、検査どうし以外の負荷による時間切れを疑います`,
+      reason: `${ids.length} つの作業ブランチの最新の検査が時間切れで落ちています（このプロジェクトで実行中の検査 ${running} 件、順番待ち ${checkWaits(history).length} 件）。検査はホスト全体で同時に1件なので、検査どうし以外の負荷による時間切れを疑います`,
     });
   }
   const byName = new Map<string, Set<string>>();
@@ -421,7 +421,7 @@ export function detectStalls(history: Event[], views: ThreadView[], now = Date.n
       key,
       targets,
       reason:
-        "別々の枝の最新の検査で、同じテストが落ちています。既定の枝の側の原因を疑います: " +
+        "別々の作業ブランチの最新の検査で、同じテストが落ちています。デフォルトブランチの側の原因を疑います: " +
         names.slice(0, NAMES).join(" / ") +
         (names.length > NAMES ? ` ほか ${names.length - NAMES} 件` : ""),
     });

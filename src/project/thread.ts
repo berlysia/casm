@@ -424,7 +424,7 @@ export async function startWaiting(
       const lines = [
         `題: ${dep.title}`,
         ...(record?.worktree ? [`ブランチ: ${record.worktree.branch}`] : []),
-        ...filesOf(events, dep.thread).map((path) => `棚のファイル: ${path}`),
+        ...filesOf(events, dep.thread).map((path) => `ファイル一覧のファイル: ${path}`),
         ...(dep.reason ? [`状態の理由: ${clip(dep.reason, POST_LIMIT)}`] : []),
         ...postLines(events, dep.thread, 0, dep.lastPost, "最後の post", "前の post"),
       ];

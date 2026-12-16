@@ -344,7 +344,7 @@ test("the coordinator's wake body carries a stall signal's text exactly once", (
   const body = wakeBody("demo", "coord", [start, report], cardsOf(events), views, events);
   const times = (pattern: RegExp) => body.text.match(new RegExp(pattern, "g"))?.length ?? 0;
   assert.equal(times(/詰まりの兆候/), 1);
-  assert.equal(times(/帳簿から hub が計算した兆候です/), 1);
+  assert.equal(times(/イベントログから hub が計算した兆候です/), 1);
   assert.equal(times(/納品が同じ理由で 12 分止まっています/), 1);
   assert.equal(times(new RegExp(`\\[seq ${start.seq}\\]`)), 1);
 });
@@ -381,8 +381,8 @@ test("a thread blocked on the hub's sync is a sign with the way out; a screensho
   assert.match(sign!.reason, /review_ready の案件だけ/);
   // The way out follows the build: thread.sync where the hub knows it, a fresh report otherwise.
   const next = KNOWN.has("thread.sync")
-    ? /次の操作: thread\.sync で t-1 への既定の枝の取り込みを hub に一度だけ頼む/
-    : /次の操作: thread\.send で、作業枝を変えずに state review_ready/;
+    ? /次の操作: thread\.sync で t-1 へのデフォルトブランチの取り込みを hub に一度だけ頼む/
+    : /次の操作: thread\.send で、作業ブランチを変えずに state review_ready/;
   assert.match(sign!.reason, next);
   // The same wait named as the coordinator's, but about the hub's sync.
   const toCoord = declare("coordinator", "Git の管理領域への書き込みが拒否されたため、hub による main の同期を待っています");

@@ -83,7 +83,7 @@ test("a red run reaches the coordinator once, and so does the return to green", 
   const event = coord.undelivered.find((e) => e.kind === "ci.status")!;
   assert.ok(event, "the red run waits for the coordinator");
   const body = eventBody(event, new Map(), new Map(), readEvents(box.dir, "demo")).text;
-  assert.match(body, /枝 main の GitHub CI が赤（failure）/);
+  assert.match(body, /ブランチ main の GitHub CI が赤（failure）/);
   assert.match(body, /actions\/runs\/2/);
   assert.match(body, /失敗した job: check \(macos-latest\)$/m);
 
