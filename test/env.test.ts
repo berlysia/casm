@@ -40,7 +40,10 @@ test("old workers, empty aliases and conflicting settings normalize idempotently
 });
 
 test("depth uses the stricter value in both orders and rejects masked invalid values", () => {
-  for (const [a, b] of [["CASM_", "PEDUM_"], ["PEDUM_", "CASM_"]] as const) {
+  for (const [a, b] of [
+    ["CASM_", "PEDUM_"],
+    ["PEDUM_", "CASM_"],
+  ] as const) {
     const mixed = {
       [a + "DEPTH"]: "2",
       [b + "DEPTH"]: "1",
@@ -63,7 +66,10 @@ test("depth uses the stricter value in both orders and rejects masked invalid va
 });
 
 test("taint survives either spelling and board limits cannot be widened or masked", () => {
-  for (const [a, b] of [["CASM_", "PEDUM_"], ["PEDUM_", "CASM_"]] as const) {
+  for (const [a, b] of [
+    ["CASM_", "PEDUM_"],
+    ["PEDUM_", "CASM_"],
+  ] as const) {
     const mixed = {
       [a + "PROJECT_TAINTED"]: "1",
       [b + "PROJECT_TAINTED"]: "0",

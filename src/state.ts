@@ -138,7 +138,10 @@ export function isMissing(error: NodeJS.ErrnoException): boolean {
 }
 // An older launcher updates only CASM_ and leaves PEDUM_ at the previous generation.
 // Validate both before comparing them so a valid spelling cannot mask an invalid one.
-export function depthSetting(env: NodeJS.ProcessEnv, key: "DEPTH" | "MAX_DEPTH"): number | undefined {
+export function depthSetting(
+  env: NodeJS.ProcessEnv,
+  key: "DEPTH" | "MAX_DEPTH",
+): number | undefined {
   let result: number | undefined;
   for (const prefix of ["CASM_", "PEDUM_"]) {
     const raw = env[prefix + key];

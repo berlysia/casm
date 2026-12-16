@@ -131,10 +131,7 @@ const SECRET_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|API_?KEY|PRIVATE_?K
 export function withoutSecrets(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const next: NodeJS.ProcessEnv = {};
   for (const [name, value] of Object.entries(env))
-    if (
-      !SECRET_NAME.test(name) &&
-      (!/^(CASM|PEDUM)_/.test(name) || allowedControls.has(name))
-    )
+    if (!SECRET_NAME.test(name) && (!/^(CASM|PEDUM)_/.test(name) || allowedControls.has(name)))
       next[name] = value;
   return next;
 }

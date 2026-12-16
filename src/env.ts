@@ -120,11 +120,7 @@ export function stripWorkerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 // A new worker or remote request must not inherit the caller's identity or board selection.
 // Retain the limits and any inherited outside-content mark.
-export function requestEnv(
-  env: NodeJS.ProcessEnv,
-  depth: number,
-  from: string,
-): NodeJS.ProcessEnv {
+export function requestEnv(env: NodeJS.ProcessEnv, depth: number, from: string): NodeJS.ProcessEnv {
   const next = stripWorkerEnv(env);
   setPair(next, "MAX_DEPTH", depthSetting(env, "MAX_DEPTH")?.toString());
   setPair(next, "BOARD_ACCESS", boardCeiling(env));
