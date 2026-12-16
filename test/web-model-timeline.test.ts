@@ -5,6 +5,8 @@ import type { Event } from "../src/project/store.ts";
 import {
   coordinatorTimeline,
   eventSummary,
+  runCounts,
+  statusRuns,
   threadTimeline,
 } from "../src/project/web/client/model/timeline.ts";
 
@@ -875,4 +877,61 @@ test("file notices show the linked destination even for a legacy relative path",
     assert.equal(receipt.text, "ファイルを保存しました。保存先　worker/report.md");
     assert.deepEqual(receipt.action, { kind: "file", path: "worker/report.md" });
   }
+});
+
+test("neighbouring status lines share a block; replies, cards and notices that need a person do not", () => {
+  const coord = view({ thread: "coord", role: "coordinator" });
+  const worker = view({ createdSeq: 2, cards: [card(9)] });
+  const events = [
+    event(1, "thread.requested", { title: "調査", agent: "codex" }),
+    event(3, "verify.finished", { about: "worker", ok: false, exitCode: 1 }),
+    event(4, "verify.retry", { about: "worker", commit: "418c2660", reason: "時間切れ" }),
+    event(5, "reply", { text: "検査をやり直しています" }),
+    event(6, "verify.finished", { about: "worker", retry: 4, ok: true }),
+    event(7, "report", { about: "worker", state: "review_ready" }),
+    event(8, "report", { about: "worker", state: "done" }),
+    event(10, "report", { about: "worker", state: "blocked" }),
+    event(11, "protocol.rejected", { feedback: true, action: "thread.new", reason: "bad title" }),
+    event(12, "coordinator.failed", { reason: "終了コード 1" }),
+    event(13, "coordinator.paused"),
+    event(14, "report", { about: "worker", state: "failed" }),
+    event(15, "thread.requested", { title: "比較", agent: "codex" }),
+    event(16, "report", { about: "worker", state: "paused" }),
+  ];
+  const { items } = coordinatorTimeline({ threads: [worker] }, { view: coord, events }, false, {
+    pendingRequests: [
+      { seq: 15, title: "比較", agent: "codex", cardId: null, reason: "concurrency_full" },
+    ],
+    block: null,
+  });
+  const blocks = statusRuns(items);
+  assert.deepEqual(
+    blocks.map((block) => block.map((item) => item.seq)),
+    // 15 still waits to start, so it stays in view between two status lines.
+    [[1, 2, 3, 4], [5], [6, 7, 8], [9], [10], [11], [12], [13], [14], [15], [16]],
+  );
+  assert.deepEqual(
+    [blocks[0]!, blocks[2]!].map((run) => runCounts(run).map((c) => `${c.label} ${c.count}`)),
+    [
+      ["失敗 1", "待機 1", "作成 1", "作成依頼 1"],
+      ["確認待ち 1", "完了 1", "通過 1"],
+    ],
+  );
+  assert.deepEqual(statusRuns([]), []);
+});
+
+test("a thread's saved files and diff notice keep their own rows between status lines", () => {
+  const { items } = threadTimeline({
+    view: view(),
+    events: [
+      event(1, "file.put", { thread: "worker", path: "worker/a.png" }),
+      event(2, "report", { state: "review_ready" }),
+      event(3, "thread.reviewed", { head: "a".repeat(40), checks: "確認" }),
+      event(4, "thread.closed", { verdict: "adopted" }),
+    ],
+  });
+  assert.deepEqual(
+    statusRuns(items).map((block) => block.map((item) => item.seq)),
+    [[1], [2], [3, 4]],
+  );
 });

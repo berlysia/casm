@@ -7,6 +7,7 @@ import { expect, type Browser, type Locator, type Page } from "@playwright/test"
 import {
   base,
   event,
+  openStatusRuns,
   response,
   serveWorkspace,
   staticHash,
@@ -138,6 +139,7 @@ export async function showFailedTests(page: Page) {
   });
   await page.goto(workspace);
   const pane = page.locator(".pane-main");
+  await openStatusRuns(pane);
   for (const text of [first, second])
     await expect(pane.getByText(text, { exact: true })).toBeVisible();
   for (const text of [first, second]) {

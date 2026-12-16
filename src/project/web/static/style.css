@@ -2531,6 +2531,66 @@
     color: var(--fg);
   }
 
+  /* Neighbouring status lines fold to one quiet line; only the counts keep a color. */
+  .status-run-toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    width: 100%;
+    min-height: 1.75rem;
+    padding: 0.2rem 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: 0.45rem;
+    background-color: var(--bg-subtle);
+    color: var(--muted);
+    font-size: 0.76rem;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .status-run-toggle:hover {
+    background-color: var(--bg-hover);
+    color: var(--fg);
+  }
+
+  .status-run-toggle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .status-run-chevron,
+  .status-run-title,
+  .status-run-toggle time {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .status-run-toggle[aria-expanded="true"] .status-run-chevron {
+    transform: rotate(90deg);
+  }
+
+  .status-run-counts {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    gap: 0.1rem 0.6rem;
+    min-width: 0;
+  }
+
+  .status-run-count {
+    white-space: nowrap;
+  }
+
+  .status-run-count[data-status="failed"] {
+    color: var(--red-fg);
+    font-weight: 600;
+  }
+
+  .status-run-count[data-status="review_ready"] {
+    color: var(--accent-fg);
+    font-weight: 600;
+  }
+
   .log-line {
     display: flex;
     flex-wrap: wrap;

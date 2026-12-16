@@ -6,6 +6,7 @@ import { expect, type Browser, type Page } from "@playwright/test";
 import {
   base,
   event,
+  openStatusRuns,
   response,
   serveWorkspace,
   staticHash,
@@ -71,6 +72,7 @@ export async function showRetriedCheck(page: Page) {
   });
   await page.goto(workspace);
   const pane = page.locator(".pane-main");
+  await openStatusRuns(pane);
   for (const text of [
     title + " の検査 失敗: timed out after 1800s",
     `${title} の検査を、調整役が同じコミット（418c2660）でやり直します（前回は失敗）: ${reason}`,

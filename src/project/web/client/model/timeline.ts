@@ -599,6 +599,71 @@ function coordinatorEvent(
   return INTERNAL_EVENTS.has(event.kind) ? logItem(event) : notice(event);
 }
 
+// A line that only says where a thread or its check stands. What may need a person stays out:
+// a notice with its own button, a request still waiting to start, and a failure or pause that
+// names no thread (the coordinator's own, a refused instruction, a red CI run).
+function isStatusLine(item: ConversationItem): boolean {
+  if (item.kind !== "divider") return false;
+  const { action, tone } = item;
+  if (action?.kind === "thread") return true;
+  if (action?.kind === "thread-request") return !action.wait;
+  return action === null && tone !== null && tone !== "failed" && tone !== "paused";
+}
+
+// Splits a conversation into blocks: neighbouring status lines share one, all else stands alone.
+export function statusRuns(items: readonly ConversationItem[]): ConversationItem[][] {
+  const blocks: ConversationItem[][] = [];
+  let run: ConversationItem[] | null = null;
+  for (const item of items) {
+    const status = isStatusLine(item);
+    if (status && run) run.push(item);
+    else {
+      const block = [item];
+      blocks.push(block);
+      run = status ? block : null;
+    }
+  }
+  return blocks;
+}
+
+// What a folded run says about its lines, the ones worth opening it for first.
+const RUN_LABELS = {
+  failed: "失敗",
+  paused: "一時停止",
+  review_ready: "確認待ち",
+  waiting: "待機",
+  done: "完了",
+  ok: "通過",
+  created: "作成",
+  requested: "作成依頼",
+} as const;
+export type RunCount = { key: keyof typeof RUN_LABELS; label: string; count: number };
+
+function runKey(item: ConversationItem): RunCount["key"] {
+  if (item.kind !== "divider" || item.action?.kind === "thread-request") return "requested";
+  switch (item.tone) {
+    case null:
+      return "created";
+    case "failed":
+    case "paused":
+    case "review_ready":
+    case "done":
+    case "ok":
+      return item.tone;
+    default:
+      return "waiting";
+  }
+}
+
+export function runCounts(run: readonly ConversationItem[]): RunCount[] {
+  const counts = new Map<RunCount["key"], number>();
+  for (const item of run) counts.set(runKey(item), (counts.get(runKey(item)) ?? 0) + 1);
+  return (Object.keys(RUN_LABELS) as RunCount["key"][]).flatMap((key) => {
+    const count = counts.get(key);
+    return count ? [{ key, label: RUN_LABELS[key], count }] : [];
+  });
+}
+
 function conversation(
   items: ConversationItem[],
   view: ThreadResponse["view"],

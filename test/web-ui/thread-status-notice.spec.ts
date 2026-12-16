@@ -2,6 +2,7 @@ import { expect, test } from "./fixtures.ts";
 import {
   base,
   event,
+  openStatusRuns,
   origin,
   project,
   response,
@@ -65,6 +66,7 @@ for (const [width, height] of [
     await page.goto(workspace);
 
     const pane = page.getByRole("region", { name: "調整役との会話" });
+    await openStatusRuns(pane);
     const notices = pane.getByRole("separator").filter({ hasText: "になりました" });
     await expect(notices).toHaveCount(states.length);
     for (const [, label] of states) {
