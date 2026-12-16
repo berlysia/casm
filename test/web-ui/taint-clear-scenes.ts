@@ -1,5 +1,6 @@
-// One picture of the form that lifts a thread's read-outside marks, for verify-shot.ts: what was
-// read, the required reason and the passkey button, at desktop and phone widths.
+// One picture of the form that lifts a thread's read-outside marks, for verify-shot.ts: a thread
+// with both marks, what each stops, what was read, the required reason and the passkey button, at
+// desktop and phone widths.
 import { expect, type Browser } from "@playwright/test";
 import { ledgerBasis } from "../../src/project/taint-basis.ts";
 import { base, response, serveWorkspace, staticHash, thread, workspace } from "./shot-fixture.ts";
@@ -12,6 +13,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
     deliveryHold: null,
     tainted: true,
     directTainted: true,
+    inheritedTainted: true,
     taintMark: 412,
     directTaints: [
       {
@@ -61,6 +63,10 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       const pane = page.locator(".pane-sub");
       await pane.getByRole("tab", { name: /^差分/ }).click();
       await expect(pane.getByText(/見たもの: .*WebFetch/).first()).toBeVisible();
+      await expect(
+        pane.getByText("取り消すと、直接参照と引き継ぎの両方の印が外れます。"),
+      ).toBeVisible();
+      await expect(pane.getByText(/^引き継ぎ: .*自動取り込みの設定承認がない間は/)).toBeVisible();
       await pane.getByLabel("取り消す理由（必須）").fill("差分と報告に外部の文が混ざっていない");
       const button = pane.getByRole("button", { name: "passkey で外部参照の印を取り消す" });
       await button.scrollIntoViewIfNeeded();

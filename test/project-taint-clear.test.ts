@@ -4,8 +4,15 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
-import { automaticBlock, deriveThread } from "../src/project/derive.ts";
+import {
+  approvalReason,
+  automaticBlock,
+  deliveryGate,
+  deriveThread,
+  type DecisionPolicy,
+} from "../src/project/derive.ts";
 import { append, readConfig, readEvents } from "../src/project/store.ts";
+import { directTaintReason } from "../src/project/taint-basis.ts";
 import { recordTaintClear } from "../src/project/taint-clear.ts";
 import { threadTimeline } from "../src/project/web/client/model/timeline.ts";
 import { createEnrollToken } from "../src/project/web/credentials.ts";
@@ -120,6 +127,75 @@ test("inherited marks are lifted the same way, and a later tainted input marks a
   assert.equal(view(box.dir).inheritedTainted, true);
 });
 
+test("stops recorded for reading outside end with the clearance; other stops and holds stay", (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  created(box.dir);
+  const policy: DecisionPolicy = {
+    spawnPolicy: "auto",
+    autonomousSpawnLimit: 12,
+    delivery: { mode: "auto" },
+    coordinatorTurns: 10,
+    authorized: true,
+  };
+  const reasonNow = () => {
+    const events = readEvents(box.dir, "demo");
+    const current = deriveThread(events, thread, () => null);
+    return approvalReason(current, policy, deliveryGate(events, thread));
+  };
+  readOutside(box.dir, 1);
+  const stopped = directTaintReason(view(box.dir).directTaints ?? []);
+  // The hub's records of the stop: the delivery stage and the gate.
+  append(box.dir, "demo", {
+    kind: "delivery.progress",
+    origin: "hub",
+    thread,
+    stage: "review",
+    reason: stopped,
+  });
+  append(box.dir, "demo", { kind: "delivery.gate", origin: "hub", thread, reason: stopped });
+  assert.equal(view(box.dir).delivery?.reason, stopped);
+  assert.match(reasonNow() ?? "", /直接外部を参照しました/);
+
+  recordTaintClear(box.dir, "demo", thread, "差分を確認した", { assurance: "tty" });
+  assert.equal(deliveryGate(readEvents(box.dir, "demo"), thread), undefined);
+  assert.equal(view(box.dir).delivery?.reason ?? null, null);
+  assert.equal(reasonNow(), undefined);
+
+  // A different stop recorded after the clearance stays.
+  append(box.dir, "demo", {
+    kind: "delivery.gate",
+    origin: "hub",
+    thread,
+    reason: "納品先のブランチを確認できません",
+  });
+  assert.equal(reasonNow(), "納品先のブランチを確認できません");
+  // So does the person's hold.
+  append(box.dir, "demo", {
+    kind: "delivery.hold",
+    origin: "human",
+    assurance: "tty",
+    thread,
+    hold: true,
+    reason: "画面を確認",
+  });
+  assert.match(reasonNow() ?? "", /納品前に本人が確認/);
+
+  // A stop for a read after the clearance is not lifted by the earlier clearance.
+  readOutside(box.dir, 2);
+  append(box.dir, "demo", {
+    kind: "delivery.hold",
+    origin: "human",
+    assurance: "tty",
+    thread,
+    hold: false,
+  });
+  const again = directTaintReason(view(box.dir).directTaints ?? [], view(box.dir).taintCleared);
+  append(box.dir, "demo", { kind: "delivery.gate", origin: "hub", thread, reason: again });
+  assert.equal(deliveryGate(readEvents(box.dir, "demo"), thread)?.reason, again);
+  assert.match(reasonNow() ?? "", /本人が以前の印を取り消しました/);
+});
+
 test("only the person can lift the marks, with a reason, on an open thread", async (t) => {
   const box = projectBox();
   t.after(box.cleanup);
@@ -217,7 +293,8 @@ test("the window lifts the marks with a passkey bound to the newest mark shown",
     webJson(server, path, { credential: auth.assert(stale.challenge) }),
     /印が変わりました/,
   );
-  assert.equal(readEvents(box.dir, "demo").length, before + 2);
+  // The other thread's creation and mark, and this thread's second read.
+  assert.equal(readEvents(box.dir, "demo").length, before + 3);
   assert.equal(view(box.dir).directTainted, true);
 
   // The signed reason is recorded; a reason in the answer body is ignored.
@@ -245,5 +322,8 @@ test("the window lifts the marks with a passkey bound to the newest mark shown",
 
   // The conversation shows the person's clearance with its reason.
   const timeline = threadTimeline({ view: lifted, events: readEvents(box.dir, "demo") }, true);
-  assert.match(JSON.stringify(timeline.items), /本人が外部参照の印を取り消しました.*差分を確認した/);
+  assert.match(
+    JSON.stringify(timeline.items),
+    /本人が外部参照の印を取り消しました.*差分を確認した/,
+  );
 });

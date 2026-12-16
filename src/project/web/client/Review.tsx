@@ -270,6 +270,8 @@ function TaintClear({ data }: { data: ThreadResponse }) {
   const cache = useQueryClient();
   const say = useStatus();
   const marked = view.tainted || view.directTainted || view.inheritedTainted;
+  // A mark that is not the thread's own read came with its input.
+  const inherited = view.inheritedTainted === true || !view.directTainted;
   if (view.state === "done" || !marked || typeof view.taintMark !== "number") return null;
   const disabled = archived || signing || threadSwitching || !!action;
   const through = view.taintMark;
@@ -287,7 +289,11 @@ function TaintClear({ data }: { data: ThreadResponse }) {
           try {
             passkey.current = controller;
             setSigning(true);
-            const credential = await sign(url + "-challenge", { through, reason }, controller.signal);
+            const credential = await sign(
+              url + "-challenge",
+              { through, reason },
+              controller.signal,
+            );
             controller.signal.throwIfAborted();
             await api(url, { credential });
             say("外部参照の印を取り消しました", "ok");
@@ -302,12 +308,25 @@ function TaintClear({ data }: { data: ThreadResponse }) {
       }}
     >
       <strong>外部参照の印</strong>
-      <p>
-        {view.directTainted
-          ? "このスレッドは直接外部を参照しました。"
-          : "このスレッドは外部資料に由来する内容を受け取りました。"}
-        印がある間は自動納品と途中の検査・撮影を止めます。
-      </p>
+      {/* What each mark stops, as derive.ts automaticBlock, verify.ts needsVerifyApproval and
+          preview.ts decide it. */}
+      <ul className="list-disc ps-5 [overflow-wrap:anywhere]">
+        {view.directTainted && (
+          <li>
+            直接参照:
+            このスレッドが外部を参照しました。自動納品と自動検査を止め、作業途中の撮影もできません。
+          </li>
+        )}
+        {inherited && (
+          <li>
+            引き継ぎ:
+            外部資料に由来する内容を受け取りました。作業途中の撮影はできません。自動取り込みの設定承認がない間は、自動検査も止めます。
+          </li>
+        )}
+      </ul>
+      {view.directTainted && inherited && (
+        <p>取り消すと、直接参照と引き継ぎの両方の印が外れます。</p>
+      )}
       {view.directTainted && (
         <ul className="list-disc ps-5 [overflow-wrap:anywhere]">
           {seenLines(view.directTaints ?? []).map((line) => (
@@ -316,17 +335,11 @@ function TaintClear({ data }: { data: ThreadResponse }) {
         </ul>
       )}
       <p>
-        参照で得た内容が成果に入り込んでいないことを確かめたら、印を取り消せます。記録は消えず、この後にまた外部を参照すると印が付き直します。
+        外部の内容が成果に入り込んでいないことを確かめたら、印を取り消せます。記録は消えず、この後にまた外部を参照するか、印の付いた入力を受け取ると印が付き直します。
       </p>
       <label className="block">
         取り消す理由（必須）
-        <input
-          className="mt-1"
-          name="reason"
-          required
-          maxLength={500}
-          disabled={disabled}
-        />
+        <input className="mt-1" name="reason" required maxLength={500} disabled={disabled} />
       </label>
       <Button
         type="submit"

@@ -163,9 +163,15 @@ export function withSeen(
     : text;
 }
 
+const DIRECT_TAINT_HEAD = "スレッドが直接外部を参照しました。";
+// A stop recorded (delivery.gate, delivery.progress) because the thread read outside itself.
+export function isDirectTaintReason(reason: unknown): boolean {
+  return typeof reason === "string" && reason.startsWith(DIRECT_TAINT_HEAD);
+}
+
 export function directTaintReason(taints: DirectTaint[], cleared?: TaintCleared | null): string {
   return [
-    "スレッドが直接外部を参照しました。",
+    DIRECT_TAINT_HEAD,
     ...DIRECT_TAINT_EFFECT,
     ...clearedLine(cleared),
     ...seenLines(taints),
