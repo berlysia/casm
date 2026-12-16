@@ -113,6 +113,8 @@ export function claimDelivery(
     if (pending.some((e) => legacy.has(e.seq))) return [];
     // A withdrawal or promotion between building the prompt and launching invalidates it.
     if (
+      view.notices?.length !== expected.notices?.length ||
+      view.notices?.some((e, i) => e.seq !== expected.notices?.[i]?.seq) ||
       view.undelivered.length !== expected.undelivered.length ||
       view.undelivered.some(
         (e, i) =>

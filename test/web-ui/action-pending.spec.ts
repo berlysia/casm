@@ -232,11 +232,11 @@ test("approval stays locked across threads and sections until Hub finishes the d
 
     await left.getByRole("link", { name: /別のスレッド/ }).click();
     await expect(pane.getByRole("heading", { name: "別のスレッド" })).toBeVisible();
-    await expect(pane.getByRole("textbox")).toBeEnabled();
+    await expect(pane.getByRole("textbox", { name: "スレッドへの発言", exact: true })).toBeEnabled();
     await expect(row).toContainText(integrating);
     await card.getByRole("button", { name: "スレッドを開く" }).click();
     await expect(header).toHaveText(integrating);
-    await expect(pane.getByRole("textbox")).toBeDisabled();
+    await expect(pane.getByRole("textbox", { name: "スレッドへの発言", exact: true })).toBeDisabled();
     await pane.getByRole("tab", { name: /差分/ }).click();
     await checkBusy(merging);
     await expect(pane.locator(".chat")).toHaveCount(0);

@@ -221,6 +221,25 @@ test("both conversations identify human, vouched proxy and relayed messages", ()
   }
 });
 
+test("reference notices explain deferred delivery and unread closure outside the pending count", () => {
+  const notice = event(2, "message", {
+    origin: "agent",
+    from: "coord",
+    notice: true,
+    text: "参考",
+    deliveryState: "queued",
+    canWithdraw: true,
+  });
+  for (const state of ["review_ready", "done"] as const) {
+    const conversation = threadTimeline({ view: view({ state }), events: [notice] });
+    const item = conversation.items[0];
+    assert.ok(item?.kind === "message");
+    assert.match(item.who, state === "done" ? /未読のまま終了/ : /次の再開時に配達/);
+    assert.equal(item.undelivered, false);
+    assert.equal(conversation.undeliveredCount, 0);
+  }
+});
+
 test("an answer in the person's own words shows the words, alone or after the option", () => {
   const words = card(3, { answered: { option: null, label: null, text: "別の形で", seq: 9, at } });
   const supplement = card(4, {
@@ -364,6 +383,62 @@ test("the coordinator shows verification outcomes with a link target and shows s
   assert.equal(coordinatorTimeline(inbox, data, true).items[0]?.kind, "log");
 });
 
+test("the coordinator sees a retried check after the failure it repeats, with the reason", () => {
+  const commit = "418c2660".padEnd(40, "0");
+  const events = [
+    event(2, "verify.started", { about: "worker", commit }),
+    event(3, "verify.finished", {
+      about: "worker",
+      started: 2,
+      ok: false,
+      exitCode: null,
+      reason: "timed out after 900s",
+    }),
+    event(4, "verify.retry", {
+      origin: "agent",
+      thread: "coord",
+      about: "worker",
+      commit,
+      failed: 3,
+      reason: "時間切れで、落ちたテストは変更と無関係",
+    }),
+    event(5, "verify.started", { about: "worker", commit, retry: 4 }),
+    event(6, "verify.finished", { about: "worker", started: 5, retry: 4, ok: true, exitCode: 0 }),
+    event(7, "verify.finished", { about: "worker", started: 5, retry: 4, ok: false, exitCode: 1 }),
+  ];
+  const coord = view({ thread: "coord", role: "coordinator" });
+  const inbox = { threads: [view({ createdSeq: null })] };
+  const action = { kind: "thread", thread: "worker", label: "調査" };
+  assert.deepEqual(coordinatorTimeline(inbox, { view: coord, events }).items, [
+    {
+      kind: "divider",
+      seq: 3,
+      at,
+      text: "調査 の確認 失敗: timed out after 900s",
+      tone: "failed",
+      action,
+    },
+    {
+      kind: "divider",
+      seq: 4,
+      at,
+      text: "調査 の確認を、調整役が同じコミット（418c2660）でやり直します（前回は失敗）: 時間切れで、落ちたテストは変更と無関係",
+      tone: "pending",
+      // A plain divider wraps; the linked one-line row would hide the name behind the reason.
+      action: null,
+    },
+    { kind: "divider", seq: 6, at, text: "調査 の確認（やり直し） 通過", tone: "ok", action },
+    {
+      kind: "divider",
+      seq: 7,
+      at,
+      text: "調査 の確認（やり直し） 失敗（exit 1）",
+      tone: "failed",
+      action,
+    },
+  ]);
+});
+
 test("coordinator-pane posts carry the threads they name by id or whole title", () => {
   const research = view({ thread: "t-0a1b2c3d", title: "棚と記憶の見せ方を決める" });
   const shortTitle = view({ thread: "t-11112222", title: "調査" });
@@ -429,9 +504,9 @@ test("no conversation shows a ledger event by its internal name", () => {
   const coord = view({ thread: "coord", role: "coordinator" });
   // The ledger records these for one side only: a worker's lifecycle, and the coordinator's
   // own lifecycle, requests and checks of branches.
-  const workerOnly = /^thread\.(reviewed|failed|closed|paused)$/;
+  const workerOnly = /^(thread\.(reviewed|failed|closed|paused)|verify\.prioritize)$/;
   const coordinatorOnly =
-    /^(coordinator\.|verify\.|thread\.(requested|refused)$|review\.images\.skipped$)/;
+    /^(coordinator\.|verify\.(?!prioritize$)|thread\.(requested|refused)$|review\.images\.skipped$)/;
   for (const kind of new Set([...KNOWN, "verify.changed"]))
     for (const result of [
       !coordinatorOnly.test(kind) &&
@@ -676,5 +751,34 @@ test("a withdrawn card is named in its asker's conversation, the thread's or the
   assert.match(
     relayed.items.map((item) => (item.kind === "divider" ? item.text : "")).join("\n"),
     /調査が質問 c-6 を取り下げました/,
+  );
+});
+
+test("a handoff note folds to one line naming its writer and keeps the whole text", () => {
+  const note = "続きに要る事柄。\n".repeat(120);
+  const coord = view({ thread: "coord", role: "coordinator" });
+  const coordinator = coordinatorTimeline(
+    { threads: [] },
+    {
+      view: coord,
+      events: [event(6521, "handoff", { origin: "agent", thread: "coord", text: note })],
+    },
+  );
+  assert.deepEqual(coordinator.items, [
+    {
+      kind: "handoff",
+      seq: 6521,
+      at,
+      summary: "調整役の引き継ぎの文",
+      text: note,
+    },
+  ]);
+  const thread = threadTimeline({
+    view: view(),
+    events: [event(40, "handoff", { origin: "agent", thread: "worker", text: note })],
+  });
+  assert.deepEqual(
+    thread.items.map((item) => item.kind === "handoff" && [item.summary, item.text]),
+    [["スレッド（codex）の引き継ぎの文", note]],
   );
 });

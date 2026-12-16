@@ -303,6 +303,22 @@ test("the server's display state wins unless the view contradicts its card", () 
   assert.equal(shown({ cards: [question] }, rejected).state, "awaiting_answer");
 });
 
+test("a newly pending message replaces stale review guidance until diagnostics refresh", () => {
+  const message = {
+    ...queued,
+    kind: "message",
+    origin: "agent",
+    from: "coord",
+    text: "確認依頼",
+  } as const;
+  const display = shown(
+    { state: "review_ready", undelivered: [message] },
+    { state: "review_ready" },
+  );
+  assert.equal(display.state, "resume_pending");
+  assert.match(display.summary!, /調整役.*確認依頼.*次の巡回/);
+});
+
 test("automatic delivery is never announced while input or a question is outstanding", () => {
   const ready = {
     ...blocked,

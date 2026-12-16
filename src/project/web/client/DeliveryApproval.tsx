@@ -6,6 +6,7 @@ import { readingPosition, rememberRow } from "./ChatScroll.tsx";
 import type { DeliveryOwner } from "./model/timeline.ts";
 import { VERDICTS } from "./model/status.ts";
 import { useDeliveryPlan, useThreadClose } from "./thread-actions.ts";
+import { PlanProblemNote } from "./PlanProblem.tsx";
 import { ThreadProcessingBadge, ThreadStateBadge } from "./ThreadOperation.tsx";
 import { AsyncButton, Badge, Button, Card } from "./ui/index.tsx";
 import { useWorkspace } from "./workspace-context.ts";
@@ -31,7 +32,8 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
   const { openThread, diagnostics, positions } = useWorkspace();
   const name = owner.title || owner.thread;
   const { disabled, delivery, label, close } = useThreadClose(owner.thread, false, name);
-  const { plan, preview, clearPlan, pending, refreshPending, verifying } = useDeliveryPlan(owner);
+  const { plan, preview, clearPlan, pending, refreshPending, verifying, problem } =
+    useDeliveryPlan(owner);
   const previewScroll = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (pending) return;
@@ -48,8 +50,10 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
   const verify = diagnostics?.threads[owner.thread]?.verifyState;
   const automation = owner.delivery?.automation;
   const reason = automation?.state === "excluded" ? null : (delivery ?? owner.delivery)?.reason;
+  // Back with the coordinator: the card keeps its place and says when it can be approved.
+  const recheck = delivery ? undefined : owner.delivery?.recheck;
   // The hub takes these in without a person, so one line says what happens and opens the thread.
-  if (automation?.state === "waiting" || automation?.state === "running")
+  if (!recheck && (automation?.state === "waiting" || automation?.state === "running"))
     return (
       <div
         role="status"
@@ -80,20 +84,35 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
         </div>
       </div>
     );
-  // One line with the approval button; the reason, the review and the plan open below it. The
-  // button stays the same node from the first press to the approval, so it never moves.
+  // Keep the same button from preview to approval as details expand below it.
   const expanded = open || !!plan;
   return (
     <div className="msg msg-left msg-card" data-card={`delivery:${owner.thread}`}>
       <Card className="card-delivery card-delivery-compact">
         <div className="delivery-row">
-          <strong className="card-owner" title={name}>
-            {name}
-          </strong>
+          <div className="delivery-thread">
+            {owner.title && owner.title !== owner.thread && (
+              <strong className="card-owner" title={name}>
+                {name}
+              </strong>
+            )}
+            <AsyncButton
+              variant="ghost"
+              size="xs"
+              className="btn-open-thread id-text"
+              aria-label="スレッドを開く"
+              aria-description={owner.thread}
+              title={name}
+              onClick={() => openThread(owner.thread)}
+            >
+              {owner.thread}
+              <ArrowUpRight className="size-3" aria-hidden="true" />
+            </AsyncButton>
+          </div>
           {label ? (
             <ThreadProcessingBadge id={owner.thread} />
           ) : (
-            <Badge tone="amber">納品の承認</Badge>
+            <Badge tone="amber">{recheck ? "確認待ち" : "納品の承認"}</Badge>
           )}
           {verify && (
             <Badge tone={verify === "passed" ? "green" : verify === "failed" ? "red" : "subtle"}>
@@ -111,21 +130,11 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
             <ChevronRight className="size-3" aria-hidden="true" />
             <span>詳細</span>
           </Button>
-          <AsyncButton
-            variant="ghost"
-            size="xs"
-            className="btn-open-thread"
-            aria-label="スレッドを開く"
-            title="スレッドを開く"
-            onClick={() => openThread(owner.thread)}
-          >
-            <ArrowUpRight className="size-3" aria-hidden="true" />
-          </AsyncButton>
           <DeliveryPlanButton
             plan={plan}
             size="xs"
             className="delivery-row-action"
-            disabled={disabled || verifying}
+            disabled={disabled || verifying || !!recheck}
             pending={pending}
             onClick={({ currentTarget }) => {
               if (plan) return close(VERDICTS[0], plan, clearPlan);
@@ -136,14 +145,11 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
           />
         </div>
         <div id={bodyId} className="delivery-row-body" hidden={!expanded}>
-          <div className="marks">
-            {owner.title && owner.title !== owner.thread && (
-              <Badge tone="subtle" className="id-text">
-                {owner.thread}
-              </Badge>
-            )}
-            {!label && <ThreadStateBadge thread={owner} />}
-          </div>
+          {!label && (
+            <div className="marks">
+              <ThreadStateBadge thread={owner} />
+            </div>
+          )}
           {(!label || delivery) && (
             <p className="card-question">
               {delivery ? delivery.label : `${name} の作業枝 ${owner.branch} を納品しますか。`}
@@ -161,6 +167,7 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
             </div>
           )}
         </div>
+        <PlanProblemNote problem={recheck ? { text: recheck, waiting: true } : problem} />
         <div className="option-list" hidden={!plan}>
           {plan && <pre className="delivery-plan">{describePlan(plan)}</pre>}
           {plan && (

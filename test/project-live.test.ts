@@ -87,6 +87,41 @@ test("lines after a web read are tainted, lines before are not", async () => {
   }
 });
 
+test("the turn's end records what read outside, its result, and no arguments", async () => {
+  const box = projectBox({
+    FAKE_EVENTS: JSON.stringify([
+      assistant({
+        type: "tool_use",
+        id: "u1",
+        name: "Bash",
+        input: { command: "gh auth status && gh run list --workflow ci.yml --repo o/secret-repo" },
+      }),
+      {
+        type: "user",
+        message: { content: [{ type: "tool_result", tool_use_id: "u1", is_error: true }] },
+      },
+      assistant(text(line({ kind: "post", text: "後" }))),
+    ]),
+  });
+  try {
+    box.setResult("ok");
+    const { thread } = await start(box);
+    await settle(box.dir);
+    const [finished] = kinds(box, "turn.finished");
+    assert.equal(finished?.taintSource, "direct");
+    const basis = finished?.taintBasis as { calls: { calls: string[]; outcome: string }[] };
+    assert.deepEqual(
+      basis.calls.map((call) => [call.calls, call.outcome]),
+      [[["gh auth status", "gh run list …"], "error"]],
+    );
+    assert.ok(!JSON.stringify(readEvents(box.dir, "demo")).includes("secret-repo"));
+    const view = threadView(box.dir, "demo", thread);
+    assert.equal(view.directTaints?.length, 1);
+  } finally {
+    box.cleanup();
+  }
+});
+
 test("live puts use the turn snapshot once, including a put absent from the final result", async () => {
   const put = line({ kind: "file.put", path: "result.txt", from: "new.txt" });
   const other = line({ kind: "file.put", path: "other.txt", from: "new.txt" });

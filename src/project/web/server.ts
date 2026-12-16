@@ -24,7 +24,7 @@ import type { AddressInfo, Socket } from "node:net";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { failure, keyedLockHeld } from "../../state.ts";
-import type { Failure } from "../../state.ts";
+import type { Failure, FailureWait } from "../../state.ts";
 import {
   attachmentIds,
   FILE_BYTES,
@@ -46,9 +46,18 @@ import {
 } from "../human.ts";
 import { deleteTopic, topicSnapshot, topicEntries } from "../memory.ts";
 import { verifyConfig, verifyOf, verifyWaitOf } from "../verify.ts";
+import { pendingSummary } from "../thread-state.ts";
+import type { ThreadView } from "../types.ts";
 import { projectDiagnostics } from "../diagnostics.ts";
 import { recordRenew } from "../coordinator.ts";
-import { decisionsOf, deliveryAutomation, isOpen, takesText } from "../derive.ts";
+import {
+  awaitsRecheck,
+  decisionsOf,
+  deliveryAutomation,
+  deliveryGate,
+  isOpen,
+  takesText,
+} from "../derive.ts";
 import { inboxJson, threadEvents, threadListJson } from "../render.ts";
 import { cliDefault, listModels } from "../../models.ts";
 import { getAdapter } from "../../adapters/index.ts";
@@ -440,6 +449,13 @@ export async function createWebHandler(
       ...(effort && { coordinatorEffort: effort }),
     };
   }
+  function pendingReasons(p: string, events: ReturnType<typeof readEvents>, views: ThreadView[]) {
+    let diagnostics: ReturnType<typeof projectDiagnostics> | undefined;
+    return (view: ThreadView) => {
+      diagnostics ??= projectDiagnostics(dir, p, events, views);
+      return pendingSummary(view, diagnostics.threads[view.thread]?.block);
+    };
+  }
   const system = () => systemStatus(dir, options.sourceRoot);
   const routes: Route[] = [
     {
@@ -449,13 +465,15 @@ export async function createWebHandler(
         const p = project(name!);
         const events = readEvents(dir, p);
         const wait = hubRuntime(dir)?.sshWait;
+        const views = allThreads(dir, p, events);
         const result = decisionsOf(
           events,
-          allThreads(dir, p, events),
+          views,
           policyOf(readConfig(dir, p)),
           wait?.state.locked
             ? { operations: wait.operations[p] ?? [], command: wait.state.command }
             : null,
+          pendingReasons(p, events, views),
         );
         return resource === "decisions/summary"
           ? { counts: result.counts, cursor: result.cursor }
@@ -743,9 +761,21 @@ export async function createWebHandler(
         const metadata = readConfig(dir, p);
         const all = readEvents(dir, p);
         const threads = allThreads(dir, p, all);
-        const mode = policyOf(metadata).delivery.mode;
+        const policy = policyOf(metadata);
+        const mode = policy.delivery.mode;
         const authorized = autoAuthorized(metadata, all);
+        const pending = pendingReasons(p, all, threads);
         for (const view of threads) {
+          // The conversation shows a recheck exactly where the decision list does.
+          if (
+            view.delivery?.recheck &&
+            !awaitsRecheck(
+              view,
+              policy,
+              deliveryGate(all, view.thread, view.undelivered.length > 0),
+            )
+          )
+            delete view.delivery.recheck;
           if (!view.delivery || metadata.archivedAt) continue;
           view.delivery.automation = deliveryAutomation(
             all,
@@ -753,6 +783,7 @@ export async function createWebHandler(
             mode,
             authorized,
             mode === "auto" && verifyOf(all, view.thread)?.state === "running",
+            pending,
           );
         }
         return {
@@ -1182,6 +1213,7 @@ export async function createWebHandler(
           return {
             ...(delivery?.head === plan.head &&
               delivery.syncedHeads && { syncedHeads: delivery.syncedHeads }),
+            ...(delivery?.recheck && { recheck: delivery.recheck }),
             ...issue({ kind: "close", project: p, thread: thread!, verdict: "adopted", plan }),
             plan,
           };
@@ -1655,13 +1687,16 @@ function reply(res: ServerResponse, status: number, body: unknown): void {
   });
   res.end(JSON.stringify(body ?? null));
 }
-function errorStatus(error: unknown): [number, { error: string }] {
+function errorStatus(error: unknown): [number, { error: string; wait?: FailureWait }] {
   if (error instanceof Forbidden) return [403, { error: "forbidden" }];
   if (error instanceof NotFound) return [404, { error: "not found" }];
   if (error instanceof WebAuthnError) return [400, { error: `passkey: ${error.message}` }];
   const code = (error as Failure).exitCode;
-  if (typeof code === "number")
-    return [code === 4 ? 409 : 400, { error: (error as Error).message }];
+  if (typeof code === "number") {
+    // A held session clears by itself; the window retries and words it without the handle.
+    const wait = (error as Failure).wait ?? ((error as Failure).lock ? "busy" : undefined);
+    return [code === 4 ? 409 : 400, { error: (error as Error).message, ...(wait && { wait }) }];
+  }
   return [500, { error: "internal error" }];
 }
 

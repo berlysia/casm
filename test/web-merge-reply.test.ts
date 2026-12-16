@@ -164,6 +164,34 @@ test("passkey merge binds source OID and target, and records approval without to
   }
 });
 
+test("a plan asked for during a check is marked as a wait for the window to retry", async () => {
+  const w = await fixture();
+  try {
+    const started = append(w.dir, "demo", {
+      kind: "verify.started",
+      origin: "hub",
+      thread: "coord",
+      about: "t-01234567",
+      commit: w.head,
+      command: "true",
+    });
+    const result = await w.post(w.url + "close-challenge", { merge: true });
+    assert.equal(result.status, 409);
+    assert.equal(result.json.wait, "verifying");
+    append(w.dir, "demo", {
+      kind: "verify.finished",
+      origin: "hub",
+      thread: "coord",
+      about: "t-01234567",
+      started: started.seq,
+      ok: true,
+    });
+    assert.equal((await w.post(w.url + "close-challenge", { merge: true })).status, 200);
+  } finally {
+    w.cleanup();
+  }
+});
+
 test("conflicts leave the checkout clean and return the worktree to its thread", async () => {
   const w = await fixture();
   try {
@@ -174,6 +202,8 @@ test("conflicts leave the checkout clean and return the worktree to its thread",
     const target = git(w.repo, "rev-parse", "HEAD");
     const result = await w.post(w.url + "close-challenge", { merge: true });
     assert.equal(result.status, 409);
+    // The window words a refusal that clears by itself from this mark, not from the message.
+    assert.equal(result.json.wait, "resolving");
     assert.match(git(w.record.worktree!.path, "ls-files", "-u"), /feature/);
     assert.equal(git(w.repo, "rev-parse", "HEAD"), target);
     assert.equal(git(w.repo, "status", "--porcelain"), "");
