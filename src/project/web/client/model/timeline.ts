@@ -504,10 +504,27 @@ function coordinatorEvent(
       const action = { kind: "thread", thread, label: name } as const;
       if (event.kind === "verify.skipped")
         return divider(event, `${name} の確認は未実行`, "failed", action);
-      if (event.ok === true) return divider(event, `${name} の確認 通過`, "ok", action);
+      // A retried run says so, so a pass after a failure is never read as the first result.
+      const again = typeof event.retry === "number" ? "（やり直し）" : "";
+      if (event.ok === true)
+        return divider(event, `${name} の確認${again} 通過`, "ok", action);
       const exit = event.exitCode == null ? "" : `（exit ${event.exitCode}）`;
-      const text = `${name} の確認 失敗${exit}${reasonSuffix(event)}`;
+      const text = `${name} の確認${again} 失敗${exit}${reasonSuffix(event)}`;
       return divider(event, text, "failed", action);
+    }
+    case "verify.retry": {
+      const thread = String(event.about);
+      const name = owners.get(thread)?.title || thread;
+      const id = event.commit;
+      const commit = typeof id === "string" ? `（${id.slice(0, 8)}）` : "";
+      // The failure it repeats is the result just above; the reason says why it may be a fluke.
+      // No thread link: a linked divider is a one-line row that shrinks the name and lets a long
+      // reason run under the time. This plain one wraps, and the result rows still link.
+      return divider(
+        event,
+        `${name} の確認を、調整役が同じコミット${commit}でやり直します（前回は失敗）${reasonSuffix(event)}`,
+        "pending",
+      );
     }
     case "verify.started":
     case "verify.waiting":

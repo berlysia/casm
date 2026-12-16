@@ -124,6 +124,8 @@ html:has(.decision-list) {
 }
 .decision-reason {
   margin: 0;
+  /* A reason may list what a thread read, one line per turn (src/project/taint-basis.ts). */
+  white-space: pre-line;
   border-inline-start: 3px solid var(--teal-border);
   padding-inline-start: 0.65rem;
 }
