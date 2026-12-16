@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // casm: let coding agent CLIs orchestrate each other and message each other's sessions.
+import { normalizeEnv } from "./env.ts";
 import { readFileSync } from "node:fs";
 import { getAdapter } from "./adapters/index.ts";
 import { isAccess } from "./board.ts";
@@ -768,6 +769,12 @@ export async function main(argv: string[]): Promise<number> {
 }
 
 if (import.meta.main) {
+  try {
+    normalizeEnv(process.env);
+  } catch (error) {
+    process.stderr.write(`casm: ${errorMessage(error as Error)}\n`);
+    process.exit(2);
+  }
   if (process.argv[2] === "_worker" && process.send !== undefined) {
     process.once("message", async () => {
       try {

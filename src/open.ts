@@ -1,3 +1,4 @@
+import { setPair, stripWorkerEnv } from "./env.ts";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync, statSync, unlinkSync } from "node:fs";
@@ -28,21 +29,12 @@ const MAX_CAPTURE_BYTES = 4 * 1024 * 1024;
 const MODEL_PATTERN = /^[A-Za-z0-9._:/-]+$/;
 // Variables a worker session carries. Left in a real session they would make any casm run from
 // there look like a worker. User-set variables such as CASM_TORIFUNE_BIN stay.
-const WORKER_ENV = [
-  "CASM_DEPTH",
-  "CASM_MAX_DEPTH",
-  "CASM_SELF",
-  "CASM_PARENT",
-  "CASM_BOARD",
-  "CASM_BOARD_ACCESS",
-  "CASM_ENV",
-];
 const OPEN_TUNING_ENV = [
-  "CASM_OPEN_POLL_MS",
-  "CASM_OPEN_RESOLVE_MS",
-  "CASM_OPEN_STATUS_TIMEOUT_MS",
-  "CASM_OPEN_START_TIMEOUT_MS",
-  "CASM_OPEN_AGY_TIMEOUT_MS",
+  "OPEN_POLL_MS",
+  "OPEN_RESOLVE_MS",
+  "OPEN_STATUS_TIMEOUT_MS",
+  "OPEN_START_TIMEOUT_MS",
+  "OPEN_AGY_TIMEOUT_MS",
 ];
 
 export type OpenOptions = {
@@ -69,8 +61,8 @@ export function assertOpenDepth(env: NodeJS.ProcessEnv): void {
   if (currentDepth(env) >= 1) throw failure(6, "casm open cannot be used from a worker");
 }
 function childEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const result = { ...env };
-  for (const key of [...WORKER_ENV, ...OPEN_TUNING_ENV]) delete result[key];
+  const result = stripWorkerEnv(env);
+  for (const key of OPEN_TUNING_ENV) setPair(result, key);
   return result;
 }
 function capture(

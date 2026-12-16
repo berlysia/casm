@@ -232,6 +232,7 @@ test(
       FAKE_NATIVE_ID: "agy-env-1",
       FAKE_API_TOKEN: "top-secret",
       CASM_API_TOKEN: "casm-secret-tok",
+      PEDUM_API_TOKEN: "fake-new",
       CASM_SECRET: "casm-secret-val",
       FAKE_NORMAL_VAR: "visible-var",
       ...ALL_ANTIGRAVITY_ENV,
@@ -283,6 +284,8 @@ test(
       for (const entry of box.logs()) {
         assert.equal(entry.secret, undefined);
         assert.equal(entry.casmApiToken, undefined);
+        assert.equal(entry.pedum.apiToken, undefined);
+        assert.equal(entry.pedum.self, entry.self);
         assert.equal(entry.casmSecret, undefined);
         assert.deepEqual(entry.antigravityKeys, []);
         assert.equal(entry.normalVar, "visible-var");

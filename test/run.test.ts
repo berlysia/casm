@@ -24,20 +24,32 @@ test(
       assert.match(log.self, /^codex:casm-[0-9a-f-]{36}$/);
       assert.equal(log.parent, "codex:parent");
       assert.equal(log.depth, "2");
+      assert.deepEqual(log.pedum, {
+        self: log.self,
+        parent: log.parent,
+        depth: log.depth,
+        boardAccess: "none",
+      });
       assert.equal(log.cwd, box.root);
       assert(log.args.includes("m1"));
       const second = await resume(
         first.aliases[0]!,
         "second",
         1,
-        { ...box.env, CASM_DEPTH: "0" },
+        { ...box.env, PEDUM_DEPTH: "0", PEDUM_SELF: "claude:new", PEDUM_PARENT: "stale" },
         box.dir,
       );
       assert.equal(second.casmId, first.casmId);
       assert.equal(second.turns.length, 2);
       assert.equal(second.result, "second");
       assert.deepEqual(status("codex:native-test", box.dir), status(first.aliases[0]!, box.dir));
-      assert.equal(box.logs()[1]!.args[1], "resume");
+      const resumed = box.logs()[1]!;
+      assert.equal(resumed.args[1], "resume");
+      assert.equal(resumed.pedum.self, resumed.self);
+      assert.equal(resumed.pedum.parent, "claude:new");
+      assert.equal(resumed.parent, "claude:new");
+      assert.equal(resumed.depth, "1");
+      assert.equal(resumed.pedum.depth, "1");
     } finally {
       box.cleanup();
     }
@@ -118,6 +130,14 @@ test("depth limit and --write prevent launch", async () => {
     await assert.rejects(start({ agent: "claude", prompt: "no" }, box.env, box.dir), {
       exitCode: 6,
     });
+    await assert.rejects(
+      start(
+        { agent: "claude", prompt: "no" },
+        { ...box.env, PEDUM_DEPTH: "1", CASM_MAX_DEPTH: "1" },
+        box.dir,
+      ),
+      { exitCode: 6 },
+    );
     await assert.rejects(
       start(
         { agent: "claude", prompt: "no", write: true, cwd: box.root },

@@ -10,7 +10,7 @@ const ENV_CLUES: readonly [key: string, agent: string][] = [
 ];
 
 export function whoami(env: NodeJS.ProcessEnv = process.env): string | null {
-  const self = env.CASM_SELF;
+  const self = env.PEDUM_SELF || env.CASM_SELF;
   if (self !== undefined && self !== "") {
     parseHandle(self);
     return self;
@@ -69,8 +69,10 @@ export function markOpenBody(
   if (
     currentDepth(env) >= 1 ||
     from !== undefined ||
-    env.CASM_SELF !== undefined ||
-    env.CASM_PARENT !== undefined
+    env.PEDUM_SELF ||
+    env.CASM_SELF ||
+    env.PEDUM_PARENT ||
+    env.CASM_PARENT
   )
     return envelope(message, sender(from, env));
   const hinted = AGENT_HINTS.some((key) => env[key] !== undefined && env[key] !== "");

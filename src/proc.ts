@@ -1,3 +1,4 @@
+import { normalizeEnv, projectTainted, requestEnv, setPair } from "./env.ts";
 import { publication, fallbackSubject } from "./project/change-message.ts";
 import { createInterface } from "node:readline";
 import { spawn, spawnSync } from "node:child_process";
@@ -200,17 +201,14 @@ async function launchDetached(
   env: NodeJS.ProcessEnv,
   release: () => void,
 ): Promise<SessionRecord> {
+  const childEnv = requestEnv(env, record.depth, record.aliases[0]!);
+  setPair(childEnv, "PARENT", record.parent ?? undefined);
+  if (record.attachments?.length) setPair(childEnv, "PROJECT_TAINTED", "1");
   const child = spawn(process.execPath, [cliPath, "_worker", dir, record.casmId], {
     shell: false,
     detached: true,
     cwd: record.cwd,
-    env: {
-      ...env,
-      ...(record.attachments?.length && { CASM_PROJECT_TAINTED: "1" }),
-      CASM_SELF: record.aliases[0]!,
-      CASM_PARENT: record.parent ?? "",
-      CASM_DEPTH: String(record.depth),
-    },
+    env: childEnv,
     stdio: ["ignore", "ignore", "ignore", "ipc"],
   });
   try {
@@ -418,11 +416,8 @@ export async function worker(dir: string, id: string): Promise<void> {
     const cloudBody = cloudPrompt(record, job, projectInstructions, input.text);
     if (input.text && Buffer.byteLength(cloudBody) > MAX_CLOUD_PROMPT_BYTES)
       throw failure(2, "添付を含む本文が cloud の上限を超えています");
-    env = {
-      ...env,
-      CASM_CLOUD_JOB: JSON.stringify(job),
-      CASM_CLOUD_PROMPT: cloudBody,
-    };
+    setPair(env, "CLOUD_JOB", JSON.stringify(job));
+    setPair(env, "CLOUD_PROMPT", cloudBody);
     launch = { command: process.execPath, args: [cliPath, "__cloud-turn"] };
   } else if (record.agent === "opencode") {
     env = opencodeEnv(env, prepareOpencodeConfig(dir));
@@ -474,8 +469,7 @@ export async function worker(dir: string, id: string): Promise<void> {
   // delivered events from a tainted turn (the taint floor), so taint is not laundered by a hop.
   const marker = interruptMarker(dir, record);
   const projectActive = record.project !== null;
-  const inherited =
-    projectActive && (shared.length > 0 || process.env.CASM_PROJECT_TAINTED === "1");
+  const inherited = projectActive && (shared.length > 0 || projectTainted(process.env));
   let direct = projectActive && alwaysTainted(record.agent);
   // What made the turn direct, for the ledger (src/board.ts TaintBasis).
   const taintBasis: TaintBasis[] & { more?: number } = [];
@@ -797,6 +791,7 @@ function cloudPrompt(
 if (import.meta.main) {
   writeSync(1, "scope-ready\n");
   try {
+    normalizeEnv(process.env);
     const record = JSON.parse(readFileSync(0, "utf8")) as SessionRecord;
     const ready = await launchDetached(process.argv[2]!, record, process.env, () =>
       writeSync(1, "worker-spawned\n"),

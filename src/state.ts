@@ -138,7 +138,7 @@ export function isMissing(error: NodeJS.ErrnoException): boolean {
 }
 // Shared by send and open: an unparsable or negative CASM_DEPTH is a caller error (6).
 export function currentDepth(env: NodeJS.ProcessEnv): number {
-  const current = Number(env.CASM_DEPTH ?? "0");
+  const current = Number(env.PEDUM_DEPTH || env.CASM_DEPTH || "0");
   if (!Number.isSafeInteger(current) || current < 0) throw failure(6, "Invalid CASM_DEPTH");
   return current;
 }

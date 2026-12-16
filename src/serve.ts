@@ -1,3 +1,4 @@
+import { normalizedEnv, requestEnv, stripWorkerEnv } from "./env.ts";
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -23,7 +24,7 @@ import {
   replyMessage,
   updateSession,
 } from "./mailbox.ts";
-import { listOpen, lookupOpen, openOutputFor, openSession } from "./open.ts";
+import { assertOpenDepth, listOpen, lookupOpen, openOutputFor, openSession } from "./open.ts";
 import { sleep } from "./proc.ts";
 import { resume, sessionOutput, sessions, start, status, wait } from "./run.ts";
 import { send } from "./send.ts";
@@ -312,6 +313,7 @@ async function executeAuthorizedRequest(
   device: string,
   deps: ServeDeps = {},
 ): Promise<ServeResponse> {
+  env = normalizedEnv(env);
   const openAllowed = policy.allowOpen !== null && policy.allowOpen.devices.includes(device);
   const workerAllowed =
     policy.allowedDevices.includes(device) && policy.allowedOps.includes(req.op);
@@ -325,6 +327,7 @@ async function executeAuthorizedRequest(
   if (req.op === "open") {
     if (!openAllowed || policy.allowOpen === null) return denied("Device not allowed to open");
     if (!Number.isSafeInteger(req.depth) || req.depth !== 0) return denied("Invalid open depth", 6);
+    assertOpenDepth(env);
     if (!policy.allowOpen.agents.includes(req.agent as "claude" | "codex" | "agy"))
       return denied(`Agent not allowed: ${String(req.agent)}`);
     if (typeof req.prompt !== "string" || req.prompt === "" || typeof req.cwd !== "string")
@@ -343,7 +346,7 @@ async function executeAuthorizedRequest(
         origin: { kind: "serve", device },
         ...(req.from === "unknown" ? {} : { from: req.from }),
       },
-      env,
+      stripWorkerEnv(env),
       dir,
     );
     return {
@@ -492,18 +495,18 @@ async function executeAuthorizedRequest(
         return denied(`Agent not allowed: ${parsed.agent}`);
       if (workerRecord === null) return denied(`Session not found: ${req.targetHandle}`, 2);
     }
+    const senderEnv = stripWorkerEnv(env);
     const sendEnv =
       req.from === "unknown"
         ? {
-            ...env,
-            CASM_SELF: undefined,
+            ...senderEnv,
             GROK_SESSION_ID: undefined,
             CLAUDE_SESSION_ID: undefined,
             CODEX_THREAD_ID: undefined,
             ANTIGRAVITY_CONVERSATION_ID: undefined,
             OPENCODE_SESSION_ID: undefined,
           }
-        : env;
+        : senderEnv;
     const res = await (deps.send ?? send)(
       {
         target: req.targetHandle,
@@ -587,11 +590,7 @@ async function executeAuthorizedRequest(
         req.targetHandle,
         req.prompt,
         req.workerTimeout ?? 1800,
-        {
-          ...env,
-          CASM_DEPTH: String(req.depth),
-          CASM_SELF: req.from === "unknown" ? undefined : req.from,
-        },
+        requestEnv(env, req.depth, req.from),
         dir,
         // The lock wait must not carry a request past its deadline into starting a worker.
         req.deadline,
@@ -709,11 +708,7 @@ async function executeAuthorizedRequest(
         ...(req.effort === undefined ? {} : { effort: req.effort }),
         ...(req.workerTimeout === undefined ? {} : { timeout: req.workerTimeout }),
       },
-      {
-        ...env,
-        CASM_DEPTH: String(req.depth),
-        CASM_SELF: req.from === "unknown" ? undefined : req.from,
-      },
+      requestEnv(env, req.depth, req.from),
       dir,
     );
     return {

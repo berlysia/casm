@@ -23,6 +23,15 @@ export type FakeLog = {
   command: string;
   args: string[];
   self: string;
+  pedum: {
+    self?: string;
+    parent?: string;
+    depth?: string;
+    boardAccess?: string;
+    tainted?: string;
+    apiToken?: string;
+  };
+  casmTainted?: string;
   parent: string;
   depth: string;
   cwd: string;
