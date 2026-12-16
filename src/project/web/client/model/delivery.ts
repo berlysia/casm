@@ -1,3 +1,4 @@
+import { formatPlanGroups, planGroups, type DeliveryPlan } from "../../../types.ts";
 import { openCardsOf } from "./cards.ts";
 import type {
   DecisionsResponse,
@@ -105,4 +106,44 @@ export function automaticDelivery(
     next: "自動取り込みを進める",
     reason: null,
   };
+}
+
+export const recheckNote =
+  "作業ブランチが更新されました。調整役が最新の変更を確認するまで、納品を承認できません。";
+
+// Only casm's labels and instructions use the Web UI vocabulary. Keep the actual refs,
+// commands, PR text and other user-supplied values intact.
+export function deliveryText(text: string): string {
+  if (text === "UI 変更のラスタ画像がスレッドの棚にありません")
+    return "このスレッドに画面の画像が保存されていません";
+  if (text === "検査の画像が棚にありません") return "検査で撮影した画像が保存されていません";
+  if (text.startsWith("作業枝が更新されたため、調整役が確認中です。"))
+    return recheckNote;
+  return text
+    .replaceAll("既定の枝", "デフォルトブランチ")
+    .replaceAll("作業枝", "作業ブランチ")
+    .replaceAll("リモート枝", "リモートブランチ")
+    .replaceAll("ローカル枝", "ローカルブランチ")
+    .replaceAll("cloud 枝", "クラウドブランチ")
+    .replaceAll("到達を確認して枝", "取り込みを確認して作業ブランチ")
+    .replaceAll("残った枝", "残った作業ブランチ")
+    .replaceAll("変更された枝", "変更された作業ブランチ");
+}
+
+export function webPlanGroups(plan: DeliveryPlan) {
+  const groups = planGroups(plan);
+  for (const { rows } of groups) {
+    for (const row of rows) {
+      row.label = deliveryText(row.label);
+      if (row.short) row.short = deliveryText(row.short);
+      if (row.note) row.note = deliveryText(row.note);
+      if (row.label === "ホスト検査" && plan.hostScreenshot)
+        row.value = JSON.stringify(plan.hostVerify) + "（撮影した PNG を保存し、ファイル一覧に表示）";
+    }
+  }
+  return groups;
+}
+
+export function describeWebPlan(plan: DeliveryPlan): string {
+  return formatPlanGroups(webPlanGroups(plan));
 }

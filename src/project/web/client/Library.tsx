@@ -64,7 +64,7 @@ export function useLibrary() {
 
 export const IMAGE = /\.(png|jpe?g|webp|gif)$/i;
 const loading = (error: unknown) => (
-  <p className="muted small">{error ? "読めなかった　" + errorText(error) : "読み込み中…"}</p>
+  <p className="muted small">{error ? "読み込めませんでした。" + errorText(error) : "読み込み中…"}</p>
 );
 export const shelfUrl = (project: string, path: string) =>
   `${projectBase(project)}/shelf/${path.split("/").map(encodeURIComponent).join("/")}`;
@@ -112,7 +112,7 @@ export function useLibraryCounts() {
 export function RetiredShot({ commit }: { commit: string }) {
   return (
     <span className="small wrap-anywhere">
-      消しました。この版から撮り直せます　<code title={commit}>{commit.slice(0, 10)}</code>
+      画像は削除済みです。このコミットから再撮影できます　<code title={commit}>{commit.slice(0, 10)}</code>
     </span>
   );
 }
@@ -225,7 +225,7 @@ function ShelfSection({
                 }}
               >
                 <FolderOpen className="size-3" aria-hidden="true" />
-                <span>スレッドの棚へ移動</span>
+                <span>スレッドのファイルを開く</span>
               </AsyncButton>
             )}
             <ul className="library-items">
@@ -296,14 +296,14 @@ export function Library() {
   const topics = memory.data?.topics ?? [];
   const tabs = [
     { id: "memory", label: "記憶", glyph: BookOpen, count: memory.data?.topics.length },
-    { id: "shelf", label: "棚", glyph: FolderOpen, count: shelf.data?.files.length },
+    { id: "shelf", label: "ファイル一覧", glyph: FolderOpen, count: shelf.data?.files.length },
   ] as const;
 
   const drawer = (
     <dialog
       ref={dialog}
       className="library"
-      aria-label="記憶と棚"
+      aria-label="記憶とファイル"
       onClose={() => kind && open(undefined)}
       onClick={(event) => {
         // A click on the backdrop lands on the dialog element itself.
@@ -312,7 +312,7 @@ export function Library() {
     >
       <div className="library-panel">
         <div className="library-head">
-          <div className="segmented" role="tablist" aria-label="記憶と棚">
+          <div className="segmented" role="tablist" aria-label="記憶とファイル">
             {tabs.map((t) => (
               <AsyncButton
                 key={t.id}
@@ -338,7 +338,7 @@ export function Library() {
           <div className={`library-body is-${kind}${reading ? " has-item" : ""}`}>
             <nav
               className="library-list"
-              aria-label={kind === "memory" ? "記憶の一覧" : "棚の一覧"}
+              aria-label={kind === "memory" ? "記憶の一覧" : "ファイル一覧"}
             >
               {kind === "shelf" && (
                 <label className="library-filter">
@@ -359,7 +359,7 @@ export function Library() {
                 !memory.data ? (
                   loading(memory.error)
                 ) : topics.length === 0 ? (
-                  <p className="muted small m-0">まだ記録された記憶はありません。</p>
+                  <p className="muted small m-0">このプロジェクトにはまだ記憶がありません。</p>
                 ) : (
                   <ul className="library-items">
                     {topics.map((t) => (
@@ -387,7 +387,7 @@ export function Library() {
                 loading(shelf.error)
               ) : groups.length === 0 ? (
                 <p className="muted small m-0">
-                  {filter ? "一致するファイルはありません。" : "棚にファイルはありません。"}
+                  {filter ? "一致するファイルはありません。" : "保存済みのファイルはありません。"}
                 </p>
               ) : (
                 <ul className="library-groups">
@@ -415,7 +415,7 @@ export function Library() {
               {reading ? (
                 <Reader key={kind + reading} kind={kind} item={reading} back={() => open(kind)} />
               ) : (
-                <p className="muted small library-empty">左の一覧から選ぶ</p>
+                <p className="muted small library-empty">一覧から項目を選ぶと、ここに内容が表示されます。</p>
               )}
             </section>
           </div>

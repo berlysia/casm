@@ -97,12 +97,12 @@ for (const [width, height] of [
         });
     };
     const names = pane.locator(".shot-name");
-    const modal = page.getByRole("dialog", { name: "棚のファイル" });
+    const modal = page.getByRole("dialog", { name: "保存済みのファイル" });
     const view = modal.getByRole("region", { name: "スライドショー" });
 
     await pane.getByRole("tab", { name: "差分 1" }).click();
     await expect(names).toHaveText(images);
-    await expect(pane.locator(".shots")).toContainText("棚の画像（2 件）");
+    await expect(pane.locator(".shots")).toContainText("保存済みの画像（2 件）");
     await expect(pane.locator(".diff-file-block")).toBeVisible();
     await capture("diff");
 
@@ -115,9 +115,9 @@ for (const [width, height] of [
     await page.keyboard.press("Escape");
     await expect(modal).toHaveCount(0);
 
-    await pane.getByRole("tab", { name: "棚 4" }).click();
+    await pane.getByRole("tab", { name: "ファイル 4" }).click();
     await expect(names).toHaveText([...images, ...documents]);
-    await expect(pane.locator(".shots")).toContainText("棚のファイル（4 件）");
+    await expect(pane.locator(".shots")).toContainText("保存済みのファイル（4 件）");
     await capture("shelf");
     await pane.locator(".shot").filter({ hasText: "report.md" }).click();
     await expect(view).toContainText("4 / 4");
@@ -128,10 +128,10 @@ for (const [width, height] of [
 test("the diff tab has no shelf panel when the thread shelved no images", async ({ page }) => {
   const pane = await open(page, 1440, 900, documents);
   // Wait for the shelf, so that an empty diff tab is not just a list still loading.
-  await expect(pane.getByRole("tab", { name: "棚 2" })).toBeVisible();
+  await expect(pane.getByRole("tab", { name: "ファイル 2" })).toBeVisible();
   await pane.getByRole("tab", { name: "差分 1" }).click();
   await expect(pane.locator(".diff-file-block")).toBeVisible();
   await expect(pane.locator(".shots")).toHaveCount(0);
-  await pane.getByRole("tab", { name: "棚 2" }).click();
+  await pane.getByRole("tab", { name: "ファイル 2" }).click();
   await expect(pane.locator(".shot-name")).toHaveText(documents);
 });

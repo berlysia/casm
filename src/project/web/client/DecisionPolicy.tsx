@@ -72,20 +72,20 @@ function PolicyForm({
       }}
     >
       <fieldset disabled={readOnly || !!pending}>
-        <legend>スレッドの起票</legend>
+        <legend>スレッドの作成</legend>
         <label>
-          起票時の承認
+          作成時の承認
           <select
             value={spawn}
             onChange={(event) => setSpawn(event.target.value as PolicySettings["spawnPolicy"])}
           >
-            <option value="auto">承認なしで起票</option>
+            <option value="auto">承認なしで作成</option>
             <option value="gate-tainted">外部資料を含む依頼だけ承認</option>
             <option value="manual">毎回承認</option>
           </select>
         </label>
         <label>
-          連続で自動起票できる上限
+          連続で自動作成できるスレッド数の上限
           <input
             type="number"
             min="1"
@@ -99,7 +99,7 @@ function PolicyForm({
       <fieldset disabled={readOnly || !!pending}>
         <legend>調整役の自動継続</legend>
         <label>
-          人の発言なしに起こせる回数の上限
+          人の発言なしに調整役を起動できる回数の上限
           <input
             type="number"
             min="1"
@@ -122,7 +122,7 @@ function PolicyForm({
             onChange={(event) => setRoute(event.target.value === "direct" ? "direct" : "pr")}
           >
             <option value="pr">PR を経由</option>
-            <option value="direct">既定の枝に直接 push</option>
+            <option value="direct">デフォルトブランチに直接 push</option>
           </select>
         </label>
         {route === "direct" && (

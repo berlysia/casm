@@ -50,7 +50,7 @@ async function openPolicy(page: Page) {
     secure,
   );
   await page.goto(secure + "/#/p/" + project + "/decisions/policy");
-  const turns = page.getByRole("spinbutton", { name: "人の発言なしに起こせる回数の上限" });
+  const turns = page.getByRole("spinbutton", { name: "人の発言なしに調整役を起動できる回数の上限" });
   await expect(turns).toHaveValue("10");
   await turns.fill("20");
   const save = page.getByRole("button", { name: "passkey で変更を保存" });

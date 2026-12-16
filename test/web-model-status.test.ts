@@ -1,3 +1,4 @@
+import { describePlan, type DeliveryPlan } from "../src/project/types.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Card, ThreadView } from "../src/project/derive.ts";
@@ -17,6 +18,7 @@ import {
 } from "../src/project/web/client/model/cards.ts";
 import {
   autoWaitOf,
+  describeWebPlan,
   canQueueAutomaticDelivery,
   resolutionScopes,
 } from "../src/project/web/client/model/delivery.ts";
@@ -187,10 +189,10 @@ test("a card's note names whoever asked the question", () => {
     const idle = { ...owner, state: "idle" } as const;
     assert.equal(
       cardNote({ ...question, proceeding: true }, idle),
-      `推奨で進めています。別の選択肢を選ぶと、${asker}がその答えに合わせてやり直します`,
+      `${asker}は推奨案で進めています。別の案を選ぶと、回答に合わせてやり直します。`,
     );
     assert.equal(cardNote({ ...question, proceeding: false }, idle), null);
-    assert.equal(cardNote({ ...question, withdrawn: 7 }, idle), `${asker}が先に進んだため取り下げ`);
+    assert.equal(cardNote({ ...question, withdrawn: 7 }, idle), `${asker}が質問を取り下げました`);
     assert.equal(
       cardNote(question, { ...owner, state: "failed" }),
       `${asker}が終了したため回答できません`,
@@ -236,22 +238,22 @@ test("the verification line uses the current result, short commit and optional o
   assert.equal(verifySummary({ verify: null, verifyCommand: null }), null);
   assert.deepEqual(verifySummary({ verify: null, verifyCommand: "x".repeat(50) }), {
     tone: "pending",
-    text: `確認待ち　${"x".repeat(48)}…`,
+    text: `検査待ち　${"x".repeat(48)}…`,
   });
-  assert.deepEqual(summary({}), { tone: "pending", text: "確認中　pnpm test（abc1234）" });
+  assert.deepEqual(summary({}), { tone: "pending", text: "検査中　pnpm test（abc1234）" });
   assert.deepEqual(summary({ state: "passed" }), {
     tone: "ok",
-    text: "確認 通過　pnpm test（abc1234）",
+    text: "検査 通過　pnpm test（abc1234）",
   });
   assert.deepEqual(summary({ state: "skipped", reason: "外を読んだ" }), {
     tone: "pending",
-    text: "確認 未実行　外を読んだ",
+    text: "検査 未実行　外を読んだ",
   });
   assert.deepEqual(
     summary({ state: "failed", exitCode: 1, reason: "check failed", tail: "failure output" }),
     {
       tone: "failed",
-      text: "確認 失敗　pnpm test（abc1234）　exit 1　check failed",
+      text: "検査 失敗　pnpm test（abc1234）　exit 1　check failed",
       tail: "failure output",
     },
   );
@@ -384,4 +386,39 @@ test("a delivery the hub takes in alone reads as its grey wait until the hub run
   const { auto: _, ...plain } = delivery;
   assert.equal(autoWaitOf({ delivery: plain }), undefined);
   assert.equal(autoWaitOf({}), undefined);
+});
+
+test("Web UI plan labels leave CLI text, refs, commands and the proposed PR intact", () => {
+  const plan: DeliveryPlan = {
+    id: "plan-1",
+    repo: "/work/demo",
+    remote: "origin",
+    remoteId: "demo",
+    branch: "casm/作業枝",
+    head: "a".repeat(40),
+    defaultBranch: "main",
+    target: "main",
+    method: "merge commit",
+    worktree: "/work/作業枝",
+    localBranch: "casm/作業枝",
+    remoteBranch: "casm/作業枝",
+    previousRemoteHead: null,
+    cloudSource: null,
+    intermediate: false,
+    hostVerify: ["test", "作業枝"],
+    hostScreenshot: true,
+    message: { subject: "作業枝", body: "棚", description: "既定の枝" },
+  };
+  const cli = describePlan(plan);
+  const web = describeWebPlan(plan);
+  assert.match(web, /削除するリモートブランチ  casm\/作業枝/);
+  assert.match(web, /削除するローカルブランチ  casm\/作業枝/);
+  assert.ok(web.includes('["test","作業枝"]（撮影した PNG を保存し、ファイル一覧に表示）'));
+  assert.match(web, /承認後に作業ブランチ/);
+  assert.match(web, /PR 概要  既定の枝/);
+  assert.match(cli, /削除するリモート枝  casm\/作業枝/);
+  assert.equal(describePlan(plan), cli);
+  const intermediate = describeWebPlan({ ...plan, intermediate: true, target: "staging" });
+  assert.match(intermediate, /中間統合先  staging/);
+  assert.doesNotMatch(intermediate, /削除する/);
 });

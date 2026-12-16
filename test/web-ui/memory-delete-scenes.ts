@@ -13,7 +13,7 @@ async function shoot(browser: Browser, width: number): Promise<Buffer> {
       tainted: true,
       question: "恒久記憶「migration」を削除しますか？（外部資料の参照あり）\n理由　移行が終わったため\n本文の冒頭　旧環境への接続手順",
       options: [
-        { label: "削除する", consequence: "本文と索引の項目を削除し、削除前の内容を帳簿に残します。" },
+        { label: "削除する", consequence: "本文と索引の項目を削除し、削除前の内容をイベントログに残します。" },
         { label: "残す", consequence: "記憶をそのまま残します。" },
       ],
     }),

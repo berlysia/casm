@@ -2,7 +2,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, ChevronDown, FolderOpen, Loader2, Settings2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
-  describePlan,
   type Card,
   type Decision,
   type DecisionsResponse,
@@ -26,7 +25,7 @@ import { decisionHash, decisionQuery, useDecisionAction } from "./decision-data.
 import { ReviewNotice, DeliveryNotice, DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
 import { DecisionPolicy } from "./DecisionPolicy.tsx";
 import { cardOptions, takesText } from "./model/cards.ts";
-import { resolutionScopes } from "./model/delivery.ts";
+import { describeWebPlan, deliveryText, recheckNote, resolutionScopes } from "./model/delivery.ts";
 import { CardWords, cardWords } from "./CardWords.tsx";
 import { projectBase, projectHash, threadHash } from "./model/routes.ts";
 import { shelfName } from "./model/shelf.ts";
@@ -36,9 +35,6 @@ import { Shell } from "./Shell.tsx";
 import { Badge, Button } from "./ui/index.tsx";
 
 const labels = { ask: "質問", delivery: "納品の承認", stop: "要確認の停止" } as const;
-// Only until the list refreshes; the server says the same in its own words (recheckReason).
-const recheckNote =
-  "作業枝が更新されたため、調整役が確認中です。調整役の確認が終わると、承認できるかが決まります";
 
 export function DecisionsScreen({
   project,
@@ -192,7 +188,7 @@ function DecisionList({
                             : "accent"
                       }
                     >
-                      {labels[item.kind]}
+                      {item.kind === "ask" && item.card.origin === "hub" ? "確認カード" : labels[item.kind]}
                     </Badge>
                     <span className="decision-title">{item.title}</span>
                     {/* The same id badges as the cards in the conversation. */}
@@ -219,12 +215,12 @@ function DecisionList({
                       : busy
                         ? automation?.state === "waiting"
                           ? "自動取り込み待ち"
-                          : status?.label
+                          : status && deliveryText(status.label)
                         : item.kind === "delivery"
                           ? (item.resolution?.title ??
                             (item.stage === "conflict"
                               ? "取り込み時の衝突を確認"
-                              : "この作業を取り込みますか？"))
+                              : "この変更の取り込みを承認しますか？"))
                           : item.reason}
                   </span>
                   {item.kind === "delivery" && (
@@ -233,7 +229,9 @@ function DecisionList({
                       {automation && item.stage !== "conflict" && !item.recheck ? (
                         <DeliveryNotice automation={automation} />
                       ) : busy ? (
-                        (status?.reason ?? status?.next)
+                        (status?.reason ?? (status && deliveryText(status.next)))
+                      ) : item.recheck ? (
+                        deliveryText(item.recheck)
                       ) : (
                         item.reason
                       )}
@@ -298,7 +296,7 @@ function Preparation({
                   {entry.thread}
                 </Badge>
               )}
-              <span className="decision-preparing-reason">{entry.reason}</span>
+              <span className="decision-preparing-reason">{deliveryText(entry.reason)}</span>
             </li>
           ))}
         </ul>
@@ -354,7 +352,7 @@ function DecisionDetail({
           resolution={item.resolution}
           reviewedHead={item.review?.head}
           delivering={hubDelivery}
-          recheck={item.recheck}
+          recheck={item.recheck && deliveryText(item.recheck)}
         />
       )}
       {item.kind !== "ask" && (
@@ -396,6 +394,11 @@ function DecisionAnswer({
   };
   return (
     <>
+      {card.proceeding && (
+        <p className="card-note">
+          推奨案で進めています。別の案を選ぶと、回答に合わせてやり直します。
+        </p>
+      )}
       {cardOptions(card).map((option) => (
         <div className="decision-option" key={option.number}>
           <Button
@@ -440,10 +443,10 @@ function DecisionShots({
   const [selected, select] = useState<string | null>(null);
   const rest = images.length - SHOWN;
   return (
-    <section className="decision-shots" aria-label="棚の画像">
+    <section className="decision-shots" aria-label="保存済みの画像">
       <p className="decision-shots-title">
         <FolderOpen size={14} aria-hidden="true" />
-        棚の画像（{images.length} 件・新しい順）
+        保存済みの画像（{images.length} 件・新しい順）
       </p>
       <div className="decision-shot-grid">
         {images.slice(0, SHOWN).map((path, i) => (
@@ -463,7 +466,7 @@ function DecisionShots({
           </button>
         ))}
       </div>
-      {rest > 0 && <p className="decision-shots-more">ほか {rest} 件は拡大表示の中で送れます</p>}
+      {rest > 0 && <p className="decision-shots-more">拡大すると、残り {rest} 件も確認できます</p>}
       {selected && images.includes(selected) && (
         <ShelfSlides
           project={project}
@@ -522,7 +525,10 @@ function DecisionDelivery({
             !result.syncedHeads?.includes(reviewedHead)
           ) {
             // The refreshed list keeps this item in place with the coordinator's recheck.
-            setProblem({ text: result.recheck ?? recheckNote, waiting: true });
+            setProblem({
+              text: result.recheck ? deliveryText(result.recheck) : recheckNote,
+              waiting: true,
+            });
             return;
           }
           setPlan(result.plan);
@@ -616,8 +622,8 @@ function DecisionDelivery({
         </details>
         {plan && (
           <>
-            <pre className="decision-plan">{describePlan(plan)}</pre>
-            <p>「このまま入れる」を押すと、上の納品案を承認します。</p>
+            <pre className="decision-plan">{describeWebPlan(plan)}</pre>
+            <p>承認すると、上の納品案に沿って取り込みを進めます。</p>
           </>
         )}
         <PlanProblemNote problem={problem} />
@@ -628,14 +634,14 @@ function DecisionDelivery({
             disabled={disabled}
             onClick={onClick}
           >
-            このまま入れる
+            {plan ? "この納品案を承認" : "納品案を確認"}
           </Button>
           <Button
             size="sm"
             disabled={disabled}
             onClick={() => send("承認したときの動きに戻し、ほかの変更を保って再検査してください。")}
           >
-            前の動きに戻す
+            前の動きに戻すよう依頼
           </Button>
           <Button
             size="sm"
@@ -689,7 +695,7 @@ function DecisionDelivery({
       <PlanProblemNote problem={recheck ? { text: recheck, waiting: true } : problem} />
       {plan && pending !== "preview" && (
         <>
-          <pre className="decision-plan">{describePlan(plan)}</pre>
+          <pre className="decision-plan">{describeWebPlan(plan)}</pre>
           {button}
         </>
       )}

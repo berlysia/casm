@@ -24,8 +24,8 @@ const store = { file: "test/project-store.test.ts", name: "保存の競合を待
 const other0 = "b".repeat(40);
 export const widths = [1440, 390] as const;
 
-const first = `${otherTitle} の確認（やり直し） 通過 — 揺れているテスト: ${slow.file} › ${slow.name}（これまで 1 回）`;
-const second = `${title} の確認（やり直し） 通過 — 揺れているテスト: ${slow.file} › ${slow.name}（これまで 2 回）、${store.file} › ${store.name}（これまで 1 回）`;
+const first = `${otherTitle} の検査（やり直し） 通過 — 揺れているテスト: ${slow.file} › ${slow.name}（これまで 1 回）`;
+const second = `${title} の検査（やり直し） 通過 — 揺れているテスト: ${slow.file} › ${slow.name}（これまで 2 回）、${store.file} › ${store.name}（これまで 1 回）`;
 
 // The whole text inside the frame, with no sideways overflow, and the text clear of the time.
 async function fits(row: Locator) {

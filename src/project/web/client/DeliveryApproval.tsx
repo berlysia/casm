@@ -1,8 +1,9 @@
+import { describeWebPlan, deliveryText } from "./model/delivery.ts";
 import { decisionHash } from "./decision-data.ts";
 import { ReviewNotice, DeliveryNotice, DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { describePlan, type DeliveryPlan } from "../../types.ts";
+import type { DeliveryPlan } from "../../types.ts";
 import { readingPosition, rememberRow } from "./ChatScroll.tsx";
 import type { DeliveryOwner } from "./model/timeline.ts";
 import { VERDICTS } from "./model/status.ts";
@@ -13,20 +14,20 @@ import { AsyncButton, Badge, Button, Card } from "./ui/index.tsx";
 import { useWorkspace } from "./workspace-context.ts";
 
 const VERIFY_LABELS: Record<string, string> = {
-  passed: "確認 通過",
-  failed: "確認 失敗",
-  running: "確認中",
-  skipped: "確認は未実行",
+  passed: "検査 通過",
+  failed: "検査 失敗",
+  running: "検査中",
+  skipped: "検査は未実行",
 };
 
 function approvalDetail(plan: DeliveryPlan) {
   if (plan.intermediate)
-    return `passkey で承認すると、hub が ${plan.target} に中間統合します。作業枝と worktree は残ります。`;
+    return `passkey で承認すると、hub が ${plan.target} に中間統合します。作業ブランチと worktree は残ります。`;
   const action =
     plan.route === "direct"
       ? `マージコミットを origin/${plan.target} に直接 push します。`
-      : `作業枝を push し、PR の必須チェックとレビューを待って ${plan.target} にマージします。`;
-  return `passkey で承認すると、hub が${action}納品先への到達を確認後、作業枝と worktree を削除します。`;
+      : `作業ブランチを push し、PR の必須チェックとレビューを待って ${plan.target} にマージします。`;
+  return `passkey で承認すると、hub が${action}取り込みを確認してから、作業ブランチと worktree を削除します。`;
 }
 
 export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
@@ -178,8 +179,11 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
           )}
           {(!label || delivery) && (
             <p className="card-question">
-              {delivery ? delivery.label : `${name} の作業枝 ${owner.branch} を納品しますか。`}
-              {!label && owner.delivery?.stage !== "review" && owner.delivery?.next}
+              {delivery
+                ? deliveryText(delivery.label)
+                : `${name} の作業ブランチ ${owner.branch} を納品しますか？`}
+              {!label && owner.delivery && owner.delivery.stage !== "review" &&
+                deliveryText(owner.delivery.next)}
               {reason && `（${reason}）`}
             </p>
           )}
@@ -189,13 +193,13 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
             <div className="option-consequence">
               {plan
                 ? approvalDetail(plan)
-                : "「納品案を確認」で head SHA・納品先・削除対象を表示します。まだ何も変わりません"}
+                : "「納品案を確認」で対象のコミット、納品先、削除対象を表示します。この時点では承認されません。"}
             </div>
           )}
         </div>
-        <PlanProblemNote problem={recheck ? { text: recheck, waiting: true } : problem} />
+        <PlanProblemNote problem={recheck ? { text: deliveryText(recheck), waiting: true } : problem} />
         <div className="option-list" hidden={!plan}>
-          {plan && <pre className="delivery-plan">{describePlan(plan)}</pre>}
+          {plan && <pre className="delivery-plan">{describeWebPlan(plan)}</pre>}
           {plan && (
             <div className="option-item">
               <Button

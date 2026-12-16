@@ -216,7 +216,7 @@ test("approval stays locked across threads and sections until Hub finishes the d
     await pane.getByRole("button", { name: "納品案を確認", exact: true }).click();
     await checkBusy(pane.getByRole("button", { name: "納品案を確認中…" }));
     preview.resolve();
-    await pane.getByRole("button", { name: "main に納品して枝を消す" }).click();
+    await pane.getByRole("button", { name: "main への取り込みを承認" }).click();
     const merging = pane.getByRole("button", { name: "統合中…" });
     await checkBusy(merging);
     await expect(pane.locator(".chat")).toHaveCount(0);
@@ -271,7 +271,7 @@ test("approval stays locked across threads and sections until Hub finishes the d
         delivering,
       );
       await expect(right.locator(".sub-head")).toContainText(delivering);
-      await expect(right.locator(".sub-guide")).toContainText(updating.label);
+      await expect(right.locator(".sub-guide")).toContainText("未納品（デフォルトブランチを取り込み中）");
       await right.getByRole("tab", { name: /差分/ }).click();
       await checkBusy(right.getByRole("button", { name: "統合中…" }));
       await expect(right.locator(".chat")).toHaveCount(0);

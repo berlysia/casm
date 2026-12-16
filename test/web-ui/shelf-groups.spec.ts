@@ -130,10 +130,10 @@ for (const [width, height] of [
     if (width === 390) await page.getByRole("tab", { name: /スレッド一覧/ }).click();
     await page
       .getByRole("region", { name: "スレッド一覧" })
-      .getByRole("button", { name: /^棚/ })
+      .getByRole("button", { name: /^ファイル一覧/ })
       .click();
 
-    const drawer = page.getByRole("dialog", { name: "記憶と棚" });
+    const drawer = page.getByRole("dialog", { name: "記憶とファイル" });
     const heads = drawer.locator(".library-group-head");
     const items = drawer.locator(".library-item");
     const group = drawer.getByRole("button", { name: new RegExp("^" + titles[0]) });
@@ -153,7 +153,7 @@ for (const [width, height] of [
     // Slides start at the chosen file, hold only that thread's files and stack on the drawer.
     const chosen = drawer.getByRole("button", { name: /^shots\/screen-03\.png/ });
     await chosen.click();
-    const slides = page.getByRole("dialog", { name: "棚のファイル" });
+    const slides = page.getByRole("dialog", { name: "保存済みのファイル" });
     const view = slides.getByRole("region", { name: "スライドショー" });
     const image = view.locator(".slide-image img");
     const link = slides.getByRole("link", { name: "別タブで開く" });
@@ -204,11 +204,11 @@ for (const [width, height] of [
     await expect(items).toHaveCount(12);
     await drawer.getByRole("searchbox").fill("");
     await group.click();
-    await drawer.getByRole("button", { name: "スレッドの棚へ移動" }).click();
+    await drawer.getByRole("button", { name: "スレッドのファイルを開く" }).click();
     await expect(drawer).toBeHidden();
 
     const pane = page.locator(".pane-sub");
-    await expect(pane.getByRole("tab", { name: "棚 12" })).toHaveAttribute("aria-selected", "true");
+    await expect(pane.getByRole("tab", { name: "ファイル 12" })).toHaveAttribute("aria-selected", "true");
     await expect(pane.locator(".shot")).toHaveCount(12);
     await fits(page, ".pane-sub, .sub-toolbar");
     await capture("thread");

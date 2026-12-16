@@ -215,7 +215,7 @@ function ThreadRequested({
     <details className="thread-start-request">
       <summary className="sys-body thread-start-row">
         <Icon glyph={ChevronDown} />
-        <span className="thread-start-label">{wait ? "起票待ち" : "起票依頼"}</span>
+        <span className="thread-start-label">{wait ? "作成待ち" : "作成依頼"}</span>
         <span className="thread-start-title">{title}</span>
         {agent && <span className="thread-start-agent">{agent}</span>}
         <Time at={at} />
@@ -370,7 +370,7 @@ function Question({
           (error instanceof DOMException && error.name === "AbortError"))
       )
         say("");
-      else say(actionError("答えられなかった　", error), "error");
+      else say(actionError("回答を送信できませんでした。", error), "error");
     } finally {
       active.current = passkey.current = null;
       setSigning(false);
@@ -393,7 +393,9 @@ function Question({
           <div className="marks">
             {main &&
               (coordinator ? (
-                <Badge tone="amber">調整役からの質問</Badge>
+                <Badge tone="amber">
+                  {card.origin === "hub" ? "hub からの確認" : "調整役からの質問"}
+                </Badge>
               ) : (
                 <>
                   <strong className="card-owner">{owner.title || owner.thread}</strong>
@@ -445,13 +447,13 @@ function Question({
                     {answering === option.number ? (
                       <PendingContent>回答中…</PendingContent>
                     ) : (
-                      "　" + label.slice(0, 100)
+                      label
                     )}
                   </button>
                 ) : (
                   <div className="option-static-label">
                     {option.chosen && "✓ "}
-                    {"　" + label.slice(0, 100)}
+                    {label}
                   </div>
                 )}
                 <div className="option-consequence">{option.consequence}</div>

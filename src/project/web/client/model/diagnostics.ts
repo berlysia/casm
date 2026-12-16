@@ -122,7 +122,7 @@ function fallbackBlock(
       action: "answer_card",
       cardId: card,
       summary: "カードの回答を待っています",
-      resolution: "質問の選択肢から回答してください。",
+      resolution: "未回答のカードを開いて回答してください。",
     };
   const queuedRequest = view.undelivered.some(
     (e) => e.kind === "message" && (e.origin === "human" || e.vouched === true),

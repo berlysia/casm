@@ -26,11 +26,11 @@ export function cardNote(
   const asker = isCoordinator(owner) ? "調整役" : "スレッド";
   if (isCardAnswerable(card, owner))
     return card.proceeding
-      ? `推奨で進めています。別の選択肢を選ぶと、${asker}がその答えに合わせてやり直します`
+      ? `${asker}は推奨案で進めています。別の案を選ぶと、回答に合わせてやり直します。`
       : null;
   if (card.answered) return `回答済み　${answerLabel(card.answered)}`;
   return card.withdrawn
-    ? `${asker}が先に進んだため取り下げ`
+    ? `${asker}が質問を取り下げました`
     : `${asker}が終了したため回答できません`;
 }
 

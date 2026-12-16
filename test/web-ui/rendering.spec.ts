@@ -83,7 +83,7 @@ test("a post that names a thread offers to open it, and status notices link the 
   const main = page.getByRole("region", { name: "調整役との会話" });
   const post = main.locator(".msg-left").filter({ hasText: "を確認してください" });
   await expect(post.locator(".open-mention")).toHaveCount(1);
-  const notice = main.getByRole("separator").filter({ hasText: "の確認 通過" });
+  const notice = main.getByRole("separator").filter({ hasText: "の検査 通過" });
   // The thread name is the notice's one way into the thread; the other button is its number.
   await expect(notice.locator("button:not(.post-link)")).toHaveCount(1);
   await expect(notice.locator("button.post-link")).toHaveCount(1);

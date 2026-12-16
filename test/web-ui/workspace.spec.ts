@@ -121,7 +121,7 @@ test("a registered passkey binds delivery to the displayed plan and leaves execu
   await page.goto(threadPath(review));
   const pane = page.getByRole("region", { name: "スレッドの会話" });
   const pending = pane.getByText("確認待ち", { exact: true });
-  const merge = pane.getByRole("button", { name: "main に納品して枝を消す" });
+  const merge = pane.getByRole("button", { name: "main への取り込みを承認" });
   try {
     await expect(pending).toBeVisible();
     await pane.getByRole("tab", { name: "採否・終了", exact: true }).click();
@@ -162,7 +162,7 @@ test("the coordinator pane approves a thread's delivery plan without opening the
   await expect(card.getByText("納品の承認", { exact: true })).toBeVisible();
   await card.getByRole("button", { name: "納品案を確認", exact: true }).click();
   await expect(card.locator("pre")).toContainText("merge commit");
-  await card.getByRole("button", { name: "main に納品して枝を消す" }).click();
+  await card.getByRole("button", { name: "main への取り込みを承認" }).click();
   await expect(page.getByText(/の納品案を承認しました。hub が処理します/)).toBeVisible();
   expect(
     readEvents(windowServer.dir, "demo").findLast((e) => e.kind === "delivery.approved"),
@@ -190,7 +190,7 @@ test("Markdown keeps safe links and text, and the diff shows the verified change
   await expect(main.getByText("無効なリンク", { exact: true })).toBeVisible();
   await expect(main.getByRole("link", { name: "無効なリンク" })).toHaveCount(0);
   const pane = page.getByRole("region", { name: "スレッドの会話" });
-  await expect(pane.getByText(/確認 通過\s+pnpm test/)).toBeVisible();
+  await expect(pane.getByText(/検査 通過\s+pnpm test/)).toBeVisible();
   await pane.getByRole("tab", { name: /^差分/ }).click();
   await expect(pane.locator(".d2h-code-line-ctn").filter({ hasText: "ocean blue" })).toBeVisible();
   // The diff tab has one way to finish: the merge box, not the chat tab's guide as well.
@@ -209,7 +209,7 @@ test("Markdown keeps safe links and text, and the diff shows the verified change
     .filter({ hasText: "shots/palette.png" })
     .getByRole("button", { name: "開く" })
     .click();
-  const slides = page.getByRole("dialog", { name: "棚のファイル" });
+  const slides = page.getByRole("dialog", { name: "保存済みのファイル" });
   await expect(slides.getByRole("img", { name: "shots/palette.png" })).toBeVisible();
   for (const path of ["notes.txt", "shots/palette.png"]) {
     await expect(slides.getByRole("button", { name: path, exact: true })).toBeVisible();
@@ -222,7 +222,7 @@ test("the conversation distinguishes a withdrawn question, an earlier answer and
   await page.goto(project);
   const main = page.getByRole("region", { name: "調整役との会話" });
   const withdrawn = main.locator(".card").filter({ hasText: "試作の色は？" });
-  await expect(withdrawn.getByText("スレッドが先に進んだため取り下げ")).toBeVisible();
+  await expect(withdrawn.getByText("スレッドが質問を取り下げました")).toBeVisible();
   await expect(withdrawn.getByRole("button", { name: /推奨/ })).toHaveCount(0);
   await expect(main.locator(".msg-answer").filter({ hasText: "背景の色は？" })).toContainText(
     "2. 白",

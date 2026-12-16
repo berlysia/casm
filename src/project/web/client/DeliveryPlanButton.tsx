@@ -1,3 +1,4 @@
+import { deliveryText } from "./model/delivery.ts";
 import type { CoordinatorReview } from "../../types.ts";
 import { formatTime } from "./model/text.ts";
 import { GitMerge } from "lucide-react";
@@ -31,7 +32,7 @@ export function DeliveryNotice({ automation }: { automation: DeliveryAutomation 
         {label}
       </strong>
       {state === "excluded" && (
-        <span className="block whitespace-pre-line">{automation.reason}</span>
+        <span className="block whitespace-pre-line">{deliveryText(automation.reason)}</span>
       )}
       <span className="block text-[var(--fg-secondary)]">{detail}</span>
     </span>
@@ -54,7 +55,7 @@ export function DeliveryPlanButton({
           <span className="truncate" title={branch}>
             {branch}
           </span>{" "}
-          <span>{plan.intermediate ? "に中間統合する" : "に納品して枝を消す"}</span>
+          <span>{plan.intermediate ? "への中間統合を承認" : "への取り込みを承認"}</span>
         </span>
       ) : (
         "納品案を確認"

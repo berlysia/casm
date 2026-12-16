@@ -88,10 +88,10 @@ for (const [width, height] of [
     );
     await page.goto(workspace + "/t/" + id);
     const pane = page.locator(".pane-sub");
-    await pane.getByRole("tab", { name: "棚 3" }).click();
+    await pane.getByRole("tab", { name: "ファイル 3" }).click();
     const open = pane.locator(".shot").filter({ hasText: "after 2.png" });
     await open.click();
-    const modal = page.getByRole("dialog", { name: "棚のファイル" });
+    const modal = page.getByRole("dialog", { name: "保存済みのファイル" });
     const view = modal.getByRole("region", { name: "スライドショー" });
     const chat = modal.getByRole("region", { name: "スレッド" });
     const image = view.locator(".slide-image img");

@@ -186,7 +186,7 @@ export function AttachmentPreview({
                 <small>
                   {file.bytes !== undefined && size(file.bytes)}
                   {file.source && " · アップロード中…"}
-                  {file.previewPath && retired?.[file.previewPath] && " · 棚の原本は片付け済み"}
+                  {file.previewPath && retired?.[file.previewPath] && " · 元のファイルは削除済み"}
                 </small>
                 {file.error && <small role="alert">{file.error}</small>}
               </span>
@@ -269,7 +269,7 @@ export function AttachmentPicker({
         onClose={() => setShowShelf(false)}
       >
         <div className="attachment-heading">
-          <h2>{showShelf ? "プロジェクトの棚" : "添付を選ぶ"}</h2>
+          <h2>{showShelf ? "プロジェクトのファイル一覧" : "添付を選ぶ"}</h2>
           <Button
             size="sm"
             variant="ghost"
@@ -282,11 +282,11 @@ export function AttachmentPicker({
         {showShelf ? (
           <div className="attachment-options">
             {shelf.isError ? (
-              <p role="alert">棚を読み込めませんでした。{errorText(shelf.error)}</p>
+              <p role="alert">ファイル一覧を読み込めませんでした。{errorText(shelf.error)}</p>
             ) : !shelf.data ? (
               <p>読み込み中…</p>
             ) : shelf.data.files.length === 0 ? (
-              <p>棚にファイルはありません。</p>
+              <p>保存済みのファイルはありません。</p>
             ) : (
               groupShelf(
                 shelf.data.files,
@@ -343,7 +343,7 @@ export function AttachmentPicker({
             </Button>
             <Button variant="secondary" disabled={disabled} onClick={() => setShowShelf(true)}>
               <FolderOpen size={18} />
-              プロジェクトの棚から選ぶ
+              保存済みのファイルから選ぶ
             </Button>
           </div>
         )}

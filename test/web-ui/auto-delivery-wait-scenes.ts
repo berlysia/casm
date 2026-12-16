@@ -184,7 +184,7 @@ async function shoot(page: Page, list: ThreadView[], width: number, after: boole
       expect(box.x + box.width).toBeLessThanOrEqual(width);
     }
     // 2: both sit apart from "確認待ち", which counts only the held one, as the tab does.
-    await expect(groups.filter({ hasText: /^自動で入る2 件$/ })).toHaveCount(1);
+    await expect(groups.filter({ hasText: /^自動取り込み待ち2 件$/ })).toHaveCount(1);
     const attention = page.locator(".pane-list .group-attention");
     await expect(attention.locator(".group-head")).toHaveText(/^確認待ち1 件$/);
     await expect(attention.locator(".thread-row")).toContainText(held.title!);
@@ -205,7 +205,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
   for (const [title, after] of [
     ["変更前: 自動で入る案件が承認待ちに見える（1440px、390px の会話、390px の一覧）", false],
     [
-      "変更後: 自動で入る案件は一覧でも灰色の「自動で入ります（何を待つか）」で別の組になる（同じ並び）",
+      "変更後: 一覧の「自動取り込み待ち」に待機理由を表示（同じ並び）",
       true,
     ],
   ] as const) {

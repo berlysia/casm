@@ -172,7 +172,7 @@ for (const [width, target] of [
   [360, "coord"],
   [390, worker],
 ] as const) {
-  test(`${width}px で端末と棚から添付し、確定した画像とファイルを取り戻して再送する`, async ({
+  test(`${width}px で端末とファイル一覧から添付し、確定した画像とファイルを取り戻して再送する`, async ({
     page,
   }, info) => {
     await page.setViewportSize({ width, height: 844 });
@@ -234,7 +234,7 @@ for (const [width, target] of [
     await expect(thumb).toBeFocused();
 
     await form.getByRole("button", { name: "添付", exact: true }).click();
-    await pick.getByRole("button", { name: "プロジェクトの棚から選ぶ" }).click();
+    await pick.getByRole("button", { name: "保存済みのファイルから選ぶ" }).click();
     await pick.getByRole("button", { name: new RegExp(shelfPath.slice(6)) }).click();
     await expect(strip).toContainText("checklist.md");
     await expect(send).toBeEnabled();

@@ -84,7 +84,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
         event(11, "capture.retired", { ...host, put: 9, path: id + "/verify-8.png" }),
       );
       await page.reload();
-      const removed = pane.getByText("消しました。この版から撮り直せます").first();
+      const removed = pane.getByText("画像は削除済みです。このコミットから再撮影できます").first();
       await expect(removed).toContainText("c42ef538ba");
       await removed.scrollIntoViewIfNeeded();
       await expect(removed).toBeInViewport();

@@ -73,7 +73,7 @@ export function Shots({
     <div className="panel shots">
       <div className="flex items-center gap-1.5 muted small font-medium">
         <FolderOpen className="size-3.5" aria-hidden="true" />
-        {imagesOnly ? "棚の画像" : "棚のファイル"}（{paths.length} 件）
+        {imagesOnly ? "保存済みの画像" : "保存済みのファイル"}（{paths.length} 件）
       </div>
       <div className="shot-grid">
         {paths.map((path) => (
@@ -299,7 +299,7 @@ function Slides({
   return (
     <dialog
       className={conversation ? "shelf-slides" : "shelf-slides is-solo"}
-      aria-label="棚のファイル"
+      aria-label="保存済みのファイル"
       ref={dialog}
       // React bubbles close events, including those of image previews inside the conversation.
       onClose={(e) => e.target === e.currentTarget && onClose()}

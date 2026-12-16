@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { describePlan, type DeliveryPlan, type DeliveryStatus } from "../../src/project/types.ts";
+import { describeWebPlan } from "../../src/project/web/client/model/delivery.ts";
+import type { DeliveryPlan, DeliveryStatus } from "../../src/project/types.ts";
 import {
   base,
   event,
@@ -21,7 +22,7 @@ const id = "t-00000001";
 const path = base + "/threads/" + id;
 const confirm = "納品案を確認";
 const checking = "納品案を確認中…";
-const approve = "main に納品して枝を消す";
+const approve = "main への取り込みを承認";
 const plan: DeliveryPlan = {
   id: "759ad1375a8c1556",
   repo: "/work/project",
@@ -196,7 +197,7 @@ for (const width of [360, 390, 1440]) {
         entry === "long diff bottom" || (entry === "decisions" && width === 360)
           ? "release/" + "mobile-review-".repeat(8)
           : "main";
-      const approvalLabel = target + " に納品して枝を消す";
+      const approvalLabel = target + " への取り込みを承認";
       const challenge = Promise.withResolvers<void>();
       const refreshed = Promise.withResolvers<void>();
       let requests = 0;
@@ -292,7 +293,7 @@ for (const width of [360, 390, 1440]) {
         await expect(details).toBeVisible();
         const fullText = area.locator("pre.delivery-plan, pre.decision-plan, .plan-raw pre");
         expect(await fullText.textContent()).toBe(
-          describePlan({ ...plan, target, defaultBranch: target }),
+          describeWebPlan({ ...plan, target, defaultBranch: target }),
         );
         const detailRect = await rect(details);
         expect(detailRect.y).toBeGreaterThanOrEqual(before.y + before.height);

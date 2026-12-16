@@ -97,7 +97,7 @@ for (const width of [1440, 390])
     if (width === 390) await page.getByRole("tab", { name: /スレッド一覧/ }).click();
     const entry = page.getByRole("button", { name: /記憶管理/ });
     await entry.click();
-    const drawer = page.getByRole("dialog", { name: "記憶と棚" });
+    const drawer = page.getByRole("dialog", { name: "記憶とファイル" });
     const button = (name: string) => drawer.getByRole("button", { name, exact: true });
     async function capture(name: string) {
       expect(
@@ -130,7 +130,7 @@ for (const width of [1440, 390])
     await button("passkey で削除").click();
     await expect(button("削除中…")).toBeDisabled();
     release();
-    await expect(drawer.getByText("まだ記録された記憶はありません。")).toBeVisible();
+    await expect(drawer.getByText("このプロジェクトにはまだ記憶がありません。")).toBeVisible();
     await expect(drawer.getByRole("tab", { name: /記憶.*0/ })).toBeVisible();
     await button("閉じる").click();
     await expect(drawer).toBeHidden();
