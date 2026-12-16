@@ -72,6 +72,41 @@ test("work that read outside sources is not held for the check it gets after app
     reason: "外部資料を参照したため、納品案の承認後にホストで検査します",
   });
   assert.equal(unprepared([skipped], view(thread, { directTainted: true }), verify), null);
+  // Before the hub has written its skip record too, and with an older check on the branch.
+  const old = started(thread, OLD);
+  assert.equal(unprepared([old], view(thread, { directTainted: true }), verify), null);
+  assert.equal(unprepared([], view(thread, { directTainted: true }), verify), null);
+});
+
+test("a check that takes screenshots counts once its picture is on the shelf", () => {
+  const thread = "t-77777777";
+  const shots = { verify: { command: ["true"], screenshot: true } } as unknown as ProjectConfig;
+  const run = started(thread, HEAD, {
+    commandKey: JSON.stringify({ command: ["true"], screenshot: true }),
+  });
+  const pass = event({ kind: "verify.finished", about: thread, started: run.seq, ok: true });
+  assert.equal(unprepared([run, pass], view(thread), shots), "検査の画像が棚にありません");
+  const put = event({
+    kind: "file.put",
+    thread,
+    path: thread + "/verify-" + run.seq + ".png",
+    started: run.seq,
+    commit: HEAD,
+  });
+  assert.equal(unprepared([run, pass, put], view(thread), shots), null);
+  // A picture from an earlier check does not stand for this one.
+  const before = started(thread, OLD, {
+    commandKey: JSON.stringify({ command: ["true"], screenshot: true }),
+  });
+  const oldPut = event({ kind: "file.put", thread, path: "x.png", started: before.seq });
+  const again = started(thread, HEAD, {
+    commandKey: JSON.stringify({ command: ["true"], screenshot: true }),
+  });
+  const passed = event({ kind: "verify.finished", about: thread, started: again.seq, ok: true });
+  assert.equal(
+    unprepared([before, oldPut, again, passed], view(thread), shots),
+    "検査の画像が棚にありません",
+  );
 });
 
 test("held work waits for its independent check before it reaches the person", () => {
@@ -159,15 +194,51 @@ test("approved deliveries go in the order that leaves the least to redo", () => 
     orderApprovals([a, b, c], [a, b, c], views, changed).map((e) => e.thread),
     ["t-bbbbbbbb", "t-cccccccc", "t-aaaaaaaa"],
   );
-  // Work another thread waits on goes first, overlap or not.
-  const waiter = view("t-dddddddd", { state: "waiting", after: ["t-aaaaaaaa"] });
+  // Work another thread waits to see delivered goes first, overlap or not.
+  const waiter = view("t-dddddddd", {
+    state: "waiting",
+    waitDelivery: true,
+    after: ["t-aaaaaaaa"],
+  });
   assert.deepEqual(
     orderApprovals([a, b, c], [a, b, c], [...views, waiter], changed).map((e) => e.thread),
     ["t-aaaaaaaa", "t-bbbbbbbb", "t-cccccccc"],
   );
-  // A finished dependant no longer waits.
-  const gone = view("t-dddddddd", { state: "done", after: ["t-aaaaaaaa"] });
-  assert.equal(orderApprovals([a, b, c], [a, b, c], [...views, gone], changed)[0], b);
+  // Dependants that need only the report, or already run, finished or reported, do not wait.
+  for (const fields of [
+    { state: "waiting" },
+    { state: "working", waitDelivery: true },
+    { state: "review_ready", waitDelivery: true },
+    { state: "done", waitDelivery: true },
+  ] as Partial<ThreadView>[]) {
+    const other = view("t-dddddddd", { ...fields, after: ["t-aaaaaaaa"] });
+    assert.equal(
+      orderApprovals([a, b, c], [a, b, c], [...views, other], changed)[0],
+      b,
+      JSON.stringify(fields),
+    );
+  }
+  // b waits to see delivered goes ahead of a that only names a reporting dependant.
+  const reporting = view("t-eeeeeeee", { state: "review_ready", after: ["t-aaaaaaaa"] });
+  const blocked = view("t-ffffffff", {
+    state: "waiting",
+    waitDelivery: true,
+    after: ["t-bbbbbbbb"],
+  });
+  assert.equal(
+    orderApprovals([a, b, c], [a, b, c], [...views, reporting, blocked], changed)[0],
+    b,
+  );
+  // Overlaps count only within one destination: a to another branch overlaps nothing here.
+  const elsewhere = event({
+    kind: "delivery.approved",
+    thread: "t-aaaaaaaa",
+    plan: { ...plan("t-aaaaaaaa"), target: "release" },
+  });
+  assert.deepEqual(
+    orderApprovals([elsewhere, b, c], [elsewhere, b, c], views, changed).map((e) => e.thread),
+    ["t-aaaaaaaa", "t-bbbbbbbb", "t-cccccccc"],
+  );
   // An approval under way keeps its place.
   const moving = event({ kind: "delivery.progress", thread: "t-aaaaaaaa", stage: "checks" });
   assert.equal(orderApprovals([a, b, c, moving], [a, b, c], views, changed)[0], a);

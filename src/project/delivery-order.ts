@@ -15,13 +15,22 @@ export function startedApproval(events: Event[], approval: Event): boolean {
   );
 }
 
-// Threads still to run or finish that name this one in after.
+// Deliveries to one destination go one at a time; only these can make each other sync again.
+export function destinationOf(plan: DeliveryPlan): string {
+  return JSON.stringify([
+    plan.intermediate ? plan.repo : (plan.remoteId ?? plan.repo),
+    plan.target,
+  ]);
+}
+
+// Threads not yet started that wait for this one's delivery, not only its report
+// (waitingDependencies in diagnostics.ts): the others already run or start without it.
 export function waitersOf(views: ThreadView[], thread: string): number {
   return views.filter(
     (view) =>
       view.thread !== thread &&
-      view.state !== "done" &&
-      view.state !== "failed" &&
+      view.state === "waiting" &&
+      view.waitDelivery === true &&
       view.after.includes(thread),
   ).length;
 }
@@ -42,8 +51,10 @@ export function orderApprovals(
     const mine = files.get(approval);
     if (!mine) return 0;
     const set = new Set(mine);
+    const destination = destinationOf(approval.plan as DeliveryPlan);
     return rest.filter((other) => {
       if (other === approval) return false;
+      if (destinationOf(other.plan as DeliveryPlan) !== destination) return false;
       const theirs = files.get(other);
       return !!theirs && theirs.some((path) => set.has(path));
     }).length;
