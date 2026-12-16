@@ -1,6 +1,7 @@
 // Pictures for verify-shot.ts: neighbouring status lines in the coordinator's conversation fold
 // to one line, so the replies between them stay in view. Opened, the runs list every line, which
-// is also how the conversation looked before they folded.
+// is also how the conversation looked before they folded. The last turn answered without a reply:
+// its words keep one folded line.
 // Fixture data only; whoever runs it owns the browser and decides where the PNG goes.
 import { expect, type Browser, type Page } from "@playwright/test";
 import {
@@ -19,6 +20,7 @@ export const replies = [
   "絞り込みの保存と通知の並びを、別々のスレッドに任せました。",
   "通知の並びは取り込みまで終わりました。絞り込みの保存は検査で 1 件落ちたため、直しを頼んでいます。",
 ] as const;
+export const aside = "承知しました。文字の大きさは、取り込みの後で確かめます。";
 const filter = { ...thread("t-7c31d0a2", "一覧の絞り込みを保存する", "working"), createdSeq: 3 };
 const order = { ...thread("t-2b90e1f4", "通知の画面の並びを直す", "done"), createdSeq: 5 };
 const words = { ...thread("t-5d18c6b7", "設定の画面の言葉をそろえる", "done"), createdSeq: 11 };
@@ -55,6 +57,8 @@ export async function openConversation(page: Page, path = "") {
     event(17, "reply", { text: replies[1] }),
     report(18, words.thread, "done"),
     check(19, filter.thread, true),
+    event(20, "message", { origin: "human", text: "通知の文字の大きさも見ておいてください。" }),
+    event(21, "turn.finished", { origin: "hub", turn: 1 }),
   ];
   await serveWorkspace(page, {
     "/api/system": { staticHash, web: service, hub: service },
@@ -69,7 +73,7 @@ export async function openConversation(page: Page, path = "") {
       replies: [],
       coordinator: { agent: "codex", model: null, effort: null },
     },
-    [base + "/threads/coord"]: response(coord, events),
+    [base + "/threads/coord"]: { ...response(coord, events), asides: { 21: aside } },
   });
   await page.goto(workspace + path);
   const pane = page.locator(".pane-main");

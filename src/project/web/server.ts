@@ -3,6 +3,7 @@ import { recordTaintClear, taintClearReason, taintToClear } from "../taint-clear
 import { webUpgrade } from "./upgrade.ts";
 import { controlQueue, queueAction } from "../reroute.ts";
 import { changeMessage } from "../queue-control.ts";
+import { turnAsides } from "./asides.ts";
 import { changedMessages, detailOnly, watchQueue } from "./queue.ts";
 // casm web: the person's window onto the projects on this machine, served on 127.0.0.1 behind
 // Tailscale Serve. Reads go through the same functions as inbox and thread read; the person's
@@ -166,6 +167,7 @@ function historyPage(
   all: ReturnType<typeof readEvents>,
   thread: string,
   query: URLSearchParams,
+  lookup: ReturnType<typeof recordLookup>,
 ) {
   const rows = threadEvents(all, thread);
   const raw = eventPage(
@@ -174,10 +176,12 @@ function historyPage(
       : rows.filter((e) => !projection.index.withdrawn.has(e.seq) && !detailOnly(e)),
     query,
   );
+  const asides = turnAsides(raw.events, rows, lookup);
   const page = {
     ...raw,
     events: raw.events.map((e) => (e.kind === "message" ? projection.message(e) : e)),
     cursor: all.at(-1)?.seq ?? 0,
+    ...(Object.keys(asides).length > 0 && { asides }),
     ...(query.has("afterSeq") && {
       queueUpdates: changedMessages(all, Number(query.get("afterSeq")), projection.index)
         .filter((e) => e.thread === thread)
@@ -860,11 +864,13 @@ export async function createWebHandler(
       run: ([name, thread], { query }) => {
         const p = project(name!);
         const all = readEvents(dir, p);
+        const lookup = recordLookup(dir);
         return historyPage(
-          projectMessages(dir, p, all, recordLookup(dir)),
+          projectMessages(dir, p, all, lookup),
           all,
           checkThread(thread!),
           query,
+          lookup,
         );
       },
     },
@@ -875,12 +881,13 @@ export async function createWebHandler(
         const p = project(name!);
         checkThread(thread!);
         const all = readEvents(dir, p);
-        const projection = projectMessages(dir, p, all, recordLookup(dir));
+        const lookup = recordLookup(dir);
+        const projection = projectMessages(dir, p, all, lookup);
         const view = projection.messages(projection.view(thread!));
         if (thread !== COORD && view.createdSeq === null) throw new NotFound(thread);
         return {
           view,
-          ...historyPage(projection, all, thread!, query),
+          ...historyPage(projection, all, thread!, query, lookup),
           ...(query.size > 0 &&
             view.state === "done" && {
               closedVerdict: String(

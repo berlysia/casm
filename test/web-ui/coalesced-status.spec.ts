@@ -1,7 +1,7 @@
 // CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 import { expect, test } from "@playwright/test";
 import { eventPage } from "../../src/project/web/history.ts";
-import { openConversation, replies, widths } from "./coalesced-status-scenes.ts";
+import { aside, openConversation, replies, widths } from "./coalesced-status-scenes.ts";
 import { event, response, thread } from "./shot-fixture.ts";
 
 for (const width of widths) {
@@ -13,7 +13,7 @@ for (const width of widths) {
     const toggles = pane.locator(".status-run-toggle");
     const folded = toggles.nth(2);
     await expect(folded).toHaveAttribute("aria-expanded", "false");
-    await expect(folded).toContainText("状態の変化 4 件");
+    await expect(folded).toContainText("経過 4 件");
     for (const count of ["失敗 1", "確認待ち 1", "完了 1", "通過 1"])
       await expect(folded).toContainText(count);
     // The replies, the refused instruction and a status line on its own keep their rows.
@@ -30,6 +30,13 @@ for (const width of widths) {
     await expect(pane.locator('[data-seq="19"]')).toHaveCount(0);
     await folded.click();
     await expect(pane.locator('[data-seq="16"]')).toHaveCount(0);
+
+    // Words that were no reply keep one folded line that says so.
+    const note = pane.locator('[data-seq="21"] details');
+    await expect(note.locator("summary")).toContainText("調整役の返信ではない発言");
+    await expect(note.getByText(aside)).toBeHidden();
+    await note.locator("summary").click();
+    await expect(note.getByText(aside)).toBeVisible();
 
     await pane.getByRole("checkbox", { name: "詳細ログを表示" }).check();
     await expect(toggles).toHaveCount(0);
@@ -66,5 +73,5 @@ test("a newest page of status lines still opens with the last reply", async ({ p
   const pane = page.locator(".pane-main");
   await expect(pane.getByText("検査の結果を待っています。")).toBeInViewport();
   // 80 results and the three threads of the fixture.
-  await expect(pane.locator(".status-run-toggle").last()).toContainText("状態の変化 83 件");
+  await expect(pane.locator(".status-run-toggle").last()).toContainText("経過 83 件");
 });

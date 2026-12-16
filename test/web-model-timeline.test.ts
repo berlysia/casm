@@ -949,6 +949,35 @@ test("neighbouring status lines share a block; replies, cards and notices that n
   assert.deepEqual(statusRuns([]), []);
 });
 
+test("words outside a reply fold to one line at the end of their turn, in either conversation", () => {
+  const events = [
+    event(1, "message", { origin: "human", text: "進み具合は？" }),
+    event(2, "turn.finished", { turn: 1 }),
+    event(3, "turn.finished", { turn: 2 }),
+  ];
+  const asides = { 2: "確認して返事します。" };
+  const coord = view({ thread: "coord", role: "coordinator" });
+  const both = [
+    ["調整役", coordinatorTimeline({ threads: [] }, { view: coord, events, asides })],
+    ["スレッド（codex）", threadTimeline({ view: view(), events, asides })],
+  ] as const;
+  for (const [who, { items }] of both) {
+    assert.deepEqual(items.slice(1), [
+      { kind: "aside", seq: 2, at, summary: who + "の返信ではない発言", text: asides[2] },
+    ]);
+  }
+  const report = event(4, "report", { about: "worker", state: "done" });
+  const { items } = coordinatorTimeline(
+    { threads: [] },
+    { view: coord, events: [...events, report], asides },
+  );
+  const run = statusRuns(items)[1]!;
+  assert.deepEqual(
+    runCounts(run).map((c) => `${c.label} ${c.count}`),
+    ["完了 1", "返信以外の発言 1"],
+  );
+});
+
 test("a thread's saved files and diff notice keep their own rows between status lines", () => {
   const { items } = threadTimeline({
     view: view(),

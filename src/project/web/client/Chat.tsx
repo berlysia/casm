@@ -580,7 +580,7 @@ function HandoffNote({
   main,
   permalink,
 }: {
-  item: Extract<ConversationItem, { kind: "handoff" }>;
+  item: Extract<ConversationItem, { kind: "handoff" | "aside" }>;
   main: boolean;
   permalink?: ReactNode;
 }) {
@@ -662,6 +662,7 @@ function Row({
         </details>
       );
     case "handoff":
+    case "aside":
       return <HandoffNote item={item} main={main} permalink={permalink} />;
     case "log":
       return (
@@ -720,7 +721,7 @@ function StatusRun({
     <div className="status-run" data-row={rows.join(" ")}>
       <button type="button" className="status-run-toggle" aria-expanded={open} onClick={toggle}>
         <ChevronRight className="status-run-chevron size-3" aria-hidden="true" />
-        <span className="status-run-title">状態の変化 {run.length} 件</span>
+        <span className="status-run-title">経過 {run.length} 件</span>
         <span className="status-run-counts">
           {runCounts(run).map(({ key, label, count }) => (
             <span key={key} className="status-run-count" data-status={key}>
@@ -799,7 +800,7 @@ export function Chat({
   const earlier = start < 0 ? conversation.items.length : start;
   const hasOlder = earlier > 0 || !!data.olderBefore;
   // Status lines fold to one, so a page of them shows as little as an empty one.
-  const readable = visible.some((item) => item.kind !== "divider");
+  const readable = visible.some((item) => item.kind !== "divider" && item.kind !== "aside");
   // A burst of internal events or status lines can fill the newest page. Read backwards until
   // a message is available instead of showing a chat without one.
   useEffect(() => {

@@ -102,7 +102,10 @@ type Item =
   | { kind: "brief"; text: string }
   // A note a session leaves for the next one. It is written for the agent, so the conversation
   // folds it to one line and opens the whole text on request.
-  | { kind: "handoff"; summary: string; text: string };
+  | { kind: "handoff"; summary: string; text: string }
+  // What a finished turn said outside its reply. It never reached the person as a reply, so it
+  // folds to a line that says so; while the turn runs, nothing of it shows.
+  | { kind: "aside"; summary: string; text: string };
 
 export type ConversationItem = Item & { seq: number; at: string | null };
 export type Conversation = {
@@ -268,6 +271,17 @@ function handoffItem(event: Event, who: string): ConversationItem {
     summary: who + HANDOFF_SUFFIX,
     text: String(event.text ?? ""),
   };
+}
+
+function asideItem(
+  event: Event,
+  who: string,
+  asides: ThreadResponse["asides"],
+): ConversationItem[] {
+  const text = event.kind === "turn.finished" && asides?.[event.seq];
+  return text
+    ? [{ kind: "aside", seq: event.seq, at: event.at, summary: who + "の返信ではない発言", text }]
+    : [];
 }
 
 function cardItem(card: Card, owner: CardOwner): ConversationItem {
@@ -604,10 +618,11 @@ function coordinatorEvent(
   return INTERNAL_EVENTS.has(event.kind) ? logItem(event) : notice(event);
 }
 
-// A line that only says where a thread or its check stands. What may need a person stays out:
+// A line that only says where a thread or its check stands, or folds words that were no reply. What may need a person stays out:
 // a notice with its own button, a request still waiting to start, and a failure or pause that
 // names no thread (the coordinator's own, a refused instruction, a red CI run).
 function isStatusLine(item: ConversationItem): boolean {
+  if (item.kind === "aside") return true;
   if (item.kind !== "divider") return false;
   const { action, tone } = item;
   if (action?.kind === "thread") return true;
@@ -641,10 +656,12 @@ const RUN_LABELS = {
   ok: "通過",
   created: "作成",
   requested: "作成依頼",
+  aside: "返信以外の発言",
 } as const;
 export type RunCount = { key: keyof typeof RUN_LABELS; label: string; count: number };
 
 function runKey(item: ConversationItem): RunCount["key"] {
+  if (item.kind === "aside") return "aside";
   if (item.kind !== "divider" || item.action?.kind === "thread-request") return "requested";
   switch (item.tone) {
     case null:
@@ -684,7 +701,7 @@ function conversation(
 
 export function coordinatorTimeline(
   inbox: Pick<InboxResponse, "threads" | "approvalThreads">,
-  { view, events }: Pick<ThreadResponse, "view" | "events">,
+  { view, events, asides }: Pick<ThreadResponse, "view" | "events" | "asides">,
   showDetail = false,
   diagnostic?: Pick<DiagnosticsResponse["coordinator"], "pendingRequests" | "block">,
 ): Conversation & { waitingCards: Card[]; waitingDeliveries: string[] } {
@@ -712,6 +729,7 @@ export function coordinatorTimeline(
       diagnostic?.block,
     );
     if (item) items.push(item);
+    items.push(...asideItem(event, "調整役", asides));
   }
 
   for (const owner of inbox.threads) {
@@ -773,13 +791,15 @@ export function coordinatorTimeline(
   return { ...conversation(items, view, showDetail), waitingCards, waitingDeliveries };
 }
 
+const threadName = (view: ThreadView) => (view.agent ? `スレッド（${view.agent}）` : "スレッド");
+
 function threadEvent(
   event: Event,
   view: ThreadResponse["view"],
   cards: ReadonlyMap<string, Card>,
   pending: ReadonlySet<number>,
 ): ConversationItem[] {
-  const agentName = view.agent ? `スレッド（${view.agent}）` : "スレッド";
+  const agentName = threadName(view);
   switch (event.kind) {
     case "preview.requested":
       return [divider(event, "画面の撮影を依頼しました")];
@@ -875,14 +895,15 @@ function threadEvent(
 }
 
 export function threadTimeline(
-  { view, events }: Pick<ThreadResponse, "view" | "events">,
+  { view, events, asides }: Pick<ThreadResponse, "view" | "events" | "asides">,
   showDetail = false,
 ): Conversation {
   const pending = new Set((view.undelivered ?? []).map((e) => e.seq));
   for (const notice of view.notices ?? []) pending.add(notice.seq);
   const cards = new Map((view.cards ?? []).map((card) => [card.card, card]));
-  const items = listed(events).flatMap((e) =>
-    threadEvent(e, view, cards, pending),
-  );
+  const items = listed(events).flatMap((e) => [
+    ...threadEvent(e, view, cards, pending),
+    ...asideItem(e, threadName(view), asides),
+  ]);
   return conversation(items, view, showDetail);
 }
