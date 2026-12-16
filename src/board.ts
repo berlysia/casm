@@ -187,16 +187,366 @@ export function boardRoot(env: NodeJS.ProcessEnv): string {
   const base = env.XDG_DATA_HOME?.trim() || join(env.HOME || homedir(), ".local", "share");
   return join(base, "agent-board");
 }
-// First word of each simple command, skipping X=y assignments and `env`. Quoted strings and
-// $(...) are not parsed; this mirrors the stage-1 taint hook's coarse check.
+// First word of each simple command that the shell would run, skipping X=y assignments and
+// wrappers such as `env`. Text the shell only passes along (quoted words, the body of
+// `cat > f <<EOF`) is not a command; text it runs is: $( ), backquotes, `bash -c '…'`, `eval …`,
+// and a heredoc or here-string fed to a shell. A command it cannot read falls back to the coarse
+// split, plus any network command named anywhere in it, so an unreadable command still marks.
 export function commandHeads(command: string): string[] {
-  const heads: string[] = [];
+  return shellCommands(command).map((words) => words[0]!);
+}
+function coarseCommands(command: string): string[][] {
+  const found: string[][] = [];
   for (const part of command.split(/\|\||&&|[;|&\n]/)) {
     const words = part.trim().split(/\s+/).filter(Boolean);
-    const head = words.find((word) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word) && word !== "env");
-    if (head !== undefined) heads.push(basename(head.replace(/^["'(]+|["')]+$/g, "")));
+    const at = words.findIndex((word) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word) && word !== "env");
+    if (at < 0) continue;
+    const rest = words.slice(at).map((word) => word.replace(/^["'(]+|["')]+$/g, ""));
+    found.push([basename(rest[0]!), ...rest.slice(1)]);
   }
-  return heads;
+  return found;
+}
+const NAMED = /(?<![\w.-])(curl|wget|gh)(?![\w-])/g;
+// Simple commands as [head, ...arguments], unquoted. See commandHeads.
+function shellCommands(command: string): string[][] {
+  const parsed = parseShell(command);
+  if (parsed !== null) return parsed;
+  const found = coarseCommands(command);
+  const heads = new Set(found.map((words) => words[0]));
+  for (const [, name] of command.matchAll(NAMED))
+    if (!heads.has(name!)) {
+      heads.add(name!);
+      found.push([name!, UNREADABLE]);
+    }
+  return found;
+}
+// Stands in for the arguments of a network command named in a command casm could not read.
+const UNREADABLE = "\u0000unreadable";
+const UNREADABLE_NOTE = "（書き方を読み取れないため、名前が出てくることで数えた）";
+
+// A small reader for the shell syntax agents write. It does not run or expand anything; it only
+// finds which words the shell would run as commands. null means it could not read the command.
+type ShellWord = { text: string; dynamic: boolean };
+type SimpleCommand = { words: ShellWord[]; stdin: ShellWord[] };
+const SHELL_DEPTH = 8;
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash"]);
+const SKIPPED = new Set(["{", "}", "!", "if", "then", "else", "elif", "while", "until", "do"]);
+// Wrappers that run their arguments as a command, and their options that take a value.
+// `query`: options with which the wrapper only looks the name up; `split`: options that make it
+// split a string into a command, which casm does not read.
+const WRAPPERS: Record<
+  string,
+  { value: Set<string>; skip?: number; query?: Set<string>; split?: Set<string> }
+> = {
+  env: {
+    value: new Set(["-u", "-C", "--unset", "--chdir"]),
+    split: new Set(["-S", "--split-string"]),
+  },
+  command: { value: new Set(), query: new Set(["-v", "-V"]) },
+  builtin: { value: new Set() },
+  exec: { value: new Set(["-a"]) },
+  nohup: { value: new Set() },
+  time: { value: new Set(["-f", "-o"]) },
+  nice: { value: new Set(["-n"]) },
+  sudo: { value: new Set(["-u", "-g", "-C", "-h", "-p", "-U"]) },
+  timeout: { value: new Set(["-s", "-k", "--signal", "--kill-after"]), skip: 1 },
+  xargs: { value: new Set(["-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a"]) },
+};
+class Unreadable extends Error {}
+
+function parseShell(command: string): string[][] | null {
+  try {
+    const found: string[][] = [];
+    resolve(scanShell(command, 0), 0, found);
+    return found;
+  } catch (error) {
+    if (error instanceof Unreadable) return null;
+    throw error;
+  }
+}
+function scanShell(source: string, depth: number): SimpleCommand[] {
+  if (depth > SHELL_DEPTH) throw new Unreadable();
+  const out: SimpleCommand[] = [];
+  const end = new ShellScanner(source, depth, out).run(0, null);
+  if (end !== source.length) throw new Unreadable();
+  return out;
+}
+// Turns scanned simple commands into what runs: wrappers dropped, `sh -c`, `eval` and a shell's
+// stdin read again as commands.
+function resolve(commands: SimpleCommand[], depth: number, found: string[][]): void {
+  if (depth > SHELL_DEPTH) throw new Unreadable();
+  for (const command of commands) {
+    const words = command.words;
+    let at = 0;
+    for (;;) {
+      const word = words[at];
+      if (word === undefined) break;
+      if (!word.dynamic && /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=/.test(word.text)) at++;
+      else if (!word.dynamic && SKIPPED.has(word.text)) at++;
+      else if (!word.dynamic && Object.hasOwn(WRAPPERS, basename(word.text))) {
+        const wrapper = WRAPPERS[basename(word.text)]!;
+        at++;
+        while (words[at]?.text.startsWith("-") && words[at]!.text !== "-") {
+          const option = words[at]!.text.split("=")[0]!;
+          if (wrapper.split?.has(option)) throw new Unreadable();
+          if (wrapper.query?.has(option)) at = words.length;
+          else at += wrapper.value.has(option) && !words[at]!.text.includes("=") ? 2 : 1;
+        }
+        at += wrapper.skip ?? 0;
+      } else break;
+    }
+    const rest = words.slice(at);
+    if (rest.length === 0) continue;
+    // A command whose name comes from an expansion cannot be judged.
+    if (rest[0]!.dynamic) throw new Unreadable();
+    const head = basename(rest[0]!.text);
+    const args = rest.slice(1);
+    found.push([head, ...args.map((word) => word.text)]);
+    if (head === "eval") resolve(scanShell(script(args), depth + 1), depth + 1, found);
+    if (!SHELLS.has(head)) continue;
+    let flags = "";
+    let i = 0;
+    for (; i < args.length; i++) {
+      const arg = args[i]!.text;
+      if (arg === "-o" || arg === "+o") i++;
+      else if (/^[-+][A-Za-z]+$/.test(arg)) flags += arg;
+      else if (arg === "--") {
+        i++;
+        break;
+      } else if (!arg.startsWith("--")) break;
+    }
+    // `sh -c 'script'` runs its argument; `sh -s` or `sh` with no file reads commands from stdin.
+    if (flags.includes("c")) {
+      const first = args[i];
+      if (first === undefined) throw new Unreadable();
+      resolve(scanShell(script([first]), depth + 1), depth + 1, found);
+    } else if (flags.includes("s") || i >= args.length)
+      for (const body of command.stdin)
+        resolve(scanShell(script([body]), depth + 1), depth + 1, found);
+  }
+}
+// Text a shell will run; text built by an expansion cannot be read ahead of time.
+function script(words: ShellWord[]): string {
+  if (words.some((word) => word.dynamic)) throw new Unreadable();
+  return words.map((word) => word.text).join(" ");
+}
+
+type Heredoc = { delimiter: string; strip: boolean; quoted: boolean; owner: SimpleCommand };
+class ShellScanner {
+  private i = 0;
+  private word: ShellWord | null = null;
+  private command: SimpleCommand = { words: [], stdin: [] };
+  private skipNext = false;
+  private hereString = false;
+  private pending: Heredoc[] = [];
+  private readonly s: string;
+  private readonly depth: number;
+  private readonly out: SimpleCommand[];
+  constructor(s: string, depth: number, out: SimpleCommand[]) {
+    this.s = s;
+    this.depth = depth;
+    this.out = out;
+  }
+
+  // Scans from `start` up to the matching `close` (or the end) and returns the index after it.
+  run(start: number, close: ")" | null): number {
+    const s = this.s;
+    let nesting = 0;
+    this.i = start;
+    while (this.i < s.length) {
+      const c = s[this.i]!;
+      const next = s[this.i + 1];
+      if (c === "#" && this.word === null) {
+        while (this.i < s.length && s[this.i] !== "\n") this.i++;
+      } else if (c === " " || c === "\t") {
+        this.endWord();
+        this.i++;
+      } else if (c === "\n") {
+        this.endCommand();
+        this.i++;
+        this.readHeredocs();
+      } else if (c === "\\") {
+        if (next === undefined) throw new Unreadable();
+        if (next !== "\n") this.append(next);
+        this.i += 2;
+      } else if (c === "'") {
+        const end = s.indexOf("'", this.i + 1);
+        if (end < 0) throw new Unreadable();
+        this.append(s.slice(this.i + 1, end));
+        this.i = end + 1;
+      } else if (c === '"') {
+        this.i = this.expansions(this.i + 1, '"');
+      } else if (c === "`" || c === "$") {
+        this.i = this.expansion(this.i);
+      } else if ((c === "<" || c === ">") && next === "(") {
+        // Process substitution runs its contents.
+        this.i = this.substitute(this.i + 2);
+      } else if (c === "<" && next === "<") {
+        this.endWord();
+        if (s[this.i + 2] === "<") {
+          this.i += 3;
+          this.hereString = true;
+        } else this.heredoc();
+      } else if (c === "<" || c === ">" || (c === "&" && next === ">")) {
+        // A redirection: drop an fd number written right before it, and the target after it.
+        if (this.word !== null && /^\d+$/.test(this.word.text) && !this.word.dynamic)
+          this.word = null;
+        this.endWord();
+        this.i++;
+        while (s[this.i] === ">" || s[this.i] === "&" || s[this.i] === "|") this.i++;
+        this.skipNext = true;
+      } else if (c === "(") {
+        nesting++;
+        this.endCommand();
+        this.i++;
+      } else if (c === ")") {
+        this.endCommand();
+        this.i++;
+        if (nesting === 0 && close === ")") return this.finish(this.i);
+        nesting--;
+      } else if (c === ";" || c === "&" || c === "|") {
+        this.endCommand();
+        this.i++;
+      } else {
+        this.append(c);
+        this.i++;
+      }
+    }
+    if (close !== null) throw new Unreadable();
+    return this.finish(this.i);
+  }
+  private finish(at: number): number {
+    this.endCommand();
+    if (this.pending.length > 0) throw new Unreadable();
+    return at;
+  }
+  private append(text: string, dynamic = false): void {
+    if (this.word === null) this.word = { text: "", dynamic: false };
+    this.word.text += text;
+    if (dynamic) this.word.dynamic = true;
+  }
+  private endWord(): void {
+    const word = this.word;
+    this.word = null;
+    if (word === null) return;
+    if (this.skipNext) this.skipNext = false;
+    else if (this.hereString) {
+      this.hereString = false;
+      this.command.stdin.push(word);
+    } else this.command.words.push(word);
+  }
+  private endCommand(): void {
+    this.endWord();
+    if (this.skipNext || this.hereString) throw new Unreadable();
+    const command = this.command;
+    if (command.words.length > 0 || this.pending.some((doc) => doc.owner === command))
+      this.out.push(command);
+    this.command = { words: [], stdin: [] };
+  }
+  // `<<` or `<<-` and its delimiter; the body is read after the end of the line.
+  private heredoc(): void {
+    const s = this.s;
+    this.i += 2;
+    const strip = s[this.i] === "-";
+    if (strip) this.i++;
+    while (s[this.i] === " " || s[this.i] === "\t") this.i++;
+    let raw = "";
+    while (this.i < s.length && !/[\s;&|<>()]/.test(s[this.i]!)) raw += s[this.i++];
+    const delimiter = raw.replace(/["'\\]/g, "");
+    if (delimiter === "" || /[$`]/.test(delimiter)) throw new Unreadable();
+    this.pending.push({ delimiter, strip, quoted: raw !== delimiter, owner: this.command });
+  }
+  private readHeredocs(): void {
+    const s = this.s;
+    for (const doc of this.pending.splice(0)) {
+      const lines: string[] = [];
+      for (;;) {
+        if (this.i >= s.length) throw new Unreadable();
+        const end = s.indexOf("\n", this.i);
+        const line = s.slice(this.i, end < 0 ? s.length : end);
+        this.i = end < 0 ? s.length : end + 1;
+        const body = doc.strip ? line.replace(/^\t+/, "") : line;
+        if (body === doc.delimiter) break;
+        lines.push(body);
+      }
+      const text = lines.join("\n");
+      // An unquoted delimiter expands $( ) and backquotes in the body, which runs them.
+      if (!doc.quoted) new ShellScanner(text, this.depth, this.out).expansions(0, null);
+      doc.owner.stdin.push({ text, dynamic: !doc.quoted && /[$`]/.test(text) });
+    }
+  }
+  // Double-quoted text (close '"') or a heredoc body (close null): only expansions run.
+  expansions(start: number, close: '"' | null): number {
+    const s = this.s;
+    this.i = start;
+    this.append("");
+    while (this.i < s.length) {
+      const c = s[this.i]!;
+      if (c === close) return this.i + 1;
+      if (c === "\\") {
+        if (this.i + 1 >= s.length) throw new Unreadable();
+        this.append(s[this.i + 1]!);
+        this.i += 2;
+      } else if (c === "`" || c === "$") this.i = this.expansion(this.i);
+      else {
+        this.append(c);
+        this.i++;
+      }
+    }
+    if (close !== null) throw new Unreadable();
+    return this.i;
+  }
+  // At `$` or a backquote: $( ), $(( )), ${ }, $'…', $name or `…`. Returns the index after it.
+  private expansion(at: number): number {
+    const s = this.s;
+    const next = s[at + 1];
+    if (s[at] === "`") {
+      let inner = "";
+      let i = at + 1;
+      for (; i < s.length && s[i] !== "`"; i++) {
+        if (s[i] === "\\" && /[`$\\]/.test(s[i + 1] ?? "")) i++;
+        inner += s[i] ?? "";
+      }
+      if (i >= s.length) throw new Unreadable();
+      this.out.push(...scanShell(inner, this.depth + 1));
+      this.append("", true);
+      return i + 1;
+    }
+    if (next === "(") return this.substitute(at + 2);
+    if (next === "'") {
+      let i = at + 2;
+      for (; i < s.length && s[i] !== "'"; i++) if (s[i] === "\\") i++;
+      if (i >= s.length) throw new Unreadable();
+      this.append(s.slice(at + 2, i));
+      return i + 1;
+    }
+    if (next === "{") {
+      let depth = 1;
+      let i = at + 2;
+      for (; i < s.length && depth > 0; i++)
+        if (s[i] === "{") depth++;
+        else if (s[i] === "}") depth--;
+      if (depth > 0) throw new Unreadable();
+      new ShellScanner(s.slice(at + 2, i - 1), this.depth, this.out).expansions(0, null);
+      this.append("", true);
+      return i;
+    }
+    const name = /^(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-])/.exec(s.slice(at + 1));
+    if (name === null) {
+      this.append("$");
+      return at + 1;
+    }
+    this.append("", true);
+    return at + 1 + name[0].length;
+  }
+  // The commands inside $( ) or <( ); `start` is just after the open paren.
+  private substitute(start: number): number {
+    const inner = new ShellScanner(this.s, this.depth + 1, this.out);
+    if (this.depth + 1 > SHELL_DEPTH) throw new Unreadable();
+    const end = inner.run(start, ")");
+    this.append("", true);
+    return end;
+  }
 }
 function readsOutside(name: string): boolean {
   return (
@@ -242,8 +592,9 @@ function hostOf(text: unknown): string | null {
 }
 // One network simple command, shown without its arguments: `gh run list …`, `curl …`.
 function networkCall(words: string[]): { call: string; targets: string[] } {
-  const head = basename(words[0]!.replace(/^["'(]+|["')]+$/g, ""));
-  const rest = words.slice(1).map((word) => word.replace(/^["'(]+|["')]+$/g, ""));
+  const head = words[0]!;
+  const rest = words.slice(1);
+  if (rest[0] === UNREADABLE) return { call: head + UNREADABLE_NOTE, targets: [] };
   const shown = [head];
   if (head === "gh")
     for (const word of rest) {
@@ -257,13 +608,9 @@ function networkCall(words: string[]): { call: string; targets: string[] } {
 function networkCalls(command: string): { calls: string[]; targets: string[] } {
   const calls: string[] = [];
   const targets: string[] = [];
-  for (const part of command.split(/\|\||&&|[;|&\n]/)) {
-    const words = part.trim().split(/\s+/).filter(Boolean);
-    const at = words.findIndex((word) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word) && word !== "env");
-    if (at < 0) continue;
-    const head = basename(words[at]!.replace(/^["'(]+|["')]+$/g, ""));
-    if (!NETWORK_COMMANDS.has(head)) continue;
-    const found = networkCall(words.slice(at));
+  for (const words of shellCommands(command)) {
+    if (!NETWORK_COMMANDS.has(words[0]!)) continue;
+    const found = networkCall(words);
     calls.push(found.call);
     targets.push(...found.targets);
   }
@@ -314,8 +661,9 @@ export function taintingCalls(event: OutputEvent, at = new Date().toISOString())
     }
     const input = use.input as { command?: unknown } | null;
     if (use.name !== "Bash" || typeof input?.command !== "string") continue;
-    if (!commandHeads(input.command).some((head) => NETWORK_COMMANDS.has(head))) continue;
-    found.push({ at, tool: "Bash", ...networkCalls(input.command), outcome: "unknown", ...id });
+    const network = networkCalls(input.command);
+    if (network.calls.length === 0) continue;
+    found.push({ at, tool: "Bash", ...network, outcome: "unknown", ...id });
   }
   return found;
 }
