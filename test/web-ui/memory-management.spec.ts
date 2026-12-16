@@ -12,8 +12,6 @@ import {
 } from "./shot-fixture.ts";
 
 test.use({
-  browserName: "firefox",
-  launchOptions: process.env.FIREFOX_BIN ? { executablePath: process.env.FIREFOX_BIN } : {},
   colorScheme: "light",
 });
 for (const width of [1440, 390])

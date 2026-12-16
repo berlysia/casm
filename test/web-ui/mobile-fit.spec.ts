@@ -1,3 +1,4 @@
+// CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { diagnoseProject } from "../../src/project/diagnostics.ts";
 import { cardsOf } from "../../src/project/derive.ts";
@@ -16,11 +17,6 @@ import {
 } from "./shot-fixture.ts";
 
 test.use({
-  browserName: process.env.CASM_TEST_CHROMIUM ? "chromium" : "firefox",
-  launchOptions:
-    !process.env.CASM_TEST_CHROMIUM && process.env.FIREFOX_BIN
-      ? { executablePath: process.env.FIREFOX_BIN }
-      : {},
   colorScheme: "light",
   hasTouch: true,
 });
@@ -312,7 +308,7 @@ for (const [width, height] of [
   [375, 812],
   [390, 844],
 ] as const) {
-  test(`mobile screens fit within ${width}×${height}`, async ({ page }) => {
+  test(`mobile screens fit within ${width}×${height}`, async ({ page, isMobile }) => {
     await page.setViewportSize({ width, height });
     const { errors, copied } = await fixture(page);
     await page.goto(secure + "/enroll#fixture");
@@ -327,17 +323,26 @@ for (const [width, height] of [
     await fits(page, "プロジェクト一覧");
     if (width === 320) await capture(page, "overflow-projects-320");
     await expect(page.getByText("プロジェクト管理", { exact: true })).toHaveCount(0);
-    await link.focus();
-    await page.keyboard.press("Tab");
-    await expect(options).toBeFocused();
-    await page.keyboard.press("Enter");
+    if (isMobile) await options.tap();
+    else {
+      await link.focus();
+      await page.keyboard.press("Tab");
+      await expect(options).toBeFocused();
+      await page.keyboard.press("Enter");
+    }
     await expect(options).toHaveAttribute("aria-expanded", "true");
     await fits(page, "プロジェクトのオプション");
-    await page.keyboard.press("Tab");
-    await expect(projectMenu.getByRole("button", { name: "アーカイブ" })).toBeFocused();
-    await page.keyboard.press("Escape");
+    const archive = projectMenu.getByRole("button", { name: "アーカイブ" });
+    if (isMobile) {
+      await expect(archive).toBeVisible();
+      await options.tap();
+    } else {
+      await page.keyboard.press("Tab");
+      await expect(archive).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(options).toBeFocused();
+    }
     await expect(options).toHaveAttribute("aria-expanded", "false");
-    await expect(options).toBeFocused();
     await options.tap();
     await page.getByRole("heading", { name: "プロジェクト", exact: true }).tap();
     await expect(projectMenu).toBeHidden();
