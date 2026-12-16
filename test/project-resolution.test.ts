@@ -287,11 +287,11 @@ test("even a same verdict cannot carry approval across sensitive conflict lines"
       "test",
     );
   };
-  const base = commit("update();\n", start);
   const thread = "t-00000001";
   const reviewer = "t-00000002";
   const event = { v: 1, at: "", thread, origin: "hub" } as const;
-  for (const [line, expected] of [
+  const mismatches: string[] = [];
+  const cases: [string, string, string?, string?, string?][] = [
     ["fs.rmSync(path);", "authority"],
     ["spawnSync(command);", "authority"],
     ["readSecret();", "authority"],
@@ -299,10 +299,39 @@ test("even a same verdict cannot carry approval across sensitive conflict lines"
     ["check(actor);", "authority"],
     ["check(event.origin);", "authority"],
     ["check(signedBy);", "authority"],
+    [
+      "opts.force = true;",
+      "authority",
+      "// " + "x".repeat(250) + "\n",
+      "fs.rmSync(dir, opts);\n",
+      "opts.recursive = false;",
+    ],
+    ["isHuman(e)", "authority"],
+    ["e.ownerId", "authority"],
+    ["inheritedFrom", "authority"],
+    ["holdForReview", "authority"],
+    ["deliveryHold", "authority"],
+    ["tainted", "authority"],
+    ["taintSource", "authority"],
+    ['mode = "auto"', "authority"],
+    ["gh pr merge", "authority"],
+    ["git merge", "authority"],
+    ["パスワード", "authority"],
+    ["トークン", "authority"],
+    ["認証", "authority"],
+    ["鍵", "authority"],
+    ["除去", "authority"],
+    ["消す", "authority"],
+    ["実行", "authority"],
+    ["外部", "authority"],
+    ["管理者", "authority"],
     ["format(original, refactor, scaleFactor);", "same"],
-  ] as const) {
-    const first = commit(line + "\n", start);
-    const head = commit(line + "\nupdate();\n", first, base);
+    ["updateLabel();", "same", "", "// " + "x".repeat(250) + "\nfs.rmSync(dir, opts);\n"],
+  ];
+  for (const [line, expected, prefix = "", suffix = "", other = "update();"] of cases) {
+    const base = commit(prefix + other + "\n" + suffix, start);
+    const first = commit(prefix + line + "\n" + suffix, start);
+    const head = commit(prefix + line + "\n" + other + "\n" + suffix, first, base);
     const comparison = assessment(
       [
         {
@@ -346,8 +375,10 @@ test("even a same verdict cannot carry approval across sensitive conflict lines"
       head,
       process.env,
     );
-    assert.equal(comparison?.reason, expected, line);
+    if (comparison?.reason !== expected)
+      mismatches.push(`${line} expected ${expected}, got ${comparison?.reason}`);
   }
+  assert.deepEqual(mismatches, []);
 });
 
 test("independent comparisons require a full head and a specific question for uncertainty", () => {

@@ -54,12 +54,12 @@ function sensitive(text: string) {
     /\brmSync|rimraf|rmtree|trash|purge|erase|wipe|truncateSync|\btruncate\b|\bdrop\b|抹消|破棄/i.test(
       text,
     ) ||
-    /spawn|child[_-]?process|\bfork\b|subprocess|\bshell\b|プロセス実行/i.test(text) ||
-    /secret|token|password|passwd|passphrase|private[_-]?key|api[_-]?key|bearer|秘密|機密|認証情報/i.test(
-      text,
-    ) ||
+    /spawn|child[_-]?process|\bfork\b|subprocess|\bshell\b/i.test(text) ||
+    /secret|token|password|passwd|passphrase|private[_-]?key|api[_-]?key|bearer/i.test(text) ||
+    /秘密|機密|パスワード|トークン|認証|鍵|除去|消す|実行|外部|管理者/.test(text) ||
+    /inherit|hold|taint|human|owner|merge|\bauto\b/i.test(text) ||
     /Actor\b/.test(text) ||
-    /\bactor|\borigin\b|\bhuman\b|\bowner\b|principal|identity|signer|signed[_-]?by|signature|assurance|\bproof\b|vouched|user[_-]?id|本人|署名者/i.test(
+    /\bactor|\borigin\b|principal|identity|signer|signed[_-]?by|signature|assurance|\bproof\b|vouched|user[_-]?id|本人|署名者/i.test(
       text,
     )
   );
@@ -140,7 +140,9 @@ export function inspectResolution(
       /^<<<<<<< [^\n]*\n([\s\S]*?)^=======\n([\s\S]*?)^>>>>>>> [^\n]*\n/gm,
     )) {
       const [block, left, right] = match;
-      if (sensitive(block!) || sensitive(marked.slice(Math.max(0, match.index - 200), match.index)))
+      const context = 200;
+      const end = match.index + block!.length;
+      if (sensitive(marked.slice(Math.max(0, match.index - context), end + context)))
         return "承認・権限・削除・外部送信に関わる可能性があります";
       if (!left || !right || /^(<<<<<<<|=======|>>>>>>>)/m.test(left + right)) return unknown;
       const prefix = marked.slice(offset, match.index);
@@ -149,7 +151,7 @@ export function inspectResolution(
       if (!sameLines(left + right, remaining.slice(0, left.length + right.length)))
         return "両方の変更をそのまま残したと確認できません";
       remaining = remaining.slice(left.length + right.length);
-      offset = match.index + block!.length;
+      offset = end;
       count++;
     }
     if (!count || remaining !== marked.slice(offset)) return unknown;
