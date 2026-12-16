@@ -406,6 +406,8 @@ function notice(event: Event): ConversationItem {
         file ? { kind: "file", path: shelf } : null,
       );
     }
+    case "memory.delete.requested":
+      return divider(event, `記憶の削除依頼　${event.topic ?? ""}`);
     case "memory.proposed":
       return divider(
         event,

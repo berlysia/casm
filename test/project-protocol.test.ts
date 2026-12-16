@@ -174,3 +174,15 @@ test("review requires a coordinator, a full head and nonempty checks", () => {
   ])
     assert.equal(read(line({ ...review, ...bad }), "coordinator").rejected.length, 1);
 });
+
+test("memory deletion is coordinator-only and temporary is an optional boolean on writes", () => {
+  const remove = { kind: "memory.delete", topic: "build", why: "完了" };
+  const write = { ...remove, kind: "memory.propose", op: "append", text: "記録" };
+  assert.deepEqual(read(line(remove), "coordinator").events, [remove]);
+  assert.equal(read(line(remove), "thread").rejected.length, 1);
+  for (const bad of [{ ...remove, topic: "../x" }, { ...remove, why: "" },
+    { ...remove, temporary: true }, { ...write, temporary: "true" }])
+    assert.equal(read(line(bad), "coordinator").rejected.length, 1);
+  for (const temporary of [true, false])
+    assert.deepEqual(read(line({ ...write, temporary }), "thread").events, [{ ...write, temporary }]);
+});

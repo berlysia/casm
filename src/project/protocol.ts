@@ -235,10 +235,18 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
     roles: ["thread", "coordinator"],
     fields: {
       topic: { type: "slug" },
+      temporary: { type: "boolean", optional: true },
       op: { type: "enum", values: ["replace", "append"] },
       text: { type: "text", min: 1, max: 4096, newline: true, bytes: true },
       why: { type: "text", min: 1, max: 300 },
       description: { type: "text", min: 1, max: 80, optional: true },
+    },
+  },
+  "memory.delete": {
+    roles: ["coordinator"],
+    fields: {
+      topic: { type: "slug" },
+      why: { type: "text", min: 1, max: 300 },
     },
   },
   "memory.accept": { roles: ["coordinator"], fields: { proposal: { type: "seq" } } },

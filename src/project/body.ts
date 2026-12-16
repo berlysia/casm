@@ -399,6 +399,12 @@ export function eventBody(
   { includeReportShelf = true }: { includeReportShelf?: boolean } = {},
 ): Rendered {
   const head = `[seq ${event.seq}]`;
+  if (event.kind === "memory.rejected")
+    return {
+      text: `${head} [casm hub] 記憶「${String(event.topic)}」の操作を受け付けませんでした。同じ要求を繰り返さないでください。\n` +
+        quote("理由: " + String(event.reason)),
+      tainted: event.tainted === true,
+    };
   if (event.kind === "preview.finished") {
     const result = event.ok ? "成功。添付画像を確認してください" : "失敗または見送り";
     return {

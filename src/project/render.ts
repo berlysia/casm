@@ -269,7 +269,7 @@ export function threadEvents(events: Event[], thread: string): Event[] {
       (e.kind === "memory.rejected" && typeof e.about === "number" && proposals.has(e.about)),
   );
 }
-function eventSummary(event: Event): string {
+function eventSummary(event: Event, deletions: Set<number>): string {
   const field = (name: string): string => {
     const value = event[name];
     return typeof value === "string" || typeof value === "number" ? line(String(value)) : "";
@@ -336,13 +336,18 @@ function eventSummary(event: Event): string {
       ]
         .filter(Boolean)
         .join("　");
+    case "memory.delete.requested":
+      return [field("topic"), field("why")].join("  ");
+    case "memory.deleted":
+      return field("topic");
     case "memory.proposed":
       return [field("topic"), field("op"), field("why"), field("text")].filter(Boolean).join("  ");
     case "memory.accepted":
     case "memory.applied":
     case "memory.rejected": {
       const proposal = field("proposal") || field("about");
-      return [field("topic"), proposal && `提案 seq ${proposal}`, field("reason")]
+      const label = deletions.has(Number(proposal)) ? "削除依頼" : "提案";
+      return [field("topic"), proposal && `${label} seq ${proposal}`, field("reason")]
         .filter(Boolean)
         .join("  ");
     }
@@ -353,6 +358,7 @@ function eventSummary(event: Event): string {
   }
 }
 export function threadText(events: Event[]): string {
+  const deletions = new Set(events.filter((e) => e.kind === "memory.delete.requested").map((e) => e.seq));
   return `${events
     .flatMap((event) => {
       const sender =
@@ -380,7 +386,7 @@ export function threadText(events: Event[]): string {
           ),
         ];
       }
-      return [`${header} ${eventSummary(event)}`.trimEnd()];
+      return [`${header} ${eventSummary(event, deletions)}`.trimEnd()];
     })
     .join("\n")}\n`;
 }
