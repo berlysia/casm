@@ -35,6 +35,14 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
     branch: "casm/2b50e680",
     delivery: automatic,
   };
+  const checked = {
+    ...thread("t-a1b362de", "検査を通過した自動取り込みの案件", "review_ready"),
+    branch: "casm/a1b362de",
+    delivery: {
+      ...manual,
+      automation: { state: "excluded" as const, reason: "最新コミットの verify が通過していません" },
+    },
+  };
   const held = {
     ...thread("t-0be1d0c3", "承認待ちの納品が main の更新で引っ込まないようにする", "review_ready"),
     branch: "casm/0be1d0c3",
@@ -53,9 +61,10 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       autonomy: { coordinatorTurns: 4, threadSendsPerDay: 10 },
     },
     [],
-    [coord, auto, held],
+    [coord, auto, checked, held],
     { running: true, ssh: null, maxConcurrent: null, activeCount: 0, activeWorkers: [] },
   );
+  diagnostics.threads[checked.thread]!.verifyState = "passed";
   diagnostics.threads[held.thread]!.verifyState = "passed";
   const pictures: string[] = [];
   for (const width of [1440, 390]) {
@@ -69,19 +78,22 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
         [base + "/memory"]: { topics: [] },
         [base + "/decisions/summary"]: { counts, cursor: 0 },
         [base + "/inbox"]: {
-          threads: [coord, auto, held],
+          threads: [coord, auto, checked, held],
+          approvalThreads: [held.thread],
           hub: service,
           replies: [],
           coordinator: { agent: "codex", model: null, effort: null },
         },
         [base + "/threads/coord"]: response(coord, []),
         [base + "/threads/" + auto.thread]: response(auto, []),
+        [base + "/threads/" + checked.thread]: response(checked, []),
         [base + "/threads/" + held.thread]: response(held, []),
       });
       await page.goto(workspace);
       const main = page.locator(".pane-main");
       const slim = main.locator(`[data-card="delivery:${auto.thread}"]`);
       const card = main.locator(`[data-card="delivery:${held.thread}"]`);
+      await expect(main.getByRole("button", { name: /承認\s*1(?!\d)/ })).toBeVisible();
       await expect(slim).toContainText("自動統合中");
       await expect(slim.getByRole("button", { name: /統合中…|納品案/ })).toHaveCount(0);
       await expect(card.getByRole("button", { name: "納品案を確認", exact: true })).toBeVisible();

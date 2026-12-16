@@ -1,4 +1,5 @@
 import { createContext, useContext, type RefObject } from "react";
+import { flushSync } from "react-dom";
 
 import type { DiagnosticsResponse, InboxResponse } from "../types.ts";
 import type { ReadingPosition } from "./ChatScroll.tsx";
@@ -50,6 +51,18 @@ export function useWorkspace() {
   const workspace = useContext(WorkspaceContext);
   if (!workspace) throw new Error("Project workspace required");
   return workspace;
+}
+
+export function focusComposer(recipient: "調整役" | "スレッド") {
+  document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${recipient}への発言"]`)?.focus();
+}
+
+export function useFocusCoordinator() {
+  const { setTab } = useWorkspace();
+  return () => {
+    flushSync(() => setTab("coord"));
+    focusComposer("調整役");
+  };
 }
 
 export function useThreadOperation(id: string) {
