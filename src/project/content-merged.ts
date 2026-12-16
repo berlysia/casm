@@ -1,6 +1,6 @@
 // Prove the final state of every path independently of merge drivers and rename heuristics.
 import { createHash } from "node:crypto";
-import { filesOf, shelfBytes, shelfPathOf } from "./files.ts";
+import { filesOf, retiredShots, shelfBytes, shelfPathOf } from "./files.ts";
 import { git } from "./git.ts";
 import type { DeliveryPlan, Event } from "./types.ts";
 
@@ -50,6 +50,7 @@ export function contentMerged(
     target.set(entry.slice(tab + 1), entry.slice(0, tab));
   }
 
+  const retired = retiredShots(events);
   const excluded: { path: string; shelf: string; blob: string }[] = [];
   for (const [index, path] of paths.entries()) {
     const [, mode, , blob, status] = fields[index * 2]!.split(" ");
@@ -67,11 +68,14 @@ export function contentMerged(
 
     // file.put can rename a file. Bind both the latest receipt and the live shelf bytes
     // to the exact Git blob, never just a basename or an extension.
-    const shelf = filesOf(events, thread).find((name) => {
+    const shelf = filesOf(events, thread, true).find((name) => {
       if (!/\.(png|jpe?g|gif|webp)$/i.test(name)) return false;
       const put = events.findLast(
         (e) => e.kind === "file.put" && e.thread === thread && shelfPathOf(e) === name,
       );
+      const receipt = retired.get(name);
+      if (receipt && receipt.put === put?.seq)
+        return (blob.length === 64 ? receipt.blob256 : receipt.blob) === blob;
       const data = shelfBytes(dir, project, name);
       return (
         data &&

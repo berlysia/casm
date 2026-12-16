@@ -238,7 +238,7 @@ export function shelfQuery(p: string) {
   return queryOptions({
     queryKey: [...projectKey(p), "files"],
     queryFn: ({ signal }) =>
-      api<{ files: ShelfFile[] }>(`${projectBase(p)}/files`, undefined, signal),
+      api<{ files: ShelfFile[]; retired?: Record<string, string> }>(`${projectBase(p)}/files`, undefined, signal),
   });
 }
 

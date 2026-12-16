@@ -1,4 +1,5 @@
 import { dependencyIndex } from "./derive.ts";
+import { cleanCaptures } from "./capture-retention.ts";
 import { cleanStaging } from "./files.ts";
 import { queueIndex } from "./queue-state.ts";
 import { randomUUID } from "node:crypto";
@@ -783,6 +784,11 @@ async function prepare(
     const sweepKey = dir + "/" + project;
     if ((stagingSweep.get(sweepKey) ?? 0) <= Date.now()) {
       cleanStaging(dir, project);
+      try {
+        cleanCaptures(dir, project);
+      } catch (error) {
+        options.report?.(project + " の撮影画像の片付けに失敗: " + errorMessage(error as Error));
+      }
       stagingSweep.set(sweepKey, Date.now() + 60 * 60 * 1000);
     }
     reconcileLaunches(dir, project);

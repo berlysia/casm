@@ -323,6 +323,8 @@ function eventSummary(event: Event): string {
         .filter(Boolean)
         .join("  ");
     }
+    case "capture.retired":
+      return field("path") + " を片付けました（版 " + field("commit") + "）";
     case "file.put":
       return field("path");
     case "ledger.lookup":

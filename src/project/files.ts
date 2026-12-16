@@ -268,13 +268,44 @@ export function shelfPathOf(event: Event): string {
   const path = String(event.path);
   return path.startsWith(`${event.thread}/`) ? path : `${event.thread}/${path}`;
 }
-export function filesOf(events: Event[], thread: string): string[] {
+export function retiredShots(events: Event[]) {
+  const retired = new Map<string, Event>();
+  const puts = new Map<number, Event>();
+  for (const e of events) {
+    if (e.kind === "file.put" && e.origin === "hub") puts.set(e.seq, e);
+    if (e.kind !== "capture.retired" || e.origin !== "hub" || typeof e.path !== "string") continue;
+    const put = puts.get(Number(e.put));
+    if (put && put.thread === e.thread && put.path === e.path && put.sha256 === e.sha256 &&
+        put.commit === e.commit && put.bytes === e.bytes) retired.set(e.path, e);
+  }
+  return retired;
+}
+
+export function checkedCapture(dir: string, project: string, put: Event, remove = false) {
+  const path = String(put.path);
+  if (put.thread !== path.split("/")[0] || put.origin !== "hub" ||
+      !/^t-[a-f0-9]{8}\/(verify|preview)-[1-9]\d*\.png$/.test(path))
+    throw failure(3, "Invalid capture path");
+  return inDirectory(projectPath(dir, project), ["files", put.thread!], false, (parent) => {
+    const file = join(parent, basename(path));
+    const { data, bytes } = readLeaf(file, FILE_BYTES, false);
+    if (bytes !== put.bytes || !rasterMime(path, data) ||
+        createHash("sha256").update(data).digest("hex") !== put.sha256)
+      throw failure(3, "Capture does not match receipt");
+    if (remove) unlinkSync(file);
+    return data;
+  });
+}
+
+export function filesOf(events: Event[], thread: string, includeRetired = false): string[] {
+  const retired = includeRetired ? null : retiredShots(events);
   return [
     // Leave intermediate pictures on the shelf, outside delivery evidence and review reports.
     ...new Set(
       events
         .filter((e) => e.kind === "file.put" && e.thread === thread && e.preview === undefined)
-        .map(shelfPathOf),
+        .map(shelfPathOf)
+        .filter((path) => !retired?.has(path)),
     ),
   ];
 }
@@ -285,10 +316,11 @@ const IMAGE = /\.(?:png|jpe?g|webp|gif)$/i;
 export function reviewImages(events: Event[], taintByThread: Map<string, boolean>, limit: number) {
   const images: string[] = [];
   const skipped: string[] = [];
+  const retired = retiredShots(events);
   for (const e of events.toReversed()) {
     if (e.kind !== "file.put" || e.preview !== undefined || !e.thread || !taintByThread.has(e.thread)) continue;
     const path = shelfPathOf(e);
-    if (!IMAGE.test(path)) continue;
+    if (!IMAGE.test(path) || retired.has(path)) continue;
     if (taintByThread.get(e.thread)) {
       if (!skipped.includes(e.thread)) skipped.push(e.thread);
       continue;

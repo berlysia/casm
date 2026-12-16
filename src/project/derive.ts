@@ -153,6 +153,7 @@ export const KNOWN = new Set([
   "memory.deleted",
   "memory.rejected",
   "file.put",
+  "capture.retired",
   "handoff",
   "compact.started",
 ]);

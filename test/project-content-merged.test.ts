@@ -12,7 +12,8 @@ import { test } from "node:test";
 import { readRecord, saveRecord } from "../src/state.ts";
 import { snapshot } from "../src/worktree.ts";
 import { append, policyOf, readConfig, setPolicy } from "../src/project/store.ts";
-import { putFromBranch } from "../src/project/files.ts";
+import { putFromBranch, putVerifyScreenshot, shelfBytes } from "../src/project/files.ts";
+import { cleanCaptures } from "../src/project/capture-retention.ts";
 import { sweep } from "../src/project/hub.ts";
 import { deliveryPlan } from "../src/project/delivery.ts";
 import { contentMerged } from "../src/project/content-merged.ts";
@@ -82,6 +83,36 @@ test("content cleanup without a remote work branch never pushes or opens a PR", 
   assert.ok(!commands.includes("commit-tree"));
   assert.equal(existsSync(join(w.bare, "calls")), false);
   assert.equal(git(w.repo, "ls-remote", "origin", "refs/heads/trunk").split("\t")[0], w.tip);
+});
+
+test("a retired screenshot proves only its exact Git blob and latest shelf receipt", async (t) => {
+  const w = await superseded(t, "unregistered");
+  const { dir, thread, env } = w;
+  const plan = deliveryPlan(dir, "demo", thread, env);
+  git(w.repo, "fetch", "origin", "trunk");
+  const prove = (events = w.events()) => contentMerged(dir, "demo", thread, events, plan, w.tip, env);
+  const started = append(dir, "demo", {
+    kind: "verify.started", origin: "hub", thread: "coord", about: thread, commit: plan.head,
+  });
+  const image = readFileSync(join(w.tree.path, w.shot));
+  const put = append(dir, "demo", putVerifyScreenshot(dir, "demo", started, image));
+  append(dir, "demo", {
+    kind: "verify.finished", origin: "hub", thread: "coord", about: thread,
+    started: started.seq, ok: true, screenshot: put.path,
+  });
+  const before = prove();
+  assert.ok(before);
+  assert.equal(before.excluded[0]?.shelf, put.path);
+  append(dir, "demo", { kind: "capture.retention", origin: "human", assurance: "tty", enabled: true });
+  const close = append(dir, "demo", { kind: "thread.closed", origin: "hub", thread, verdict: "discarded" });
+  cleanCaptures(dir, "demo", Date.parse(close.at) + 30 * 86_400_000);
+  assert.equal(shelfBytes(dir, "demo", String(put.path)), null);
+  assert.deepEqual(prove(), before);
+  const all = w.events();
+  const blobKey = before.excluded[0]!.blob.length === 64 ? "blob256" : "blob";
+  for (const key of [blobKey, "sha256"])
+    assert.equal(prove(all.map((e) => e.kind === "capture.retired" ? { ...e, [key]: "bad" } : e)), null);
+  assert.equal(prove([...all, { ...put, seq: all.at(-1)!.seq + 1 }]), null);
 });
 
 test("a successor delivers the content, leaving only a proven shelf image", async (t) => {

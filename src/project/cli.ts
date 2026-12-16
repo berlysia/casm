@@ -1,4 +1,5 @@
 // casm project: CLI commands (project init, thread, answer, say, inbox, hub, coordinator).
+import { capturePlan, retentionEnabled } from "./capture-retention.ts";
 import { feedbackCommand } from "./feedback.ts";
 import { controlQueue, queueAction } from "./reroute.ts";
 import { createInterface } from "node:readline/promises";
@@ -161,6 +162,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   project propose <name> --cwd <repo> [--coordinator <agent>] [--agents <a,b,...>] [--why <text>]
   project policy <name> --turns N   (person only; wakes without the person; combines with the options below)
   project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--delivery auto|manual] [--route pr|direct]
+  project captures <name> [--on | --off]
   project verify <name> [--off | [--timeout <sec>] [--screenshot [--preview]] -- <command> [args...]]   (person only; the hub runs it on each review_ready branch)
   project instructions <name> [--off | -- <https-url|absolute-path>...]   (person only; read again on every turn)
   ${CI_USAGE.slice("casm ".length)}   (changes: person only; the hub tells the coordinator when GitHub CI turns red)
@@ -218,6 +220,7 @@ ${START}
   casm project propose <name> --cwd <repo> [--coordinator <agent>] [--agents <a,b,...>] [--why <text>]
   casm project policy <name> --turns N   （本人のみ。次の行のオプションと併用できる）
   casm project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--delivery auto|manual] [--route pr|direct] （変更は本人のみ）
+  casm project captures <name> [--on | --off]   （変更は本人のみ）
   casm project verify <name> [--off | [--timeout <sec>] [--screenshot [--preview]] -- <command> [args...]]   （本人のみ）
   casm project instructions <name> [--off | -- <https の URL|絶対パス>...]   （本人のみ）
   ${CI_USAGE}   （変更は本人のみ）
@@ -623,6 +626,23 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
           ),
         );
       }
+      return 0;
+    }
+    if (sub === "captures") {
+      const parsed = parse(rest, [], ["--on", "--off"]);
+      const [name] = positionals(parsed, 1, "casm project captures <name> [--on | --off]");
+      const dir = ensureState();
+      if (parsed.flags.size > 1) throw failure(2, "Choose --on or --off");
+      if (parsed.flags.size) {
+        requireHuman(process.env, tty(), "project captures");
+        appendEvents(dir, name!, () => [{
+          kind: "capture.retention", origin: "human", assurance: "tty", enabled: parsed.flags.has("--on"),
+        }]);
+      }
+      const events = readEvents(dir, name!);
+      const plan = capturePlan(dir, name!, events);
+      json({ project: name, enabled: retentionEnabled(events), count: plan.length,
+        bytes: plan.reduce((sum, e) => sum + Number(e.bytes), 0), paths: plan.map((e) => e.path) });
       return 0;
     }
     if (sub === "verify") {

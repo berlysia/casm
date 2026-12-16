@@ -28,6 +28,7 @@ import { clip } from "./text.ts";
 import { coordinatorLabel } from "./models.ts";
 
 const INTERNAL_EVENTS = new Set([
+  "capture.retired",
   "delivered",
   "message.promoted",
   "message.withdrawn",

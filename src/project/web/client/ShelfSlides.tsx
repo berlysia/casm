@@ -14,7 +14,7 @@ import type { ThreadResponse } from "../types.ts";
 import { Chat } from "./Chat.tsx";
 import { ChatScroll, type ReadingPosition } from "./ChatScroll.tsx";
 import { LiveMessageTarget, WorkingSlot } from "./LiveOutput.tsx";
-import { IMAGE, libraryContent, shelfUrl } from "./Library.tsx";
+import { IMAGE, libraryContent, RetiredShot, shelfUrl } from "./Library.tsx";
 import { shelfQuery, threadQuery } from "./data.ts";
 import { diagnosticFor } from "./model/diagnostics.ts";
 import { shelfName as nameOf } from "./model/shelf.ts";
@@ -42,17 +42,20 @@ export function Thumbnail({ path, project: given }: { path: string; project?: st
   );
 }
 
-export function useThreadShelf(data: ThreadResponse): string[] {
+export function useThreadShelf(data: ThreadResponse) {
   const { project } = useWorkspace();
   const shelf = useQuery(shelfQuery(project));
-  return [
+  const retired = Object.entries(shelf.data?.retired ?? {})
+    .filter(([path]) => path.startsWith(data.view.thread + "/"));
+  const files = [
     ...new Set([
-      ...data.images,
+      ...data.images.filter((path) => !shelf.data?.retired?.[path]),
       ...(shelf.data?.files ?? [])
         .filter((file) => file.thread === data.view.thread)
         .map((file) => file.path),
     ]),
   ];
+  return { files, retired };
 }
 
 export function Shots({
@@ -63,9 +66,9 @@ export function Shots({
   imagesOnly?: boolean;
 }) {
   const [selected, select] = useState<string | null>(null);
-  const shelf = useThreadShelf(data);
+  const { files: shelf, retired } = useThreadShelf(data);
   const paths = imagesOnly ? shelf.filter((path) => IMAGE.test(path)) : shelf;
-  if (!paths.length) return null;
+  if (!paths.length && !retired.length) return null;
   return (
     <div className="panel shots">
       <div className="flex items-center gap-1.5 muted small font-medium">
@@ -86,6 +89,11 @@ export function Shots({
           </button>
         ))}
       </div>
+      {retired.map(([path, commit]) => (
+        <div key={path} className="small muted">
+          {nameOf(path)}　<RetiredShot commit={commit} />
+        </div>
+      ))}
       {selected && paths.includes(selected) && (
         <ShelfSlides
           thread={data.view.thread}

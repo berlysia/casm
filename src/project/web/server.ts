@@ -32,6 +32,7 @@ import {
   rasterMime,
   shelfBytes,
   shelfEntries,
+  retiredShots,
   readShelfFile,
   stageAttachment,
 } from "../files.ts";
@@ -967,7 +968,12 @@ export async function createWebHandler(
       pattern: /^\/api\/p\/([^/]+)\/files$/,
       run: ([name]) => {
         const p = project(name!);
-        return { files: shelfEntries(dir, p, readEvents(dir, p)) };
+        const events = readEvents(dir, p);
+        const retired = [...retiredShots(events)].map(([path, e]) => [path, e.commit]);
+        return {
+          files: shelfEntries(dir, p, events),
+          ...(retired.length && { retired: Object.fromEntries(retired) }),
+        };
       },
     },
     {
