@@ -46,6 +46,7 @@ import {
 } from "../human.ts";
 import { deleteTopic, topicSnapshot, topicEntries } from "../memory.ts";
 import { verifyConfig, verifyOf, verifyWaitOf } from "../verify.ts";
+import { holdUnprepared } from "../decision-ready.ts";
 import { pendingSummary } from "../thread-state.ts";
 import type { ThreadView } from "../types.ts";
 import { projectDiagnostics } from "../diagnostics.ts";
@@ -465,15 +466,21 @@ export async function createWebHandler(
         const p = project(name!);
         const events = readEvents(dir, p);
         const wait = hubRuntime(dir)?.sshWait;
+        const config = readConfig(dir, p);
         const views = allThreads(dir, p, events);
-        const result = decisionsOf(
+        const result = holdUnprepared(
+          decisionsOf(
+            events,
+            views,
+            policyOf(config),
+            wait?.state.locked
+              ? { operations: wait.operations[p] ?? [], command: wait.state.command }
+              : null,
+            pendingReasons(p, events, views),
+          ),
           events,
           views,
-          policyOf(readConfig(dir, p)),
-          wait?.state.locked
-            ? { operations: wait.operations[p] ?? [], command: wait.state.command }
-            : null,
-          pendingReasons(p, events, views),
+          config,
         );
         return resource === "decisions/summary"
           ? { counts: result.counts, cursor: result.cursor }
