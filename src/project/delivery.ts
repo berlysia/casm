@@ -34,7 +34,13 @@ import {
 import { returnWork, returned } from "./review-hook.ts";
 import { deliveryGate, isOpen, reviewReport } from "./derive.ts";
 import { contentMerged } from "./content-merged.ts";
-import { changedFiles, destinationOf, orderApprovals } from "./delivery-order.ts";
+import {
+  changedFiles,
+  destinationOf,
+  orderApprovals,
+  orderPending,
+  worktreeCandidate,
+} from "./delivery-order.ts";
 import { automaticBlock, deriveThread } from "./derive.ts";
 import { fallbackSubject, publication, pullBody } from "./change-message.ts";
 import {
@@ -1681,7 +1687,7 @@ function autoDelivery(
         history,
         recordProgress(dir, project, thread, plan, history),
       );
-      return;
+      return "updated" as const;
     }
     return appendEvents(dir, project, (latest) => {
       const config = readConfig(dir, project);
@@ -1738,7 +1744,32 @@ export function resumeDeliveries(
     if (automatic) break;
   }
   let busy = approvals.size > 0;
-  for (const view of views) {
+  const candidates = new Set(
+    automatic && !busy
+      ? views.filter(
+          (view) =>
+            view.casmId &&
+            view.handle &&
+            !view.deliveryHold &&
+            view.state === "review_ready" &&
+            ["review", "conflict", "stopped"].includes(view.delivery?.stage ?? ""),
+        )
+      : [],
+  );
+  const candidate = worktreeCandidate(events, env);
+  const ordered = orderPending(
+    [...candidates],
+    views,
+    (view) => {
+      const tree = readRecordIfPresent(dir, view.casmId!)?.worktree;
+      return tree ? candidate(view, tree) : null;
+    },
+    changedFiles(env),
+  );
+  // Keep preparation and recovery in their original positions.
+  let next = 0;
+  for (const original of views) {
+    const view = candidates.has(original) ? ordered[next++]! : original;
     if (ssh?.blocked(view.thread)) continue;
     if (view.delivery?.stage === "legacy") {
       try {
@@ -1754,14 +1785,7 @@ export function resumeDeliveries(
     if (approval && !active.has(approval)) continue;
     const last = events.findLast((e) => e.thread === view.thread && e.kind === "delivery.progress");
     const unfinishedUpdate = last?.stage === "updating" ? last : undefined;
-    const evaluate =
-      automatic &&
-      !view.deliveryHold &&
-      !busy &&
-      view.state === "review_ready" &&
-      (view.delivery?.stage === "review" ||
-        view.delivery?.stage === "conflict" ||
-        view.delivery?.stage === "stopped");
+    const evaluate = !busy && candidates.has(view);
     if (!approval && !unfinishedUpdate && !evaluate) {
       if (automatic && !view.deliveryHold) continue;
       // Leave a rejected snapshot clean until someone requests another preview or
@@ -1825,9 +1849,11 @@ export function resumeDeliveries(
       const record = readRecord(dir, view.casmId);
       if (record.status !== "done") continue;
       if (evaluate) {
-        approval = autoDelivery(dir, project, view, env, ssh);
-        if (!approval) continue;
+        const result = autoDelivery(dir, project, view, env, ssh);
+        if (!result) continue;
         busy = true;
+        if (result === "updated") continue;
+        approval = result;
       }
       if (approval) advance(dir, project, view.thread, approval, record, env);
       else if (unfinishedUpdate) {
