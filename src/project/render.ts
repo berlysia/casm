@@ -336,6 +336,8 @@ function eventSummary(event: Event, deletions: Set<number>): string {
       ]
         .filter(Boolean)
         .join("　");
+    case "memory.lookup":
+      return ["記憶を参照", field("topic"), field("refused")].filter(Boolean).join("　");
     case "memory.delete.requested":
       return [field("topic"), field("why")].join("  ");
     case "memory.deleted":

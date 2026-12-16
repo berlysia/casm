@@ -250,6 +250,9 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
     },
   },
   "memory.accept": { roles: ["coordinator"], fields: { proposal: { type: "seq" } } },
+  // A worker cannot open the memory directory; the hub quotes the topic on its next wake
+  // (memory-read.ts). The slug rule keeps separators and ".." out of the name.
+  "memory.read": { roles: ["thread", "coordinator"], fields: { topic: { type: "slug" } } },
   // The coordinator looks back at the ledger; the hub answers on its next wake (ledger-lookup.ts).
   "ledger.read": {
     roles: ["coordinator"],

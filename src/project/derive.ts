@@ -153,6 +153,7 @@ export const KNOWN = new Set([
   "memory.applied",
   "memory.deleted",
   "memory.rejected",
+  "memory.lookup",
   "file.put",
   "capture.retired",
   "handoff",
@@ -426,6 +427,8 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
   // The coordinator's own look back at the ledger; the answer rides on its next wake.
   if (event.kind === "ledger.lookup")
     return thread === COORD && event.thread === COORD && event.origin === "agent";
+  // A worker's own memory.read (memory-read.ts); the topic rides on its next wake.
+  if (event.kind === "memory.lookup") return event.thread === thread && event.origin === "agent";
   if (event.kind === "preview.finished") return event.origin === "hub" && event.thread === thread;
   if (event.kind === "message" || event.kind === "report") return event.thread === thread;
   // A refused request is news for the coordinator (daily limit, router wait, the person's no).
@@ -558,11 +561,17 @@ function baseView(
   const humanSeqs = new Set(humanInputs.map((e) => e.seq));
   // A wake that carried only stall signals does not count toward the limit.
   const { stallSeqs } = ledger;
-  // A wake that only carried the coordinator's own ledger lookups is free a few times per input
-  // from the person, so checking the facts does not use up the limit; past that it counts, so
-  // repeated lookups still stop.
+  // A wake that only carried the worker's own lookups (the coordinator's ledger.read, anyone's
+  // memory.read) is free a few times per input from the person, so checking the facts does not use
+  // up the limit; past that it counts, so repeated lookups still stop.
   const lookups = new Set(
-    thread === COORD ? events.filter((e) => e.kind === "ledger.lookup").map((e) => e.seq) : [],
+    mine
+      .filter(
+        (e) =>
+          (e.kind === "ledger.lookup" && thread === COORD) ||
+          (e.kind === "memory.lookup" && e.origin === "agent"),
+      )
+      .map((e) => e.seq),
   );
   let freeLookups = FREE_LOOKUP_WAKES;
   for (const event of mine)

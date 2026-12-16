@@ -5,10 +5,11 @@ import { test } from "node:test";
 import { HANDED } from "../src/project/body.ts";
 import { KNOWN, STALL_KIND, UNLISTED, unreadable } from "../src/project/derive.ts";
 import { LOOKUP_KIND } from "../src/project/ledger-lookup.ts";
+import { MEMORY_READ_KIND } from "../src/project/memory-read.ts";
 import type { Event } from "../src/project/store.ts";
 
 // Constants the sources use as a record kind. A new one fails below until it is listed here.
-const CONSTANTS: Record<string, string> = { HANDED, STALL_KIND, LOOKUP_KIND };
+const CONSTANTS: Record<string, string> = { HANDED, STALL_KIND, LOOKUP_KIND, MEMORY_READ_KIND };
 // Worker operations ingest.ts writes under their own name (`{ kind, ...common }`).
 const PASSED_THROUGH = ["ask", "resolution.check", "post", "progress", "state", "handoff", "reply"];
 

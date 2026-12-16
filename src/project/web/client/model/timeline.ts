@@ -48,6 +48,7 @@ const INTERNAL_EVENTS = new Set([
   "coordination.check",
   "stall.signal",
   "ledger.lookup",
+  "memory.lookup",
   "thread.linked",
   "thread.routed",
   "recorder.done",

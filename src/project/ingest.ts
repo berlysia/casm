@@ -6,6 +6,7 @@ import { checkHandoff, handoffDeadline, handoffNext, handoffs, linkProblem } fro
 import { reviewerFor, suspended } from "./resolution.ts";
 import { feedbackReceipt } from "./feedback.ts";
 import { LOOKUP_KIND } from "./ledger-lookup.ts";
+import { memoryRead } from "./memory-read.ts";
 import { readOperation } from "./shared-read.ts";
 import { queueOperation, queueAction } from "./reroute.ts";
 import { approvedDelivery } from "./delivery-state.ts";
@@ -493,6 +494,8 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
       if (proposal === undefined) return "unknown proposal";
       return { kind: "memory.accepted", ...common, proposal: fields.proposal };
     }
+    case "memory.read":
+      return memoryRead(context.dir, context.record.project!.name, String(fields.topic), base(context));
     case "ledger.read":
       if (self !== COORD || context.record.project!.role !== "coordinator") return "調整役専用です";
       // The answer is read at the next wake from the records before this one (ledger-lookup.ts).

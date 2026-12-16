@@ -23,6 +23,7 @@ import { splitLines } from "./protocol.ts";
 import { confirmsProceeding, isHumanInput, isOpen, visible } from "./derive.ts";
 import { queueIndex } from "./queue-state.ts";
 import { LOOKUP_KIND, lookup, lookupQuery } from "./ledger-lookup.ts";
+import { MEMORY_READ_KIND, memoryReadBody } from "./memory-read.ts";
 import type { Card, ThreadView } from "./derive.ts";
 import { COORD, projectPath } from "./store.ts";
 import type { Event } from "./store.ts";
@@ -517,6 +518,8 @@ export function eventBody(
     const result = lookup(all, lookupQuery(event), event.seq);
     return { text: `${head} ${result.text}`, tainted: result.tainted };
   }
+  if (event.kind === MEMORY_READ_KIND && event.origin === "agent")
+    return memoryReadBody(event, head);
   if (event.kind === "coordination.check" && event.origin === "hub") {
     const targets = Array.isArray(event.targets)
       ? event.targets
