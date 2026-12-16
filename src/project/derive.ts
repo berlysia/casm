@@ -436,24 +436,55 @@ export function deriveThread(
   recordOf: RecordLookup,
   cards = cardsOf(all),
 ): ThreadView {
-  const view = baseView(all, thread, recordOf, cards);
-  return resolveWait(view, (id) => baseView(all, id, recordOf, cards));
+  const ledger = ledgerOf(all);
+  const view = baseView(ledger, thread, recordOf, cards);
+  return resolveWait(view, (id) => baseView(ledger, id, recordOf, cards));
+}
+
+// What every thread's view reads from the same ledger. Built once per pass, so deriving all the
+// threads reads the whole ledger a fixed number of times instead of several times per thread.
+type Ledger = {
+  // Visible events without the withdrawn ones, in ledger order.
+  events: Event[];
+  queue: ReturnType<typeof queueIndex>;
+  // The same events grouped by their thread, each group in ledger order.
+  byThread: Map<string, Event[]>;
+  humanInputs: Event[];
+  stallSeqs: Set<number>;
+  relays: Map<unknown, Event>;
+};
+function ledgerOf(all: Event[], known = visible(all)): Ledger {
+  const queue = queueIndex(known);
+  const events = known.filter((e) => !queue.withdrawn.has(e.seq));
+  const byThread = new Map<string, Event[]>();
+  for (const event of events) {
+    if (typeof event.thread !== "string") continue;
+    const list = byThread.get(event.thread);
+    if (list) list.push(event);
+    else byThread.set(event.thread, [event]);
+  }
+  return {
+    events,
+    queue,
+    byThread,
+    humanInputs: events.filter(isHumanInput),
+    stallSeqs: new Set(events.filter(isStallSignal).map((e) => e.seq)),
+    relays: relaysOf(events),
+  };
 }
 
 function baseView(
-  all: Event[],
+  ledger: Ledger,
   thread: string,
   recordOf: RecordLookup,
-  cards = cardsOf(all),
+  cards: Map<string, Card>,
 ): ThreadView {
-  const known = visible(all);
-  const queue = queueIndex(known);
-  const events = known.filter((e) => !queue.withdrawn.has(e.seq));
-  const session = currentSession(events, thread);
-  const created = events.find((e) => e.kind === "thread.created" && e.thread === thread) ?? null;
+  const { events, queue } = ledger;
+  const mine = ledger.byThread.get(thread) ?? [];
+  const session = currentSession(mine, thread);
+  const created = mine.find((e) => e.kind === "thread.created") ?? null;
   const casmId = (session?.casmId as string | undefined) ?? null;
   const record = casmId === null ? null : recordOf(casmId);
-  const mine = events.filter((e) => e.thread === thread);
   const hold = mine.findLast((e) => e.kind === "delivery.hold");
   const turnsFinished = mine.filter((e) => e.kind === "turn.finished" && e.casmId === casmId);
   const lastTurn = turnsFinished.at(-1) ?? null;
@@ -461,15 +492,12 @@ function baseView(
   const myCards = [...cards.values()].filter((card) => card.thread === thread);
   const openCards = myCards.filter(isBlocking);
   let lastHumanSeq = session?.seq ?? 0;
-  for (const event of events)
-    if (isHumanInput(event) && deliverable(event, thread, cards) && event.seq > lastHumanSeq)
-      lastHumanSeq = event.seq;
+  const humanInputs = ledger.humanInputs.filter((e) => deliverable(e, thread, cards));
+  for (const event of humanInputs) if (event.seq > lastHumanSeq) lastHumanSeq = event.seq;
   let autonomousWakes = 0;
-  const humanSeqs = new Set(
-    events.filter((e) => isHumanInput(e) && deliverable(e, thread, cards)).map((e) => e.seq),
-  );
+  const humanSeqs = new Set(humanInputs.map((e) => e.seq));
   // A wake that carried only stall signals does not count toward the limit.
-  const stallSeqs = new Set(events.filter(isStallSignal).map((e) => e.seq));
+  const { stallSeqs } = ledger;
   // A wake that only carried the coordinator's own ledger lookups is free a few times per input
   // from the person, so checking the facts does not use up the limit; past that it counts, so
   // repeated lookups still stop.
@@ -499,7 +527,7 @@ function baseView(
         null)
       : null;
   const pausedEvent =
-    events.findLast(
+    (thread === COORD ? events : mine).findLast(
       (e) =>
         (thread === COORD ? e.kind === "coordinator.paused" : e.kind === "thread.paused") &&
         (thread === COORD || e.thread === thread) &&
@@ -520,7 +548,7 @@ function baseView(
   const quiet = new Set<number>();
   if (thread === COORD) reviewChains(events, quiet);
   const awaitingCheck = new Set(checking.values());
-  const relays = relaysOf(events);
+  const { relays } = ledger;
   const pending = closed
     ? []
     : events
@@ -699,10 +727,12 @@ export function dependencyIndex(views: ThreadView[]): Map<string, ThreadView> {
   return new Map(views.map((view) => [view.thread, dependencyView(view)]));
 }
 export function deriveAll(events: Event[], recordOf: RecordLookup): ThreadView[] {
-  const cards = cardsOf(visible(events));
-  const ids = threadIds(visible(events));
+  const known = visible(events);
+  const cards = cardsOf(known);
+  const ids = threadIds(known);
   if (!ids.includes(COORD)) ids.unshift(COORD);
-  const views = new Map(ids.map((id) => [id, baseView(events, id, recordOf, cards)]));
+  const ledger = ledgerOf(events, known);
+  const views = new Map(ids.map((id) => [id, baseView(ledger, id, recordOf, cards)]));
   return [...views.values()].map((view) => resolveWait(view, (id) => views.get(id)));
 }
 
