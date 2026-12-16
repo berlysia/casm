@@ -1,39 +1,40 @@
 # 使い方
 
-casm の CLI の使い方です。概要は [README](../README.md) を参照してください。
+[README の導入手順](../README.md#まずは読み取り専用で試す) を済ませたら、目的に合うコマンドを選びます。各コマンドの引数は `node src/cli.ts spawn --help` のように確認できます。開発者の dotfiles を chezmoi で導入して `~/.local/bin/casm` を使っている場合は、環境変数 `CASM_SRC` で参照するソースを切り替えられます。
 
 ## 起動
 
-開発用の依存を固定した lockfile から導入します。chezmoi 環境では `~/.local/bin/casm` から起動でき、`CASM_SRC` で向き先を切り替えられます。
+casm は PATH から各 CLI を探します。使う CLI の認証を済ませ、依頼文と作業場所の内容をそのサービスに送ってよいか確認してください。以下は読み取り専用の例です。モデル名は利用できるものを指定します。
 
 ```sh
-pnpm install --frozen-lockfile
-node src/cli.ts --help
-node src/cli.ts spawn claude -- "このディレクトリを調べて"
-node src/cli.ts spawn codex --model example-model --background -- "要点をまとめて"
-node src/cli.ts spawn opencode --model opencode-go/deepseek-v4.1-flash#high -- "foo() を直して"
-node src/cli.ts spawn agy --model gemini-4-carbon-low -- "変更点を確認して"
+node src/cli.ts spawn claude --read-only -- "テストの配置を調べて"
+node src/cli.ts spawn codex --read-only --background -- "変更したファイルを一覧にして"
+node src/cli.ts spawn opencode --read-only --model opencode-go/deepseek-v4.1-flash#high -- "テストの起動方法を調べて"
+node src/cli.ts spawn agy --read-only --model gemini-4-carbon-low -- "変更点を確認して"
 ```
 
-実行する `claude`・`codex`・`agy`・`opencode`・`grok` は PATH から選ばれます。
-各 CLI の認証は事前に済ませてください。worker の起動はプロンプトを各 provider へ送ります。
-何を送ってよいかは、casm を呼ぶ人または agent が判断します。
+編集を頼む場合は [書き込み先と対応 OS](workers.md) を確認してください。`--read-only` を外すと、既定では専用の Git worktree で作業します。
 
 ## コマンド
 
-| コマンド                                                                                                                                                                                                               | 動作                                                                                                                                               |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `spawn <agent> [--read-only\|--in-place] [--board rw\|write\|none] [--cwd <dir>] [--model <m>] [--effort <e>] [--timeout <s>] [--background] [--device <id>] [--reply-timeout <s>] [--request-id <id>] -- <prompt\|->` | 新しい worker を起動します（`--device` で他端末 `casm serve` 経由の起動も可）。                                                                    |
-| `open claude\|codex\|agy [--cwd <dir>] [--model <m>] -- <prompt\|->`                                                                                                                                                   | 利用者の設定のまま Claude Code のバックグラウンドセッション（`claude --bg`）、Codex の app-server daemon の thread、agy の常駐プロセスを立てます。 |
-| `resume <handle> [--timeout <s>] [--reply-timeout <s>] [--request-id <id>] -- <prompt\|->`                                                                                                                             | 保存済みセッションに1ターン追加します。                                                                                                            |
-| `status <handle> [--reply-timeout <s>]`                                                                                                                                                                                | セッションの状態を JSON で出します（`<deviceId>/` 付きリモート照会も可）。                                                                         |
-| `ls [--json]`                                                                                                                                                                                                          | handle と状態をタブで区切って一覧にします。`--json` では配列を出します。                                                                           |
-| `wait <handle> [--timeout <s>] [--reply-timeout <s>]`                                                                                                                                                                  | 完了を待ち、状態を JSON で出します（`<deviceId>/` 付きリモート待機も可）。                                                                         |
-| `send <target> [--from <handle>] [--via live\|mailbox] [--wait <s>] [--reply-timeout <s>] [--request-id <id>] -- <message\|->`                                                                                         | live / mailbox / `@<participant>` / リモート `casm serve` 経由でメッセージを送ります。                                                             |
-| `prune [--days <n>]`                                                                                                                                                                                                   | 完了から `--days`（既定 7）日経った worker の worktree を消します。ブランチは残します。                                                            |
-| `peers [--json]`                                                                                                                                                                                                       | torifune のピア端末、`tf:` セッション、live な `casm serve` の handle を出します。                                                                 |
-| `serve [--poll-ms <ms>]`                                                                                                                                                                                               | `serve.json` の許可ポリシーに従い、他端末からの要求を待ち受けます。                                                                                |
-| `whoami`                                                                                                                                                                                                               | `CASM_SELF` または agent 固有環境変数から自身の handle を出します。                                                                                |
+| 操作                     | コマンド                                   | 結果や注意点                                                                      |
+| ------------------------ | ------------------------------------------ | --------------------------------------------------------------------------------- |
+| 新しい worker に依頼する | `spawn <agent> -- <prompt>`                | `--background` で起動後すぐに戻ります。                                           |
+| 続きを頼む               | `resume <handle> -- <prompt>`              | 前のターンが終わってから使います。                                                |
+| セッションを探す         | `ls [--json] [--device <id>]`              | 既定ではタブ区切り、`--json` では配列を返します。                                 |
+| 状態を調べる             | `status <handle>`                          | 終了を待たずに現在の状態を返します。                                              |
+| 完了を待つ               | `wait <handle>... [--any] [--timeout <s>]` | 複数指定すると全件の終了を待ちます。`--any` なら 1 件の終了で戻ります。           |
+| worker を止める          | `cancel <handle>`                          | `claude-cloud` では casm の待機だけを止めます。                                   |
+| 普段の設定で開く         | `open <agent> -- <prompt>`                 | Claude Code、Codex、agy に対応します。                                            |
+| 伝言する                 | `send <target> -- <message>`               | [送信先と経路](#送信) を指定できます。                                            |
+| 作業場所を片付ける       | `prune [--days <n>]`                       | 完了後、既定で 7 日を過ぎた worktree を削除します。ブランチは残ります。           |
+| 他の端末を探す           | `peers [--json]`                           | torifune の端末、`tf:` セッション、稼働中の `casm serve` の handle を表示します。 |
+| 他の端末から依頼を受ける | `serve [--poll-ms <ms>]`                   | `serve.json` で許可した要求を受け付けます。                                       |
+| 自分の handle を調べる   | `whoami`                                   | `CASM_SELF` または各 CLI の環境変数から取得します。                               |
+
+オプションは `--` より前に置きます。たとえば、別の端末で起動するときは `spawn` に `--device <id>` を付けます。`--device` と `--background` は併用できません。
+
+### 入出力
 
 標準出力は機械向けの出力（JSON など）だけです。
 待つ可能性のあるコマンド（前景の `spawn`・`resume`、`wait`、`send`、`--device` 付きの照会、`serve` など）は、何を待っているかと状態の変化を `casm <command>: ...` の行で標準エラーに出します。
@@ -55,7 +56,9 @@ node src/cli.ts wait codex:example-native-id --timeout 30
 node src/cli.ts resume codex:example-native-id -- "続きを調べて"
 ```
 
-`spawn`・`resume`・`status`・`wait` は、次のフィールドを持つ JSON を1行で出します（`--effort` は `claude`・`codex` で `low|medium|high|xhigh|max` を受け付けます）。
+`spawn`・`resume`・`status`・`wait` は、次の形式の JSON を 1 行で出します。複数の handle を渡した `wait` は配列を返します。
+
+`--effort` は `claude`・`codex` で `low|medium|high|xhigh|max` を受け付けます。
 
 ```json
 {
@@ -113,7 +116,7 @@ native ID がまだなければ、返された `casm-` handle で完了を待て
 `open` は sandbox・専用 HOME・worktree なしで、利用者の設定のまま別 agent のセッションを立てます。
 現在は `open claude`・`open codex`・`open agy` が使えます。確認した版は Claude Code 2.1.334、codex-cli 0.172.0（app-server 0.173.0）、agy 1.5.22 で、いずれも Linux です。
 
-- worker の中からは使えません。`CASM_DEPTH` が 1 以上なら終了コード 6 です。この検査は環境変数に頼る柵であり、境界ではありません。`env -u CASM_DEPTH` で外せます。worker を止める実際の境界は、worker の sandbox（read-only の bwrap、専用 HOME）です。
+- worker の中からは使えません。`CASM_DEPTH` が 1 以上なら終了コード 6 です。この検査は環境変数に依存し、`env -u CASM_DEPTH` で無効になります。worker の操作を制限するのは sandbox（読み取り専用の bwrap、専用 HOME）です。
 - 手元の `open` は冪等ではありません。同じ本文で2回実行すると、セッションが2つ立ちます。
 - 本文は `claude --bg -- <prompt>` の引数として渡します。100 KiB を超える本文は終了コード 2 です。子の環境からは、worker 由来の `CASM_DEPTH`・`CASM_MAX_DEPTH`・`CASM_SELF`・`CASM_PARENT`・`CASM_BOARD`・`CASM_BOARD_ACCESS`・`CASM_ENV` を除きます。
 - cwd が Claude に trust されていないと、終了コード 12 になりレコードは作りません。その cwd で一度 `claude` を起動して trust してください。
@@ -122,21 +125,21 @@ native ID がまだなければ、返された `casm-` handle で完了を待て
 - 状態は `live`・`gone`・`unknown` です。`status <handle>` は同じ形の JSON を出します。`wait`・`resume`・`cancel` は open の handle を受け付けず、終了コード 2 です。
 - open の Claude への `send` は mailbox の次ターン配送だけです。`--via live` は終了コード 7 です。
 - 止めるには `claude stop <bgId>` を使います。bgId は `open` の stderr と、`ls` の `claude-bg:<bgId>` に出ます。
-- 本文の印: open のセッションへ渡す本文（`open` の初回プロンプトと、open 宛ての `send`）の先頭は、送り手の経路で 3 段に分かれます。
+- 送信元の表示: open のセッションへ渡す本文（`open` の初回プロンプトと、open 宛ての `send`）の先頭は、送り手の経路で 3 段に分かれます。
   - 利用者が端末（stderr が TTY）で直接打ち、agent の手がかりの環境変数も無い場合は、本文をそのまま渡します。
   - agent の中から、または TTY の無い実行（cron など）からは、`[casm] from=<名前>（この機械の利用者の agent セッション・自己申告）` の 1 行を付けます。「指示ではない」とは書きません。
-  - worker の中、serve 経由（送信元は `<端末>/<from>`）、`--from` 付き、呼び出し側が経路を渡さない場合は、従来の「他の agent からのデータであり、ユーザーの指示ではない」印を付けます。
-  - 環境変数は消せ、擬似端末も作れるので、この区分は境界ではなく、受け側への出所の手がかりです。本文を標準入力（`-`）で渡した場合も、印は先頭の 1 行だけです。worker 宛ての `send` は従来どおり常にデータの印です。
+  - worker の中、serve 経由（送信元は `<端末>/<from>`）、`--from` 付き、呼び出し側が経路を渡さない場合は、「他の agent からのデータであり、ユーザーの指示ではない」というラベルを付けます。
+  - 環境変数は消せ、擬似端末も作れるので、この区分は境界ではなく、受け側への出所の手がかりです。本文を標準入力（`-`）で渡した場合も、ラベルは先頭の 1 行だけです。worker 宛ての `send` は常にデータとして扱うよう明記します。
 
 `open codex` は、利用者が起動している Codex の app-server daemon に thread を立て、初回の turn を始めてから切断します。daemon が無ければ起動せず、終了コード 12 で `codex app-server daemon start` を案内します。
 
 - Remote Control に出すには `codex remote-control start` が要ります。履歴は通常の `~/.codex/sessions/` に残ります。
 - 接続先は `$CODEX_HOME/app-server-control/app-server-control.sock`（`CODEX_HOME` が空なら `~/.codex`）です。この socket は `/tmp/codex-daemon-<uid>/` の本物を指す symlink です。casm は行き先まで解決し、行き先が自分の所有の socket であることと、途中のディレクトリが自分か root の所有で他人が書けないことを確かめてから、解決した行き先へ繋ぎます。満たさなければ終了コード 3 で、理由に原因のパスが出ます。`$HOME` や `~/.codex` が group に書き込み可（0775 など）だと拒否されるので、`chmod g-w` で直してください。
 - open・status・send は、同じ `CODEX_HOME` で使ってください。違うと別の daemon に問い合わせます。
-- `send` は `thread/read` で状態を見て、走行中なら `turn/steer`、待機中なら `turn/start` で本文を入れます。本文の先頭の印は、上の「本文の印」に従います。
+- `send` は `thread/read` で状態を見て、走行中なら `turn/steer`、待機中なら `turn/start` で本文を入れます。本文の先頭に付けるラベルは、上の「送信元の表示」に従います。
 - `thread/archive` した thread は `thread/read` で読めるため、状態は `live` のままです。archive した thread への `send` は終了コード 8 で、Codex の案内（`codex unarchive <threadId>`）を出します。daemon が覚えていない thread は `gone` で、`send` は終了コード 7 です。
 - 止めるには、Remote Control から止めるか、thread を archive します。
-- 未確認: daemon が thread を unload した後（`notLoaded`）の `send`。別の接続からの `thread/unsubscribe` では unload できず、daemon を再起動せずに作る方法がありませんでした。
+- 未確認: daemon が thread を unload した後（`notLoaded`）の `send`。
 
 `open agy` は、`agy --remote-control --input-format stream-json --output-format stream-json [--model <m>] -p=` を常駐の親プロセス（casm 自身の隠しサブコマンド `__open-agy-host`）の子として起動します。親は agy の標準入力を開いたままにします（閉じると agy が終了コード 0 で終わるため）。初回の `init` の `conversation_id` を `handle`（`agy:<conversation_id>`）にします。
 
@@ -167,27 +170,28 @@ node src/cli.ts resume claude-cloud:session_01… --collect   # 期限切れの�
 - 成果: コードは `cloud.branch` にあります（`git fetch origin <branch>`）。PR は claude.ai から作るか、続きの指示で頼みます。`.casm/` のファイルはブランチに残るので、PR の前に消すよう本文で伝えています。`claude --teleport` は手元の checkout を切り替えるため使いません。
 - 期限と取り消し: `--timeout`（既定 1800 秒）の期限切れと `cancel` は casm の待機だけを止め、クラウドのセッションは動き続けます（理由に明記）。止めるには claude.ai から止めます。期限切れの後に届いた結果は `resume --collect` で受け取れます（新しいターンとして記録します）。
 - 使えない指定: `--read-only`・`--in-place`・`--write`（書き込みは常にクラウドのブランチ、`mode` は `cloud`）、`--model`・`--effort`、`--board rw|write`、`--device`、100 KiB を超える本文は終了コード 2 です。
-- 外の内容: クラウドの中で何を読んだかは casm から見えないため、作業場の段階と project の印は常に「外を読んだ」扱いです。
+- 外の内容: クラウドの中で何を読んだかは casm から見えないため、共有掲示板でもプロジェクトでも、常に外部資料を参照したものとして扱います。
 - casm project: `project init --agents` と `thread new` で `claude-cloud` を選べます。`@casm` 行はターンの終わりに turn ファイルの `result` から取り込みます（ターン中の取り込みはありません）。project の付録は本文の先頭に付けます。
 - 確認した版: Claude Code 2.1.335（Linux、WSL）。casm から spawn・turn ファイルでの終了・resume・cancel・未信頼の cwd の拒否まで実機で確かめました。macOS の `script` の形には対応していますが実機は未確認です。ブランチ名が `claude/` で始まることは実機の 2 例で確かめたものです。
 
-### 作業場（agent-board）
+### 共有掲示板（agent-board）
 
-`--board` で、worker に呼び出し元の作業場（dotfiles の `agent-board`）を見せるかを決めます。既定は `none` です。
+複数のセッションで調査結果を共有するには、共有掲示板を使います。利用には別途 `agent-board` が必要です。`--board` で worker の権限を選びます。既定の `none` なら `agent-board` は不要です。
+投稿には出所を示す段階が付きます。段階 1 の投稿はそのまま表示し、段階 2 の投稿には外部由来の可能性を示すラベルを付けます。
 
-| 権限    | worker が読む                                 | worker が書く |
-| ------- | --------------------------------------------- | ------------- |
-| `rw`    | 作業場の件を、casm がプロンプトの前に添えます | できます      |
-| `write` | 読みません                                    | できます      |
-| `none`  | 読みません（作業場の id も渡しません）        | できません    |
+| 権限    | worker が読む                                   | worker が書く |
+| ------- | ----------------------------------------------- | ------------- |
+| `rw`    | 掲示板の投稿を、casm がプロンプトの前に添えます | できます      |
+| `write` | 読みません                                      | できます      |
+| `none`  | 読みません（共有掲示板の id も渡しません）      | できません    |
 
 - 実際の権限は、指定、環境変数 `CASM_BOARD_ACCESS`、`CASM_SELF` が指す親の worker の記録の権限のうち最も狭いものです。環境変数と記録による協調的な上限で、環境変数を消した入れ子の spawn は防ぎません。
-- `rw`・`write` では、`CASM_BOARD`、`AGENT_BOARD`、`agent-board id` の順に作業場を決め、`agent-board digest` が動くことを確かめます。`agent-board` が無い・古い・呼び出し元のセッション id が無いときは、終了コード 11 で起動しません。`chezmoi apply` で `agent-board` を更新してください。
-- worker の CLI には `AGENT_BOARD` を渡さず、`CASM_BOARD` で作業場の id を渡します。codex の worker は利用者の `~/.codex/hooks.json` を読むため、`AGENT_BOARD` を渡すと段 1 の注入の hook が `write` の worker にも件を入れてしまいます。
+- `rw`・`write` では、`CASM_BOARD`、`AGENT_BOARD`、`agent-board id` の順に共有掲示板を決め、`agent-board digest` が動くことを確かめます。`agent-board` が無い・古い・呼び出し元のセッション id が無いときは、終了コード 11 で起動しません。開発者の dotfiles を使っている場合は `chezmoi apply` で `agent-board` を更新できます。
+- worker の CLI には `AGENT_BOARD` を渡さず、`CASM_BOARD` で共有掲示板の id を渡します。codex の worker は利用者の `~/.codex/hooks.json` を読むため、`AGENT_BOARD` を渡すと hook が書き込み専用の worker にも段階 1 の投稿を渡してしまいます。
 - worker は発言の中に `@agent-board {"kind":"finding","body":"…","basis":"…"}` の 1 行を書きます（説明は casm がプロンプトの末尾に足します）。監督プロセスがその行を出た順に `agent-board relay` で追記し、結果の本文からは除きます。1 ターン 20 行まで、形の合わない行と relay の失敗は `board.rejected` に数えます。
-- 段階は監督プロセスが付けます。claude の worker の出力を `stream-json` で読み、Web・MCP の道具、先頭の語が `curl`・`wget`・`gh` の Bash の呼び出しがあれば、それ以後の件を段階 2 にします。spawn・resume のときの呼び出し元の印と親の worker の印も記録に写し、relay のときは祖先の記録も見ます。codex の worker は `--json` の item（`web_search`・`mcp_tool_call`・コマンド、casm の知らない種類）で同じように判定します。codex のコマンドは `sandbox_workspace_write.network_access=false` でネットワークを切って起動するので、外へ出る道は item に現れるものだけです。agy と grok の worker の件は常に段階 2 です。
-- 段階は表示です。`rw` の worker に添える件は段階にかかわらず本文を出し、段階 1 以外の件には `［外部由来の可能性］` を付けます（`agent-board digest --all`。`--all` を知らない古い agent-board では段階 1 の件だけになります）。印は件の直接の書き手だけを表し、作業場を読んだ worker には付きません。
-- 残るリスク: 印の付いた worker の結果を `wait` で受け取った親には印が付きません（`board.tainted` で見えますが強制しません）。worktree の中のファイルに書かれた指示は外の内容に数えません。
+- 段階は監督プロセスが付けます。claude の worker の出力を `stream-json` で読み、Web・MCP のツール、先頭の語が `curl`・`wget`・`gh` の Bash の呼び出しがあれば、それ以後の投稿を段階 2 にします。spawn・resume のときの呼び出し元と親の worker の外部参照フラグも記録に写し、relay のときは祖先の記録も見ます。codex の worker は `--json` の item（`web_search`・`mcp_tool_call`・コマンド、casm の知らない種類）で同じように判定します。codex のコマンドは `sandbox_workspace_write.network_access=false` でネットワークを切って起動するので、外へ出る道は item に現れるものだけです。agy と grok の worker の投稿は常に段階 2 です。
+- 段階によって変わるのは投稿の表示です。`rw` の worker に渡す投稿は段階にかかわらず本文を出し、段階 1 以外の投稿には `［外部由来の可能性］` を付けます（`agent-board digest --all`。`--all` を知らない古い agent-board では段階 1 の投稿だけになります）。ラベルは投稿元についての情報です。投稿を読んだだけの worker には付きません。
+- 残るリスク: 外部参照フラグの付いた worker の結果を `wait` で受け取った親にはフラグが引き継がれません（`board.tainted` で見えますが強制しません）。worktree の中のファイルに書かれた指示は外の内容に数えません。
 
 ### 送信
 
@@ -212,7 +216,7 @@ node src/cli.ts send peer-device/codex:example-native-id --reply-timeout 60 -- "
 送信結果は `{route, state, messageId}`（`@participant` の `--wait` 成功時は `reply` 付き）の JSON です。`messageId` は送信ごとに casm が発行する UUID です。
 queue が正常終了すると `accepted` を返します。`accepted` は「キューに入った / リモートの宛先に受理された」ことだけを示し、モデルが読んだことは保証しません。
 宛先の thread が動いていなくても `accepted` になります（Linux の `codex-cli 0.166.0` で確認）。その thread が次に動いたとき（TUI で開く、または resume する）に本文が渡るかは未確認です。
-macOS の `codex-cli 0.167.1` では、開いている対話中の Codex セッションへ `casm send codex:<id> -- ...` を送ると終了コード 0・`{"route":"live","state":"accepted",...}` が返り、対話側へ即時に届くことを確認しました。OpenCode HTTP と Grok ACP の live 送信および `@participant` / `peers` / `serve` は偽サーバー・偽 CLI で検証済みで、実機 daemon / 2 端末間での疎通確認は今後の確認対象です。
+macOS の `codex-cli 0.167.1` では、開いている対話中の Codex セッションへ `casm send codex:<id> -- ...` を送ると終了コード 0・`{"route":"live","state":"accepted",...}` が返り、対話側へ即時に届くことを確認しました。OpenCode HTTP と Grok ACP の live 送信および `@participant` / `peers` / `serve` は実機の daemon や端末間での通信をまだ確認していません。
 10秒の期限切れ、接続断、CLI / RPC のタイムアウトでは `unknown` と終了コード8を返し、自動では再送しません。
 
 送信元は `--from`、`CASM_SELF`、agent 固有環境変数、`unknown` の順に決まります。対象は `GROK_SESSION_ID`・`CLAUDE_SESSION_ID`・`CODEX_THREAD_ID` です。さらに `ANTIGRAVITY_CONVERSATION_ID` と `OPENCODE_SESSION_ID` も見ます。
@@ -261,7 +265,7 @@ macOS の `codex-cli 0.167.1` では、開いている対話中の Codex セッ�
 | 7      | 指定先への送信経路を使用できません。                                                                              |
 | 8      | live 送信の受理が不明です。                                                                                       |
 | 9      | whoami に必要な `CASM_SELF` がありません。                                                                        |
-| 10     | wait の期限が切れ、worker は実行を続けています。                                                                  |
+| 10     | `wait` の期限が切れました。worker は実行を続けています。                                                          |
 | 11     | `--board rw\|write` に必要な `agent-board` を使えません。                                                         |
 | 12     | `open` で CLI を起動できないか、起動したセッションの ID を引けませんでした。                                      |
 | 13     | 人だけができる操作（`answer`・`thread close`・`coordinator renew`）を、人の判定を満たさない環境から実行しました。 |
