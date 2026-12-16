@@ -11,7 +11,6 @@ import {
 import { Button, Icon, IdText, PendingContent } from "./ui/index.tsx";
 import { Composer } from "./Composer.tsx";
 import { Suspense, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { flushSync } from "react-dom";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import type { ThreadResponse } from "../types.ts";
 import { Chat, DetailToggle } from "./Chat.tsx";
@@ -29,7 +28,12 @@ import { Shots, useThreadShelf } from "./ShelfSlides.tsx";
 import { CloseSection, DiffSection, Verify } from "./Review.tsx";
 import { AgentModel } from "./Models.tsx";
 import { SectionButton, ThreadProcessingBadge, ThreadStateBadge } from "./ThreadOperation.tsx";
-import { useThreadOperation, useWorkspace, type Section } from "./workspace-context.ts";
+import {
+  useFocusCoordinator,
+  useThreadOperation,
+  useWorkspace,
+  type Section,
+} from "./workspace-context.ts";
 
 function ClearButton() {
   const { project, setTab } = useWorkspace();
@@ -115,7 +119,7 @@ function guideButton(section: Section, label: string, primary = false) {
 }
 
 function Guide({ data }: { data: ThreadResponse }) {
-  const { setTab } = useWorkspace();
+  const focusCoordinator = useFocusCoordinator();
   const { view } = data;
   let title = "待機中";
   let body: string | null = null;
@@ -144,14 +148,7 @@ function Guide({ data }: { data: ThreadResponse }) {
       body = view.reason;
       actions = (
         <>
-          <button
-            type="button"
-            className="btn-sm"
-            onClick={() => {
-              flushSync(() => setTab("coord"));
-              document.querySelector<HTMLTextAreaElement>(".pane-main textarea")?.focus();
-            }}
-          >
+          <button type="button" className="btn-sm" onClick={focusCoordinator}>
             調整役にやり直しを頼む
           </button>
           {guideButton("diff", "変更差分を見る")}
