@@ -292,6 +292,8 @@ function eventSummary(event: Event): string {
         .join(" ");
     case "card.withdrawn":
       return `${field("card")} を取り下げ　${field("reason")}`;
+    case "card.reminded":
+      return `${field("card")} の状態を確認`;
     case "delivery.hold.refused":
       return "納品前確認の申請を拒否　" + field("reason");
     case "delivery.hold":

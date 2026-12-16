@@ -220,6 +220,12 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         reason: fields.reason,
       };
     }
+    case "ask.remind": {
+      // The coordinator may ask after any card; a thread only after its own.
+      const card = cardsOf(visible(events)).get(String(fields.card));
+      if (card === undefined || (self !== COORD && card.thread !== self)) return "unknown card";
+      return { kind: "card.reminded", origin: "agent", ...base(context), card: card.card };
+    }
     case "post":
     case "progress":
     case "state":
