@@ -517,11 +517,6 @@
   .msg-left .open-mention {
     order: 1;
   }
-  .attention-banner:not([hidden]) {
-    padding: 0.4rem 0.75rem;
-    background: var(--amber-bg);
-    color: var(--amber-fg);
-  }
   .delivery-notice {
     padding: 0.45rem 0.8rem;
     font-size: 0.84rem;
@@ -2379,6 +2374,15 @@
     border: 1px solid var(--border);
     background-color: var(--bg-subtle);
     text-align: center;
+  }
+
+  /* A row without a thread link wraps. As a pill it would grow into a large oval whose curve
+     meets the first and last lines, so its corners stay those of a single line and its sides
+     keep room for them. One line still reads as a pill. Failed rows keep their own box below. */
+  :where(.sys-divider[role="separator"]) > .sys-body:not(.sys-thread-row, .thread-start-row) {
+    border-radius: 0.8rem;
+    padding: 0.25rem 0.85rem;
+    line-height: 1.5;
   }
 
   .sys-text {
