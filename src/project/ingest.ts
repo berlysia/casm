@@ -924,6 +924,9 @@ export function ingestTurn(
           status,
           ...(reason === null ? {} : { reason: reason.slice(0, 500) }),
           ...(options.usage ? { usage: options.usage } : {}),
+          // The branch after this turn's snapshot (null without a branch), so a later turn that
+          // only answered a message can be told apart from one that moved the work.
+          head: record.worktree?.head ?? record.cloud?.head ?? null,
           tainted: context.tainted,
           taintSource: context.taintSource,
           ...(options.inherited && { inherited: true }),
