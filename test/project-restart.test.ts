@@ -64,6 +64,11 @@ test("hashes track static, web-only and shared worker sources independently", ()
     assert.equal(codeUpdate.staticHash, webUpdate.staticHash);
     assert.notEqual(codeUpdate.hubCodeHash, hubUpdate.hubCodeHash);
     assert.notEqual(codeUpdate.webCodeHash, webUpdate.webCodeHash);
+    appendFileSync(join(root, "new-worker-source.ts"), "export {};");
+    const added = versions(root);
+    assert.equal(added.staticHash, codeUpdate.staticHash);
+    assert.notEqual(added.hubCodeHash, codeUpdate.hubCodeHash);
+    assert.notEqual(added.webCodeHash, codeUpdate.webCodeHash);
   } finally {
     b.cleanup();
   }
