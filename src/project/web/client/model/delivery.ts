@@ -21,6 +21,18 @@ export function canQueueAutomaticDelivery(view: ThreadView): boolean {
   );
 }
 
+// What the person sees for a delivery the hub takes in alone (DeliveryStatus.auto): one grey
+// "自動で入ります（…）" wherever it shows, until the hub actually runs it or the person acts.
+export function autoWaitOf(
+  view: Pick<ThreadView, "delivery">,
+  action?: string,
+): string | undefined {
+  const delivery = view.delivery;
+  if (!delivery?.auto || delivery.recheck || delivery.automation?.state === "running" || action)
+    return;
+  return delivery.label;
+}
+
 export function automaticDelivery(
   view: ThreadView,
   checking: boolean,

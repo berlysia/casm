@@ -15,7 +15,7 @@ import {
   openCardsOf,
   takesText,
 } from "../src/project/web/client/model/cards.ts";
-import { canQueueAutomaticDelivery } from "../src/project/web/client/model/delivery.ts";
+import { autoWaitOf, canQueueAutomaticDelivery } from "../src/project/web/client/model/delivery.ts";
 import { diagnosticFor } from "../src/project/web/client/model/diagnostics.ts";
 import {
   ATTENTION_STATES,
@@ -330,4 +330,29 @@ test("automatic delivery is never announced while input or a question is outstan
   assert.equal(canQueueAutomaticDelivery(ready), true);
   assert.equal(canQueueAutomaticDelivery({ ...ready, undelivered: [queued] }), false);
   assert.equal(canQueueAutomaticDelivery({ ...ready, cards: [question] }), false);
+});
+
+test("a delivery the hub takes in alone reads as its grey wait until the hub runs it", () => {
+  const delivery = {
+    stage: "review",
+    owner: "人",
+    label: "自動で入ります（取り込みの順番待ち）",
+    next: "",
+    reason: null,
+    auto: "取り込みの順番待ち",
+  } as const;
+  // Held by the hub in its queue: still the wait, not the processing mark.
+  const queuedAuto = { delivery: { ...delivery, automation: { state: "waiting" as const } } };
+  assert.equal(autoWaitOf(queuedAuto), "自動で入ります（取り込みの順番待ち）");
+  assert.equal(autoWaitOf({ delivery }), "自動で入ります（取り込みの順番待ち）");
+  // The hub's own run, a recheck, the person's own action, or no auto mark keep their marks.
+  assert.equal(
+    autoWaitOf({ delivery: { ...delivery, automation: { state: "running" as const } } }),
+    undefined,
+  );
+  assert.equal(autoWaitOf({ delivery: { ...delivery, recheck: "調整役の確認待ち" } }), undefined);
+  assert.equal(autoWaitOf({ delivery }, "close:discarded"), undefined);
+  const { auto: _, ...plain } = delivery;
+  assert.equal(autoWaitOf({ delivery: plain }), undefined);
+  assert.equal(autoWaitOf({}), undefined);
 });

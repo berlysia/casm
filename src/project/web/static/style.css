@@ -2443,16 +2443,25 @@
     flex: none;
   }
 
-  /* The wait is what the line says: on a narrow screen it wraps whole and the title gives way. */
+  /* The wait is what the line says: on a narrow screen it wraps whole and the title gives way.
+     It breaks only before its bracket (AutoWaitText), so it never shrinks below its longest part. */
   .delivery-auto-wait .sys-thread-row .sys-text {
     flex: 1 1 auto;
   }
 
   .delivery-auto-wait .delivery-auto-label {
     flex: 0 1 auto;
-    min-width: 0;
     white-space: normal;
-    overflow-wrap: anywhere;
+  }
+
+  .auto-wait-part {
+    white-space: nowrap;
+  }
+
+  .auto-wait-badge {
+    flex-wrap: wrap;
+    gap: 0;
+    max-width: 100%;
   }
 
   .sys-review_ready .sys-body {
