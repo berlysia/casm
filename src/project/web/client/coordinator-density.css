@@ -17,6 +17,63 @@
     font-size: 0.8rem;
   }
 
+  /* One line for what waits on the person: the waiting mark, the jump to open cards and
+     approvals, and the folded delivery summary. Opened, the summary takes the full width. */
+  .coordinator-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+    min-width: 0;
+    margin: 0.25rem 0.65rem;
+    font-size: 0.8rem;
+  }
+
+  .coordinator-line > .delivery-notice {
+    flex: 1 1 8rem;
+    min-width: 0;
+    margin: 0;
+  }
+
+  .coordinator-line > .delivery-notice[open] {
+    flex-basis: 100%;
+  }
+
+  .coordinator-alert,
+  .attention-jump {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 0.3rem;
+    min-height: 2rem;
+    padding-inline: 0.55rem;
+    border-radius: 0.5rem;
+    white-space: nowrap;
+  }
+
+  .coordinator-alert {
+    color: var(--amber-fg);
+    background: var(--amber-bg);
+    font-weight: 600;
+  }
+
+  .attention-jump {
+    border: 1px solid var(--accent);
+    color: var(--accent-fg);
+    background: var(--bg-subtle);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .attention-jump:hover {
+    background: var(--bg-hover);
+  }
+
+  .coordinator-line > .btn {
+    flex: none;
+  }
+
   .coordinator-status summary,
   .thread-start-request > summary {
     display: flex;
