@@ -1,6 +1,14 @@
 // casm project: thread and card state, derived from the ledger and each thread's casm record.
 // Nothing here writes; the hub and the CLI act on what this returns.
-import { holdLabel, resolveWait, readNotice, threadDisplay, turnRejection } from "./thread-state.ts";
+import {
+  holdLabel,
+  pendingSummary,
+  resolveWait,
+  readNotice,
+  threadDisplay,
+  turnRejection,
+} from "./thread-state.ts";
+import { isNotice } from "./message-source.ts";
 import { independentReview, independentReviewLabel } from "./independent-review.ts";
 import { queueIndex } from "./queue-state.ts";
 import {
@@ -505,7 +513,10 @@ function baseView(
             !(e.kind === "message" && refused.has(e.seq)),
         )
         .map((e) => (queue.promoted.has(e.seq) ? { ...e, interrupt: true } : e));
-  const undelivered = thread === COORD ? withoutIdleRelays(pending, events) : pending;
+  const notices = thread === COORD ? [] : pending.filter(isNotice);
+  const undelivered = thread === COORD
+    ? withoutIdleRelays(pending, events)
+    : notices.length ? pending.filter((e) => !isNotice(e)) : pending;
   let waitFor: string | undefined;
   let state: ThreadState;
   let reason: string | null = null;
@@ -618,6 +629,7 @@ function baseView(
     progress: (progress?.items as { text: string; status: string }[]) ?? null,
     cards: myCards,
     undelivered,
+    ...(notices.length && { notices }),
     ...(waitFor && { waitFor }),
     ...(notice && { readNotice: notice }),
     ...(receivedAnswer && { receivedAnswer }),
@@ -698,6 +710,12 @@ export function automaticBlock(view: ThreadView) {
   if (view.directTainted) return directTaintReason(view.directTaints ?? []);
 }
 
+// Keep the stored reason stable for replay. Describe the current queue only when rendering.
+type PendingReason = (view: ThreadView) => string;
+function describeReason(view: ThreadView, reason: string, pending: PendingReason) {
+  return reason === pendingInputReason && view.undelivered.length ? pending(view) : reason;
+}
+
 function excluded(reason: string): DeliveryAutomation {
   return { state: "excluded", reason };
 }
@@ -709,6 +727,7 @@ export function deliveryAutomation(
   mode: AutonomyPolicy["delivery"]["mode"],
   authorized: boolean,
   verifying: boolean,
+  pending: PendingReason = pendingSummary,
 ): DeliveryAutomation {
   const { delivery, thread } = view;
   if (delivery?.owner === "hub") {
@@ -718,17 +737,17 @@ export function deliveryAutomation(
     return { state: mode === "auto" ? "waiting" : "manual" };
   }
   if (mode === "manual") return { state: "manual" };
-  if (delivery?.reason) return excluded(delivery.reason);
+  if (delivery?.reason) return excluded(describeReason(view, delivery.reason, pending));
   if (delivery?.stage === "integrated") return excluded("中間統合後の納品には承認が必要です");
   if (delivery?.stage !== "review") return excluded(delivery?.next ?? "作業が完了していません");
   if (!view.casmId || !view.handle || !view.branch)
     return excluded("作業セッションまたは作業枝を確認できません");
   if (!authorized) return excluded("端末または passkey による自動取り込みの設定承認が必要です");
   const block = automaticBlock(view);
-  if (block) return excluded(block);
+  if (block) return excluded(describeReason(view, block, pending));
   if (view.state !== "review_ready") return excluded("スレッドがレビュー待ちの状態ではありません");
   const gate = deliveryGate(events, thread, view.undelivered.length > 0);
-  if (gate && !verifying) return excluded(String(gate.reason));
+  if (gate && !verifying) return excluded(describeReason(view, String(gate.reason), pending));
   return { state: "waiting" };
 }
 
@@ -750,6 +769,7 @@ export function decisionsOf(
   views: ThreadView[],
   policy: AutonomyPolicy,
   ssh: { operations: string[]; command: string } | null = null,
+  pending: PendingReason = pendingSummary,
 ): DecisionsResponse {
   const items: Decision[] = [];
   for (const view of views) {
@@ -773,7 +793,7 @@ export function decisionsOf(
         id: "stop:" + thread,
         thread,
         title,
-        reason: delivery.reason ?? delivery.next,
+        reason: describeReason(view, delivery.reason ?? delivery.next, pending),
         stage: delivery.stage,
       });
     } else if (
@@ -787,10 +807,13 @@ export function decisionsOf(
     ) {
       // Shown, not enforced: the person may still approve held work nobody else has checked.
       const review = independentReview(events, view);
-      const base =
+      const base = describeReason(
+        view,
         delivery.reason ??
-        (view.deliveryHold && automaticBlock(view)) ??
-        (policy.delivery.mode === "auto" && gate ? String(gate.reason) : delivery.next);
+          (view.deliveryHold && automaticBlock(view)) ??
+          (policy.delivery.mode === "auto" && gate ? String(gate.reason) : delivery.next),
+        pending,
+      );
       const reason =
         review && (review.state === "missing" || review.state === "requested")
           ? base + "　" + independentReviewLabel(review)
