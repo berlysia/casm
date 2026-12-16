@@ -597,7 +597,12 @@ function DecisionDelivery({
           <summary>承認したときからの差分</summary>
           <pre className="decision-plan">{resolution.diff}</pre>
         </details>
-        {plan && <pre className="decision-plan">{describePlan(plan)}</pre>}
+        {plan && (
+          <>
+            <pre className="decision-plan">{describePlan(plan)}</pre>
+            <p>「このまま入れる」を押すと、上の納品案を承認します。</p>
+          </>
+        )}
         <PlanProblemNote problem={problem} />
         <div className="flex flex-wrap gap-2">
           <Button
@@ -606,7 +611,7 @@ function DecisionDelivery({
             disabled={disabled}
             onClick={onClick}
           >
-            {plan ? "納品案を承認して入れる" : "このまま入れる"}
+            このまま入れる
           </Button>
           <Button
             size="sm"

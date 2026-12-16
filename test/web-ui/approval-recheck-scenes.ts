@@ -1,6 +1,7 @@
 // Each card comes from the real decision list, with local fixture data only.
 import { expect, type Browser } from "@playwright/test";
 import type { Decision, Resolution } from "../../src/project/types.ts";
+import { challenge, plan } from "./decision-shots-scenes.ts";
 import {
   base,
   origin,
@@ -195,6 +196,19 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
           else {
             const panel = row.locator(".resolution");
             await expect(panel.locator("button")).toHaveCount(3);
+            const accept = panel.getByRole("button", { name: "このまま入れる", exact: true });
+            await expect(accept).toBeVisible();
+            if (item.kind === "delivery" && item.resolution?.reason === "unknown") {
+              const preview = { ...plan, head: item.resolution.head };
+              await page.route(
+                "**" + base + "/threads/" + item.thread + "/close-challenge",
+                (route) => route.fulfill({ json: { ...challenge, plan: preview } }),
+              );
+              await accept.click();
+              await expect(panel).toContainText("上の納品案を承認します");
+              await expect(accept).toBeVisible();
+              await page.mouse.move(0, 0);
+            }
             await expect(panel.locator("details")).not.toHaveAttribute("open", "");
             if (i >= 3) {
               const background = await panel
