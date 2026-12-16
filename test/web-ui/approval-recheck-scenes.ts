@@ -1,11 +1,11 @@
 // Static proposal only. All examples, including the two screen captures, use fixture data.
-import type { Browser } from "@playwright/test";
+import { expect, type Browser } from "@playwright/test";
 
 const styles = `
   * { box-sizing: border-box }
   body { margin: 0; color: #0f172a; background: #f2f5f9; font: 15px/1.55 system-ui, sans-serif }
-  main { padding: 24px; display: grid; grid-template-columns: 672px 390px; gap: 20px; align-items: start }
-  header { grid-column: 1/-1; display: flex; align-items: baseline; gap: 16px }
+  main { padding: 24px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start }
+  header { grid-column: 1/-1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px }
   h1 { margin: 0; font-size: 22px }
   article, .sample { background: white; padding: 18px; border: 1px solid #cbd5e1; border-radius: 12px }
   small, summary { font-size: 13px; font-weight: 600; color: #475569 }
@@ -27,7 +27,12 @@ const styles = `
   .sample { width: 290px; padding: 14px; font-size: 16px }
   .sample span { background: #f0fdfa; color: #0f766e; font-size: 14px; padding: 3px 7px; border-radius: 6px }
   .sample p { margin: 8px 0 0 }
-  img { display: block; width: 100% }
+  img { display: block; width: 100%; max-width: 290px }
+  @media (max-width: 700px) {
+    main { padding: 12px; grid-template-columns: minmax(0, 1fr); gap: 12px }
+    article { padding: 14px }
+    .pair:has(img) { grid-template-columns: minmax(0, 1fr) }
+  }
 `;
 
 function compare(before: string, now: string) {
@@ -68,7 +73,7 @@ const choice = `<article class="choice">
 </article>`;
 
 export async function sceneSheet(browser: Browser): Promise<Buffer> {
-  const page = await browser.newPage({ viewport: { width: 1130, height: 900 } });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   try {
     const screen = async (after: boolean) => {
       const badge = "<span>確認待ち</span>";
@@ -80,8 +85,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       return `<img alt="通知の設定" src="data:image/png;base64,${png.toString("base64")}">`;
     };
     const pictures = compare(await screen(false), await screen(true));
-    await page.setContent(`<!doctype html><html lang="ja"><style>${styles}</style><main>
-      <header><h1>承認後の変更を確認する</h1><small>画面案　／　架空の案件を使った表示例</small></header>
+    const examples = `
       ${card(
         "動きの変更",
         "返信すると、次の質問が自動で開きます",
@@ -121,7 +125,26 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
         "通信が切れる状況を再現できず、重複送信の可能性が残ります。",
         "重複送信の可能性が残ったまま、この変更を入れますか？",
       )}
-    </main></html>`);
+    `;
+    const shots: string[] = [];
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.setContent(`<!doctype html><html lang="ja"><style>${styles}</style><main>
+        <header><h1>承認後の変更を確認する</h1><small>画面案　／　${width}px　／　架空の案件を使った表示例</small></header>
+        ${examples}
+      </main></html>`);
+      await expect(page.locator("article")).toHaveCount(6);
+      await expect(page.locator(".choice button")).toHaveCount(2);
+      await expect(page.locator("footer button")).toHaveCount(15);
+      await expect(page.locator(".pair img")).toHaveCount(2);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      const shot = await page.screenshot({ fullPage: true });
+      shots.push(`<img src="data:image/png;base64,${shot.toString("base64")}">`);
+    }
+    await page.setViewportSize({ width: 1440 + 390 + 16, height: 900 });
+    await page.setContent(`<!doctype html><style>
+      body { margin: 0; display: flex; gap: 16px; align-items: flex-start; background: #334155 }
+    </style>${shots.join("")}`);
     return await page.screenshot({ fullPage: true });
   } finally {
     await page.close();
