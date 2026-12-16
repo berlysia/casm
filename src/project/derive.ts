@@ -9,6 +9,7 @@ import {
   turnRejection,
 } from "./thread-state.ts";
 import { isNotice } from "./message-source.ts";
+import { suspended } from "./resolution.ts";
 import { independentReview, independentReviewLabel } from "./independent-review.ts";
 import { queueIndex } from "./queue-state.ts";
 import {
@@ -31,6 +32,7 @@ import type {
   DeliveryAutomation,
   Event,
   Option,
+  Resolution,
   ThreadState,
   ThreadView,
 } from "./types.ts";
@@ -76,6 +78,8 @@ export const KNOWN = new Set([
   "project.archived",
   "project.unarchived",
   "thread.reviewed",
+  "resolution.check",
+  "delivery.resolution",
   "verify.prioritize",
   "thread.created",
   "thread.deferred",
@@ -767,6 +771,9 @@ export function deliveryGate(
       e.thread === thread &&
       ["delivery.hold", "delivery.gate", "delivery.progress", "delivery.approved", "thread.closed"].includes(e.kind),
   );
+  const prior = suspended(events, thread);
+  if (prior)
+    return { ...prior.conflict, reason: "承認後に衝突を解消したため、変更内容を確認します" };
   return last?.kind === "delivery.gate" && !clearedDeliveryBlock(events, last, pending)
     ? last
     : undefined;
@@ -781,6 +788,7 @@ export function automaticBlock(view: ThreadView) {
   if (view.rejected)
     return "受理されなかった @casm 行（プロトコル拒否）があるため、自動では取り込みません。本人の承認で納品できます";
   if (view.directTainted) return directTaintReason(view.directTaints ?? []);
+  if (view.delivery?.resolutionPending) return "承認後に衝突を解消したため、変更内容を確認します";
 }
 
 // Keep the stored reason stable for replay. Describe the current queue only when rendering.
@@ -853,6 +861,18 @@ export function decisionsOf(
       for (const card of open)
         items.push({ id: card.card, kind: "ask", thread, title, reason: card.question, card });
     if (ssh?.operations.includes(thread)) continue;
+    if (delivery?.stage === "conflict" && (open.length || suspended(events, thread))) continue;
+    const prior = delivery?.stage === "review" && suspended(events, thread);
+    const resolution = prior
+      ? (events.findLast(
+          (e) =>
+            e.kind === "delivery.resolution" &&
+            e.thread === thread &&
+            e.seq > prior.conflict.seq &&
+            e.head === delivery?.head,
+        )?.resolution as Resolution | undefined)
+      : undefined;
+    if (prior && delivery?.review && !resolution && !delivery.reason) continue;
     const gate = deliveryGate(events, thread, view.undelivered.length > 0);
     if (
       delivery &&
@@ -898,6 +918,7 @@ export function decisionsOf(
       items.push({
         kind: "delivery",
         ...(delivery.review && { review: delivery.review }),
+        ...(resolution && { resolution }),
         ...(images.length > 0 && { images }),
         id: "delivery:" + thread,
         thread,

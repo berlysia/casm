@@ -1,0 +1,291 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { readRecord, saveRecord } from "../src/state.ts";
+import { assessment, inspectResolution, reviewerFor } from "../src/project/resolution.ts";
+import { approvedDelivery } from "../src/project/delivery-state.ts";
+import { decisionsOf } from "../src/project/derive.ts";
+import { append, policyOf, readConfig, setVerify } from "../src/project/store.ts";
+import { startVerifies, verifyOf } from "../src/project/verify.ts";
+import { git, until } from "./helpers.ts";
+import { projectBox } from "./project-helpers.ts";
+import { check } from "../src/project/protocol.ts";
+import { fixture } from "./project-delivery-fixture.ts";
+
+test("a verified independent comparison carries only the exact resolution", async (t) => {
+  const w = await fixture(t);
+  const config = setVerify(w.dir, "demo", { command: ["node", "--version"] });
+  const verify = async (head: string) => {
+    startVerifies(w.dir, w.env, "demo", config, [w.view()]);
+    await until(
+      () =>
+        verifyOf(w.events(), w.thread)?.commit === head &&
+        verifyOf(w.events(), w.thread)?.state === "passed",
+      10000,
+    );
+  };
+  const thread = w.thread;
+  const path = w.tree.path;
+  const first = w.tree.head;
+  await verify(first);
+  w.approve(w.plan().id);
+  const approval = approvedDelivery(w.events(), thread)!;
+  w.run({ WAIT_CHECKS: "1" });
+  const base = w.advance("out.txt");
+  w.run({ PR_BEHIND: "1" });
+  const message = w.events().findLast((e) => e.deliveryConflict)!;
+  assert.ok(message);
+  assert.equal(approvedDelivery(w.events(), thread), undefined);
+  const left = git(path, "show", "HEAD:out.txt");
+  writeFileSync(join(path, "out.txt"), left + "\nupstream\n");
+  git(path, "add", "out.txt");
+  git(path, "commit", "-m", "resolve");
+  const head = git(path, "rev-parse", "HEAD");
+  assert.equal(inspectResolution(path, first, base, head), undefined);
+  const record = readRecord(w.dir, w.casmId);
+  record.worktree!.head = head;
+  saveRecord(w.dir, record);
+  append(w.dir, "demo", { kind: "delivered", origin: "hub", thread, seqs: [message.seq] });
+  append(w.dir, "demo", {
+    kind: "state",
+    origin: "agent",
+    thread,
+    casmId: w.casmId,
+    turn: 2,
+    state: "review_ready",
+  });
+  append(w.dir, "demo", {
+    kind: "turn.finished",
+    origin: "hub",
+    thread,
+    casmId: w.casmId,
+    turn: 2,
+    status: "done",
+    head,
+  });
+  assert.equal(w.view().delivery?.stage, "review");
+  await verify(head);
+  const inspect = () => assessment(w.events(), thread, head, w.env);
+  assert.equal(inspect()?.reason, "unknown");
+  const request = append(w.dir, "demo", {
+    kind: "thread.requested",
+    origin: "agent",
+    thread: "coord",
+    workKind: "review",
+    after: [thread],
+  });
+  const reviewer = "t-00000001";
+  append(w.dir, "demo", {
+    kind: "thread.created",
+    origin: "hub",
+    thread: reviewer,
+    requestSeq: request.seq,
+  });
+  assert.equal(reviewerFor(w.events(), thread, thread), false);
+  append(w.dir, "demo", {
+    kind: "resolution.check",
+    origin: "agent",
+    thread: reviewer,
+    about: thread,
+    head,
+    result: "same",
+    summary: "両方を残した",
+    before: left,
+    after: left,
+    unchanged: "動き",
+    opinion: "点検済み",
+  });
+  assert.equal(inspect()?.reason, "unknown");
+  append(w.dir, "demo", {
+    kind: "report",
+    origin: "hub",
+    thread: "coord",
+    about: reviewer,
+    state: "review_ready",
+  });
+  assert.equal(inspect()?.reason, "same");
+  const stale = w.events().map((e) => (e.kind === "resolution.check" ? { ...e, head: first } : e));
+  assert.equal(assessment(stale, thread, head, w.env)?.reason, "unknown");
+  const events = w.events();
+  const external = assessment(
+    [...events, { ...message, seq: events.at(-1)!.seq + 1, taintSource: "direct" }],
+    thread,
+    head,
+    w.env,
+  );
+  assert.equal(external?.reason, "external");
+  append(w.dir, "demo", {
+    kind: "thread.reviewed",
+    origin: "agent",
+    from: "coord",
+    thread,
+    head,
+    checks: "確認済み",
+  });
+  w.run();
+  const receipt = approvedDelivery(w.events(), thread);
+  assert.equal(receipt?.inheritedFrom, approval.seq, JSON.stringify(w.events().slice(-2)));
+  assert.ok(w.events().some((e) => e.kind === "delivery.resolution"));
+  assert.equal(decisionsOf(w.events(), [w.view()], policyOf(config)).counts.delivery, 0);
+  w.run({ PR_REFRESH: "1" });
+  assert.equal(w.view().state, "done", JSON.stringify(w.view().delivery));
+});
+
+test("a changed behavior is actionable even when the policy is automatic", async (t) => {
+  const w = await fixture(t);
+  const thread = w.thread;
+  const plan = w.plan();
+  w.approve(plan.id);
+  const base = w.advance("out.txt");
+  w.run();
+  const message = w.events().findLast((e) => e.deliveryConflict)!;
+  assert.ok(message);
+  const path = w.tree.path;
+  writeFileSync(join(path, "out.txt"), "new behavior\n");
+  git(path, "add", "out.txt");
+  git(path, "commit", "-m", "different result");
+  const head = git(path, "rev-parse", "HEAD");
+  assert.ok(inspectResolution(path, plan.head, base, head));
+  const record = readRecord(w.dir, w.casmId);
+  record.worktree!.head = head;
+  saveRecord(w.dir, record);
+  append(w.dir, "demo", { kind: "delivered", origin: "hub", thread, seqs: [message.seq] });
+  append(w.dir, "demo", {
+    kind: "state",
+    origin: "agent",
+    thread,
+    casmId: w.casmId,
+    turn: 2,
+    state: "review_ready",
+  });
+  append(w.dir, "demo", {
+    kind: "turn.finished",
+    origin: "hub",
+    thread,
+    casmId: w.casmId,
+    turn: 2,
+    status: "done",
+    head,
+  });
+  const request = append(w.dir, "demo", {
+    kind: "thread.requested",
+    origin: "agent",
+    thread: "coord",
+    workKind: "review",
+    after: [thread],
+  });
+  const reviewer = "t-00000002";
+  append(w.dir, "demo", {
+    kind: "thread.created",
+    origin: "hub",
+    thread: reviewer,
+    requestSeq: request.seq,
+  });
+  append(w.dir, "demo", {
+    kind: "resolution.check",
+    origin: "agent",
+    thread: reviewer,
+    about: thread,
+    head,
+    result: "behavior",
+    summary: "出力が変わります",
+    before: "old",
+    after: "new",
+    unchanged: "ファイル名",
+    opinion: "出力を比較",
+  });
+  append(w.dir, "demo", {
+    kind: "report",
+    origin: "hub",
+    thread: "coord",
+    about: reviewer,
+    state: "review_ready",
+  });
+  append(w.dir, "demo", {
+    kind: "thread.reviewed",
+    origin: "agent",
+    from: "coord",
+    thread,
+    head,
+    checks: "点検済み",
+  });
+  w.run();
+  w.run();
+  assert.equal(approvedDelivery(w.events(), thread), undefined);
+  assert.equal(w.events().filter((e) => e.kind === "delivery.resolution").length, 1);
+  const result = decisionsOf(w.events(), [w.view()], {
+    ...policyOf(readConfig(w.dir, "demo")),
+    delivery: { mode: "auto" },
+  });
+  assert.equal(result.counts.total, 1);
+  assert.equal(result.counts.delivery, 1);
+  assert.equal(result.counts.rechecking, 0);
+  const item = result.items[0];
+  assert.ok(item?.kind === "delivery");
+  assert.equal(item.resolution?.reason, "behavior");
+  assert.match(item.resolution!.diff, /new behavior/);
+});
+
+test("resolution comparison rejects edits outside a conflict, invented lines and changes to permissions", (t) => {
+  for (const name of ["notes.md", "permissions.ts"]) {
+    const box = projectBox();
+    t.after(box.cleanup);
+    const run = (...args: string[]) => git(box.repo, ...args);
+    const start = run("rev-parse", "HEAD");
+    const write = (file: string, text: string) => {
+      writeFileSync(join(box.repo, file), text);
+      run("add", file);
+    };
+
+    write(name, "left\nend\n");
+    run("commit", "-m", "first");
+    const first = run("rev-parse", "HEAD");
+    run("switch", "--detach", start);
+    write(name, "right\nend\n");
+    run("commit", "-m", "base");
+    const base = run("rev-parse", "HEAD");
+    const inspect = (text: string) => {
+      write(name, text);
+      const head = run(
+        "commit-tree",
+        run("write-tree"),
+        "-p",
+        first,
+        "-p",
+        base,
+        "-m",
+        "resolution",
+      );
+      return inspectResolution(box.repo, first, base, head);
+    };
+    if (name === "permissions.ts") {
+      assert.match(inspect("left\nright\nend\n")!, /権限/);
+      continue;
+    }
+    assert.equal(inspect("right\nleft\nend\n"), undefined);
+    assert.ok(inspect("left\nextra\nright\nend\n"));
+    assert.ok(inspect("left\nright\nedited\n"));
+    write("unrelated", "changed");
+    assert.match(inspect("left\nright\nend\n")!, /外/);
+  }
+});
+
+test("independent comparisons require a full head and a specific question for uncertainty", () => {
+  const data = {
+    kind: "resolution.check",
+    about: "t-12345678",
+    head: "a".repeat(40),
+    result: "unknown",
+    summary: "変更",
+    before: "前",
+    after: "今",
+    unchanged: "同じ",
+    opinion: "未確認",
+    focus: "進めますか？",
+  };
+  assert.deepEqual(check(data, "thread"), data);
+  assert.equal(typeof check({ ...data, head: "abc" }, "thread"), "string");
+  assert.equal(typeof check({ ...data, focus: undefined }, "thread"), "string");
+  assert.equal(typeof check(data, "coordinator"), "string");
+});
