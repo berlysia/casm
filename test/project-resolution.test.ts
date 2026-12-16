@@ -12,6 +12,7 @@ import { git, until } from "./helpers.ts";
 import { projectBox } from "./project-helpers.ts";
 import { check } from "../src/project/protocol.ts";
 import { fixture } from "./project-delivery-fixture.ts";
+import { recordTaintClear } from "../src/project/taint-clear.ts";
 
 test("a verified independent comparison carries only the exact resolution", async (t) => {
   const w = await fixture(t);
@@ -146,6 +147,155 @@ test("a verified independent comparison carries only the exact resolution", asyn
   assert.equal(receipt?.inheritedFrom, approval.seq, JSON.stringify(w.events().slice(-2)));
   assert.ok(w.events().some((e) => e.kind === "delivery.resolution"));
   assert.equal(decisionsOf(w.events(), [w.view()], policyOf(config)).counts.delivery, 0);
+  w.run({ PR_REFRESH: "1" });
+  assert.equal(w.view().state, "done", JSON.stringify(w.view().delivery));
+});
+
+test("an external comparison is compared again after the person lifts the marks", async (t) => {
+  const w = await fixture(t);
+  const config = setVerify(w.dir, "demo", { command: ["node", "--version"] });
+  const verify = async (head: string) => {
+    startVerifies(w.dir, w.env, "demo", config, [w.view()]);
+    await until(
+      () =>
+        verifyOf(w.events(), w.thread)?.commit === head &&
+        verifyOf(w.events(), w.thread)?.state === "passed",
+      10000,
+    );
+  };
+  const thread = w.thread;
+  const path = w.tree.path;
+  const first = w.tree.head;
+  await verify(first);
+  w.approve(w.plan().id);
+  const approval = approvedDelivery(w.events(), thread)!;
+  w.run({ WAIT_CHECKS: "1" });
+  w.advance("out.txt");
+  w.run({ PR_BEHIND: "1" });
+  const message = w.events().findLast((e) => e.deliveryConflict)!;
+  assert.ok(message);
+  const left = git(path, "show", "HEAD:out.txt");
+  writeFileSync(join(path, "out.txt"), left + "\nupstream\n");
+  git(path, "add", "out.txt");
+  git(path, "commit", "-m", "resolve");
+  const head = git(path, "rev-parse", "HEAD");
+  const record = readRecord(w.dir, w.casmId);
+  record.worktree!.head = head;
+  saveRecord(w.dir, record);
+  append(w.dir, "demo", { kind: "delivered", origin: "hub", thread, seqs: [message.seq] });
+  append(w.dir, "demo", {
+    kind: "state",
+    origin: "agent",
+    thread,
+    casmId: w.casmId,
+    turn: 2,
+    state: "review_ready",
+  });
+  append(w.dir, "demo", {
+    kind: "turn.finished",
+    origin: "hub",
+    thread,
+    casmId: w.casmId,
+    turn: 2,
+    status: "done",
+    head,
+  });
+  await verify(head);
+  // A later turn read outside and left the head as it was.
+  append(w.dir, "demo", {
+    kind: "state",
+    origin: "agent",
+    thread,
+    casmId: w.casmId,
+    turn: 3,
+    state: "review_ready",
+  });
+  const read = append(w.dir, "demo", {
+    kind: "turn.finished",
+    origin: "hub",
+    thread,
+    casmId: w.casmId,
+    turn: 3,
+    status: "done",
+    head,
+    tainted: true,
+    taintSource: "direct",
+  });
+  const request = append(w.dir, "demo", {
+    kind: "thread.requested",
+    origin: "agent",
+    thread: "coord",
+    workKind: "review",
+    after: [thread],
+  });
+  const reviewer = "t-00000003";
+  append(w.dir, "demo", {
+    kind: "thread.created",
+    origin: "hub",
+    thread: reviewer,
+    requestSeq: request.seq,
+  });
+  append(w.dir, "demo", {
+    kind: "resolution.check",
+    origin: "agent",
+    thread: reviewer,
+    about: thread,
+    head,
+    result: "same",
+    summary: "両方を残した",
+    before: left,
+    after: left,
+    unchanged: "動き",
+    opinion: "点検済み",
+  });
+  append(w.dir, "demo", {
+    kind: "report",
+    origin: "hub",
+    thread: "coord",
+    about: reviewer,
+    state: "review_ready",
+  });
+  append(w.dir, "demo", {
+    kind: "thread.reviewed",
+    origin: "agent",
+    from: "coord",
+    thread,
+    head,
+    checks: "確認済み",
+  });
+  const decisions = () => decisionsOf(w.events(), [w.view()], policyOf(readConfig(w.dir, "demo")));
+  const resolutions = () => w.events().filter((e) => e.kind === "delivery.resolution");
+
+  // The hub's comparison stops at the read outside, and the person is asked.
+  w.run();
+  assert.deepEqual(
+    resolutions().map((e) => (e.resolution as { reason: string }).reason),
+    ["external"],
+  );
+  assert.equal(approvedDelivery(w.events(), thread), undefined);
+  const asked = decisions().items.find((item) => item.thread === thread);
+  assert.ok(asked?.kind === "delivery", JSON.stringify(asked));
+  assert.equal(asked.resolution?.reason, "external");
+
+  // The person lifts the mark; the stale verdict is no longer shown while the hub compares again.
+  const cleared = recordTaintClear(w.dir, "demo", thread, "読んだ資料を確認した", {
+    assurance: "tty",
+  });
+  assert.equal(cleared.through, read.seq);
+  assert.equal(
+    decisions().items.some((item) => item.kind === "delivery" && item.thread === thread),
+    false,
+  );
+
+  // The hub compares again, keeps the old record, and carries the approval over.
+  w.run();
+  assert.deepEqual(
+    resolutions().map((e) => (e.resolution as { reason: string }).reason),
+    ["external", "same"],
+  );
+  const receipt = approvedDelivery(w.events(), thread);
+  assert.equal(receipt?.inheritedFrom, approval.seq, JSON.stringify(w.events().slice(-2)));
+  assert.equal(decisions().counts.delivery, 0);
   w.run({ PR_REFRESH: "1" });
   assert.equal(w.view().state, "done", JSON.stringify(w.view().delivery));
 });
