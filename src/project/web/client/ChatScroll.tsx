@@ -7,6 +7,7 @@ export type ReadingPosition = {
   anchor?: string;
   offset: number;
   firstSeq?: number;
+  restored?: boolean;
   reveal?: (seq: number) => void;
 };
 
