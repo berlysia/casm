@@ -8,10 +8,11 @@ import type { ThreadView } from "../../types.ts";
 import { AgentModel } from "./Models.tsx";
 import { useLibrary, useLibraryCounts } from "./Library.tsx";
 import { openCardsOf } from "./model/cards.ts";
+import { autoWaitOf } from "./model/delivery.ts";
 import { threadHash } from "./model/routes.ts";
 import { awaitsPersonOn, displayLabel, DISPLAY_LABELS } from "./model/status.ts";
 import { clip } from "./model/text.ts";
-import { ThreadProcessingBadge } from "./ThreadOperation.tsx";
+import { AutoWaitText, ThreadProcessingBadge } from "./ThreadOperation.tsx";
 import { isThreadFinishing, useThreadOperation, useWorkspace } from "./workspace-context.ts";
 
 function LibraryEntry() {
@@ -38,7 +39,10 @@ function LibraryEntry() {
 
 function ThreadRow({ t }: { t: ThreadView }) {
   const { project, diagnostics, diagnosticByThread, requestedThread, openThread } = useWorkspace();
-  const { label } = useThreadOperation(t.thread);
+  const { label, action } = useThreadOperation(t.thread);
+  // The hub takes it in alone: the same grey wait as the conversation, even while the hub holds
+  // it in its queue. Only the hub's own run and the person's own action show as processing.
+  const auto = autoWaitOf(t, action);
   const cards = openCardsOf(t).length;
   const { block, display, verifyState, undelivered } = diagnosticByThread.get(t.thread)!;
   // A title wraps between its phrases and its state stays whole, so a narrow row never shows
@@ -110,7 +114,11 @@ function ThreadRow({ t }: { t: ThreadView }) {
               納品前確認（{holdSource(t.deliveryHold)}）
             </Badge>
           )}
-          {label ? (
+          {auto ? (
+            <Badge tone="subtle" className="auto-wait-badge">
+              <AutoWaitText label={auto} />
+            </Badge>
+          ) : label ? (
             <ThreadProcessingBadge id={t.thread} />
           ) : (
             t.delivery && (
@@ -176,13 +184,17 @@ export function ThreadList({ threads }: { threads: ThreadView[] }) {
   const needsYou = new Set<string>();
   for (const t of matches) {
     const { display } = diagnosticByThread.get(t.thread)!;
-    const key =
-      hubDeliveryByThread.has(t.thread) || isThreadFinishing(inFlightByThread.get(t.thread))
+    const action = inFlightByThread.get(t.thread);
+    // What the hub takes in alone gets its own quiet group, so "確認待ち" counts only what waits
+    // on the person, as the list tab does.
+    const key = autoWaitOf(t, action)
+      ? "auto"
+      : hubDeliveryByThread.has(t.thread) || isThreadFinishing(action)
         ? "processing"
         : Object.hasOwn(DISPLAY_LABELS, display.state)
           ? display.state
           : "other";
-    if (key !== "processing" && awaitsPersonOn(t, display)) needsYou.add(key);
+    if (key !== "processing" && key !== "auto" && awaitsPersonOn(t, display)) needsYou.add(key);
     const group = groups.get(key);
     if (group) group.push(t);
     else groups.set(key, [t]);
@@ -213,6 +225,8 @@ export function ThreadList({ threads }: { threads: ThreadView[] }) {
               <div className="group-head">
                 {state === "processing" ? (
                   <Badge tone="teal">処理中</Badge>
+                ) : state === "auto" ? (
+                  <Badge tone="subtle">自動で入る</Badge>
                 ) : state === "other" ? (
                   <span className="badge">その他</span>
                 ) : (

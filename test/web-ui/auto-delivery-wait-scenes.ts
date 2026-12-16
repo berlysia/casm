@@ -2,6 +2,8 @@
 // conversation, the thread list, "あなたの確認待ち" and the phone's list tab count, side by side
 // with one that needs the person. Each row: 1440px with no thread open, then 390px on the
 // conversation tab and on the list tab, the same tabs before and after.
+// After: the list says the same grey wait even for the one the hub holds in its queue, groups
+// both apart from "確認待ち", and the wait wraps only before its bracket.
 import { expect, type Browser, type Page } from "@playwright/test";
 import { autoDeliveryLabel } from "../../src/project/auto-delivery.ts";
 import { diagnoseProject } from "../../src/project/diagnostics.ts";
@@ -123,6 +125,13 @@ async function shoot(page: Page, list: ThreadView[], width: number, after: boole
       await expect(line.locator(".card-delivery")).toHaveCount(0);
       // 4: the long wait stays whole inside the line, even at 390px.
       expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      // It wraps only before its bracket: each part keeps to one line, never 「検 / 査待ち」.
+      for (const part of await label.locator(".auto-wait-part").all())
+        expect(
+          await part.evaluate(
+            (el) => new Set(Array.from(el.getClientRects(), (rect) => Math.round(rect.top))).size,
+          ),
+        ).toBe(1);
       const box = (await line.boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(width);
     }
@@ -153,9 +162,35 @@ async function shoot(page: Page, list: ThreadView[], width: number, after: boole
     await expect(listTab.locator(".tab-badge")).toHaveText(after ? "1" : "2");
   }
   // 2: the list says what the automatic one waits for.
-  const row = page.locator(".pane-list .thread-row", { hasText: auto.title! });
+  const rowOf = (view: ThreadView) =>
+    page.locator(".pane-list .thread-row", { hasText: view.title! });
+  const row = rowOf(auto);
+  const longRow = rowOf(long);
   await expect(row).toContainText(after ? autoDeliveryLabel("検査待ち") : "未納品（承認待ち）");
   await expect(row).toHaveClass(after ? /^(?!.*needs-you)/ : /needs-you/);
+  const groups = page.locator(".pane-list .group .group-head");
+  if (after) {
+    // 1: the one the hub holds in its queue reads the same grey wait, not "自動取り込み待ち…".
+    for (const [line, wait] of [
+      [row, "検査待ち"],
+      [longRow, "取り込みの順番待ち"],
+    ] as const) {
+      const badge = line.locator(".auto-wait-badge");
+      await expect(badge).toHaveText(autoDeliveryLabel(wait));
+      await expect(badge).toHaveClass(/badge-subtle/);
+      await expect(line.locator(".thread-processing")).toHaveCount(0);
+      const box = (await badge.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+    // 2: both sit apart from "確認待ち", which counts only the held one, as the tab does.
+    await expect(groups).toHaveText([/^確認待ち1 件$/, /^自動で入る2 件$/]);
+    await expect(page.locator(".pane-list .group-attention .group-head")).toHaveText(
+      /^確認待ち1 件$/,
+    );
+  } else {
+    await expect(longRow.locator(".thread-processing")).toHaveText("自動取り込み待ち…");
+    await expect(groups).toHaveText([/^確認待ち2 件$/, /^処理中1 件$/]);
+  }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     width,
   );
@@ -167,7 +202,10 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
   const rows: { title: string; pictures: string[] }[] = [];
   for (const [title, after] of [
     ["変更前: 自動で入る案件が承認待ちに見える（1440px、390px の会話、390px の一覧）", false],
-    ["変更後: 自動で入る案件は灰色の1行で待っているものだけを示す（同じ並び）", true],
+    [
+      "変更後: 自動で入る案件は一覧でも灰色の「自動で入ります（何を待つか）」で別の組になる（同じ並び）",
+      true,
+    ],
   ] as const) {
     const pictures: string[] = [];
     for (const width of [1440, 390]) {

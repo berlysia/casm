@@ -8,7 +8,7 @@ import type { DeliveryOwner } from "./model/timeline.ts";
 import { VERDICTS } from "./model/status.ts";
 import { useDeliveryPlan, useThreadClose } from "./thread-actions.ts";
 import { PlanProblemNote } from "./PlanProblem.tsx";
-import { ThreadProcessingBadge, ThreadStateBadge } from "./ThreadOperation.tsx";
+import { AutoWaitText, ThreadProcessingBadge, ThreadStateBadge } from "./ThreadOperation.tsx";
 import { AsyncButton, Badge, Button, Card } from "./ui/index.tsx";
 import { useWorkspace } from "./workspace-context.ts";
 
@@ -92,11 +92,13 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
               {name}
             </AsyncButton>
             <span className="delivery-auto-label">
-              {automation?.state === "running"
-                ? "自動統合中"
-                : auto
-                  ? owner.delivery!.label
-                  : "自動統合は有効・取り込み待ち"}
+              {automation?.state === "running" ? (
+                "自動統合中"
+              ) : auto ? (
+                <AutoWaitText label={owner.delivery!.label} />
+              ) : (
+                "自動統合は有効・取り込み待ち"
+              )}
             </span>
             {label && !auto && <ThreadProcessingBadge id={owner.thread} />}
           </span>
