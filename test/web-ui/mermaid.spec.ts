@@ -10,8 +10,6 @@ const csp =
   "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 test.use({
   baseURL: origin,
-  browserName: "firefox",
-  launchOptions: { args: [] },
 });
 
 const chart =

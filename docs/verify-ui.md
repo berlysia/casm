@@ -36,9 +36,14 @@ casm project verify casm-ui -- /bin/sh -ec 'pnpm install --frozen-lockfile && no
 
 ## ブラウザと対象の画面テスト
 
-- 指定がなければ Firefox を使います。`CASM_TEST_CHROMIUM=1` を付けると、切り替えに対応した画面テストと撮影が Chromium で動きます。上のコマンドは Chromium を使います。
-- コマンドは、`CASM_TEST_CHROMIUM` を参照する `test/web-ui/*.spec.ts` をすべて実行します。切り替えがなくても Chromium で動く `layout.spec.ts` と `rendering.spec.ts` も加えます。切り替えに対応したテストが 1 つもなければ失敗します。
-- 画面テストを検査に加えるときは、`test/web-ui/decisions.spec.ts` の `test.use` にある `browserName` と `launchOptions` の書き方に合わせます。設定の変更は要りません。
+作業枝のホスト検査は Chromium を使います。上のコマンドは `layout.spec.ts`、`rendering.spec.ts` と、先頭に `// CASM_TEST_CHROMIUM` の印があるテストを選びます。印は対象ファイルの選択用です。撮影用の `verify-shot.ts` には環境変数 `CASM_TEST_CHROMIUM=1` を渡します。
+
+### develop の公開検査
+
+[公開検査の設定](project.md#取り込み先と検査済みの枝を分ける)にある `test/verify-release.sh` は `CASM_RELEASE_UI=1` を指定します。ブラウザと対象の組み合わせは `playwright.config.ts` にまとめています。両方の検査が通ったコミットだけを公開します。
+
+- Chromium で全ファイルを実行します。localhost の HTTPS サーバーは IPv4 で待ち受けるため、Chromium からも同じアドレスに接続します。パスキー登録と署名を伴う操作には Chromium の仮想認証器を使います。
+- WebKit では `mobile-fit`、`page-overflow`、`thread-layout` のうち幅 320、375、390 px のケースを追加で実行します。端末登録画面の表示、プロジェクト一覧、会話、入力、棚、スクロールなどをテスト用データで確かめます。実際の登録と署名、ホイール操作が必要な `mobile-zoom` は Chromium だけで検査します。実機の Safari での操作は含みません。
 
 ## 撮る画面を足す
 

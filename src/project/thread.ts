@@ -114,7 +114,7 @@ export function allThreads(
   );
   coord.cloneOutstanding = cloneOutstanding(
     config.repo,
-    String(last?.defaultBranch ?? config.defaultBranch ?? "main"),
+    String(config.release?.integration ?? last?.defaultBranch ?? config.defaultBranch ?? "main"),
   );
   return list;
 }
@@ -175,7 +175,7 @@ export async function newThread(
   let awaitingBase = false;
   if (mode === "worktree" || mode === "cloud") {
     try {
-      baseBranch = defaultBranch(cwd, config.defaultBranch, env);
+      baseBranch = defaultBranch(cwd, config.release ?? config.defaultBranch, env);
     } catch (error) {
       // A coordinator request already has a durable identity. Direct CLI callers
       // need a thread ID and the full brief so the Hub can finish their launch.
@@ -478,7 +478,11 @@ export async function startWaiting(
       try {
         branch =
           saved?.defaultBranch ??
-          defaultBranch(String(created.cwd ?? config.repo), config.defaultBranch, env);
+          defaultBranch(
+            String(created.cwd ?? config.repo),
+            config.release ?? config.defaultBranch,
+            env,
+          );
         if (!saved)
           append(dir, project, {
             kind: "thread.base",
