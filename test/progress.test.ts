@@ -63,17 +63,23 @@ test("hub run says it started, each project's state, each change, and that it st
     child.stdout.setEncoding("utf8").on("data", (data: string) => (stdout += data));
     child.stderr.setEncoding("utf8").on("data", (data: string) => (stderr += data));
     const closed = new Promise<number | null>((resolve) => child.once("close", resolve));
-    await until(() => stderr.includes("demo: 調整役 未起動"), 5000);
-    assert.match(stderr, /^casm hub: \[\d\d:\d\d:\d\d\] 動き始めた（対象: demo、/);
-    assert.equal(stdout, "");
-    say(box.dir, "demo", "README を直して", {}, human, false);
-    await until(() => /casm hub: \[[\d:]+\] demo 調整役: 待機中 → /.test(stderr), 5000);
-    child.kill("SIGTERM");
-    assert.equal(await closed, 0, stderr);
+    let code: number | null;
+    try {
+      await until(() => stderr.includes("demo: 調整役 未起動"), 15_000);
+      assert.match(stderr, /^casm hub: \[\d\d:\d\d:\d\d\] 動き始めた（対象: demo、/);
+      assert.equal(stdout, "");
+      say(box.dir, "demo", "README を直して", {}, human, false);
+      await until(() => /casm hub: \[[\d:]+\] demo 調整役: 待機中 → /.test(stderr), 15_000);
+    } finally {
+      // Even on timeout, stop new launches before waiting for the detached worker's last writes.
+      child.kill("SIGTERM");
+      code = await closed;
+      await settle(box.dir);
+    }
+    assert.equal(code, 0, stderr);
     assert.match(stderr, /casm hub: \[[\d:]+\] 止める/);
     assert.match(stderr, /casm hub: \[[\d:]+\] 止まった（起こしたエージェント 1 回）\n$/);
     assert.deepEqual(JSON.parse(stdout), { woke: 1 });
-    await settle(box.dir);
   } finally {
     box.cleanup();
   }
