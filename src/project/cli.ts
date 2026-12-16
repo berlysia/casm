@@ -972,7 +972,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       if (parsed.flags.has("--json")) json(seq === undefined ? events : events[0]);
       else {
         const hint = threadHint(view, project!);
-        process.stdout.write(threadText(events) + (hint ? hint + "\n" : ""));
+        process.stdout.write(threadText(events, all) + (hint ? hint + "\n" : ""));
       }
       return 0;
     }
