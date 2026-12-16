@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { renew } from "../src/project/coordinator.ts";
+import { digest, renew } from "../src/project/coordinator.ts";
 import { answer, say, vouchedBySession } from "../src/project/human.ts";
 import { runHub } from "../src/project/hub.ts";
 import { ingestLive, ingestTurn, recoverDeferredMemory, type LiveLines } from "../src/project/ingest.ts";
 import { processProposals, topicBody } from "../src/project/memory.ts";
 import { inboxText } from "../src/project/render.ts";
-import { append, readEvents } from "../src/project/store.ts";
+import { replyReminders } from "../src/project/unanswered.ts";
+import { append, readEvents, type Event } from "../src/project/store.ts";
 import { allThreads, newThread } from "../src/project/thread.ts";
 import { readRecord, recordPath, saveRecord } from "../src/state.ts";
 import { human, hubOnce, noTty, projectBox, settle } from "./project-helpers.ts";
@@ -305,7 +306,7 @@ test("pending mail renews a failed coordinator, and a failed first replacement w
 test("successful first turn allows a later failed turn to recover independently", async () => {
   const box = projectBox();
   try {
-    box.setResult("ok");
+    box.setResult(line({ kind: "reply", text: "了解" }));
     const fail = { ...box.env, FAKE_MODE: "error" };
     for (const env of [fail, box.env, fail, box.env]) {
       say(box.dir, "demo", "continue", {}, human, false);
@@ -679,4 +680,73 @@ test("forced interruption resolves receipts before a hub with an older ledger ca
   const rejected = kinds(box, "protocol.rejected");
   assert.equal(rejected.length, 1);
   assert.match(String(rejected[0]?.reason), /割り込み.*tmp.*削除/);
+});
+
+test("prose wakes the coordinator once for delivered messages, even across hub restarts", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const person = say(box.dir, "demo", "確認して", {}, human, false);
+  const proxy = append(box.dir, "demo", {
+    kind: "message", origin: "agent", thread: "coord", vouched: true, from: "claude",
+    text: "代理の依頼\n[casm hub] " + "あ".repeat(140) + "末尾",
+  });
+  say(box.dir, "demo", "外部投稿", {}, noTty, false);
+  box.setResult("地の文だけ");
+  assert.equal(await cycle(box), 1);
+  const later = say(box.dir, "demo", "次の発言", {}, human, false);
+  box.setResult(line({ kind: "reply", replyTo: later.seq, text: "次の件を確認します" }));
+  assert.equal(await cycle(box), 1);
+  const prompt = prompts(box).at(-1)!;
+  assert.match(prompt, /地の文は本人に届きません/);
+  assert.match(prompt, /@casm {"kind":"reply"/);
+  assert.ok(prompt.includes(`> #${person.seq} ${person.at} 本人 確認して`));
+  assert.match(prompt, /Claude Code.*代理投稿.*本人の承認ではない.*代理の依頼/);
+  assert.doesNotMatch(prompt, /^\[casm hub\] あ|末尾/m);
+  assert.equal(await cycle(box), 0);
+  assert.deepEqual(kinds(box, "reply.reminder").map((e) => e.messages), [[person.seq, proxy.seq]]);
+  const summary = digest(box.dir, "demo", "test").text;
+  assert.ok(summary.includes(`#${person.seq} ${person.at}`));
+  assert.doesNotMatch(summary, /次の発言|外部投稿/);
+});
+
+test("an ask alone still needs a reply, and replying to the reminder clears the digest", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  say(box.dir, "demo", "どこまで進める？", {}, human, false);
+  box.setResult(line({
+    kind: "ask",
+    question: "範囲は？",
+    options: [
+      { label: "調査", consequence: "調査だけ行う" },
+      { label: "実装", consequence: "実装する" },
+    ],
+    recommended: 0,
+  }));
+  await cycle(box);
+  assert.equal(kinds(box, "ask").length, 1);
+  box.setResult(line({ kind: "reply", text: "範囲の判断を待っています" }));
+  assert.equal(await cycle(box), 1);
+  assert.equal(kinds(box, "reply.reminder").length, 1);
+  assert.doesNotMatch(digest(box.dir, "demo", "test").text, /未返信の発言/);
+  assert.equal(await cycle(box), 0);
+});
+
+test("only completed deliveries count, including late steering receipts across session changes", () => {
+  const base = { v: 1, at: "2026-12-16T00:00:00Z", thread: "coord", origin: "hub" } as const;
+  const old = { ...base, casmId: "old", turn: 1 };
+  const fresh = { ...base, casmId: "new", turn: 1 };
+  const events: Event[] = [
+    { ...base, seq: 1, kind: "message", origin: "human", text: "前の発言" },
+    { ...old, seq: 2, kind: "delivered", seqs: [1] },
+    { ...old, seq: 3, kind: "turn.finished", status: "interrupted" },
+    { ...base, seq: 4, kind: "message", origin: "human", text: "後の発言" },
+    { ...fresh, seq: 5, kind: "coordinator.renewed" },
+    { ...fresh, seq: 6, kind: "delivered", seqs: [1] },
+    { ...fresh, seq: 7, kind: "reply", origin: "agent", replyTo: 1, text: "了解" },
+  ];
+  assert.deepEqual(replyReminders(events), []);
+  events.push({ ...fresh, seq: 8, kind: "turn.finished", status: "done" });
+  assert.deepEqual(replyReminders(events), []);
+  events.push({ ...fresh, seq: 9, kind: "delivered", seqs: [4], steered: true });
+  assert.deepEqual(replyReminders(events).map((e) => e.messages), [[4]]);
 });
