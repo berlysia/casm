@@ -1,5 +1,6 @@
 // CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { autoDeliveryLabel } from "../../src/project/auto-delivery.ts";
 import { diagnoseProject } from "../../src/project/diagnostics.ts";
 import { cardsOf } from "../../src/project/derive.ts";
 import type { DeliveryPlan } from "../../src/project/types.ts";
@@ -158,7 +159,13 @@ async function fixture(page: Page) {
     error: worker.reason,
   };
   const service = { running: true, generation: "a", updateAvailable: true, gitHead: sha };
-  const projects = [{ name: project, cards: 1, threads: 2, open: 2, outstanding: ["未納品"] }];
+  const projects = [{
+    name: project,
+    cards: 1,
+    threads: 2,
+    open: 2,
+    outstanding: ["未納品", autoDeliveryLabel("取り込みの順番待ち")],
+  }];
   const responses = {
     "/api/projects": projects,
     "/api/projects/manage": {
@@ -319,6 +326,9 @@ for (const [width, height] of [
     const options = page.getByRole("button", { name: project + " のオプション" });
     const projectMenu = page.getByRole("dialog", { name: project + " のオプション" });
     await expect(link).toBeVisible();
+    await expect(link).toContainText("自動取り込み待ち（取り込みの順番待ち）");
+    await expect(link).not.toContainText("自動で入ります");
+    await expect(link).toContainText("未納品");
     await expect(options).toBeVisible();
     await fits(page, "プロジェクト一覧");
     if (width === 320) await capture(page, "overflow-projects-320");
