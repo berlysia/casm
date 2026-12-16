@@ -177,7 +177,7 @@ async function shoot(page: Page, list: ThreadView[], width: number, after: boole
     ] as const) {
       const badge = line.locator(".auto-wait-badge");
       await expect(badge).toHaveText(autoDeliveryLabel(wait));
-      await expect(badge).toHaveClass(/badge-subtle/);
+      await expect(badge).toContainClass("bg-[var(--bg-subtle)] text-[var(--muted)]");
       await expect(line.locator(".thread-processing")).toHaveCount(0);
       const box = (await badge.boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(width);
