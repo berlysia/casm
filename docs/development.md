@@ -11,6 +11,8 @@ pnpm run format
 pnpm run test
 ```
 
+`pnpm run test` は全テストファイルを、`node --test` の既定どおりコア数に近い数ずつ並列で走らせ、ホストに大きな負荷をかけます。casm のスレッド（担当）は使わず、変更に関係するファイルだけを指定して走らせます（[project.md の検査のタイミングと結果](project.md#検査のタイミングと結果)）。
+
 テストは `node:test` と偽 CLI を使います。HOME・XDG_STATE_HOME・PATH は一時ディレクトリに隔離します。
 実際の Claude / Codex、実際の設定・状態には触れません。fixture は合成データで、実 CLI の出力との照合は今後の作業です。
 CI は Ubuntu と macOS で固定した lockfile から導入し、型検査・lint・テストを実行します。

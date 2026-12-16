@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, ChevronDown, FolderOpen, Settings2 } from "lucide-react";
+import { CheckCircle2, ChevronDown, FolderOpen, Loader2, Settings2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   describePlan,
@@ -8,6 +8,7 @@ import {
   type DecisionsResponse,
   type DeliveryPlan,
   type DeliveryStatus,
+  type Preparing,
   type ThreadView,
 } from "../../types.ts";
 import {
@@ -99,7 +100,7 @@ function DecisionList({
   project,
   readOnly,
   threads,
-  data: { items, counts },
+  data: { items, counts, preparing },
 }: {
   project: string;
   readOnly: boolean;
@@ -134,13 +135,16 @@ function DecisionList({
 
   if (!items.length)
     return (
-      <section className="decision-sheet decision-empty">
-        <CheckCircle2 aria-hidden="true" />
-        <h2 ref={empty} tabIndex={-1}>
-          すべて判断済み
-        </h2>
-        <a href={projectHash(project)}>調整役に戻る</a>
-      </section>
+      <>
+        <section className="decision-sheet decision-empty">
+          <CheckCircle2 aria-hidden="true" />
+          <h2 ref={empty} tabIndex={-1}>
+            すべて判断済み
+          </h2>
+          <a href={projectHash(project)}>調整役に戻る</a>
+        </section>
+        <Preparation project={project} preparing={preparing} />
+      </>
     );
   return (
     <>
@@ -148,6 +152,7 @@ function DecisionList({
         未判断 <strong>{counts.total}</strong> 件
         {!!counts.rechecking && `　ほかに調整役の確認待ち ${counts.rechecking} 件`}
       </p>
+      <Preparation project={project} preparing={preparing} />
       <ul className="decision-sheet decision-list">
         {items.map((item, i) => {
           const expanded = item.id === current?.id;
@@ -249,6 +254,44 @@ function DecisionList({
         })}
       </ul>
     </>
+  );
+}
+
+// Approvals the hub holds back until their checks are done. Only the ones that have sat still
+// for a while say why; the rest are a count, since nothing is asked of the person yet.
+function Preparation({
+  project,
+  preparing,
+}: {
+  project: string;
+  preparing: Preparing[] | undefined;
+}) {
+  if (!preparing?.length) return null;
+  const stalled = preparing.filter((entry) => entry.stalled);
+  return (
+    <section className="decision-preparing" aria-label="casm が準備中の承認">
+      <p>
+        <Loader2 size={14} aria-hidden="true" />
+        casm が準備中 <strong>{preparing.length}</strong> 件
+        <span>点検と検査がそろうと、ここに出ます</span>
+      </p>
+      {!!stalled.length && (
+        <ul>
+          {stalled.map((entry) => (
+            <li key={entry.thread}>
+              <Badge tone="amber">長く止まっています</Badge>
+              <a href={threadHash(project, entry.thread)}>{entry.title}</a>
+              {entry.title !== entry.thread && (
+                <Badge tone="subtle" className="id-text">
+                  {entry.thread}
+                </Badge>
+              )}
+              <span className="decision-preparing-reason">{entry.reason}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
