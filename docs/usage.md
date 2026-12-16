@@ -1,6 +1,6 @@
 # 使い方
 
-[README の導入手順](../README.md#まずは読み取り専用で試す) を済ませたら、目的に合うコマンドを選びます。各コマンドの引数は `node src/cli.ts spawn --help` のように確認できます。開発者の dotfiles を chezmoi で導入して `~/.local/bin/casm` を使っている場合は、環境変数 `CASM_SRC` で参照するソースを切り替えられます。
+[README の導入手順](../README.md#まずは読み取り専用で試す) を済ませたら、目的に合うコマンドを選びます。各コマンドの引数は `node src/cli.ts spawn --help` のように確認できます。
 
 ## 起動
 
@@ -186,7 +186,7 @@ node src/cli.ts resume claude-cloud:session_01… --collect   # 期限切れの�
 | `none`  | 読みません（共有掲示板の id も渡しません）      | できません    |
 
 - 実際の権限は、指定、環境変数 `CASM_BOARD_ACCESS`、`CASM_SELF` が指す親の worker の記録の権限のうち最も狭いものです。環境変数と記録による協調的な上限で、環境変数を消した入れ子の spawn は防ぎません。
-- `rw`・`write` では、`CASM_BOARD`、`AGENT_BOARD`、`agent-board id` の順に共有掲示板を決め、`agent-board digest` が動くことを確かめます。`agent-board` が無い・古い・呼び出し元のセッション id が無いときは、終了コード 11 で起動しません。開発者の dotfiles を使っている場合は `chezmoi apply` で `agent-board` を更新できます。
+- `rw`・`write` では、`CASM_BOARD`、`AGENT_BOARD`、`agent-board id` の順に共有掲示板を決め、`agent-board digest` が動くことを確かめます。`agent-board` が無い・古い・呼び出し元のセッション id が無いときは、終了コード 11 で起動しません。古いと言われたときは、`agent-board` を導入した方法で更新してください。
 - worker の CLI には `AGENT_BOARD` を渡さず、`CASM_BOARD` で共有掲示板の id を渡します。codex の worker は利用者の `~/.codex/hooks.json` を読むため、`AGENT_BOARD` を渡すと hook が書き込み専用の worker にも段階 1 の投稿を渡してしまいます。
 - worker は発言の中に `@agent-board {"kind":"finding","body":"…","basis":"…"}` の 1 行を書きます（説明は casm がプロンプトの末尾に足します）。監督プロセスがその行を出た順に `agent-board relay` で追記し、結果の本文からは除きます。1 ターン 20 行まで、形の合わない行と relay の失敗は `board.rejected` に数えます。
 - 段階は監督プロセスが付けます。claude の worker の出力を `stream-json` で読み、Web・MCP のツール、先頭の語が `curl`・`wget`・`gh` の Bash の呼び出しがあれば、それ以後の投稿を段階 2 にします。spawn・resume のときの呼び出し元と親の worker の外部参照フラグも記録に写し、relay のときは祖先の記録も見ます。codex の worker は `--json` の item（`web_search`・`mcp_tool_call`・コマンド、casm の知らない種類）で同じように判定します。codex のコマンドは `sandbox_workspace_write.network_access=false` でネットワークを切って起動するので、外へ出る道は item に現れるものだけです。agy と grok の worker の投稿は常に段階 2 です。

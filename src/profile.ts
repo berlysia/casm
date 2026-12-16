@@ -26,7 +26,7 @@ const MAX_INSTRUCTIONS = 16384;
 function configHome(env: NodeJS.ProcessEnv): string {
   return env.XDG_CONFIG_HOME || join(env.HOME || homedir(), ".config");
 }
-// The role text comes from ~/.config/casm/worker-instructions.md when it exists (dotfiles deploys it).
+// The role text comes from ~/.config/casm/worker-instructions.md when the user has written one.
 export function workerInstructions(env: NodeJS.ProcessEnv): string {
   const path = join(configHome(env), "casm", "worker-instructions.md");
   let text: string;

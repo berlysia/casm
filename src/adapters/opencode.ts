@@ -1,10 +1,10 @@
 import { validId } from "../handle.ts";
 import type { Adapter, OutputEvent } from "./types.ts";
 
-// OpenCode Go workers only (free models and Sarashina stay on dotfiles' `delegation offload`, whose
-// agents deny bash and the web). opencode has no sandbox of its own, so a writing worker runs inside
-// bwrap / sandbox-exec (src/sandbox.ts) and a read-only worker gets an agent without bash or edits.
-// Every run is --standalone, as in `delegation offload`, so no resident server takes the turn.
+// OpenCode Go workers only (free models and Sarashina are refused; they belong outside casm, under
+// an agent that denies bash and the web). opencode has no sandbox of its own, so a writing worker
+// runs inside bwrap / sandbox-exec (src/sandbox.ts) and a read-only worker gets an agent without
+// bash or edits. Every run is --standalone, so no resident server takes the turn.
 export const OPENCODE_MODEL_PREFIX = "opencode-go/";
 export const WORKER_AGENT = "casm-worker";
 export const READER_AGENT = "casm-reader";
@@ -49,7 +49,7 @@ export const opencode: Adapter = {
     enabled: { live: true, mailbox: true },
     // Every write goes through the OS sandbox around the opencode process, so the boundary is bwrap's
     // (checked 2026-11-30 with a shell under the same bwrapArgs, bubblewrap 0.9.0: docs/workers.md). The
-    // version pins the argv and JSON shape (v2.2.5 sources, dotfiles' mise pin). macOS (sandbox-exec)
+    // version pins the argv and JSON shape (v2.2.5 sources, the version that was checked). macOS (sandbox-exec)
     // stays unlisted until it is checked on a Mac.
     writeConfined: {
       linux: { verifiedVersion: "opencode v2.2.5" },

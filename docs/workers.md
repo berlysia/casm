@@ -36,7 +36,7 @@ worker の書き込みは次の 3 つから選びます。
 
 ### OpenCode の worker
 
-OpenCode の worker が受け付けるのは、OpenCode Go のモデル（`--model opencode-go/<name>`、effort は `#high` のように付ける）だけです。無料モデルと Sarashina では、送信内容が学習に使われたり保存されたりする可能性があります。casm はこれらのモデルの起動を終了コード 2 で拒否します。開発者の dotfiles を使う環境では、別のコマンド `delegation offload` で Bash と Web の利用を禁止して実行します。
+OpenCode の worker が受け付けるのは、OpenCode Go のモデル（`--model opencode-go/<name>`、effort は `#high` のように付ける）だけです。無料モデルと Sarashina では、送信内容が学習に使われたり保存されたりする可能性があります。casm はこれらのモデルの起動を終了コード 2 で拒否します。これらのモデルを使うときは、casm を通さず、Bash と Web の利用を禁止した OpenCode の agent で実行してください。
 
 - 起動は `opencode run --standalone --format json --agent <casm-worker|casm-reader> --auto -m <model>` です。`--standalone` が無いと、利用者の環境で常駐している `opencode serve` がターンを引き受けます。その場合、casm の設定（agent）は使われず、道具も sandbox の外で動きます。再開は `--session <sessionID>` で行います。opencode には system prompt を足す指定が無いため、役割の文は初回のメッセージの先頭に置きます。
 - 設定は casm が `$XDG_STATE_HOME/casm/opencode-config/` に書き、`XDG_CONFIG_HOME` をそこへ向けます。利用者の opencode の agent・plugin・provider は読みません。`OPENCODE_DISABLE_CLAUDE_CODE=1` で Claude Code の設定も読みません。認証と会話の記録は利用者の opencode のデータの場所（`~/.local/share/opencode`）を共有します。
