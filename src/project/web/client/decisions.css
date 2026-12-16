@@ -288,3 +288,54 @@ html:has(.decision-list) {
   border-inline-start: 3px solid var(--amber-border);
   padding-inline-start: 0.6rem;
 }
+
+.resolution {
+  display: grid;
+  gap: 0.8rem;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  font-size: 0.9rem;
+}
+.resolution strong {
+  color: var(--teal-fg);
+}
+.resolution summary {
+  cursor: pointer;
+  color: var(--accent-fg);
+}
+.resolution-focus {
+  padding: 0.65rem;
+  white-space: pre-line;
+  background: var(--amber-bg);
+  border-left: 3px solid var(--amber);
+}
+.resolution-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.resolution-pair > div {
+  background: var(--bg-canvas);
+  padding: 0.6rem;
+  border-radius: 0.5rem;
+}
+.resolution-pair > div + div {
+  background: var(--accent-bg);
+}
+.resolution-pair strong {
+  display: block;
+  margin-bottom: 0.25rem;
+  color: var(--fg-secondary);
+}
+.resolution-pair img {
+  width: 100%;
+}
+.resolution textarea {
+  border: 1px solid var(--border-strong);
+  padding: 0.5rem;
+}
+@media (max-width: 700px) {
+  .resolution-pair:has(img) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
