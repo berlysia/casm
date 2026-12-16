@@ -34,7 +34,7 @@ for (const { recipient, paneName, id, endpoint } of cases) {
 
     await page.goto(`/#/p/demo/t/${questions}`);
     const pane = page.getByRole("region", { name: paneName });
-    const box = pane.getByRole("textbox");
+    const box = pane.getByRole("textbox", { name: `${recipient}への発言`, exact: true });
     const messages = pane.locator(".msg-right").filter({ hasText: text });
     const sending = messages.getByRole("status");
     try {
@@ -74,7 +74,7 @@ for (const { recipient, paneName, id, endpoint } of cases) {
     });
     await page.goto(`/#/p/demo/t/${questions}`);
     const pane = page.getByRole("region", { name: paneName });
-    const box = pane.getByRole("textbox");
+    const box = pane.getByRole("textbox", { name: `${recipient}への発言`, exact: true });
     const text = "送れなかった本文";
     const draft = `  ${text}  `;
     const message = pane.locator(".msg-right").filter({ hasText: text });
