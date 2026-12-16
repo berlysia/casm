@@ -356,6 +356,8 @@ function notice(event: Event): ConversationItem {
           ? `納品前確認（${holdSource(event)}）${reason}`
           : `納品前確認を解除しました${reason}`,
       );
+    case "taint.cleared":
+      return divider(event, `本人が外部参照の印を取り消しました${reason}`);
     case "delivery.publishing":
       return divider(event, "既定の枝への取り込みを開始しました");
     case "delivery.approved":

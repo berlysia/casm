@@ -8,7 +8,7 @@ import type { DeliveryDiagnostic } from "./model/diagnostics.ts";
 
 export type Section = "chat" | "diff" | "shelf" | "close";
 export type Pane = "coord" | "list" | "thread";
-export type ThreadAction = "delivery" | `close:${string}` | "hold" | "target" | "preview" | "refresh-plan";
+export type ThreadAction = "delivery" | `close:${string}` | "hold" | "untaint" | "target" | "preview" | "refresh-plan";
 
 export function isThreadFinishing(action: ThreadAction | undefined) {
   return action === "delivery" || action?.startsWith("close:") === true;

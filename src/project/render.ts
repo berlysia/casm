@@ -305,6 +305,8 @@ function eventSummary(event: Event, deletions: Set<number>): string {
         "　" +
         field("reason")
       );
+    case "taint.cleared":
+      return "本人が外部参照の印を取り消し（#" + field("through") + " まで）　" + field("reason");
     case "delivery.publishing":
       return "既定の枝への取り込みを開始";
     case "thread.reviewed":

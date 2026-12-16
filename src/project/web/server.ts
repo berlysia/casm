@@ -1,4 +1,5 @@
 import { holdReason, recordHold } from "../hold.ts";
+import { recordTaintClear, taintClearReason, taintToClear } from "../taint-clear.ts";
 import { webUpgrade } from "./upgrade.ts";
 import { controlQueue, queueAction } from "../reroute.ts";
 import { changeMessage } from "../queue-control.ts";
@@ -1152,6 +1153,47 @@ export async function createWebHandler(
           bound,
         );
         return { seq: event.seq, hold: false };
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/threads\/([^/]+)\/taint-clear-challenge$/,
+      run: ([name, thread], { body }) => {
+        const p = project(name!);
+        const id = checkThread(thread!, false);
+        // Bound to the newest mark the page showed: a mark arriving before the passkey refuses.
+        const found = taintToClear(readEvents(dir, p), id);
+        if (body.through !== found.through)
+          throw failure(4, "外部参照の印が変わりました。画面を読み直してから取り消してください");
+        return issue({
+          kind: "taint.clear",
+          project: p,
+          projectId: readConfig(dir, p).projectId,
+          thread: id,
+          through: found.through,
+          reason: taintClearReason(body.reason),
+        });
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/threads\/([^/]+)\/taint-clear$/,
+      run: ([name, thread], { login, body }) => {
+        const p = project(name!);
+        const { bound, challenge, proof } = approve(body, "taint.clear", (candidate) => {
+          if (candidate.project !== p || candidate.thread !== thread)
+            throw new WebAuthnError("challenge was issued for another thread");
+        });
+        consume(challenge);
+        const event = recordTaintClear(
+          dir,
+          p,
+          bound.thread,
+          bound.reason,
+          { ...proof, assurance: "passkey", by: login },
+          bound,
+        );
+        return { seq: event.seq, through: event.through };
       },
     },
     {

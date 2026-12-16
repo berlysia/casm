@@ -1,4 +1,5 @@
 import { holdSource } from "../../thread-state.ts";
+import { seenLines } from "../../taint-basis.ts";
 import { ReviewNotice, DeliveryNotice, DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -260,6 +261,86 @@ function DeliveryHold({ data }: { data: ThreadResponse }) {
   );
 }
 
+// Only the person lifts the read-outside marks, with a passkey bound to the newest mark shown.
+function TaintClear({ data }: { data: ThreadResponse }) {
+  const { archived, project, signing, setSigning, passkey, runThreadAction, threadSwitching } =
+    useWorkspace();
+  const view = data.view;
+  const { action } = useThreadOperation(view.thread);
+  const cache = useQueryClient();
+  const say = useStatus();
+  const marked = view.tainted || view.directTainted || view.inheritedTainted;
+  if (view.state === "done" || !marked || typeof view.taintMark !== "number") return null;
+  const disabled = archived || signing || threadSwitching || !!action;
+  const through = view.taintMark;
+  return (
+    <form
+      key={view.thread + ":" + through}
+      className="panel space-y-2 small"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (disabled || passkey.current) return;
+        const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
+        await runThreadAction(view.thread, "untaint", async () => {
+          const url = threadBase(project, view.thread) + "/taint-clear";
+          const controller = new AbortController();
+          try {
+            passkey.current = controller;
+            setSigning(true);
+            const credential = await sign(url + "-challenge", { through, reason }, controller.signal);
+            controller.signal.throwIfAborted();
+            await api(url, { credential });
+            say("外部参照の印を取り消しました", "ok");
+          } catch (error) {
+            say(actionError("外部参照の印を取り消せませんでした　", error), "error");
+          } finally {
+            passkey.current = null;
+            setSigning(false);
+            await cache.invalidateQueries({ queryKey: projectKey(project) });
+          }
+        });
+      }}
+    >
+      <strong>外部参照の印</strong>
+      <p>
+        {view.directTainted
+          ? "このスレッドは直接外部を参照しました。"
+          : "このスレッドは外部資料に由来する内容を受け取りました。"}
+        印がある間は自動納品と途中の検査・撮影を止めます。
+      </p>
+      {view.directTainted && (
+        <ul className="list-disc ps-5 [overflow-wrap:anywhere]">
+          {seenLines(view.directTaints ?? []).map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
+      <p>
+        参照で得た内容が成果に入り込んでいないことを確かめたら、印を取り消せます。記録は消えず、この後にまた外部を参照すると印が付き直します。
+      </p>
+      <label className="block">
+        取り消す理由（必須）
+        <input
+          className="mt-1"
+          name="reason"
+          required
+          maxLength={500}
+          disabled={disabled}
+        />
+      </label>
+      <Button
+        type="submit"
+        variant="secondary"
+        size="sm"
+        disabled={disabled}
+        pending={action === "untaint" ? "取り消し中…" : undefined}
+      >
+        passkey で外部参照の印を取り消す
+      </Button>
+    </form>
+  );
+}
+
 function TargetRef({ data, disabled }: { data: ThreadResponse; disabled: boolean }) {
   const { project, runThreadAction } = useWorkspace();
   const { action } = useThreadOperation(data.view.thread);
@@ -447,6 +528,7 @@ export function DiffSection({ data }: { data: ThreadResponse }) {
   return (
     <>
       <DeliveryHold data={data} />
+      <TaintClear data={data} />
       <Shots data={data} imagesOnly />
       {data.diff ? (
         <Patch diff={data.diff} data={data} />
@@ -476,6 +558,7 @@ export function CloseSection({ data }: { data: ThreadResponse }) {
   return (
     <>
       <DeliveryHold data={data} />
+      <TaintClear data={data} />
       <MergeBox data={data} />
       <div className="panel space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
