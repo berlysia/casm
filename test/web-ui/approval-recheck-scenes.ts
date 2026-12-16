@@ -9,6 +9,8 @@ const styles = `
   h1 { margin: 0; font-size: 22px }
   article, .sample { background: white; padding: 18px; border: 1px solid #cbd5e1; border-radius: 12px }
   small, summary { font-size: 13px; font-weight: 600; color: #475569 }
+  .thread { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin-bottom: 6px; font-weight: 600 }
+  .thread code { font: 13px monospace; color: #475569 }
   h2 { margin: 6px 0 14px; font-size: 18px; text-wrap: pretty }
   .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
   section { background: #f2f5f9; padding: 10px; border-radius: 8px }
@@ -21,7 +23,8 @@ const styles = `
   footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; border-top: 1px solid #e2e8f0; padding-top: 14px }
   button { background: white; color: #1d4ed8; font: inherit; font-weight: 600; font-size: 14px;
     border-radius: 8px; border: 1px solid #bfdbfe; padding: 9px 12px }
-  button:first-child { background: #2563eb; border-color: #2563eb; color: white }
+  .primary button:first-child { background: #2563eb; border-color: #2563eb; color: white }
+  .neutral button { color: #334155; border-color: #cbd5e1 }
   .choice button { width: 100%; text-align: left }
   .choice p { margin: 6px 0 16px }
   .sample { width: 290px; padding: 14px; font-size: 16px }
@@ -40,7 +43,12 @@ function compare(before: string, now: string) {
     <section><b>今</b>${now}</section></div>`;
 }
 
+function thread(title: string, id: string) {
+  return `<div class="thread">${title}<code>${id}</code></div>`;
+}
+
 function card(
+  heading: string,
   reason: string,
   title: string,
   comparison: string,
@@ -48,7 +56,9 @@ function card(
   opinion: string,
   focus = "",
 ) {
+  const primary = reason === "動きの変更" || reason === "見た目の変更";
   return `<article>
+    ${heading}
     <small>もう一度確認　／　${reason}</small>
     <h2>${title}</h2>
     ${focus && `<aside>${focus}</aside>`}
@@ -56,12 +66,13 @@ function card(
     <p><strong>変わらないこと</strong>${same}</p>
     <p><strong>点検役の見立て</strong>${opinion}</p>
     <details><summary>承認したときからの差分</summary></details>
-    <footer><button>このまま入れる</button><button>前の動きに戻す</button>
+    <footer class="${primary ? "primary" : "neutral"}"><button>このまま入れる</button><button>前の動きに戻す</button>
       <button>一言添えて直してもらう</button></footer>
   </article>`;
 }
 
 const choice = `<article class="choice">
+  ${thread("返信欄のキー操作", "t-2b3c4d5e")}
   <small>解消前に選択　／　両立しない変更</small>
   <h2>Enter キーで送信しますか？</h2>
   <p>同じキーに送信と改行が割り当てられました。担当は回答を待ってから直します。</p>
@@ -87,6 +98,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
     const pictures = compare(await screen(false), await screen(true));
     const examples = `
       ${card(
+        thread("未回答の質問を順に開く", "t-1a2b3c4d"),
         "動きの変更",
         "返信すると、次の質問が自動で開きます",
         compare("一覧に戻って自分で選びます。", "次の未回答の質問が開きます。"),
@@ -95,6 +107,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       )}
       ${choice}
       ${card(
+        thread("通知一覧の状態表示", "t-3c4d5e6f"),
         "見た目の変更",
         "「確認待ち」が説明の下に移ります",
         pictures,
@@ -102,6 +115,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
         "長い件名でも表示が重なりません。一覧で一度に見える件数は減ります。",
       )}
       ${card(
+        thread("共有リンクの管理", "t-4d5e6f70"),
         "権限の変更",
         "編集者も共有リンクを作れます",
         compare("管理者だけが作成できます。", "編集者も作成できます。"),
@@ -110,6 +124,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
         "新しくできること　編集者による共有<br>できなくなること　なし",
       )}
       ${card(
+        thread("設定画面の日付入力", "t-5e6f7081"),
         "承認後の外部参照",
         "日付の入力例に公式ガイドの表記を使います",
         compare("例　2026/12/16", "例　2026-12-16"),
@@ -118,6 +133,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
         "読んだ資料　日付ライブラリの公式ガイド「日付の形式」<br>使った箇所　設定画面の入力欄に添える例",
       )}
       ${card(
+        thread("通信が戻ったときの再送", "t-6f708192"),
         "確認できなかった点",
         "オフライン時の再送処理が変わります",
         compare("復帰後に一度だけ送信。", "復帰後の送信回数は未確認。"),
@@ -134,6 +150,15 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
         ${examples}
       </main></html>`);
       await expect(page.locator("article")).toHaveCount(6);
+      await expect(page.locator(".thread code")).toHaveText(
+        Array.from({ length: 6 }, () => /^t-[a-f0-9]{8}$/),
+      );
+      const neutral = page.locator(".neutral button:first-child");
+      await expect(neutral).toHaveCount(3);
+      for (const button of await neutral.all()) {
+        await expect(button).toHaveCSS("background-color", "rgb(255, 255, 255)");
+        await expect(button).toHaveCSS("color", "rgb(51, 65, 85)");
+      }
       await expect(page.locator(".choice button")).toHaveCount(2);
       await expect(page.locator("footer button")).toHaveCount(15);
       await expect(page.locator(".pair img")).toHaveCount(2);
