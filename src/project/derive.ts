@@ -131,6 +131,7 @@ export const KNOWN = new Set([
   "coordinator.renewed",
   "coordinator.configured",
   "coordination.check",
+  "ci.status",
   "stall.signal",
   "ledger.lookup",
   "wake.failed",
@@ -380,7 +381,7 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
     (event.action === "thread.close" || event.feedback === true)
   )
     return thread === COORD && event.thread === COORD;
-  if (event.kind === "coordination.check")
+  if (event.kind === "coordination.check" || event.kind === "ci.status")
     return thread === COORD && event.thread === COORD && event.origin === "hub";
   if (event.kind === STALL_KIND) return thread === COORD && isStallSignal(event);
   // The coordinator's own look back at the ledger; the answer rides on its next wake.
