@@ -75,6 +75,8 @@ export type ProjectConfig = {
   // Instruction sources for this project (https URL or absolute path), read again on every turn
   // after the common list (project-instructions.ts).
   instructions?: string[];
+  // GitHub CI watch (ci.ts). Absent: on for a github.com origin, default branch, 30 minutes.
+  ci?: CiConfig;
 };
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -390,6 +392,42 @@ export function setPolicy(
       () => atomicWrite(join(root, "project.json"), JSON.stringify(next, null, 2) + "\n"),
     );
     return policy;
+  } finally {
+    release();
+  }
+}
+
+export type CiConfig = {
+  off?: true;
+  branch?: string;
+  workflow?: string;
+  intervalSec?: number;
+};
+export function validCi(ci: CiConfig): boolean {
+  return (
+    typeof ci === "object" &&
+    ci !== null &&
+    Object.keys(ci).every((key) => ["off", "branch", "workflow", "intervalSec"].includes(key)) &&
+    (ci.off === undefined || (ci.off === true && Object.keys(ci).length === 1)) &&
+    (ci.branch === undefined ||
+      (typeof ci.branch === "string" && /^[A-Za-z0-9._/-]{1,200}$/.test(ci.branch))) &&
+    (ci.workflow === undefined ||
+      (typeof ci.workflow === "string" && /^[A-Za-z0-9._ -]{1,100}$/.test(ci.workflow))) &&
+    (ci.intervalSec === undefined ||
+      (Number.isSafeInteger(ci.intervalSec) && ci.intervalSec >= 300))
+  );
+}
+// The CI watch settings (ci.ts); undefined returns to the default.
+export function setCi(dir: string, name: string, ci: CiConfig | undefined): ProjectConfig {
+  const release = acquireKeyedLock(dir, `project:${checkName(name)}`);
+  try {
+    const config = requireActiveProject(dir, name);
+    const next: ProjectConfig = { ...config };
+    if (ci === undefined || Object.keys(ci).length === 0) delete next.ci;
+    else if (validCi(ci)) next.ci = ci;
+    else throw failure(2, "Invalid ci configuration");
+    atomicWrite(join(projectPath(dir, name), "project.json"), `${JSON.stringify(next, null, 2)}\n`);
+    return next;
   } finally {
     release();
   }
