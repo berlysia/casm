@@ -8,8 +8,10 @@ import { cardsOf } from "../src/project/derive.ts";
 import {
   deleteTopic,
   processProposals,
+  indexHead,
   indexText,
   memoryDir,
+  memoryHead,
   topicBody,
   writeByPerson,
 } from "../src/project/memory.ts";
@@ -129,6 +131,53 @@ test("the memory index heads every wake, and limits hold", async () => {
     const body = box.logs().at(-1)!.args.at(-1)!;
     assert.match(body, /プロジェクトの記憶の索引/);
     assert.match(body, /^> - \[rules\]/m);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("an index over the limit is cut at a line and names the topics left out", () => {
+  const box = projectBox();
+  try {
+    const description = "説明".repeat(60);
+    for (let n = 0; n < 30; n += 1)
+      writeByPerson(box.dir, "demo", {
+        topic: `topic-${n}`,
+        op: "replace",
+        text: "x",
+        description,
+      });
+    const index = indexText(box.dir, "demo")!;
+    assert.ok(Buffer.byteLength(index, "utf8") > 4096);
+    const { shown, omitted } = indexHead(index);
+    assert.ok(omitted.length > 0);
+    assert.deepEqual([...shown, ...omitted], index.replace(/\n+$/, "").split("\n"));
+    assert.ok(Buffer.byteLength(shown.join("\n") + "\n", "utf8") <= 4096);
+
+    const thread = memoryHead(box.dir, "demo")!;
+    const quoted = thread.split("\n").filter((text) => text.startsWith("> "));
+    assert.deepEqual(quoted, shown.map((text) => `> ${text}`));
+    // Every quoted entry is whole.
+    for (const text of quoted.slice(1)) assert.ok(text.endsWith(description), text);
+    const missing = omitted.map((text) => /^- \[([^\]]+)\]/.exec(text)![1]);
+    assert.ok(missing.includes("topic-29"));
+    assert.ok(
+      thread.includes(`${missing.length} 件が上に載っていない: ${missing.join(", ")}。`),
+      thread,
+    );
+    assert.ok(thread.includes(join(memoryDir(box.dir, "demo"), "MEMORY.md")));
+    assert.match(thread, /記憶の整理は調整役が引き受ける/);
+    assert.match(memoryHead(box.dir, "demo", "coordinator")!, /調整役は記憶の整理/);
+
+    const small = projectBox();
+    try {
+      writeByPerson(small.dir, "demo", { topic: "rules", op: "replace", text: "# 決まり" });
+      const head = memoryHead(small.dir, "demo")!;
+      assert.doesNotMatch(head, /載っていない/);
+      assert.match(head, /^> - \[rules\]/m);
+    } finally {
+      small.cleanup();
+    }
   } finally {
     box.cleanup();
   }
