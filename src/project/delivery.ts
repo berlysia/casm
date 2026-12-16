@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { createWorktree } from "../worktree.ts";
 import { mergePullRequest, pullMergeCommit } from "./pull-request.ts";
-import { acquireLock, failure, readRecord, saveRecord } from "../state.ts";
+import { acquireLock, failure, readRecord, saveRecord, waitFailure } from "../state.ts";
 import type { Failure, SessionRecord } from "../state.ts";
 import { defaultBranch, git, isSshLocked, hasOrigin, latestBase, repoGit } from "./git.ts";
 import { append, appendEvents, autoAuthorized, readConfig, readEvents } from "./store.ts";
@@ -621,8 +621,9 @@ export function prepareDelivery(
       return plan;
     };
     if (verifyOf(readEvents(dir, project), thread)?.state === "running")
-      throw failure(4, "verify を実行中です");
-    if (approvedDelivery(history, thread)) throw failure(4, "承認済みの納品が進行中です");
+      throw waitFailure("verify を実行中です", "verifying");
+    if (approvedDelivery(history, thread))
+      throw waitFailure("承認済みの納品が進行中です", "delivering");
     let plan = deliveryPlan(dir, project, thread, env);
     const record = readRecord(dir, view.casmId);
     if (plan.intermediate) return prepared(plan);
@@ -660,7 +661,7 @@ export function prepareDelivery(
       history,
       recordProgress(dir, project, thread, plan, history),
     );
-    if (record.worktree?.head === plan.head) throw failure(4, "衝突解消中です");
+    if (record.worktree?.head === plan.head) throw waitFailure("衝突解消中です", "resolving");
     return prepared(deliveryPlan(dir, project, thread, env));
   } catch (error) {
     if (isSshLocked(error))

@@ -170,7 +170,8 @@ function decisionContext(dir: string, project: string, events: Event[], after: n
     wait?.state.locked
       ? { operations: wait.operations[project] ?? [], command: wait.state.command }
       : null,
-  ).items;
+    // Nothing waits on the person while the coordinator checks again: no notice, no seen mark.
+  ).items.filter((item) => !(item.kind === "delivery" && item.recheck));
   const authorized = autoAuthorized(config, events);
   const byThread = new Map(views.map((view) => [view.thread, view]));
   // An approval in the queue that the hub is expected to take on its own: automatic delivery is

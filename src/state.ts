@@ -113,11 +113,16 @@ export function firstLineOfPrompt(prompt: string, maxBytes = PROMPT_FIRST_LINE_M
 }
 // `lock` classifies acquireLock failures so callers never parse the message to decide on a retry.
 export type LockState = "held" | "initializing" | "contention";
-export type Failure = Error & { exitCode: number; lock?: LockState };
+// `wait` marks a refusal that clears without the person, so a window can retry and say why.
+export type FailureWait = "busy" | "verifying" | "delivering" | "resolving";
+export type Failure = Error & { exitCode: number; lock?: LockState; wait?: FailureWait };
 export function failure(exitCode: number, message: string, lock?: LockState): Failure {
   const error: Failure = Object.assign(new Error(message), { exitCode });
   if (lock !== undefined) error.lock = lock;
   return error;
+}
+export function waitFailure(message: string, wait: FailureWait): Failure {
+  return Object.assign(failure(4, message), { wait });
 }
 export function errorMessage(error: Error | string): string {
   return error instanceof Error ? error.message : String(error);
