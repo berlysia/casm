@@ -1,3 +1,5 @@
+import { lstatSync } from "node:fs";
+import { join } from "node:path";
 import { acquireLock, keyedLockHeld, type SessionRecord } from "../state.ts";
 import {
   currentSession,
@@ -141,6 +143,102 @@ export function waitingAfter(events: Event[], thread: string) {
   );
 }
 
+function inputProblem(
+  events: Event[],
+  id: string,
+  view: ReturnType<typeof deriveThread>,
+  closed: Event | undefined,
+  queue: ReturnType<typeof queueIndex>,
+  relays: ReturnType<typeof relaysOf>,
+) {
+  if (view.cards.some(isOpen)) return id + " に未回答のカードがあります";
+  // A closed successor never takes an answer: it goes to the coordinator instead (missingRelays),
+  // and once that notice is delivered nothing is left for the successor.
+  const relayed = (e: Event) =>
+    closed !== undefined &&
+    e.kind === "card.answered" &&
+    e.relay !== undefined &&
+    queue.delivered.has(relays.get(e.card)?.seq ?? -1);
+  if (
+    view.undelivered.some((e) => !relayed(e)) ||
+    events.some(
+      (e) =>
+        e.thread === id &&
+        e.kind === "message" &&
+        !queue.delivered.has(e.seq) &&
+        !queue.withdrawn.has(e.seq),
+    )
+  )
+    return id + " に未配達の入力があります";
+  if ([...queue.claims.values()].some((e) => e.thread === id)) return id + " は配達中です";
+}
+
+// A source whose launch failed before casm saved a session: no turn ran and no worktree or
+// branch exists, so nothing can be lost. It closes only behind a successor whose branch was
+// adopted into the default branch; anything less keeps the usual session check.
+function neverStartedProblem(
+  events: Event[],
+  thread: string,
+  to: string,
+  session: Event,
+  lookup: RecordLookup,
+  unlaunched: (session: Event) => boolean,
+  queue: ReturnType<typeof queueIndex>,
+  relays: ReturnType<typeof relaysOf>,
+) {
+  const unknown = thread + " のセッションを確認できません";
+  const mine = events.filter((e) => e.thread === thread);
+  if (
+    session.role !== "thread" ||
+    typeof session.casmId !== "string" ||
+    typeof session.handle !== "string" ||
+    !mine.some((e) => e.kind === "thread.failed") ||
+    // Every worker turn leaves lines under its session; a failed launch leaves none.
+    mine.some(
+      (e) => e.kind === "turn.finished" || (e !== session && e.casmId === session.casmId),
+    ) ||
+    events.some((e) => e.kind === "thread.deferred" && e.thread === thread) ||
+    !unlaunched(session)
+  )
+    return unknown;
+  if (verifyOf(events, thread)?.state === "running") return thread + " は検査中です";
+  if (
+    mine.filter((e) => e.kind === "thread.created").length !== 1 ||
+    mine.some((e) => e.kind === "thread.closed")
+  )
+    return thread + " の起票・終了記録が重複しています";
+  const target = currentSession(events, to);
+  const record = typeof target?.casmId === "string" ? lookup(target.casmId) : null;
+  const closed = events.find((e) => e.thread === to && e.kind === "thread.closed");
+  // Only a merged branch shows the work reached the default branch.
+  if (!record || !closed || record.mode === "read-only" || closed.verdict !== "adopted")
+    return "引き継ぎ先の成果の完了を確認できません";
+  const view = deriveThread(events, thread, lookup);
+  const pending = inputProblem(events, thread, view, undefined, queue, relays);
+  if (pending) return pending;
+  if (view.deliveryHold || approvedDelivery(events, thread) || view.delivery)
+    return "元は納品前確認または納品処理中です";
+}
+
+// No casm session, worktree directory or branch was made for this launch. Read-only launches
+// make none; a cloud launch cannot be checked from here.
+export function neverLaunched(dir: string, session: Event, env = process.env) {
+  const casmId = session.casmId;
+  if (typeof casmId !== "string" || !casmId) return false;
+  if (session.mode === "read-only") return true;
+  if (session.mode !== "worktree" || typeof session.cwd !== "string") return false;
+  if (lstatSync(join(dir, "worktrees", casmId), { throwIfNoEntry: false })) return false;
+  const top = repoGit(session.cwd, ["rev-parse", "--show-toplevel"], env, 1000);
+  if (top.status !== 0) return false;
+  const branch = repoGit(
+    top.stdout.trim(),
+    ["rev-parse", "--verify", "--quiet", "refs/heads/casm/" + casmId.slice(0, 8)],
+    env,
+    1000,
+  );
+  return branch.status === 1;
+}
+
 // Used for the advisory summary and repeated under the project and both session locks.
 export function handoffProblem(
   events: Event[],
@@ -149,6 +247,7 @@ export function handoffProblem(
   to: string,
   lookup: RecordLookup,
   deadline = handoffDeadline(),
+  unlaunched: (session: Event) => boolean = () => false,
 ) {
   const links = handoffs(events);
   const link = links.get(thread);
@@ -163,6 +262,8 @@ export function handoffProblem(
   for (const id of [to, thread]) {
     const session = currentSession(events, id);
     const record = typeof session?.casmId === "string" ? lookup(session.casmId) : null;
+    if (!record && id === thread && session)
+      return neverStartedProblem(events, thread, to, session, lookup, unlaunched, queue, relays);
     if (
       !record ||
       session?.role !== "thread" ||
@@ -198,22 +299,8 @@ export function handoffProblem(
 
     // A closed view masks pending messages, failures and the last worker declaration.
     const view = deriveThread(closed ? events.filter((e) => e !== closed) : events, id, lookup);
-    if (view.cards.some(isOpen)) return id + " に未回答のカードがあります";
-    // A closed successor never takes an answer: it goes to the coordinator instead (missingRelays),
-    // and once that notice is delivered nothing is left for the successor.
-    const relayed = (e: Event) =>
-      closed !== undefined &&
-      e.kind === "card.answered" &&
-      e.relay !== undefined &&
-      queue.delivered.has(relays.get(e.card)?.seq ?? -1);
-    if (
-      view.undelivered.some((e) => !relayed(e)) ||
-      mine.some(
-        (e) => e.kind === "message" && !queue.delivered.has(e.seq) && !queue.withdrawn.has(e.seq),
-      )
-    )
-      return id + " に未配達の入力があります";
-    if ([...queue.claims.values()].some((e) => e.thread === id)) return id + " は配達中です";
+    const pending = inputProblem(events, id, view, closed, queue, relays);
+    if (pending) return pending;
     const last = mine.findLast((e) => e.kind === "turn.finished");
     if (
       record.status !== "done" ||
@@ -310,7 +397,9 @@ export function checkHandoff(
       if (releases && !releases.has(session.handle))
         releases.set(session.handle, acquireLock(dir, session.handle, true));
     }
-    return handoffProblem(events, project, thread, to, recordLookup(dir), deadline);
+    return handoffProblem(events, project, thread, to, recordLookup(dir), deadline, (session) =>
+      neverLaunched(dir, session),
+    );
   } catch {
     return "実行中またはセッション・作業枝を確認できません";
   }
