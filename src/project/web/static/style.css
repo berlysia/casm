@@ -2573,8 +2573,11 @@
     min-width: 0;
   }
 
+  /* The column is the conversation's width, never the lines' one-line width: a line keeps its
+     ellipsis and the rail never widens the pane. */
   .status-run-body {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 1fr;
     opacity: 1;
     transition:
@@ -2596,6 +2599,7 @@
 
   /* The clip is what lets the height fold; its margin keeps a jump's outline in view. */
   .status-run-clip {
+    min-width: 0;
     min-height: 0;
     overflow: clip;
     overflow-clip-margin: 0.4rem;
@@ -2618,20 +2622,23 @@
     transition: box-shadow 0.2s ease;
   }
 
+  /* The label line keeps a line's padding and border width, so its time stands where the
+     others do; only the frame around the words shows. */
   .run-aside {
-    padding: 0.15rem 0.5rem 0.45rem;
+    min-width: 0;
+    padding-bottom: 0.45rem;
     border: 1px solid var(--border);
     border-radius: 0.45rem;
     background-color: var(--bg-subtle);
   }
 
   .run-aside-head .sys-body {
-    padding-inline: 0;
-    border: 0;
+    border-color: transparent;
     background: none;
   }
 
   .run-aside-text {
+    padding-inline: 0.5rem;
     font-size: 0.8rem;
     word-break: break-word;
   }

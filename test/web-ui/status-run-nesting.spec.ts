@@ -39,7 +39,7 @@ test("with reduced motion a run opens and closes at once", async ({ page }) => {
   const { pane, toggle } = await openNesting(page);
   await toggle.click();
   const body = pane.locator(".status-run-body");
-  await expect(body).toHaveCSS("transition-duration", "0s, 0s");
+  await expect(body).toHaveCSS("transition-duration", "0s");
   await expectNested(pane);
   await toggle.click();
   // Gone well before a fold would end: no lines left behind to fold away.
