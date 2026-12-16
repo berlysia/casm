@@ -4,7 +4,8 @@
 // Every *-scenes.ts beside this file takes part, in name order. To show another screen, add
 // such a file that exports sceneSheet(browser), with fixture data only; this entry stays the
 // same on every branch. Nothing to show is an error, because the hub needs a picture.
-// Every scene runs, but the picture holds what fits the hub's limit: see verify-sheet.ts.
+// Every scene runs, but the picture holds only the scenes the branch changed: see
+// verify-sheet.ts.
 import { chromium, firefox, type Browser } from "@playwright/test";
 import { readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -36,8 +37,13 @@ try {
   }
   const joined = await joinSheets(browser, sheets);
   if (joined.left.length > 0)
-    console.error("画像の上限に収まらず載せなかった場面: " + joined.left.join("、"));
-  console.error(`画像: ${joined.png.length} バイト、${joined.shown.length} 場面`);
+    console.error(
+      "画像の上限に収まらず載せなかった、この枝で変えた場面: " + joined.left.join("、"),
+    );
+  console.error(
+    `画像: ${joined.png.length} バイト、${joined.png.readUInt32BE(16)}×${joined.png.readUInt32BE(20)} px、` +
+      `載せた場面 ${joined.shown.length}、変えていない場面 ${joined.unchanged.length}`,
+  );
   picture = joined.png;
 } finally {
   await browser.close();
