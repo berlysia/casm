@@ -1,12 +1,14 @@
-// Keep the five screens together on the verification sheet, even when the individual
-// regression scenes exceed its height budget. Use only the mocked workspace and plan.
+// Keep the five screens together on the verification sheet within HEIGHT_LIMIT, at one image
+// pixel per CSS pixel so the text stays readable. Use only the mocked workspace and plan.
 import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 import { autoDeliveryLabel } from "../../src/project/auto-delivery.ts";
 import { cardsOf } from "../../src/project/derive.ts";
 import type { InboxResponse } from "../../src/project/web/types.ts";
-import { SHEET_BUDGET } from "./verify-sheet.ts";
+import { questionCardProblems } from "./question-card.ts";
+import { HEIGHT_LIMIT, SHEET_BUDGET } from "./verify-sheet.ts";
 import { at, base, event, project, response, thread } from "./shot-fixture.ts";
 import {
+  ask,
   challenge,
   images,
   openDecisionShots,
@@ -72,6 +74,15 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       await page.locator(".decision-summary").nth(1).click();
       const answer = page.getByRole("textbox", { name: "自由記述（任意）" });
       await answer.fill("スマートフォンでの読みやすさを優先してください。");
+      // The expanded card is now the question, not the delivery card captured above.
+      await expect(current).toHaveCount(1);
+      const seen = {
+        badge: (await current.locator(".decision-meta > *").first().textContent()) ?? "",
+        question: (await current.locator(".decision-question").textContent()) ?? "",
+        answerBox: (await current.getByRole("textbox", { name: "自由記述（任意）" }).count()) > 0,
+        approve: (await current.getByRole("button", { name: /取り込みを承認/ }).count()) > 0,
+      };
+      expect(questionCardProblems(seen, ask.reason), "質問への回答").toEqual([]);
       await capture(page, "質問への回答", current);
 
       // Show both revised labels in the workspace alongside the thread under review.
@@ -114,8 +125,9 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
         proposals: [],
         cards: [],
       };
-      // The three workspace views fit in a shorter viewport.
-      await page.setViewportSize({ width, height: 660 });
+      // The three workspace views fit in a shorter viewport. The two expanded cards above
+      // set the height of their rows, so these rows keep the whole sheet within HEIGHT_LIMIT.
+      await page.setViewportSize({ width, height: 600 });
       await page.goto(secure + "/#/p/" + project);
       await page.reload();
       if (width < 1440) await page.getByRole("tab", { name: /スレッド一覧/ }).click();
@@ -155,8 +167,8 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
     );
     const png = await sheet.screenshot({ fullPage: true });
     expect(png.readUInt32BE(16)).toBe(sheetWidth);
-    // verify-sheet allows the first changed scene to exceed its height target.
-    // Never truncate a card to meet that target. The byte limit still applies.
+    // Fit by the workspace rows, never by cutting a card or scaling the text down.
+    expect(png.readUInt32BE(20)).toBeLessThanOrEqual(HEIGHT_LIMIT);
     expect(png.length).toBeLessThanOrEqual(SHEET_BUDGET);
     return png;
   } finally {
