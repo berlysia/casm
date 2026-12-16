@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
-import { dirname } from "node:path";
+import { existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { processStart, readRecord } from "../src/state.ts";
 import { eventBody } from "../src/project/body.ts";
 import { filesOf, putFromBranch, putPreview, reviewImages, shelfBytes } from "../src/project/files.ts";
 import { runHub } from "../src/project/hub.ts";
+import { ingestTurn } from "../src/project/ingest.ts";
 import { startPreviews } from "../src/project/preview.ts";
 import { read } from "../src/project/protocol.ts";
 import { HOST_CHECK_WAIT } from "../src/project/host-check.ts";
@@ -27,6 +30,9 @@ const wait = '@casm {"kind":"state","state":"blocked","waitFor":"hub","reason":"
 const verify = {
   command: [process.execPath, "-e", `
     if (!process.cwd().includes("preview-") || !require("fs").existsSync("app.css")) process.exit(2);
+    const fs = require("fs"), path = require("path");
+    const state = fs.realpathSync(process.env.XDG_STATE_HOME);
+    if (fs.realpathSync(process.cwd()).startsWith(state + path.sep)) process.exit(3);
     process.stdout.write(Buffer.from("${png}", "base64"))`],
   screenshot: true, preview: true,
 };
@@ -118,6 +124,40 @@ for (const mode of ["inherited", "direct", "changed", "disabled"]) {
     assert.ok(!box.events().some((e) => e.kind === "preview.started"));
   });
 }
+
+test("an external-read mark during a preview stops the running command", async (t) => {
+  const marker = join(tmpdir(), "casm-preview-marker-" + process.pid + "-" + Date.now());
+  t.after(() => rmSync(marker + ".start", { force: true }));
+  t.after(() => rmSync(marker, { force: true }));
+  const box = await setup(t, { ...verify, command: [process.execPath, "-e", `
+    require("fs").writeFileSync(${JSON.stringify(marker + ".start")}, "started");
+    setTimeout(() => {
+      require("fs").writeFileSync(${JSON.stringify(marker)}, "ran");
+      process.stdout.write(Buffer.from("${png}", "base64"));
+    }, 4000)`] });
+  box.run();
+  assert.equal(box.events().filter((e) => e.kind === "preview.started").length, 1);
+  for (let i = 0; i < 400 && !existsSync(marker + ".start"); i++) await delay(25);
+  assert.ok(existsSync(marker + ".start"), "preview command never started");
+  append(box.dir, "demo", {
+    kind: "post", origin: "agent", thread: box.thread, tainted: true, taintSource: "direct",
+  });
+  const done = await finished(box);
+  assert.equal(done.ok, false);
+  assert.match(String(done.reason), /外部資料/);
+  await delay(4500);
+  assert.equal(existsSync(marker), false);
+});
+
+test("a request while the previous one is pending is returned with a reason", async (t) => {
+  const box = await setup(t);
+  const record = readRecord(box.dir, box.view().casmId!);
+  ingestTurn(box.dir, record, [request, wait].join("\n"), "done", null, false);
+  assert.equal(box.events().filter((e) => e.kind === "preview.requested").length, 1);
+  const rejected = box.events().findLast((e) => e.kind === "protocol.rejected")!;
+  assert.equal(rejected.action, "preview.request");
+  assert.match(String(rejected.reason), /前の撮影依頼が終わっていない/);
+});
 
 test("a second request for the same snapshot is refused even after a successful run", async (t) => {
   const box = await setup(t);
