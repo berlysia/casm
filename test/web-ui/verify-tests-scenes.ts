@@ -39,6 +39,15 @@ async function fits(row: Locator) {
   const apart =
     a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
   expect(apart).toBe(true);
+  // Room between the text and the frame, and corners of a line, not an oval around the lines,
+  // so no line runs into the curve.
+  const frame = (await body.boundingBox())!;
+  expect(a.x - frame.x).toBeGreaterThanOrEqual(8);
+  expect(frame.x + frame.width - (a.x + a.width)).toBeGreaterThanOrEqual(8);
+  expect(a.y - frame.y).toBeGreaterThanOrEqual(2);
+  expect(frame.y + frame.height - (a.y + a.height)).toBeGreaterThanOrEqual(2);
+  const radius = await body.evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius));
+  expect(radius).toBeLessThanOrEqual(a.x - frame.x + 1);
 }
 
 export async function showFailedTests(page: Page) {
