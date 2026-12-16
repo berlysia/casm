@@ -537,6 +537,17 @@ function coordinatorEvent(
     case "verify.started":
     case "verify.waiting":
       return logItem(event);
+    case "ci.status": {
+      const branch = String(event.branch ?? "");
+      const run = `GitHub CI（${branch}・${String(event.workflow)}）`;
+      if (event.status === "failed") return divider(event, `${run}が失敗`, "failed");
+      if (event.status === "recovered") return divider(event, `${run}が緑に戻りました`, "ok");
+      if (event.status === "unreadable") {
+        const text = `GitHub CI（${branch}）の結果を読めません${reasonSuffix(event)}`;
+        return divider(event, text, "failed");
+      }
+      return logItem(event);
+    }
   }
   return INTERNAL_EVENTS.has(event.kind) ? logItem(event) : notice(event);
 }
