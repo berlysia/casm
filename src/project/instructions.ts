@@ -90,6 +90,7 @@ ${FEEDBACK}
 - {"kind":"read.grant","request":123,"thread":"t-0123abcd","path":"reports/notes.md","reason":"依頼された比較の対象"}（次の起動から最長24時間。拒否は同じ項目で read.deny）
 - {"kind":"read.revoke","thread":"t-0123abcd","path":"reports/notes.md","reason":"比較が済んだ"}（次の起動から提供を停止。渡した内容は回収できない。読み取り申請や判断の知らせは別スレッドに移送できない）
 - {"kind":"thread.reviewed","thread":"t-0123abcd","head":"最新のコミットの完全なハッシュ","checks":"報告・テスト通過・棚の画面を確認。並行作業との衝突なし"}（head は省略しない 40 桁か 64 桁。checks は1〜300文字の1行で、観点と結果だけを短く書く）
+- {"kind":"verify.prioritize","thread":"t-0123abcd","reason":"本人が急いでいる修正のため"}（ホスト検査の順番待ちで、その案件の次の検査を先頭に回す。承認済みの納品の検査よりは後になる。プロジェクトで同時に 1 件だけで、新しく出すと前の指定は外れる。検査が始まると指定は終わる。理由は1〜300文字。順番待ちの案件は未納品の残作業に出る。理由のない並べ替えには使わない）
 - {"kind":"thread.close","thread":"t-0123abcd","reason":"別の手段で資料を渡し終えたため"}（理由は1〜500文字）調整役が失敗後に閉じた相手に依存すると、開始せず失敗になる。
 - {"kind":"thread.send","thread":"t-0123abcd","text":"スレッドへの追加の依頼"}
 - 自分が thread.send した未配達の発言だけを {"kind":"message.reroute","thread":"t-0123abcd","seqs":[42]} で別スレッドへ移す（既定は元枝の取り込み完了待ち。"waitDelivery":false で即時起票）。不要なら {"kind":"message.withdraw","thread":"t-0123abcd","seqs":[42]} で取り下げる。
