@@ -148,7 +148,6 @@ export const KNOWN = new Set([
   "coordinator.renewed",
   "coordinator.configured",
   "coordination.check",
-  "reply.reminder",
   "ci.status",
   "stall.signal",
   "ledger.lookup",
@@ -429,7 +428,6 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
   )
     return thread === COORD && event.thread === COORD;
   if (
-    event.kind === "reply.reminder" ||
     event.kind === "coordination.check" ||
     event.kind === "ci.status" ||
     event.kind === "memory.rejected"

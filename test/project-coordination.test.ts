@@ -13,7 +13,7 @@ async function waiting(box: ReturnType<typeof projectBox>, waitFor: string) {
     await settle(box.dir);
     return woke;
   };
-  box.setResult("ok");
+  box.setResult('@casm {"kind":"reply","text":"了解"}');
   say(box.dir, "demo", "開始", {}, human, false);
   assert.equal(await cycle(), 1);
   box.setResult(
@@ -76,6 +76,16 @@ test("a human wait stays quiet until verify changes; no command, endorsement or 
   assert.equal(coordinationCheck(events, views, Date.now() + 3600000), null);
   const config = { command: ["node", "private-argument"], screenshot: true };
   setVerify(box.dir, "demo", config);
+  const changed = readEvents(box.dir, "demo");
+  const reminder = {
+    ...changed.at(-1)!,
+    seq: changed.at(-1)!.seq + 1,
+    origin: "hub" as const,
+    thread: "coord",
+    kind: "coordination.check",
+    unanswered: [1],
+  };
+  assert.deepEqual(coordinationCheck([...changed, reminder], views)?.targets, [thread]);
   assert.equal(await cycle(), 1);
   const prompt = box.logs().at(-1)!.args.at(-1)!;
   assert.match(prompt, /設定または方針が変わりました/);

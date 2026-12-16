@@ -122,7 +122,7 @@ test("no handoff still renews; turn count also triggers; long threads are marked
     const body = prompts(box).at(-1)!;
     assert.match(body, /## 未返信の発言/);
     assert.ok(body.includes(`> #${message.seq} ${message.at} 本人 こんにちは`));
-    assert.equal(kinds(box, "reply.reminder").length, 1);
+    assert.equal(kinds(box, "coordination.check").filter((e) => e.unanswered).length, 1);
     const created = await newThread(box.dir, box.env, {
       project: "demo",
       agent: "codex",

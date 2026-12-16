@@ -529,14 +529,16 @@ export function eventBody(
   }
   if (event.kind === MEMORY_READ_KIND && event.origin === "agent")
     return memoryReadBody(event, head);
-  if (event.kind === "reply.reminder" && event.origin === "hub") {
+  if (
+    event.kind === "coordination.check" &&
+    event.origin === "hub" &&
+    Array.isArray(event.unanswered)
+  ) {
     const { open } = unanswered(all);
-    const lines = Array.isArray(event.messages)
-      ? event.messages.flatMap((seq) => {
-          const message = open.get(seq);
-          return message ? [unansweredLine(message)] : [];
-        })
-      : [];
+    const lines = event.unanswered.flatMap((seq) => {
+      const message = open.get(seq);
+      return message ? [unansweredLine(message)] : [];
+    });
     return {
       text: lines.length
         ? [

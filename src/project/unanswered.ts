@@ -15,9 +15,9 @@ export function unanswered(history: Event[]) {
   for (const e of events) {
     if (isPersonMessage(e)) messages.set(e.seq, e);
     if (e.kind === "coordinator.renewed") renewed.add(e.casmId);
-    if (e.kind === "reply.reminder" && e.origin === "hub" && Array.isArray(e.messages)) {
-      notices.set(e.seq, e.messages);
-      for (const seq of e.messages) reminded.add(seq);
+    if (e.kind === "coordination.check" && e.origin === "hub" && Array.isArray(e.unanswered)) {
+      notices.set(e.seq, e.unanswered);
+      for (const seq of e.unanswered) reminded.add(seq);
     }
     if (e.kind === "delivered" && Array.isArray(e.seqs)) {
       const ids = received.get(key(e)) ?? [];
@@ -57,5 +57,7 @@ export function unanswered(history: Event[]) {
 export function replyReminders(events: Event[]): NewEvent[] {
   const { open, reminded } = unanswered(events);
   const messages = [...open.keys()].filter((seq) => !reminded.has(seq));
-  return messages.length ? [{ kind: "reply.reminder", origin: "hub", thread: COORD, messages }] : [];
+  return messages.length
+    ? [{ kind: "coordination.check", origin: "hub", thread: COORD, unanswered: messages }]
+    : [];
 }

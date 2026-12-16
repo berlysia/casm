@@ -703,7 +703,10 @@ test("prose wakes the coordinator once for delivered messages, even across hub r
   assert.match(prompt, /Claude Code.*代理投稿.*本人の承認ではない.*代理の依頼/);
   assert.doesNotMatch(prompt, /^\[casm hub\] あ|末尾/m);
   assert.equal(await cycle(box), 0);
-  assert.deepEqual(kinds(box, "reply.reminder").map((e) => e.messages), [[person.seq, proxy.seq]]);
+  assert.deepEqual(
+    kinds(box, "coordination.check").filter((e) => e.unanswered).map((e) => e.unanswered),
+    [[person.seq, proxy.seq]],
+  );
   const summary = digest(box.dir, "demo", "test").text;
   assert.ok(summary.includes(`#${person.seq} ${person.at}`));
   assert.doesNotMatch(summary, /次の発言|外部投稿/);
@@ -726,7 +729,7 @@ test("an ask alone still needs a reply, and replying to the reminder clears the 
   assert.equal(kinds(box, "ask").length, 1);
   box.setResult(line({ kind: "reply", text: "範囲の判断を待っています" }));
   assert.equal(await cycle(box), 1);
-  assert.equal(kinds(box, "reply.reminder").length, 1);
+  assert.equal(kinds(box, "coordination.check").filter((e) => e.unanswered).length, 1);
   assert.doesNotMatch(digest(box.dir, "demo", "test").text, /未返信の発言/);
   assert.equal(await cycle(box), 0);
 });
@@ -748,5 +751,5 @@ test("only completed deliveries count, including late steering receipts across s
   events.push({ ...fresh, seq: 8, kind: "turn.finished", status: "done" });
   assert.deepEqual(replyReminders(events), []);
   events.push({ ...fresh, seq: 9, kind: "delivered", seqs: [4], steered: true });
-  assert.deepEqual(replyReminders(events).map((e) => e.messages), [[4]]);
+  assert.deepEqual(replyReminders(events).map((e) => e.unanswered), [[4]]);
 });
