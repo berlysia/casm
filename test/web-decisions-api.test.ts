@@ -339,10 +339,25 @@ test("manual delivery is visible from coordinator review until the signed plan i
   assert.equal((await webJson(server, path)).items.length, 0);
   assert.equal(await recheck(), undefined);
   moveHead(head);
+  for (const reason of [
+    "最新コミットの verify が通過していません",
+    "UI 変更のラスタ画像がスレッドの棚にありません",
+  ]) {
+    append(w.dir, "demo", { kind: "delivery.gate", origin: "hub", thread: w.thread, reason });
+    const hidden = await webJson(server, path);
+    assert.deepEqual(hidden.items, []);
+    assert.equal(hidden.preparing, undefined);
+    assert.deepEqual((await webJson(server, path + "/summary")).counts, hidden.counts);
+    assert.equal(hidden.counts.total, 0);
+    moveHead("b".repeat(40));
+    assert.equal((await webJson(server, path)).counts.rechecking, 0);
+    assert.equal(await recheck(), undefined);
+    moveHead(head);
+  }
   const reason = "保護パスに変更があります";
   append(w.dir, "demo", { kind: "delivery.gate", origin: "hub", thread: w.thread, reason });
   assert.deepEqual(await automation(), { state: "excluded", reason });
-  // A gate leaves the approval to the person, so both show the recheck again.
+  // A protected path leaves the approval to the person, so both show the recheck again.
   moveHead("b".repeat(40));
   assert.equal((await webJson(server, path)).counts.rechecking, 1);
   assert.match((await recheck()) ?? "", /調整役が確認中です/);

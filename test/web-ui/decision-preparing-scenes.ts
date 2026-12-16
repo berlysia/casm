@@ -46,7 +46,7 @@ export const decisions: DecisionsResponse = {
 
 export async function openPreparing(page: Page, data: DecisionsResponse = decisions) {
   const coord = thread("coord", "調整役", "idle");
-  const views = [ready, ...(data.preparing ?? [])].map((entry) =>
+  const views = [...data.items, ...(data.preparing ?? [])].map((entry) =>
     thread(entry.thread!, entry.title, "review_ready"),
   );
   const service = { running: true, generation: "a", gitHead: null, updateAvailable: false };
@@ -78,7 +78,32 @@ export async function openPreparing(page: Page, data: DecisionsResponse = decisi
 
 export async function sceneSheet(browser: Browser): Promise<Buffer> {
   const figures: string[] = [];
-  for (const width of [1440, 390]) {
+  // Replay the old response beside the filtered one. The held approval and
+  // the long-running independent review are the same in both pictures.
+  const before: DecisionsResponse = {
+    ...decisions,
+    items: [
+      {
+        ...ready,
+        id: "delivery:t-a1b362de",
+        thread: "t-a1b362de",
+        title: "検査を通過した自動取り込みの案件",
+        reason: "最新コミットの verify が通過していません",
+      },
+      ready,
+    ],
+    counts: { ...decisions.counts, total: 2, delivery: 2 },
+  };
+  const after: DecisionsResponse = {
+    ...decisions,
+    preparing: [stalled],
+    counts: { ...decisions.counts, preparing: 1 },
+  };
+  for (const [caption, data] of [
+    ["変更前　検査済みの自動案件にも承認を表示", before],
+    ["変更後　本人の承認が必要な案件だけを表示", after],
+  ] as const) {
+    const width = 720;
     const page = await browser.newPage({
       viewport: { width, height: 844 },
       colorScheme: "light",
@@ -86,18 +111,19 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       timezoneId: "Asia/Tokyo",
     });
     try {
-      await openPreparing(page);
+      await openPreparing(page, data);
+      await expect(page.locator(".decision-total")).toContainText(`未判断 ${data.counts.total} 件`);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
       const shot = await page.screenshot({ animations: "disabled" });
       figures.push(
-        `<figure><figcaption>${width}px　準備中の承認と、長く止まった理由</figcaption>` +
+        `<figure><figcaption>${caption}</figcaption>` +
           `<img src="data:image/png;base64,${shot.toString("base64")}"></figure>`,
       );
     } finally {
       await page.close();
     }
   }
-  const sheet = await browser.newPage({ viewport: { width: 1440 + 390 + 48, height: 900 } });
+  const sheet = await browser.newPage({ viewport: { width: 1440 + 48, height: 900 } });
   try {
     await sheet.setContent(
       `<!doctype html><style>

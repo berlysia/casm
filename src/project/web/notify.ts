@@ -11,14 +11,11 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { acquireKeyedLock, atomicWrite, isMissing, privateRead } from "../../state.ts";
 import { hubRuntime } from "../runtime.ts";
-import { automaticBlock, decisionsOf, visible } from "../derive.ts";
+import { decisionPolicy, decisionsOf, visible } from "../derive.ts";
 import { holdUnprepared } from "../decision-ready.ts";
-import { pendingInputReason } from "../delivery-state.ts";
 import {
   COORD,
-  autoAuthorized,
   listProjects,
-  policyOf,
   readConfig,
   requireActiveProject,
   readEvents,
@@ -162,7 +159,7 @@ export function newDecisions(
 function decisionContext(dir: string, project: string, events: Event[], after: number) {
   const wait = hubRuntime(dir)?.sshWait;
   const config = readConfig(dir, project);
-  const policy = policyOf(config);
+  const policy = decisionPolicy(config, events);
   const views = allThreads(dir, project, events);
   // Nothing waits on the person while the coordinator checks again or the checks before an
   // approval still run: no notice, no seen mark.
@@ -179,21 +176,7 @@ function decisionContext(dir: string, project: string, events: Event[], after: n
     views,
     config,
   ).items.filter((item) => !(item.kind === "delivery" && item.recheck));
-  const authorized = autoAuthorized(config, events);
   const byThread = new Map(views.map((view) => [view.thread, view]));
-  // An approval in the queue that the hub is expected to take on its own: automatic delivery is
-  // authorized, nothing the person set or must decide keeps the thread out, and only a gate the
-  // hub clears itself (a check of the newest commit, an input on its way) stands in between.
-  function automatic(thread: string): boolean {
-    const view = byThread.get(thread);
-    const delivery = view?.delivery;
-    if (!view || !delivery || policy.delivery.mode !== "auto" || !authorized) return false;
-    if (view.deliveryHold || delivery.reason) return false;
-    const block = automaticBlock(view);
-    if (block && block !== pendingInputReason) return false;
-    return delivery.stage === "review" && view.state === "review_ready";
-  }
-
   // Reports omit the reason. Use the same live thread as the queue, and forget
   // the match on resume. Never persist the reason itself in notify.json.
   const causes = new Map<string, string>();
@@ -233,7 +216,7 @@ function decisionContext(dir: string, project: string, events: Event[], after: n
     }
     return causes.get(thread);
   }
-  return { items, automatic, causes, causeOf, byThread };
+  return { items, causes, causeOf, byThread };
 }
 
 // Whether a held notice still asks something of the person. ids are this pass's queue keys.
@@ -438,7 +421,7 @@ function takeNotices(dir: string, project: string, now: number): Notice[] {
         if (notices.length) writeState(dir, state);
         return notices;
       }
-      const { items, automatic, causes, causeOf, byThread } = decisionContext(
+      const { items, causes, causeOf, byThread } = decisionContext(
         dir,
         project,
         events,
@@ -505,8 +488,6 @@ function takeNotices(dir: string, project: string, now: number): Notice[] {
       for (const [thread, entry] of Object.entries(held)) {
         const view = byThread.get(thread);
         if (!stillHolds(entry, view, ids)) delete held[thread];
-        // The hub is expected to take this one; count from when that stops being so.
-        else if (entry.kind === "delivery" && automatic(thread)) entry.since = now;
         else if (now - entry.since >= GRACE_MS) {
           notices.push({ project, thread, kind: entry.kind, title: view?.title ?? thread });
           delete held[thread];

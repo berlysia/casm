@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deliveryState } from "../src/project/delivery-state.ts";
 import { awaitsRecheck, decisionsOf } from "../src/project/derive.ts";
-import type { AutonomyPolicy } from "../src/project/store.ts";
+import { holdUnprepared, unprepared } from "../src/project/decision-ready.ts";
+import type { AutonomyPolicy, ProjectConfig } from "../src/project/store.ts";
 import type { Event, ThreadView } from "../src/project/types.ts";
 import type { SessionRecord } from "../src/state.ts";
 import { event, thread } from "./web-ui/shot-fixture.ts";
@@ -126,4 +127,39 @@ test("a recheck shows only where the person would approve; the hub takes the res
   assert.equal(awaitsRecheck(held, auto, undefined), true);
   assert.equal(awaitsRecheck({ ...moved, state: "working" }, policy, undefined), false);
   assert.equal(decisionsOf([review, turn], [moved], auto).items.length, 0);
+});
+
+test("an automatic check never counts as preparing or as an approval after it passes", () => {
+  const auto = { ...policy, delivery: { mode: "auto" as const }, authorized: true };
+  const config = { verify: { command: ["true"] } } as ProjectConfig;
+  const events = [
+    event(1, "delivery.gate", {
+      thread: id, origin: "hub", reason: "最新コミットの verify が通過していません",
+    }),
+    event(2, "verify.started", {
+      about: id, commit: reviewed, commandKey: JSON.stringify(["true"]),
+    }),
+    event(3, "verify.finished", { about: id, started: 2, ok: false }),
+    event(4, "verify.started", {
+      about: id, commit: reviewed, commandKey: JSON.stringify(["true"]),
+    }),
+    event(5, "verify.finished", { about: id, started: 4, ok: true }),
+    { ...review, seq: 6 },
+  ];
+  for (const history of [[...events.slice(0, 3), events[5]!], events]) {
+    const { view } = queue(history, reviewed);
+    assert.ok(view.delivery?.review);
+    assert.equal(unprepared(history, view, config) === null, history === events);
+    const result = holdUnprepared(decisionsOf(history, [view], auto), history, [view], config);
+    assert.equal(result.counts.total, 0);
+    assert.equal(result.preparing, undefined);
+    assert.deepEqual(result.items, []);
+  }
+  const { view } = queue(events, reviewed);
+  for (const reason of ["中間統合先が指定されています", "作業の開始コミットを確認できません"]) {
+    const gate = event(7, "delivery.gate", { thread: id, origin: "hub", reason });
+    assert.equal(decisionsOf([...events, gate], [view], auto).items[0]?.reason, reason);
+  }
+  const unauthorized = decisionsOf(events, [view], { ...auto, authorized: false });
+  assert.match(unauthorized.items[0]!.reason, /設定承認/);
 });

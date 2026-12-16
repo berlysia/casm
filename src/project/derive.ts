@@ -22,8 +22,8 @@ import { createHash } from "node:crypto";
 import { filesOf } from "./files.ts";
 import { directTaintReason, directTaints } from "./taint-basis.ts";
 import type { SessionRecord } from "../state.ts";
-import { COORD, LEDGER_VERSION } from "./store.ts";
-import type { AutonomyPolicy } from "./store.ts";
+import { autoAuthorized, COORD, LEDGER_VERSION, policyOf } from "./store.ts";
+import type { AutonomyPolicy, ProjectConfig } from "./store.ts";
 import type {
   Card,
   Decision,
@@ -773,15 +773,44 @@ export function deliveryAutomation(
   return { state: "waiting" };
 }
 
-// A recheck is shown only where the approval itself would be: a ready thread the person
-// approves (manual policy, a hold, or a gate). The hub takes the rest in by itself.
-export function awaitsRecheck(view: ThreadView, policy: AutonomyPolicy, gate: unknown) {
+type DecisionPolicy = AutonomyPolicy & { authorized?: boolean };
+
+export function decisionPolicy(config: ProjectConfig, events: Event[]) {
+  return { ...policyOf(config), authorized: autoAuthorized(config, events) };
+}
+
+// A gate records the last failed attempt, even after a check has passed. Only
+// exceptions that need manual delivery belong alongside the person's approvals.
+function approvalReason(view: ThreadView, policy: DecisionPolicy, gate?: Record<string, unknown>) {
+  if (view.deliveryHold) return holdLabel(view.deliveryHold);
+  if (policy.delivery.mode === "manual") return view.delivery?.next;
+  if (policy.authorized === false)
+    return "端末または passkey による自動取り込みの設定承認が必要です";
+  if (view.rejected || view.directTainted) return automaticBlock(view);
+  // inspectCandidate and autoDelivery reject these even with successful checks.
+  // A cloud snapshot without a local worktree also needs manual preparation.
+  const reason = String(gate?.reason);
+  if (
+    (policy.authorized === undefined && reason.includes("自動取り込みの設定承認")) ||
+    reason.startsWith("保護パス") ||
+    reason === "中間統合先が指定されています" ||
+    reason === "既定の枝との衝突があります" ||
+    reason === "作業の開始コミットを確認できません"
+  )
+    return reason;
+}
+
+export function awaitsRecheck(
+  view: ThreadView,
+  policy: DecisionPolicy,
+  gate?: Record<string, unknown>,
+) {
   const { delivery } = view;
   return (
     !!delivery?.recheck &&
     delivery.stage === "review" &&
     view.state === "review_ready" &&
-    (policy.delivery.mode === "manual" || !!view.deliveryHold || !!gate)
+    !!approvalReason(view, policy, gate)
   );
 }
 
@@ -789,7 +818,7 @@ const IMAGE = /\.(?:png|jpe?g|webp|gif)$/i;
 export function decisionsOf(
   events: Event[],
   views: ThreadView[],
-  policy: AutonomyPolicy,
+  policy: DecisionPolicy,
   ssh: { operations: string[]; command: string } | null = null,
   pending: PendingReason = pendingSummary,
 ): DecisionsResponse {
@@ -803,6 +832,7 @@ export function decisionsOf(
         items.push({ id: card.card, kind: "ask", thread, title, reason: card.question, card });
     if (ssh?.operations.includes(thread)) continue;
     const gate = deliveryGate(events, thread, view.undelivered.length > 0);
+    const approval = delivery?.stage === "review" ? approvalReason(view, policy, gate) : undefined;
     if (
       delivery &&
       (["stopped", "cleanup", "legacy"].includes(delivery.stage) ||
@@ -823,19 +853,11 @@ export function decisionsOf(
       (delivery.stage === "conflict" ||
         (delivery.review &&
           (delivery.stage === "integrated" ||
-            (delivery.stage === "review" &&
-              view.state === "review_ready" &&
-              (policy.delivery.mode === "manual" || view.deliveryHold || gate)))))
+            (delivery.stage === "review" && view.state === "review_ready" && approval))))
     ) {
       // Shown, not enforced: the person may still approve held work nobody else has checked.
       const review = independentReview(events, view);
-      const base = describeReason(
-        view,
-        delivery.reason ??
-          (view.deliveryHold && automaticBlock(view)) ??
-          (policy.delivery.mode === "auto" && gate ? String(gate.reason) : delivery.next),
-        pending,
-      );
+      const base = describeReason(view, delivery.reason ?? approval ?? delivery.next, pending);
       const reason =
         review && (review.state === "missing" || review.state === "requested")
           ? base + "　" + independentReviewLabel(review)

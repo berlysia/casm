@@ -105,8 +105,8 @@ function independentlyChecked(dir: string) {
   ]);
 }
 
-for (const hold of [null, "human", "agent"] as const)
-  test(`review notification under automatic delivery (hold: ${hold ?? "none"})`, async (t) => {
+for (const hold of [null, "human", "agent", "protected"] as const)
+  test(`review notification under automatic delivery (${hold ?? "none"})`, async (t) => {
     const box = projectBox();
     t.after(box.cleanup);
     const { dir } = box;
@@ -119,12 +119,12 @@ for (const hold of [null, "human", "agent"] as const)
       { ...project, policyRevision: project.policyRevision ?? 0 },
     );
     const turn = worker(dir);
-    if (hold) independentlyChecked(dir);
+    if (hold && hold !== "protected") independentlyChecked(dir);
     const r = recorder();
     let clock = Date.now();
     const run = () => notifyOnce(dir, config, r.send, { now: () => clock });
     await run();
-    if (hold)
+    if (hold && hold !== "protected")
       appendEvents(dir, "demo", () => [
         {
           ...turn,
@@ -152,14 +152,22 @@ for (const hold of [null, "human", "agent"] as const)
         head: "head",
         checks: "ok",
       },
-      { kind: "delivery.gate", origin: "hub", thread: T, reason: "承認が必要" },
+      {
+        kind: "delivery.gate",
+        origin: "hub",
+        thread: T,
+        reason:
+          hold === "protected"
+            ? "保護パスを変更しています: CODEOWNERS"
+            : "最新コミットの verify が通過していません",
+      },
     ]);
     await run();
     // An approval waits GRACE_MS: the hub often clears a gate within seconds.
     assert.equal(r.sent.length, 0);
     clock += GRACE_MS;
     await run();
-    // Without a hold the hub is expected to take it on its own, so the person hears nothing.
+    // Only a hold or protected path needs approval. The hub handles verification.
     assert.deepEqual(
       r.sent.map((s) => s.body.split(" — ")[0]),
       hold ? ["納品を承認してください"] : [],

@@ -55,6 +55,7 @@ import {
   awaitsRecheck,
   decisionsOf,
   deliveryAutomation,
+  decisionPolicy,
   deliveryGate,
   isOpen,
   takesText,
@@ -65,7 +66,6 @@ import { getAdapter } from "../../adapters/index.ts";
 import type { CliDefault, ModelChoice } from "../../models.ts";
 import {
   archiveProject,
-  autoAuthorized,
   unarchiveProject,
   deleteProject,
   initProject,
@@ -472,7 +472,7 @@ export async function createWebHandler(
           decisionsOf(
             events,
             views,
-            policyOf(config),
+            decisionPolicy(config, events),
             wait?.state.locked
               ? { operations: wait.operations[p] ?? [], command: wait.state.command }
               : null,
@@ -768,9 +768,9 @@ export async function createWebHandler(
         const metadata = readConfig(dir, p);
         const all = readEvents(dir, p);
         const threads = allThreads(dir, p, all);
-        const policy = policyOf(metadata);
+        const policy = decisionPolicy(metadata, all);
         const mode = policy.delivery.mode;
-        const authorized = autoAuthorized(metadata, all);
+        const authorized = policy.authorized;
         const pending = pendingReasons(p, all, threads);
         for (const view of threads) {
           // The conversation shows a recheck exactly where the decision list does.
