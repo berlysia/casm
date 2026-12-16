@@ -16,6 +16,7 @@ import {
   topicBody,
   writeByPerson,
 } from "../src/project/memory.ts";
+import { threadText } from "../src/project/render.ts";
 import { append, archiveProject, projectReadable, readEvents } from "../src/project/store.ts";
 import { allThreads, newThread } from "../src/project/thread.ts";
 import { hubOnce, projectBox, settle } from "./project-helpers.ts";
@@ -86,7 +87,7 @@ test("a tainted proposal is written with its mark, keeps what it replaced, and r
     await settle(box.dir);
     assert.equal(topicBody(box.dir, "demo", "web"), "外で読んだ\n");
     const raw = readFileSync(join(memoryDir(box.dir, "demo"), "topics", "web.md"), "utf8");
-    assert.match(raw, /^<!-- source: seq=\d+ thread=coord tainted -->/);
+    assert.match(raw, /^<!-- source: seq=\d+ thread=coord tainted person -->/);
     const applied = kinds(box, "memory.applied").at(-1)!;
     assert.equal(applied.tainted, true);
     assert.equal(applied.previous, "人が書いた\n");
@@ -449,4 +450,55 @@ test("a coordinator's rejected write is addressed to it, not a worker", (t) => {
   const rejected = kinds(box, "memory.rejected");
   assert.deepEqual(rejected.map((e) => e.thread), ["coord", undefined]);
   assert.equal(rejected[0]?.reason, "topic over 4096 bytes");
+});
+
+test("personal authorship survives agent appends and replacements", (t) => {
+  const { box, dir, write, remove, step, cards } = memoryFixture(t);
+  const topic = "rules";
+  writeByPerson(dir, "demo", { topic, op: "replace", text: "決定" });
+  for (const op of ["append", "replace"]) {
+    write(topic, { op, text: "変更", temporary: true });
+    const request = remove(topic);
+    step();
+    const refusal = kinds(box, "memory.rejected").at(-1)!;
+    assert.equal(refusal.about, request.seq);
+    assert.equal(refusal.reason, "written by person");
+    assert.match(topicBody(dir, "demo", topic)!, /変更/);
+    assert.equal(cards().length, 0);
+    const log = threadText([request, refusal]);
+    assert.ok(log.includes("削除依頼 seq " + request.seq));
+    assert.doesNotMatch(log, /提案 seq/);
+  }
+});
+
+test("the hub rejects deletion by a worker or a non-agent even for temporary memory", (t) => {
+  const { box, dir, write, step, cards } = memoryFixture(t);
+  write("tmp", { temporary: true });
+  for (const sender of [
+    { thread: "t-00000001", origin: "agent" },
+    { thread: "coord", origin: "hub" },
+  ] as const) {
+    const request = append(dir, "demo", {
+      kind: "memory.delete.requested", ...sender, topic: "tmp", why: "整理",
+    });
+    step();
+    const refusal = kinds(box, "memory.rejected").at(-1)!;
+    assert.equal(refusal.about, request.seq);
+    assert.equal(refusal.reason, "coordinator only");
+    assert.ok(topicBody(dir, "demo", "tmp"));
+    assert.equal(cards().length, 0);
+  }
+});
+
+test("a clean deletion request shows the topic's external reference on the card", (t) => {
+  const { write, remove, step, cards } = memoryFixture(t);
+  for (const tainted of [true, false]) {
+    const topic = tainted ? "external" : "local";
+    write(topic, { tainted });
+    remove(topic);
+    step();
+    const card = cards().at(-1)!;
+    assert.equal(card.tainted, tainted);
+    assert.equal(card.question.includes("外部資料の参照あり"), tainted);
+  }
 });

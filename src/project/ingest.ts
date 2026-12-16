@@ -574,7 +574,7 @@ function eventsFor(
   context: Context,
   events: Event[],
   parsed: ReturnType<typeof read>,
-  defer?: Proto[],
+  { defer, interrupted }: { defer?: Proto[]; interrupted?: boolean } = {},
 ): NewEvent[] {
   if (stale(events, context.record))
     return parsed.seen.map((line) =>
@@ -680,14 +680,18 @@ function eventsFor(
       defer?.push(proto);
       continue;
     }
-    // A later external read taints the entire turn. Keep coordinator writes and
-    // deletions together until the final taint is known, preserving their order.
+    // A later external read can still taint a deletion. Only writes following
+    // such a request need to wait with it to preserve memory operation order.
+    if (interrupted && proto.kind === "memory.delete") {
+      out.push(rejectOperation(context, proto, `割り込みで記憶「${proto.topic}」の削除を中止しました`));
+      continue;
+    }
     if (
       defer &&
       (proto.kind === "file.put" ||
         proto.kind === "preview.request" ||
         proto.kind === "memory.delete" ||
-        (proto.kind === "memory.propose" && context.record.project!.role === "coordinator"))
+        (proto.kind === "memory.propose" && defer.some((p) => p.kind === "memory.delete")))
     ) {
       defer.push(proto);
       continue;
@@ -868,9 +872,9 @@ export function ingestLive(
     const context = contextOf(dir, record, tainted, direct);
     const trial = { ...budget };
     const parsed = read(candidates.join("\n"), record.project!.role, trial);
-    const deferred: Proto[] = [];
-    appendTurn(context, (events) => eventsFor(context, events, parsed, deferred));
-    if (deferred.length) (live.deferred ??= []).push(...deferred);
+    const defer = [...(live.deferred ?? [])];
+    appendTurn(context, (events) => eventsFor(context, events, parsed, { defer }));
+    if (defer.length) live.deferred = defer;
     budget.lines = trial.lines;
     budget.bytes = trial.bytes;
     for (const line of candidates) live.set(line, (live.get(line) ?? 0) + 1);
@@ -1006,8 +1010,11 @@ export function ingestTurn(
     parsed.rejected.push(...failedLiveLines(options.live.failed, remaining));
   // After snapshot, replay deferred operations with the final taint and session checks.
   // withoutLive removed any echoes, and read already charged the live budget.
-  const deferred = options.live?.deferred;
-  if (status !== "interrupted" && deferred) {
+  const interrupted = status === "interrupted";
+  const deferred = options.live?.deferred?.filter(
+    (proto) => !interrupted || proto.kind === "memory.propose" || proto.kind === "memory.delete",
+  );
+  if (deferred) {
     parsed.events.unshift(...deferred);
     parsed.seen.unshift(...deferred.map((proto) => PREFIX + JSON.stringify(proto)));
   }
@@ -1015,7 +1022,7 @@ export function ingestTurn(
     const context = contextOf(dir, record, tainted, options.direct);
     appendTurn(context, (events) => {
       if (stale(events, record)) return eventsFor(context, events, parsed);
-      const pending = eventsFor(context, events, parsed);
+      const pending = eventsFor(context, events, parsed, { interrupted });
       return [
         ...pending,
         ...(status === "done" ? missingCardNotice(context, events, pending) : []),

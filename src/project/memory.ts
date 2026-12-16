@@ -56,7 +56,8 @@ function source(dir: string, project: string, slug: string) {
   const text = readOptional(join(memoryDir(dir, project), "topics", `${slug}.md`));
   const header = HEADER.exec(text ?? "")?.[0] ?? "";
   return {
-    person: header === "<!-- source: person -->\n",
+    person: header.includes(" person "),
+    tainted: header.includes(" tainted "),
     temporary: /^<!-- source: seq=\d+ thread=\S+(?: tainted)? temporary -->\n$/.test(header),
   };
 }
@@ -155,15 +156,17 @@ function write(dir: string, project: string, change: Change, origin: "hub" | "hu
     };
   const body = planned.slice(3);
   const previous = topicBody(dir, project, change.topic);
+  const prior = previous === null ? null : source(dir, project, change.topic);
   const temporary =
     origin === "hub" &&
-    (previous === null
+    (prior === null
       ? change.temporary === true
-      : change.temporary !== false && source(dir, project, change.topic).temporary);
+      : change.temporary !== false && prior.temporary);
   const author = origin === "human"
     ? "person"
     : `seq=${change.proposal} thread=${change.thread ?? "?"}${change.tainted ? " tainted" : ""}`;
-  const header = `<!-- source: ${author}${temporary ? " temporary" : ""} -->\n`;
+  const person = origin === "hub" && prior?.person ? " person" : "";
+  const header = `<!-- source: ${author}${person}${temporary ? " temporary" : ""} -->\n`;
   atomicWrite(
     join(topicsDir(dir, project), `${change.topic}.md`),
     `${header}${body.replace(/\n*$/, "\n")}`,
@@ -392,7 +395,7 @@ function processDeletion(dir: string, project: string, request: Event): void {
     if (!SLUG.test(topic)) return refuse("bad topic");
     const snapshot = topicSnapshot(dir, project, topic, events);
     if (!snapshot) return refuse("topic not found");
-    const { person, temporary } = source(dir, project, topic);
+    const { person, temporary, tainted } = source(dir, project, topic);
     if (person) return refuse("written by person");
     const ask = events.find((e) =>
       e.kind === "ask" && e.origin === "hub" && e.about === request.seq,
@@ -410,7 +413,8 @@ function processDeletion(dir: string, project: string, request: Event): void {
         about: request.seq,
         version: snapshot.version,
         irreversible: true,
-        question: `恒久記憶「${topic}」を削除しますか？\n理由　${String(request.why)}\n本文の冒頭　${clip(snapshot.body.trim(), 160)}`,
+        tainted,
+        question: `恒久記憶「${topic}」を削除しますか？${tainted ? "（外部資料の参照あり）" : ""}\n理由　${String(request.why)}\n本文の冒頭　${clip(snapshot.body.trim(), 160)}`,
         options: [
           { label: "削除する", consequence: "本文と索引の項目を削除し、削除前の内容を帳簿に残します。" },
           { label: "残す", consequence: "記憶をそのまま残します。" },

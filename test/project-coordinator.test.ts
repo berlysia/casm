@@ -590,3 +590,32 @@ test("a live deletion waits for the turn's final taint and stays between its wri
   assert.equal(topicBody(box.dir, "demo", "tmp"), "予定\n追記\n");
   assert.equal(kinds(box, "memory.applied")[1]?.temporary, true);
 });
+
+test("live memory precedes thread creation and survives an interrupted turn", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  box.setResult("ok");
+  say(box.dir, "demo", "調整", {}, human, false);
+  await cycle(box);
+  const record = readRecord(box.dir, kinds(box, "thread.created")[0]!.casmId as string);
+  const live: LiveLines = new Map();
+  const budget = { bytes: 0, lines: 0 };
+  const write = { kind: "memory.propose", topic: "tmp", op: "append", temporary: true, why: "記録" };
+  const stream = (input: string) => assert.ok(ingestLive(box.dir, record, input, false, budget, live));
+  stream(line({ ...write, text: "先" }) + "\n" + newLine("調査"));
+  const first = kinds(box, "memory.proposed")[0]!;
+  assert.ok(first.seq < kinds(box, "thread.requested")[0]!.seq);
+  stream(line({ kind: "memory.delete", topic: "tmp", why: "整理" }) + "\n" +
+    line({ ...write, text: "後" }));
+  stream(line({ ...write, text: "続き" }));
+  assert.equal(kinds(box, "memory.proposed").length, 1);
+  assert.ok(ingestTurn(box.dir, record, null, "interrupted", null, false, { live, budget }).ok);
+  processProposals(box.dir, "demo");
+  assert.equal(topicBody(box.dir, "demo", "tmp"), "先\n後\n続き\n");
+  assert.equal(kinds(box, "memory.delete.requested").length, 0);
+  const rejected = kinds(box, "protocol.rejected");
+  assert.equal(rejected.length, 1);
+  assert.equal(rejected[0]?.action, "memory.delete");
+  assert.equal(rejected[0]?.feedback, true);
+  assert.match(String(rejected[0]?.reason), /割り込み.*tmp.*削除/);
+});
