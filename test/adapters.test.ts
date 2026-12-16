@@ -255,6 +255,8 @@ test("claude stream-json from 2.1.332 parses and yields tool_use, text and init 
     result: "OK",
     status: "done",
     reason: null,
+    // The init line names the model the session ran.
+    model: "claude-haiku-5-5",
   });
   const withoutResult = output
     .split("\n")

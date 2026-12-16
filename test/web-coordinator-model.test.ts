@@ -6,18 +6,19 @@ import type { Socket } from "node:net";
 import { join } from "node:path";
 import { Duplex } from "node:stream";
 import { test } from "node:test";
-import { parseAgyModels, parseCodexModels } from "../src/models.ts";
+import { parseAgyModels } from "../src/models.ts";
+import type { ModelCatalog } from "../src/models.ts";
 import { readConfig, readEvents } from "../src/project/store.ts";
 import { createEnrollToken } from "../src/project/web/credentials.ts";
 import { createWebHandler } from "../src/project/web/server.ts";
-import { modelLabel } from "../src/project/web/client/model/models.ts";
+import { coordinatorLabel, modelLabel } from "../src/project/web/client/model/models.ts";
 import { projectBox } from "./project-helpers.ts";
 import { SoftAuthenticator } from "./soft-authenticator.ts";
 
 const config = { host: "hub.test", owner: "me", port: 0, httpsPort: 443, notify: { ntfy: null } };
 const origin = "https://hub.test";
 
-async function windowBox() {
+async function windowBox(codex?: ModelCatalog) {
   const box = projectBox();
   const home = join(box.root, "home");
   mkdirSync(join(home, ".gemini", "antigravity-cli"), { recursive: true });
@@ -31,11 +32,16 @@ async function windowBox() {
     listModels: async (agent) => {
       listed++;
       if (agent === "agy")
-        return parseAgyModels(
-          "Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-pro-orchestrator-neon\tOrchestrator (Neon)\n",
-        );
-      if (agent === "codex") throw new Error("codex missing");
-      return [];
+        return {
+          models: parseAgyModels(
+            "Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-pro-orchestrator-neon\tOrchestrator (Neon)\n",
+          ),
+        };
+      if (agent === "codex") {
+        if (codex) return codex;
+        throw new Error("codex missing");
+      }
+      return { models: [] };
     },
   });
   function call(path: string, body?: unknown) {
@@ -86,7 +92,7 @@ test("the model list names agy's default by id and survives a CLI that fails", a
     assert.equal(w.listed(), 3, "lists are cached");
     assert.equal(
       modelLabel({ agent: "agy", model: null, effort: null }, value),
-      "agy · gemini-pro-orchestrator-neon（既定）",
+      "agy · 既定（Orchestrator (Neon)）",
     );
     assert.equal(
       modelLabel({ agent: "codex", model: null, effort: null }, value),
@@ -174,15 +180,43 @@ test("model lists parse the CLIs' output", () => {
   assert.deepEqual(parseAgyModels("Fetching available models...\na-1\tA One\n\n"), [
     { id: "a-1", label: "A One" },
   ]);
-  assert.deepEqual(
-    parseCodexModels(
-      JSON.stringify({
-        models: [
-          { slug: "gpt-a", display_name: "GPT-A", visibility: "list" },
-          { slug: "gpt-hidden", visibility: "hide" },
-        ],
-      }),
-    ),
-    [{ id: "gpt-a", label: "GPT-A" }],
-  );
+});
+
+test("codex's own default names the model and effort; the others stay unnamed without a source", async () => {
+  const w = await windowBox({
+    models: [
+      { id: "gpt-6.3-astra", label: "GPT-6.3-Astra", effort: "medium" },
+      { id: "gpt-6.2-sol", label: "GPT-6.2-Sol", effort: "low" },
+    ],
+    default: { model: "gpt-6.3-astra", effort: "medium" },
+  });
+  try {
+    const { value } = await w.call("/api/models");
+    const codex = value.agents.find((a: { agent: string }) => a.agent === "codex");
+    assert.deepEqual(codex.default, { model: "gpt-6.3-astra", effort: "medium" });
+    const none = { agent: "codex", model: null, effort: null };
+    assert.equal(modelLabel(none, value), "codex · 既定（GPT-6.3-Astra・medium）");
+    assert.equal(coordinatorLabel(none, value), "codex · 既定（GPT-6.3-Astra・medium）");
+    assert.equal(
+      coordinatorLabel({ ...none, effort: "high" }, value),
+      "codex · 既定（GPT-6.3-Astra） · high",
+    );
+    // A chosen model with no effort runs that model's own default effort.
+    const sol = { agent: "codex", model: "gpt-6.2-sol", effort: null };
+    assert.equal(coordinatorLabel(sol, value), "codex · gpt-6.2-sol · effort 既定（low）");
+    assert.equal(modelLabel(sol, value), "codex · gpt-6.2-sol");
+    // A session that ran names the model it ran, even when the default moved since.
+    assert.equal(modelLabel(none, value, "gpt-6.2-sol"), "codex · 既定（GPT-6.2-Sol・low）");
+    // No settings under this HOME: claude's default is not guessed until a session reports one.
+    const claude = { agent: "claude", model: null, effort: null };
+    assert.equal(coordinatorLabel(claude, value), "claude · 既定のモデル · effort 既定");
+    // This box lists no claude models, so the id the session reported is shown as is.
+    assert.equal(modelLabel(claude, value, "claude-opus-5-5"), "claude · 既定（claude-opus-5-5）");
+    assert.equal(
+      coordinatorLabel(claude, value, "claude-opus-5-5"),
+      "claude · 既定（claude-opus-5-5） · effort 既定",
+    );
+  } finally {
+    w.cleanup();
+  }
 });

@@ -123,6 +123,9 @@ export type ThreadView = {
   // What the current session was started with; null means the CLI's own default (see models.ts).
   model: string | null;
   effort: string | null;
+  // The model the CLI reported running on its last turn (claude's init line, codex's rollout);
+  // absent before a turn ends or when the CLI does not say (agy).
+  ranModel?: string | null;
   casmId: string | null;
   branch: string | null;
   targetRef: string | null;

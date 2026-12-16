@@ -688,6 +688,7 @@ function baseView(
     agent: (session?.agent as string) ?? (created?.agent as string) ?? "",
     model: record?.model ?? null,
     effort: record?.effort ?? null,
+    ...(record?.ranModel && { ranModel: record.ranModel }),
     casmId,
     targetRef: typeof target?.targetRef === "string" ? target.targetRef : null,
     branch: record?.worktree?.branch ?? record?.cloud?.branch ?? null,
