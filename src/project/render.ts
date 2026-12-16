@@ -357,8 +357,12 @@ function eventSummary(event: Event, deletions: Set<number>): string {
       return field("question") || field("reason");
   }
 }
-export function threadText(events: Event[]): string {
-  const deletions = new Set(events.filter((e) => e.kind === "memory.delete.requested").map((e) => e.seq));
+// `context` is the whole conversation when `events` is a part of it (one post by --seq), so a
+// refusal shown alone still names the deletion request it answers.
+export function threadText(events: Event[], context: Event[] = events): string {
+  const deletions = new Set(
+    context.filter((e) => e.kind === "memory.delete.requested").map((e) => e.seq),
+  );
   return `${events
     .flatMap((event) => {
       const sender =

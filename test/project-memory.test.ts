@@ -19,6 +19,7 @@ import {
 import { threadText } from "../src/project/render.ts";
 import { append, archiveProject, projectReadable, readEvents } from "../src/project/store.ts";
 import { allThreads, newThread } from "../src/project/thread.ts";
+import { cli } from "./helpers.ts";
 import { hubOnce, projectBox, settle } from "./project-helpers.ts";
 
 const line = (value: object): string => `@casm ${JSON.stringify(value)}`;
@@ -469,6 +470,37 @@ test("personal authorship survives agent appends and replacements", (t) => {
     assert.ok(log.includes("削除依頼 seq " + request.seq));
     assert.doesNotMatch(log, /提案 seq/);
   }
+});
+
+test("a single refusal read by its number still names the deletion request", async (t) => {
+  const { box, dir, write, remove, step } = memoryFixture(t);
+  append(dir, "demo", { kind: "thread.created", origin: "hub", thread: "coord", role: "coordinator" });
+  writeByPerson(dir, "demo", { topic: "rules", op: "replace", text: "決定" });
+  write("rules", { op: "append", text: "変更" });
+  const request = remove("rules");
+  step();
+  const refusal = kinds(box, "memory.rejected").at(-1)!;
+  assert.equal(refusal.about, request.seq);
+  const one = await cli(box.env, ["thread", "read", "demo", "coord", "--seq", String(refusal.seq)]);
+  assert.equal(one.code, 0, one.stderr);
+  assert.ok(one.stdout.includes("削除依頼 seq " + request.seq), one.stdout);
+  assert.doesNotMatch(one.stdout, /提案 seq/);
+});
+
+test("the external mark survives a clean append and still shows on the deletion card", (t) => {
+  const { dir, write, remove, step, cards } = memoryFixture(t);
+  write("external", { tainted: true });
+  write("external", { op: "append", text: "追記", tainted: false });
+  step();
+  assert.match(
+    readFileSync(join(memoryDir(dir, "demo"), "topics", "external.md"), "utf8"),
+    /^<!-- source: seq=\d+ thread=coord tainted -->\n/,
+  );
+  remove("external");
+  step();
+  const card = cards().at(-1)!;
+  assert.equal(card.tainted, true);
+  assert.ok(card.question.includes("外部資料の参照あり"));
 });
 
 test("the hub rejects deletion by a worker or a non-agent even for temporary memory", (t) => {
