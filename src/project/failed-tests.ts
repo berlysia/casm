@@ -1,4 +1,5 @@
-// Which tests a host check failed, read from its output, and which of them fail by chance.
+// Which tests a host check failed, read from its output, and which of them fail by chance
+// (failed, then passed on a retry of the same commit).
 //
 // The output is read as it streams, so the names survive even when the kept tail is clipped.
 // Two runners are understood:
@@ -15,8 +16,6 @@ export type FailedTest = { file: string; name: string };
 // Bounded so a run that fails everything does not bloat the ledger.
 export const FAILED_TESTS_MAX = 20;
 const NAME_MAX = 200;
-// Two failures of one test count together only within this span.
-export const FLAKY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 // oxlint-disable-next-line no-control-regex
 const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
@@ -122,43 +121,26 @@ function clearedFailures(events: Event[]): Set<number> {
   return cleared;
 }
 
-function near(a: { at: string }, b: { at: string }): boolean {
-  const span = Math.abs(Date.parse(a.at) - Date.parse(b.at));
-  return Number.isFinite(span) && span <= FLAKY_WINDOW_MS;
-}
+// count: how many first failures a passing retry overturned have named the test, this one
+// included; checks: those failures.
+export type FlakyTest = FailedTest & { count: number; checks: number[] };
 
-export type FlakyTest = FailedTest & { checks: number[]; threads: string[] };
-
-// A test is flaky when a failure of it was overturned by a passing retry, and it failed in
-// another check too (any thread or commit) within the window. `self` is the failure whose
-// tests are judged: a recorded one (with its seq), or one about to be recorded (seq -1).
-// `selfCleared` says a passing retry of it is about to be recorded.
-export function flakyTests(
-  events: Event[],
-  tests: FailedTest[],
-  self: { seq: number; at: string },
-  selfCleared = false,
-): FlakyTest[] {
-  if (!tests.length) return [];
+// A test is flaky when it failed and a retry of the same commit and command then passed. Only
+// that counts: a failure on another commit or in another thread may be the branch's own fault.
+// `first` is the failure whose passing retry is about to be recorded; earlier overturned
+// failures of the same test give the count so far.
+export function flakyTests(events: Event[], tests: FailedTest[], first: number): FlakyTest[] {
   const cleared = clearedFailures(events);
-  if (selfCleared) cleared.add(self.seq);
-  const failures = events.filter(
-    (e) => e.kind === "verify.finished" && e.ok !== true && e.seq !== self.seq && near(e, self),
-  );
-  const found: FlakyTest[] = [];
-  for (const test of tests) {
+  cleared.add(first);
+  const failures = events.filter((e) => e.kind === "verify.finished" && cleared.has(e.seq));
+  return tests.map((test) => {
     const key = testKey(test);
-    const others = failures.filter((e) => failedTestsOf(e).some((t) => testKey(t) === key));
-    if (!others.length) continue;
-    // One of the two failures must be one a retry overturned.
-    if (!cleared.has(self.seq) && !others.some((e) => cleared.has(e.seq))) continue;
-    found.push({
-      ...test,
-      checks: others.map((e) => e.seq),
-      threads: [...new Set(others.map((e) => String(e.about)))],
-    });
-  }
-  return found;
+    const checks = failures
+      .filter((e) => failedTestsOf(e).some((t) => testKey(t) === key))
+      .map((e) => e.seq);
+    if (!checks.includes(first)) checks.push(first);
+    return { ...test, count: checks.length, checks };
+  });
 }
 
 export function testLabel(test: FailedTest): string {

@@ -549,22 +549,20 @@ function finishedEvent(
 }
 
 // What the ledger keeps about tests: the ones a failure named, and for a retry that passed, the
-// ones its first failure named. Those that also failed in another check are marked flaky
-// (failed-tests.ts flakyTests). A pass that is no retry keeps nothing.
+// ones its first failure named. Those failed and then passed on the same commit, so each is
+// marked flaky with how many overturned failures have named it so far (failed-tests.ts
+// flakyTests). A pass that is no retry keeps nothing.
 export function testRecord(
   events: Event[],
   started: Event,
   ok: boolean,
   run: { failedTests: FailedTest[]; failedTestsMore: boolean },
-  at = new Date().toISOString(),
 ): Record<string, unknown> {
   if (!ok) {
     if (!run.failedTests.length) return {};
-    const flaky = flakyTests(events, run.failedTests, { seq: -1, at });
     return {
       failedTests: run.failedTests,
       ...(run.failedTestsMore && { failedTestsMore: true }),
-      ...(flaky.length > 0 && { flakyTests: flaky }),
     };
   }
   if (typeof started.retry !== "number") return {};
@@ -572,7 +570,7 @@ export function testRecord(
   const first = events.find((e) => e.seq === retry?.failed && e.kind === "verify.finished");
   if (!first) return {};
   const tests = failedTestsOf(first);
-  const flaky = flakyTests(events, tests, first, true);
+  const flaky = flakyTests(events, tests, first.seq);
   return {
     retriedTests: tests,
     ...(first.failedTestsMore === true && { retriedTestsMore: true }),

@@ -763,8 +763,8 @@ test("a handoff note folds to one line naming its writer and keeps the whole tex
   );
 });
 
-test("a passing retry counts the tests its first failure named and names the flaky ones", () => {
-  const flaky = { file: "test/a.test.ts", name: "slow one", checks: [9], threads: ["other"] };
+const flakyTest = (name: string, count: number) => ({ file: "test/a.test.ts", name, count, checks: [3] });
+test("a passing retry names the flaky tests of its first failure with their counts", () => {
   const events = [
     event(6, "verify.finished", {
       about: "worker",
@@ -772,23 +772,24 @@ test("a passing retry counts the tests its first failure named and names the fla
       retry: 4,
       ok: true,
       exitCode: 0,
-      retriedTests: [
-        { file: "test/a.test.ts", name: "slow one" },
-        { file: "test/b.test.ts", name: "two" },
-      ],
-      retriedTestsMore: true,
-      flakyTests: [flaky],
+      retriedTests: [{ file: "test/a.test.ts", name: "slow one" }],
+      flakyTests: [flakyTest("slow one", 3)],
     }),
-    // A failure that names a test already known to fail by chance.
     event(7, "verify.finished", {
       about: "worker",
-      started: 8,
+      retry: 4,
+      ok: true,
+      retriedTests: [],
+      retriedTestsMore: true,
+      flakyTests: [flakyTest("a", 1), flakyTest("b", 2), flakyTest("c", 1)],
+    }),
+    // A failure judges nothing; a retry whose first failure named no test says nothing either.
+    event(8, "verify.finished", {
+      about: "worker",
       ok: false,
       exitCode: 1,
       failedTests: [{ file: "test/a.test.ts", name: "slow one" }],
-      flakyTests: [flaky, { ...flaky, name: "b" }, { ...flaky, name: "c" }],
     }),
-    // A retry whose first failure named no test says nothing about tests.
     event(10, "verify.finished", { about: "worker", retry: 4, ok: true, retriedTests: [] }),
   ];
   const coord = view({ thread: "coord", role: "coordinator" });
@@ -801,13 +802,14 @@ test("a passing retry counts the tests its first failure named and names the fla
   // without tests keeps the link.
   assert.deepEqual(rows, [
     {
-      text: "調査 の確認（やり直し） 通過 — 最初に落ちたテスト 2+ 件。揺れているテスト: test/a.test.ts › slow one",
+      text: "調査 の確認（やり直し） 通過 — 揺れているテスト: test/a.test.ts › slow one（これまで 3 回）",
       linked: false,
     },
     {
-      text: "調査 の確認 失敗（exit 1） — 揺れているテスト: test/a.test.ts › slow one、test/a.test.ts › b ほか 1 件",
+      text: "調査 の確認（やり直し） 通過 — 揺れているテスト: test/a.test.ts › a（これまで 1 回）、test/a.test.ts › b（これまで 2 回） ほか 1 件（記録の上限を超えて落ちたテストあり）",
       linked: false,
     },
+    { text: "調査 の確認 失敗（exit 1）", linked: true },
     { text: "調査 の確認（やり直し） 通過", linked: true },
   ]);
 });

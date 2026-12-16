@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { eventBody } from "../src/project/body.ts";
 import {
-  FLAKY_WINDOW_MS,
   failedTestsOf,
   flakyTests,
   parseFailedTests,
@@ -132,27 +131,21 @@ function cleared(seq: number, failed: number, days: number): Event[] {
   ];
 }
 
-test("a test is flaky once a retry overturned its failure and another check failed it too", () => {
-  const first = failure(1, "w", 0);
-  const other = failure(5, "x", 3);
-  // The retry of the first failure is about to pass; another thread failed the same test.
-  assert.deepEqual(flakyTests([first, other], [T], first, true), [
-    { ...T, checks: [5], threads: ["x"] },
+test("a test is flaky only by failing and then passing on a retry of the same commit", () => {
+  // Two earlier overturned failures named the test, in different threads.
+  const history = [failure(1, "x", 0), ...cleared(2, 1, 0), failure(4, "y", 3), ...cleared(5, 4, 3)];
+  // Failures that no retry overturned do not count, whatever thread or commit they are on.
+  const plain = [failure(7, "z", 4), failure(8, "w", 5)];
+  const first = failure(9, "w", 6, [T, { ...T, name: "fast one" }]);
+  const all = [...history, ...plain, first];
+  // The retry of the latest failure is about to pass: every test it named is flaky, with how
+  // many overturned failures have named it so far, this one included.
+  assert.deepEqual(flakyTests(all, failedTestsOf(first), 9), [
+    { ...T, count: 3, checks: [1, 4, 9] },
+    { ...T, name: "fast one", count: 1, checks: [9] },
   ]);
-  // Without the other failure, one overturned failure is only recorded.
-  assert.deepEqual(flakyTests([first], [T], first, true), []);
-  // Two failures neither of which a retry overturned are not judged flaky: the branch may be
-  // what broke the test.
-  assert.deepEqual(flakyTests([first, other], [T], first, false), []);
-  // A later failure of a test whose earlier failure a retry overturned is flaky at once.
-  const history = [first, ...cleared(2, 1, 0)];
-  assert.deepEqual(flakyTests(history, [T], { seq: -1, at: at(10) }), [
-    { ...T, checks: [1], threads: ["w"] },
-  ]);
-  // The same file with another name, or outside the window, is another matter.
-  assert.deepEqual(flakyTests(history, [{ ...T, name: "fast one" }], { seq: -1, at: at(1) }), []);
-  const late = { seq: -1, at: new Date(Date.parse(at(0)) + FLAKY_WINDOW_MS + DAY).toISOString() };
-  assert.deepEqual(flakyTests(history, [T], late), []);
+  // Without the earlier retries the same failures leave only this one.
+  assert.deepEqual(flakyTests([...plain, first], [T], 9), [{ ...T, count: 1, checks: [9] }]);
   // A result recorded before the names were kept is read from its tail.
   const old = { ...failure(7, "y", 2), failedTests: undefined, tail: NODE_SUMMARY } as Event;
   assert.deepEqual(
@@ -162,56 +155,59 @@ test("a test is flaky once a retry overturned its failure and another check fail
   assert.deepEqual(failedTestsOf({ ...old, ok: true }), []);
 });
 
-test("the ledger keeps the failed tests, and a passing retry copies those of its first failure", () => {
-  const first = failure(1, "w", 0);
-  const other = failure(2, "x", 1);
+test("the ledger keeps the failed tests, and a passing retry marks those of its first failure", () => {
+  const before = [failure(1, "x", 0), ...cleared(2, 1, 0)];
+  const first = failure(4, "w", 1);
   const retry: Event = {
     v: 1,
-    seq: 3,
+    seq: 5,
     at: at(1),
     origin: "agent",
     kind: "verify.retry",
     about: "w",
-    failed: 1,
+    failed: 4,
   };
-  const started = { seq: 4, kind: "verify.started", about: "w", retry: 3 } as unknown as Event;
+  const started = { seq: 6, kind: "verify.started", about: "w", retry: 5 } as unknown as Event;
   const none = { failedTests: [], failedTestsMore: false };
-  const record = testRecord([first, other, retry, started], started, true, none);
+  const events = [...before, first, retry, started];
+  const record = testRecord(events, started, true, none);
   assert.deepEqual(record, {
     retriedTests: [T],
-    flakyTests: [{ ...T, checks: [2], threads: ["x"] }],
+    flakyTests: [{ ...T, count: 2, checks: [1, 4] }],
   });
-  // A failure keeps its names; a plain pass keeps nothing.
+  // A failure keeps its names and judges nothing; a plain pass keeps nothing.
   const plain = { ...started, retry: undefined } as Event;
   const run = { failedTests: [T], failedTestsMore: true };
-  assert.deepEqual(testRecord([], plain, false, run, at(0)), {
+  assert.deepEqual(testRecord(events, plain, false, run), {
     failedTests: [T],
     failedTestsMore: true,
   });
   assert.deepEqual(testRecord([], plain, true, none), {});
   assert.deepEqual(testRecord([], plain, false, none), {});
 
-  // The coordinator reads both lists in the result of the retry; the run goes on.
+  // The coordinator reads the flaky tests and their counts in the result; the run goes on.
   const finished = {
     v: 1,
-    seq: 5,
+    seq: 7,
     at: at(1),
     origin: "hub",
     kind: "verify.finished",
     about: "w",
-    started: 4,
-    retry: 3,
+    started: 6,
+    retry: 5,
     ok: true,
     exitCode: 0,
     ...record,
   } as Event;
-  const body = eventBody(finished, new Map(), new Map(), [first, other, retry, started, finished]);
-  assert.match(body.text, /最初の検査で落ちたテスト（帳簿に記録）: test\/a\.test\.ts › slow one/);
-  assert.match(body.text, /揺れているテスト（別の検査でも落ちた）: test\/a\.test\.ts › slow one/);
+  const body = eventBody(finished, new Map(), new Map(), [...events, finished]);
+  assert.match(
+    body.text,
+    /揺れているテスト（最初の検査で落ち、同じコミットのやり直しで通った。帳簿に記録）: test\/a\.test\.ts › slow one（これまで 2 回）/,
+  );
   assert.match(body.text, /自動取り込みは続く/);
   const unnamed = { ...finished, retriedTests: [], flakyTests: undefined } as Event;
   assert.match(
-    eventBody(unnamed, new Map(), new Map(), [first, retry, started, unnamed]).text,
+    eventBody(unnamed, new Map(), new Map(), [...events, unnamed]).text,
     /最初の検査で落ちたテストは出力から特定できなかった/,
   );
 });

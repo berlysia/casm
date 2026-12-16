@@ -283,24 +283,22 @@ function testNames(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value
     .filter((t) => typeof t?.file === "string" && typeof t?.name === "string")
-    .map((t: { file: string; name: string }) => `${t.file} › ${t.name}`);
+    .map(
+      (t: { file: string; name: string; count?: unknown }) =>
+        `${t.file} › ${t.name}` + (typeof t.count === "number" ? `（これまで ${t.count} 回）` : ""),
+    );
 }
 
-// A passing retry counts the tests its first failure named; a flaky test is named, since it is
-// the one to fix apart from the branch.
+// A passing retry names the tests its first run failed: the same commit failed and then passed,
+// so they are flaky, each with how many times that has happened so far.
 function testsSuffix(event: Event): string {
-  const parts: string[] = [];
-  const first = testNames(event.retriedTests);
-  if (event.ok === true && first.length) {
-    const more = event.retriedTestsMore === true ? "+" : "";
-    parts.push(`最初に落ちたテスト ${first.length}${more} 件`);
-  }
+  if (event.ok !== true) return "";
   const flaky = testNames(event.flakyTests);
-  if (flaky.length) {
-    const rest = flaky.length > 2 ? ` ほか ${flaky.length - 2} 件` : "";
-    parts.push(`揺れているテスト: ${clip(flaky.slice(0, 2).join("、"), 160)}${rest}`);
-  }
-  return parts.length ? ` — ${parts.join("。")}` : "";
+  if (!flaky.length) return "";
+  const rest = flaky.length > 2 ? ` ほか ${flaky.length - 2} 件` : "";
+  // The ledger keeps up to 20 names a run; more failed beyond them.
+  const beyond = event.retriedTestsMore === true ? "（記録の上限を超えて落ちたテストあり）" : "";
+  return ` — 揺れているテスト: ${clip(flaky.slice(0, 2).join("、"), 160)}${rest}${beyond}`;
 }
 
 function stringOrNull(value: unknown): string | null {

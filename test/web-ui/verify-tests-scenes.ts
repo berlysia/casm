@@ -1,7 +1,7 @@
-// The coordinator's conversation when check results name tests: a retry that passed counts the
-// tests its first run failed and names the one that also failed in another check (flaky), and a
-// later failure of another thread names the same flaky test. Both rows wrap inside the frame,
-// keep the thread's name and stay apart from the time.
+// The coordinator's conversation when retries passed: each result names the tests its first run
+// failed on the same commit (flaky), with how many times that has happened so far. The rows
+// wrap inside the frame with room around the text, keep the thread's name and stay apart from
+// the time.
 // Fixture data only; whoever runs it owns the browser and decides where the PNG goes.
 import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 import {
@@ -22,11 +22,10 @@ const commit = "418c2660".padEnd(40, "0");
 const slow = { file: "test/web-ui/list-filter.spec.ts", name: "絞り込みを保存して戻る" };
 const store = { file: "test/project-store.test.ts", name: "保存の競合を待つ" };
 const other0 = "b".repeat(40);
-const other1 = "c".repeat(40);
 export const widths = [1440, 390] as const;
 
-const passed = `${title} の確認（やり直し） 通過 — 最初に落ちたテスト 2 件。揺れているテスト: ${slow.file} › ${slow.name}`;
-const failed = `${otherTitle} の確認 失敗（exit 1） — 揺れているテスト: ${slow.file} › ${slow.name}`;
+const first = `${otherTitle} の確認（やり直し） 通過 — 揺れているテスト: ${slow.file} › ${slow.name}（これまで 1 回）`;
+const second = `${title} の確認（やり直し） 通過 — 揺れているテスト: ${slow.file} › ${slow.name}（これまで 2 回）、${store.file} › ${store.name}（これまで 1 回）`;
 
 // The whole text inside the frame, with no sideways overflow, and the text clear of the time.
 async function fits(row: Locator) {
@@ -57,7 +56,7 @@ export async function showFailedTests(page: Page) {
   const service = { running: true, generation: "a", updateAvailable: false };
   const events = [
     event(1, "message", { origin: "human", text: "絞り込みを保存できるようにしてください。" }),
-    // Another thread's check failed the test first.
+    // Another thread's check failed the test and passed on a retry of the same commit.
     event(2, "verify.started", { origin: "hub", about: otherId, commit: other0 }),
     event(3, "verify.finished", {
       origin: "hub",
@@ -67,45 +66,56 @@ export async function showFailedTests(page: Page) {
       exitCode: 1,
       failedTests: [slow],
     }),
-    // This thread's check failed it too; the retry of the same commit passed.
-    event(4, "verify.started", { origin: "hub", about: id, commit }),
-    event(5, "verify.finished", {
-      origin: "hub",
-      about: id,
-      started: 4,
-      ok: false,
-      exitCode: 1,
-      failedTests: [slow, store],
-    }),
-    event(6, "verify.retry", {
+    event(4, "verify.retry", {
       origin: "agent",
       thread: "coord",
-      about: id,
-      commit,
-      failed: 5,
-      reason: "落ちたテストは変更と無関係",
+      about: otherId,
+      commit: other0,
+      failed: 3,
+      reason: "時間切れで、変更と無関係",
     }),
-    event(7, "verify.started", { origin: "hub", about: id, commit, retry: 6 }),
+    event(5, "verify.started", { origin: "hub", about: otherId, commit: other0, retry: 4 }),
+    event(6, "verify.finished", {
+      origin: "hub",
+      about: otherId,
+      started: 5,
+      retry: 4,
+      ok: true,
+      exitCode: 0,
+      retriedTests: [slow],
+      flakyTests: [{ ...slow, count: 1, checks: [3] }],
+    }),
+    // This thread's check failed it too and passed on a retry: the second time so far.
+    event(7, "verify.started", { origin: "hub", about: id, commit: commit }),
     event(8, "verify.finished", {
       origin: "hub",
       about: id,
       started: 7,
-      retry: 6,
+      ok: false,
+      exitCode: 1,
+      failedTests: [slow, store],
+    }),
+    event(9, "verify.retry", {
+      origin: "agent",
+      thread: "coord",
+      about: id,
+      commit: commit,
+      failed: 8,
+      reason: "落ちたテストは変更と無関係",
+    }),
+    event(10, "verify.started", { origin: "hub", about: id, commit: commit, retry: 9 }),
+    event(11, "verify.finished", {
+      origin: "hub",
+      about: id,
+      started: 10,
+      retry: 9,
       ok: true,
       exitCode: 0,
       retriedTests: [slow, store],
-      flakyTests: [{ ...slow, checks: [3], threads: [otherId] }],
-    }),
-    // A later check of the other thread fails the same test, now known to be flaky.
-    event(9, "verify.started", { origin: "hub", about: otherId, commit: other1 }),
-    event(10, "verify.finished", {
-      origin: "hub",
-      about: otherId,
-      started: 9,
-      ok: false,
-      exitCode: 1,
-      failedTests: [slow],
-      flakyTests: [{ ...slow, checks: [3, 5], threads: [otherId, id] }],
+      flakyTests: [
+        { ...slow, count: 2, checks: [3, 8] },
+        { ...store, count: 1, checks: [8] },
+      ],
     }),
   ];
   await serveWorkspace(page, {
@@ -127,9 +137,9 @@ export async function showFailedTests(page: Page) {
   });
   await page.goto(workspace);
   const pane = page.locator(".pane-main");
-  for (const text of [passed, failed])
+  for (const text of [first, second])
     await expect(pane.getByText(text, { exact: true })).toBeVisible();
-  for (const text of [passed, failed]) {
+  for (const text of [first, second]) {
     const row = pane.locator(".sys-divider").filter({ hasText: text });
     await expect(row).toHaveCount(1);
     await row.scrollIntoViewIfNeeded();

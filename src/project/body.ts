@@ -286,33 +286,27 @@ export function retryLine(all: Event[], seq: number): string | null {
 // The tests a retry's first failure named and the flaky ones among them; on a failure, the
 // tests already known to fail by chance. Test names come from the thread's code, so they are
 // quoted as data.
+// A flaky test says how many times a retry of the same commit has overturned its failure.
 function testList(value: unknown): string[] {
-  return Array.isArray(value)
-    ? (value as FailedTest[]).filter((t) => typeof t?.file === "string").map(testLabel)
-    : [];
+  if (!Array.isArray(value)) return [];
+  return (value as (FailedTest & { count?: unknown })[])
+    .filter((t) => typeof t?.file === "string" && typeof t?.name === "string")
+    .map((t) => testLabel(t) + (typeof t.count === "number" ? `（これまで ${t.count} 回）` : ""));
 }
 
+// A retry that passed: the tests its first run failed are flaky, since the same commit failed
+// and then passed. Test names come from the thread's code, so they are quoted as data.
 function testLines(event: Event): string[] {
-  const lines: string[] = [];
+  if (event.ok !== true || !Array.isArray(event.retriedTests)) return [];
   const flaky = testList(event.flakyTests);
-  if (event.ok === true && Array.isArray(event.retriedTests)) {
-    const first = testList(event.retriedTests);
-    const more = event.retriedTestsMore === true ? " ほか" : "";
-    lines.push(
-      first.length
-        ? quote(`最初の検査で落ちたテスト（帳簿に記録）: ${first.join("、")}${more}`)
-        : "[casm hub] 最初の検査で落ちたテストは出力から特定できなかった。",
-    );
-  }
-  if (flaky.length) {
-    lines.push(quote(`揺れているテスト（別の検査でも落ちた）: ${flaky.join("、")}`));
-    lines.push(
-      event.ok === true
-        ? "[casm hub] 自動取り込みは続く。人に渡すときは揺れているテストを伝え、直すなら別スレッドを起票する。"
-        : "[casm hub] 落ちたテストには、やり直しで通った検査でも落ちたものがある。変更と無関係と見るなら verify.retry を検討する。",
-    );
-  }
-  return lines;
+  if (!flaky.length) return ["[casm hub] 最初の検査で落ちたテストは出力から特定できなかった。"];
+  const more = event.retriedTestsMore === true ? " ほか" : "";
+  return [
+    quote(
+      `揺れているテスト（最初の検査で落ち、同じコミットのやり直しで通った。帳簿に記録）: ${flaky.join("、")}${more}`,
+    ),
+    "[casm hub] 自動取り込みは続く。人に渡すときは揺れているテストと回数を伝え、直すなら別スレッドを起票する。",
+  ];
 }
 
 const STALL_LABELS: Record<string, string> = {
