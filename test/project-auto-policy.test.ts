@@ -272,7 +272,7 @@ for (const [gate, expected] of [
     assert.match(reason, expected);
     if (gate === "mail") assert.match(reason, /未配達.*本人.*「wait」/);
     const queue = decisionsOf(w.events(), [w.view()], policy);
-    if (["direct", "protected", "conflict", "rejected"].includes(gate))
+    if (["direct", "protected", "conflict", "rejected", "ui", "empty"].includes(gate))
       assert.equal(queue.items[0]?.reason, reason);
     else assert.equal(queue.counts.total, 0);
     assert.equal(w.remote(), "");

@@ -11,6 +11,7 @@ import {
   policyOf,
   readConfig,
   setPolicy,
+  setVerify,
 } from "../src/project/store.ts";
 import type { NewEvent } from "../src/project/store.ts";
 import { requireRecord } from "../src/run.ts";
@@ -737,6 +738,42 @@ test("an automatic delivery that stops being automatic is sent after the grace p
     r.sent.map((s) => s.body),
     [`納品を承認してください — ${created.title.slice(0, 40)}（demo）`],
   );
+});
+
+test("a final automatic check failure notifies as a stop even while approval is unavailable", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const { dir } = box;
+  setVerify(dir, "demo", { command: ["false"], screenshot: true });
+  const project = readConfig(dir, "demo");
+  setPolicy(
+    dir, "demo",
+    { ...policyOf(project), delivery: { mode: "auto" } },
+    { assurance: "tty" },
+    { ...project, policyRevision: project.policyRevision ?? 0 },
+  );
+  const turn = worker(dir);
+  const r = recorder();
+  const run = (now: number) => notifyOnce(dir, config, r.send, { now: () => now });
+  await run(0);
+  const started = append(dir, "demo", {
+    kind: "verify.started", origin: "hub", about: T, commit: "head",
+    commandKey: JSON.stringify({ command: ["false"], screenshot: true }),
+  });
+  appendEvents(dir, "demo", () => [
+    { ...turn, kind: "state", origin: "agent", state: "review_ready" },
+    { ...turn, kind: "turn.finished", origin: "hub", status: "done" },
+    { kind: "thread.reviewed", origin: "agent", thread: T, from: COORD, head: "head", checks: "ok" },
+    { kind: "delivery.gate", origin: "hub", thread: T, reason: "UI 変更のラスタ画像がスレッドの棚にありません" },
+  ]);
+  await run(1);
+  await run(GRACE_MS + 1);
+  assert.equal(r.sent.length, 0);
+  append(dir, "demo", { kind: "verify.finished", origin: "hub", about: T, started: started.seq, ok: false });
+  await run(GRACE_MS + 2);
+  await run(2 * GRACE_MS + 2);
+  assert.equal(r.sent.length, 1);
+  assert.match(r.sent[0]!.body, /^止まった案件を確かめてください/);
 });
 
 test("notices for one thread share a tag, so a newer one replaces the older", () => {

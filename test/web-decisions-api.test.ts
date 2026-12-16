@@ -10,6 +10,7 @@ import {
   readConfig,
   readEvents,
   setPolicy,
+  setVerify,
 } from "../src/project/store.ts";
 import { createEnrollToken } from "../src/project/web/credentials.ts";
 import { createWebHandler } from "../src/project/web/server.ts";
@@ -339,9 +340,13 @@ test("manual delivery is visible from coordinator review until the signed plan i
   assert.equal((await webJson(server, path)).items.length, 0);
   assert.equal(await recheck(), undefined);
   moveHead(head);
+  const image = "UI 変更のラスタ画像がスレッドの棚にありません";
+  append(w.dir, "demo", { kind: "delivery.gate", origin: "hub", thread: w.thread, reason: image });
+  assert.equal((await webJson(server, path)).items[0].reason, image);
+  setVerify(w.dir, "demo", { command: ["true"], screenshot: true });
   for (const reason of [
     "最新コミットの verify が通過していません",
-    "UI 変更のラスタ画像がスレッドの棚にありません",
+    image,
   ]) {
     append(w.dir, "demo", { kind: "delivery.gate", origin: "hub", thread: w.thread, reason });
     const hidden = await webJson(server, path);
@@ -354,6 +359,7 @@ test("manual delivery is visible from coordinator review until the signed plan i
     assert.equal(await recheck(), undefined);
     moveHead(head);
   }
+  setVerify(w.dir, "demo", undefined);
   const reason = "保護パスに変更があります";
   append(w.dir, "demo", { kind: "delivery.gate", origin: "hub", thread: w.thread, reason });
   assert.deepEqual(await automation(), { state: "excluded", reason });
