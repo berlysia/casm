@@ -384,6 +384,10 @@ const STALL_LABELS: Record<string, string> = {
   same_failure: "別々の枝で同じテストが落ちています",
   answer: "回答済みのカードを担当が待ち続けています",
   launch: "依頼した案件が起動していないか、起動に失敗しています",
+  hub_wait: "担当が hub の処理を待っていますが、hub は今の状態では動きません",
+  reply: "担当が調整役の依頼に状態なしで答え、報告が届いていません",
+  after: "after で待つ相手が idle に戻り、後ろの案件が始まりません",
+  sync: "調整役が頼んだ既定の枝の取り込みを hub が行わないままです",
 };
 
 export function eventBody(
