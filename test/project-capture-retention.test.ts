@@ -16,6 +16,8 @@ import {
 } from "../src/project/files.ts";
 import { append, initProject, readConfig, readEvents, type NewEvent } from "../src/project/store.ts";
 import { verifyKey, verifyOf } from "../src/project/verify.ts";
+import { findRecord } from "../src/state.ts";
+import { parentRecord } from "./helpers.ts";
 
 const project = "demo";
 const thread = "t-11111111";
@@ -195,6 +197,52 @@ for (const recipient of ["coord", "worker", "notice"]) {
     assert.deepEqual(plan(), [named]);
     run();
     assert.equal(read(named), null);
+    assert.deepEqual(read(latest), png);
+  });
+}
+
+for (const route of ["coord", "dependency", "waiter"]) {
+  test("an undelivered report protects only captures named in quoted posts: " + route, (t) => {
+    const { dir, add, events, plan, read, run, enable, shot } = fixture(t);
+    enable();
+    const earlier = shot();
+    const last = shot();
+    const alreadySent = shot();
+    const latest = shot();
+    const worker = "t-22222222";
+    const recipient = route === "dependency" ? worker : "coord";
+    if (route === "dependency")
+      add({ kind: "thread.created", origin: "human", thread: worker, after: [thread] });
+    const report = { kind: "report", origin: "hub", thread: recipient, about: thread, state: "review_ready" } as const;
+    add({ kind: "post", origin: "agent", thread, text: alreadySent });
+    add(report);
+    for (const id of new Set(["coord", recipient])) {
+      const seqs = deriveThread(events(), id, () => null).undelivered.map((e) => e.seq);
+      add({ kind: "delivered", origin: "hub", thread: id, seqs });
+    }
+    add({ kind: "post", origin: "agent", thread, text: "確認用 " + earlier.split("/")[1] });
+    add({ kind: "post", origin: "agent", thread, text: "結果 " + last });
+    let pending;
+    if (route === "waiter") {
+      const { casmId } = findRecord(dir, parentRecord(dir, null))!;
+      const turn = { thread: worker, casmId, turn: 1 };
+      add({ kind: "thread.created", origin: "human", thread: worker, casmId });
+      add({ kind: "state", origin: "agent", ...turn, state: "blocked", waitFor: thread });
+      add({ kind: "turn.finished", origin: "hub", ...turn, status: "done" });
+      pending = add({ ...report, about: worker, state: "blocked", casmId, turn: 1 });
+    } else {
+      pending = add(report);
+    }
+    assert.deepEqual(plan(), [alreadySent]);
+    run();
+    assert.equal(read(alreadySent), null);
+    assert.deepEqual(read(earlier), png);
+    assert.deepEqual(read(last), png);
+    add({ kind: "delivered", origin: "hub", thread: recipient, seqs: [pending.seq] });
+    assert.deepEqual(plan(), [last, earlier]);
+    run();
+    assert.equal(read(earlier), null);
+    assert.equal(read(last), null);
     assert.deepEqual(read(latest), png);
   });
 }

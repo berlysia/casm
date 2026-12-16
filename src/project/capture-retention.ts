@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { isMissing, readRecord } from "../state.ts";
+import { eventBody } from "./body.ts";
 import { cardsOf, decisionsOf, deriveAll, isOpen } from "./derive.ts";
 import { checkedCapture, retiredShots, shelfPathOf } from "./files.ts";
 import { appendEvents, policyOf, readConfig, readEvents, type Event } from "./store.ts";
@@ -62,12 +63,20 @@ export function capturePlan(dir: string, project: string, events: Event[], now =
       event.approval === approvals.get(event.thread)
     ) resolving.add(event.thread);
   }
-  const questions = [...cardsOf(events).values()].filter(isOpen);
+  const cards = cardsOf(events);
+  const questions = [...cards.values()].filter(isOpen);
   const references = questions.map((card) => JSON.stringify(index.get(card.seq)));
+  const byThread = new Map(views.map((view) => [view.thread, view]));
   // A worker's pending notices are kept separate from messages that wake it.
   for (const view of views) {
-    for (const event of [...view.undelivered, ...(view.notices ?? [])])
+    for (const event of [...view.undelivered, ...(view.notices ?? [])]) {
       if (event.kind === "message" && typeof event.text === "string") references.push(event.text);
+      // Reports quote posts at delivery time. The automatic shelf listing isn't a reference.
+      if (event.kind === "report") {
+        const report = eventBody(event, cards, byThread, events, null, { includeReportShelf: false });
+        references.push(report.text);
+      }
+    }
   }
   const retired = retiredShots(events);
   const puts = events.filter((e) => e.kind === "file.put");

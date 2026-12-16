@@ -396,6 +396,7 @@ export function eventBody(
   views: Map<string, ThreadView>,
   all: Event[] = [],
   verify: string | null = null,
+  { includeReportShelf = true }: { includeReportShelf?: boolean } = {},
 ): Rendered {
   const head = `[seq ${event.seq}]`;
   if (event.kind === "preview.finished") {
@@ -549,6 +550,7 @@ export function eventBody(
   if (event.kind === "ci.status" && event.origin === "hub") return ciBody(event, head);
   if (event.kind === "report") {
     const about = views.get(event.about as string);
+    const shelf = (thread: string) => (includeReportShelf ? filesOf(all, thread) : []);
     const lines = [
       `${head} [casm hub] スレッド ${String(event.about)}（${about === undefined ? "?" : about.title.replace(/\n/g, " ")}）が ${String(event.state)} になった`,
     ];
@@ -598,7 +600,7 @@ export function eventBody(
               "待ち先の前の報告",
             ))
               lines.push(quote(line));
-            for (const path of filesOf(all, target.thread))
+            for (const path of shelf(target.thread))
               lines.push(quote("待ち先の棚: " + path));
           }
         }
@@ -638,7 +640,7 @@ export function eventBody(
           `記憶の提案 seq ${proposal.seq}: ${String(proposal.topic)}（${String(proposal.op)}）— ${clip(String(proposal.why), 300)}（hub が記憶に書く）`,
         ),
       );
-    for (const path of filesOf(all, event.about as string))
+    for (const path of shelf(event.about as string))
       lines.push(quote(`棚のファイル: ${path}`));
     if (verify !== null && event.state === "review_ready" && !about?.directTainted)
       lines.push(
