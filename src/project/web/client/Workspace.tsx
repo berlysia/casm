@@ -1,4 +1,4 @@
-import { MessagesSquare, ListTree, MessageSquare } from "lucide-react";
+import { ArrowUpRight, MessagesSquare, ListTree, MessageSquare } from "lucide-react";
 import { AsyncButton, Button, Icon, Phrases } from "./ui/index.tsx";
 import { diagnosticFor } from "./model/diagnostics.ts";
 import { Composer, DraftProvider } from "./Composer.tsx";
@@ -375,22 +375,36 @@ export function Workspace({
                     {threadCollapsed ? "スレッドを開く" : "スレッドを折りたたむ"}
                   </Button>
                 </div>
-                <Composer view={view} diagnostic={diagnostic} follow={follow}>
-                  <div className="attention-banner" hidden={!waiting.length}>
-                    {waiting.length > 0 && (
+                <Composer
+                  view={view}
+                  diagnostic={diagnostic}
+                  follow={follow}
+                  jump={
+                    waiting.length > 0 && (
                       <button
                         type="button"
-                        className="btn-sm btn-primary"
+                        className="attention-jump"
+                        aria-label={
+                          deliveryApprovals.length
+                            ? conversation.waitingCards.length
+                              ? `未回答の質問と納品の承認 ${waiting.length} 件へ移動`
+                              : `納品の承認 ${waiting.length} 件へ移動`
+                            : `未回答の質問 ${waiting.length} 件へ移動`
+                        }
                         onClick={() => jumpCard(waiting[0]!)}
                       >
-                        {deliveryApprovals.length
-                          ? conversation.waitingCards.length
-                            ? `未回答の質問と納品の承認 ${waiting.length} 件へ移動`
-                            : `納品の承認 ${waiting.length} 件へ移動`
-                          : `未回答の質問 ${waiting.length} 件へ移動`}
+                        {[
+                          conversation.waitingCards.length > 0 &&
+                            `質問 ${conversation.waitingCards.length}`,
+                          deliveryApprovals.length > 0 && `承認 ${deliveryApprovals.length}`,
+                        ]
+                          .filter(Boolean)
+                          .join("・") + " へ移動"}
+                        <Icon glyph={ArrowUpRight} />
                       </button>
-                    )}
-                  </div>
+                    )
+                  }
+                >
                   <LiveMessageTarget value={liveMessageTarget}>
                     <ChatScroll
                       position={follow}
