@@ -5,7 +5,8 @@
 // Nothing here notifies the person.
 import { COORD } from "./store.ts";
 import type { NewEvent } from "./store.ts";
-import { deliveryGate, isBlocking, isStallSignal, STALL_KIND, visible } from "./derive.ts";
+import { breaksSync } from "./delivery-state.ts";
+import { automaticBlock, deliveryGate, isBlocking, isStallSignal, STALL_KIND, visible } from "./derive.ts";
 import { unhandledRequests, wakeHistory } from "./diagnostics.ts";
 import type { Event, ThreadView } from "./types.ts";
 
@@ -14,6 +15,9 @@ export const ANSWER_MS = 5 * 60_000;
 export const LAUNCH_MS = 10 * 60_000;
 export const TIMEOUT_WINDOW_MS = 60 * 60_000;
 export const WITHDRAWALS = 2;
+// Only recent pull-backs count, so the sign clears within this span once the cause is fixed.
+// Two within three hours is far more often than a waiting version should meet a moving base.
+export const WITHDRAWAL_WINDOW_MS = 3 * 60 * 60_000;
 const NAMES = 5;
 
 export type StallSign = "gate" | "withdrawn" | "timeouts" | "same_failure" | "answer" | "launch";
@@ -55,6 +59,35 @@ export function checkWaits(events: Event[]): string[] {
   return [...waiting.keys()];
 }
 
+// Syncs that pulled back the version the coordinator had handed to the person, with no worker
+// turn in between: a non-mechanical sync that started from the reviewed head, as carried forward
+// by mechanical syncs. Anything else that breaks the chain (a turn, a target change, another
+// pull-back) ends it until the next review.
+export function syncWithdrawals(mine: Event[]): Event[] {
+  let head: string | null = null;
+  const out: Event[] = [];
+  for (const e of mine) {
+    if (
+      e.kind === "thread.reviewed" &&
+      e.from === "coord" &&
+      typeof e.head === "string" &&
+      typeof e.checks === "string"
+    ) {
+      head = e.head;
+      continue;
+    }
+    if (head === null) continue;
+    if (e.kind === "delivery.progress" && e.origin === "hub" && typeof e.syncedHead === "string") {
+      if (e.mechanicalSync === true) head = e.syncedFrom === head ? e.syncedHead : null;
+      else {
+        if (e.syncedFrom === head) out.push(e);
+        head = null;
+      }
+    } else if (breaksSync(e)) head = null;
+  }
+  return out;
+}
+
 function elapsed(now: number, at: unknown, ms: number) {
   return typeof at === "string" && now - Date.parse(at) >= ms;
 }
@@ -69,20 +102,24 @@ export function detectStalls(history: Event[], views: ThreadView[], now = Date.n
   for (const v of open) {
     const mine = events.filter((e) => e.thread === v.thread);
     // (a) The automatic delivery has stopped for the same reason for a while.
+    // A stop that only the person can clear (a hold, a rejected line, a direct external read) is
+    // not stuck once the coordinator has reviewed the current head: it sits in the approval list.
+    // Without that review the coordinator may have missed it, so it is still a sign.
     const gate = deliveryGate(events, v.thread, v.undelivered.length > 0);
-    if (gate && elapsed(now, gate.at, GATE_MS))
+    const personal =
+      typeof gate?.reason === "string" &&
+      gate.reason === automaticBlock({ ...v, cards: [], undelivered: [] }) &&
+      v.delivery?.review !== undefined;
+    if (gate && !personal && elapsed(now, gate.at, GATE_MS))
       found.push({
         sign: "gate",
         key: "gate:" + v.thread,
         targets: [v.thread],
         reason: `納品が同じ理由で ${Math.floor((now - Date.parse(gate.at)) / 60_000)} 分止まっています: ${String(gate.reason)}`,
       });
-    // (b) A version waiting for approval was pulled back by syncs again and again.
-    const withdrawals = mine.filter(
-      (e) =>
-        e.kind === "delivery.progress" &&
-        e.origin === "hub" &&
-        (e.invalidated === true || e.mechanicalSync === false),
+    // (b) A version waiting for approval was pulled back by syncs again and again, lately.
+    const withdrawals = syncWithdrawals(mine).filter(
+      (e) => !elapsed(now, e.at, WITHDRAWAL_WINDOW_MS),
     );
     if (withdrawals.length >= WITHDRAWALS && v.delivery?.stage === "review")
       found.push({
