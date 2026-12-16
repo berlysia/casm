@@ -31,7 +31,7 @@ import {
   pendingApprovals,
   preparationWait,
 } from "./delivery-state.ts";
-import { assessment, suspended } from "./resolution.ts";
+import { assessment, staleResolution, suspended } from "./resolution.ts";
 import { returnWork, returned } from "./review-hook.ts";
 import { deliveryGate, isOpen, reviewReport, waitingForSync } from "./derive.ts";
 import { contentMerged } from "./content-merged.ts";
@@ -1898,7 +1898,8 @@ function reconsider(dir: string, project: string, view: ThreadView, env: NodeJS.
         e.thread === thread &&
         e.kind === "delivery.resolution" &&
         e.head === head &&
-        e.seq > conflict.seq,
+        e.seq > conflict.seq &&
+        !staleResolution(events, e),
     )
   )
     return;

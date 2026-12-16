@@ -13,6 +13,7 @@ import {
 } from "../src/project/derive.ts";
 import { append, readConfig, readEvents } from "../src/project/store.ts";
 import { directTaintReason } from "../src/project/taint-basis.ts";
+import { staleResolution } from "../src/project/resolution.ts";
 import { recordTaintClear } from "../src/project/taint-clear.ts";
 import { threadTimeline } from "../src/project/web/client/model/timeline.ts";
 import { createEnrollToken } from "../src/project/web/credentials.ts";
@@ -326,4 +327,36 @@ test("the window lifts the marks with a passkey bound to the newest mark shown",
     JSON.stringify(timeline.items),
     /本人が外部参照の印を取り消しました.*差分を確認した/,
   );
+});
+
+test("a comparison recorded as external before the clearance is compared again", () => {
+  const at = "2026-12-16T09:00:00.000Z";
+  const recorded = (seq: number, reason: string) => ({
+    v: 1,
+    seq,
+    at,
+    kind: "delivery.resolution",
+    origin: "hub" as const,
+    thread,
+    head: "a".repeat(40),
+    resolution: { reason },
+  });
+  const cleared = (seq: number, origin: "human" | "agent" = "human") => ({
+    v: 1,
+    seq,
+    at,
+    kind: "taint.cleared",
+    origin,
+    thread,
+    through: seq - 1,
+  });
+  const external = recorded(10, "external");
+  assert.equal(staleResolution([external], external), false);
+  assert.equal(staleResolution([external, cleared(11)], external), true);
+  // Only the person's record counts, and only after the comparison.
+  assert.equal(staleResolution([external, cleared(11, "agent")], external), false);
+  assert.equal(staleResolution([cleared(9), external], external), false);
+  // Other verdicts do not rest on the marks and stay.
+  const same = recorded(10, "same");
+  assert.equal(staleResolution([same, cleared(11)], same), false);
 });

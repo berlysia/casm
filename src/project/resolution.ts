@@ -2,7 +2,7 @@
 // two-parent resolution may carry the person's original decision to a different head.
 import { devNull } from "node:os";
 import { git, repoGit } from "./git.ts";
-import { directTaints, directTaintReason } from "./taint-basis.ts";
+import { directTaints, directTaintReason, taintClearedOf } from "./taint-basis.ts";
 import type { DeliveryPlan, Event, Resolution } from "./types.ts";
 
 export function suspended(events: Event[], thread: string) {
@@ -158,6 +158,21 @@ export function inspectResolution(
   }
 }
 
+// A comparison recorded as external before the person lifted the marks is compared again; the
+// record stays in the ledger.
+export function staleResolution(events: Event[], recorded: Event): boolean {
+  return (
+    (recorded.resolution as Resolution | undefined)?.reason === "external" &&
+    events.some(
+      (e) =>
+        e.kind === "taint.cleared" &&
+        e.origin === "human" &&
+        e.thread === recorded.thread &&
+        e.seq > recorded.seq,
+    )
+  );
+}
+
 export function assessment(
   events: Event[],
   thread: string,
@@ -194,7 +209,10 @@ export function assessment(
     )
       ? check
       : undefined;
-  const direct = directTaints(later);
+  // Reads the person lifted no longer stop the comparison; a later read does, and the
+  // reviewer's own report of outside reading stays in reviewed.
+  const cleared = taintClearedOf(events.filter((e) => e.thread === thread));
+  const direct = directTaints(cleared ? later.filter((e) => e.seq > cleared.through) : later);
   const base = String(conflict.base);
   let diff = "",
     issue: string | undefined;

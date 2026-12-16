@@ -9,7 +9,7 @@ import {
   turnRejection,
 } from "./thread-state.ts";
 import { isNotice } from "./message-source.ts";
-import { suspended } from "./resolution.ts";
+import { staleResolution, suspended } from "./resolution.ts";
 import { independentReview, independentReviewLabel } from "./independent-review.ts";
 import { pendingRetry, verifyConfig, verifyKey, verifyOf, verifyWaitOf } from "./verify.ts";
 import { queueIndex } from "./queue-state.ts";
@@ -991,7 +991,8 @@ export function decisionsOf(
             e.kind === "delivery.resolution" &&
             e.thread === thread &&
             e.seq > prior.conflict.seq &&
-            e.head === delivery?.head,
+            e.head === delivery?.head &&
+            !staleResolution(events, e),
         )?.resolution as Resolution | undefined)
       : undefined;
     if (prior && delivery?.review && !resolution && !delivery.reason) continue;
