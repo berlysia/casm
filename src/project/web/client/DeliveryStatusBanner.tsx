@@ -1,6 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowUpRight, ChevronDown, Clock3, Inbox, Layers, Zap } from "lucide-react";
-import { flushSync } from "react-dom";
 import { useState } from "react";
 import { requestLabels, requestNext } from "../../thread-state.ts";
 import type { ThreadView } from "../../types.ts";
@@ -18,7 +17,7 @@ import {
 import { projectBase } from "./model/routes.ts";
 import { workerThreads } from "./model/status.ts";
 import { AsyncButton, Badge, Button, CopyCommandButton, Icon, IdText } from "./ui/index.tsx";
-import { useThreadOperation, useWorkspace } from "./workspace-context.ts";
+import { useFocusCoordinator, useThreadOperation, useWorkspace } from "./workspace-context.ts";
 
 function Recover({
   action,
@@ -98,7 +97,8 @@ function BlockActions({
   count: number;
   controls: Controls;
 }) {
-  const { openThread, jumpCard, setTab } = useWorkspace();
+  const { openThread, jumpCard } = useWorkspace();
+  const focusCoordinator = useFocusCoordinator();
   const { disabled, focus, send } = controls;
   switch (block.action) {
     case "interrupt_coord":
@@ -157,13 +157,7 @@ function BlockActions({
           <SectionButton size="xs" section="close">
             「採否・終了」を開く
           </SectionButton>
-          <Button
-            size="xs"
-            onClick={() => {
-              flushSync(() => setTab("coord"));
-              document.querySelector<HTMLTextAreaElement>(".pane-main textarea")?.focus();
-            }}
-          >
+          <Button size="xs" onClick={focusCoordinator}>
             調整役にやり直しを頼む
           </Button>
         </>

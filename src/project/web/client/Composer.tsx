@@ -39,7 +39,7 @@ import { api, errorText, HttpError, projectKey, threadBase, updateQueue } from "
 import { projectBase } from "./model/routes.ts";
 import type { QueueChangeResponse, ThreadResponse } from "../types.ts";
 import { useStatus } from "./Shell.tsx";
-import { useThreadOperation, useWorkspace } from "./workspace-context.ts";
+import { focusComposer, useThreadOperation, useWorkspace } from "./workspace-context.ts";
 
 type Outgoing = { attempt: number; text: string };
 type Receipt = Outgoing & { seq: number };
@@ -208,11 +208,7 @@ export function useReply(thread?: string) {
         recovery: undefined,
       },
     }));
-    requestAnimationFrame(() => {
-      document
-        .querySelector<HTMLTextAreaElement>(thread ? ".pane-sub textarea" : ".pane-main textarea")
-        ?.focus();
-    });
+    requestAnimationFrame(() => focusComposer(thread ? "スレッド" : "調整役"));
   };
 }
 
