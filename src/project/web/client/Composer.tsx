@@ -345,8 +345,10 @@ export function Composer({
   follow,
   view,
   diagnostic,
+  jump,
 }: {
   children?: ReactNode;
+  jump?: ReactNode;
   thread?: string;
   view: ThreadView;
   diagnostic: DeliveryDiagnostic;
@@ -507,28 +509,36 @@ export function Composer({
           };
     });
   }
-  const banner = (!label || diagnostic.block?.action === "unlock_ssh") && (
-    <DeliveryStatusBanner
-      view={view}
-      diagnostic={diagnostic}
-      controls={{
-        disabled: disabled || !!draft.queueAction,
-        focus(interrupt = false) {
-          setInterruptMode(interrupt);
-          box.current?.focus();
-          if (interrupt) say("割り込みたい内容を入力して送ってください");
-        },
-        send(text, interrupt = false) {
-          if (disabled || state.sends.active.has(key)) return;
-          const data = new FormData();
-          data.set("text", text);
-          data.set("preset", "yes");
-          if (interrupt) data.set("interrupt", "yes");
-          startTransition(() => submit(data));
-        },
-      }}
-    />
-  );
+  const banner =
+    !label || diagnostic.block?.action === "unlock_ssh" ? (
+      <DeliveryStatusBanner
+        view={view}
+        diagnostic={diagnostic}
+        jump={jump}
+        controls={{
+          disabled: disabled || !!draft.queueAction,
+          focus(interrupt = false) {
+            setInterruptMode(interrupt);
+            box.current?.focus();
+            if (interrupt) say("割り込みたい内容を入力して送ってください");
+          },
+          send(text, interrupt = false) {
+            if (disabled || state.sends.active.has(key)) return;
+            const data = new FormData();
+            data.set("text", text);
+            data.set("preset", "yes");
+            if (interrupt) data.set("interrupt", "yes");
+            startTransition(() => submit(data));
+          },
+        }}
+      />
+    ) : (
+      jump && (
+        <section className="coordinator-status" aria-label="状態と届け待ち">
+          <div className="coordinator-line">{jump}</div>
+        </section>
+      )
+    );
   if (thread && !canSendToThread(view, diagnostic.block)) return banner;
   const interrupt =
     canInterrupt && !disabled && !draft.queueAction

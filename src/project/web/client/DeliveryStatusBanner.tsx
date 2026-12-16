@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowUpRight, ChevronDown, Clock3, Inbox, Layers, Zap } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { pendingAnswerNotice, pendingPreview } from "../../message-source.ts";
 import { requestLabels, requestNext } from "../../thread-state.ts";
 import type { ThreadView } from "../../types.ts";
@@ -244,10 +244,13 @@ export function DeliveryStatusBanner({
   view,
   diagnostic,
   controls,
+  jump,
 }: {
   view: ThreadView;
   diagnostic: DeliveryDiagnostic;
   controls: Controls;
+  /** The coordinator's way to its open cards and approvals, kept on one line with the rest. */
+  jump?: ReactNode;
 }) {
   const { inbox, diagnostics, project, jumpCard, hubDeliveryByThread } = useWorkspace();
   const { block, display, undelivered } = diagnostic;
@@ -298,7 +301,8 @@ export function DeliveryStatusBanner({
     !undelivered.total &&
     !requests?.length &&
     !deliveryCount &&
-    !urgent
+    !urgent &&
+    !jump
   )
     return null;
   // The strip under the coordinator's conversation shows a running turn and offers the
@@ -312,7 +316,8 @@ export function DeliveryStatusBanner({
     !requests?.length &&
     !deliveryCount &&
     !urgent &&
-    !sshRequest
+    !sshRequest &&
+    !jump
   )
     return null;
   const human = urgent || !!sshRequest || requests?.some((r) => r.reason === "approval_card");
@@ -484,6 +489,88 @@ export function DeliveryStatusBanner({
         {urgent ? immediate : <div className="delivery-actions">{blockActions}</div>}
       </section>
     );
+  // A card the coordinator waits on is already a line in the conversation and in the jump to
+  // open items, so it takes a short mark on the status line instead of a banner with
+  // instructions. Anything that needs a command or a recovery keeps the banner.
+  const answerOnly =
+    urgent &&
+    !sshRequest &&
+    !recoverCoordinator &&
+    !inbox.archived &&
+    !noQuestion &&
+    display.state !== "read_setup" &&
+    display.answer !== "pending" &&
+    (block ? block.action === "answer_card" : !!unanswered);
+  const answerCard = block?.action === "answer_card" ? block.cardId : unanswered;
+  const line = answerOnly || !!jump;
+  const details = hasDetails && (
+    <details className="delivery-notice" data-attention={human ? "human" : "auto"}>
+      <summary>
+        <Icon glyph={ChevronDown} />
+        {deliveryCount > 0 && <span className="delivery-count">未納品 {deliveryCount} 件</span>}
+        {undelivered.total > 0 && (
+          <span className="queue-count">届け待ち {undelivered.total} 件</span>
+        )}
+        {!!requests?.length && <span>起票待ち {requests.length} 件</span>}
+        {!deliveryCount && !undelivered.total && !requests?.length && (
+          <span>{shortReason(block)}</span>
+        )}
+      </summary>
+      <div className="coordinator-status-details" tabIndex={0}>
+        {queueCounts}
+        {view.undelivered.length > 0 && (
+          <div className="delivery-reason">
+            {view.undelivered.map((item) => (
+              <p key={item.seq}>{pendingPreview(item)}</p>
+            ))}
+          </div>
+        )}
+        {deliveryCount > 0 && (
+          <ul className="delivery-list" aria-label="未納品">
+            {clone && <li className="delivery-item">{clone}</li>}
+            {pending.map((thread) => (
+              <DeliveryItem key={thread.thread} thread={thread} />
+            ))}
+          </ul>
+        )}
+        {!urgent && reason}
+        {queueDetails}
+        {!urgent && <div className="delivery-actions">{blockActions}</div>}
+      </div>
+    </details>
+  );
+  if (line)
+    return (
+      <section className="coordinator-status" aria-label="状態と届け待ち">
+        {(urgent || sshRequest) && !answerOnly && (
+          <div className="delivery-banner" data-attention="human">
+            {heading(true)}
+            {urgent && reason}
+            {immediate}
+          </div>
+        )}
+        <div className="coordinator-line">
+          {answerOnly && (
+            <span
+              className="coordinator-alert"
+              aria-live="polite"
+              aria-atomic="true"
+              title={
+                block ? `${block.summary}。${block.resolution}` : (display.summary ?? undefined)
+              }
+            >
+              <Icon glyph={AlertCircle} />
+              {display.label}
+            </span>
+          )}
+          {jump ||
+            (answerOnly && answerCard && (
+              <AnswerButton onClick={() => jumpCard(answerCard, false)} />
+            ))}
+          {details}
+        </div>
+      </section>
+    );
   return (
     <section className="coordinator-status" aria-label="状態と届け待ち">
       {(urgent || sshRequest) && (
@@ -493,42 +580,7 @@ export function DeliveryStatusBanner({
           {immediate}
         </div>
       )}
-      {hasDetails && (
-        <details className="delivery-notice" data-attention={human ? "human" : "auto"}>
-          <summary>
-            <Icon glyph={ChevronDown} />
-            {deliveryCount > 0 && <span className="delivery-count">未納品 {deliveryCount} 件</span>}
-            {undelivered.total > 0 && (
-              <span className="queue-count">届け待ち {undelivered.total} 件</span>
-            )}
-            {!!requests?.length && <span>起票待ち {requests.length} 件</span>}
-            {!deliveryCount && !undelivered.total && !requests?.length && (
-              <span>{shortReason(block)}</span>
-            )}
-          </summary>
-          <div className="coordinator-status-details" tabIndex={0}>
-            {queueCounts}
-            {view.undelivered.length > 0 && (
-              <div className="delivery-reason">
-                {view.undelivered.map((item) => (
-                  <p key={item.seq}>{pendingPreview(item)}</p>
-                ))}
-              </div>
-            )}
-            {deliveryCount > 0 && (
-              <ul className="delivery-list" aria-label="未納品">
-                {clone && <li className="delivery-item">{clone}</li>}
-                {pending.map((thread) => (
-                  <DeliveryItem key={thread.thread} thread={thread} />
-                ))}
-              </ul>
-            )}
-            {!urgent && reason}
-            {queueDetails}
-            {!urgent && <div className="delivery-actions">{blockActions}</div>}
-          </div>
-        </details>
-      )}
+      {details}
     </section>
   );
 }
