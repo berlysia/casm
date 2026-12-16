@@ -78,6 +78,40 @@ test("only coordinator can decide on a specific request", () => {
   assert.equal(typeof check({ ...grant, expiresAt: 999 }, "coordinator"), "string");
   assert.equal(typeof check({ kind: "read.request", path, reason }, "coordinator"), "string");
 });
+function onPlatform(t: TestContext, platform: NodeJS.Platform) {
+  const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+  Object.defineProperty(process, "platform", { ...original, value: platform });
+  t.after(() => Object.defineProperty(process, "platform", original));
+}
+test("other platforms refuse as unsupported even when a root is configured", (t) => {
+  const { dir, configure } = start(t);
+  onPlatform(t, "darwin");
+  const request = () =>
+    readOperation(dir, "demo", thread, { kind: "read.request", path, reason }, readEvents(dir, "demo"));
+  for (const configured of [false, true]) {
+    if (configured) configure("demo");
+    const answer = request() as NewEvent;
+    assert.equal(answer.readAction, "deny");
+    assert.equal(answer.readCode, "unsupported");
+    assert.match(String(answer.text), /この OS では資料の読み取り申請を使えません/);
+    assert.match(String(answer.text), /shared-tmp\/<sharedReadRoot>\/.*記憶や状態ディレクトリは対象外/);
+    assert.doesNotMatch(String(answer.text), /project\.json|再申請/);
+  }
+});
+test("linux without a root refuses as unconfigured and names the readable scope", (t) => {
+  const { dir } = start(t);
+  onPlatform(t, "linux");
+  const answer = readOperation(
+    dir,
+    "demo",
+    thread,
+    { kind: "read.request", path, reason },
+    readEvents(dir, "demo"),
+  ) as NewEvent;
+  assert.equal(answer.readCode, "unconfigured");
+  assert.match(String(answer.text), /project\.json に sharedReadRoot/);
+  assert.match(String(answer.text), /記憶や状態ディレクトリは対象外/);
+});
 test(
   "disabled by default, scoped to requester, same digest on resume, expires and revokes",
   linux,

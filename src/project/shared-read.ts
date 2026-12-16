@@ -18,10 +18,24 @@ const retry =
 const sensitive =
   /(?:credential|password|secret|token|private[-_]?key|id_(?:rsa|dsa|ecdsa|ed25519)|(?:^|[_.-])(?:ssh|aws|gnupg|kube|env|auth|key|pem|p12|pfx|jks|netrc|npmrc|gpg)(?:$|[_.-]))/i;
 
+// Memory and state directories stay out of reach even with a configured root.
+const scope =
+  "申請できるのは ~/.local/state/shared-tmp/<sharedReadRoot>/ の下の資料だけで、記憶や状態ディレクトリは対象外です。";
+
+// Path checks rely on /proc/self/fd, so other platforms refuse before any
+// configuration matters. The code lets diagnostics give the matching next step.
+function refusal(root: string | undefined): "unsupported" | "unconfigured" | undefined {
+  if (process.platform !== "linux") return "unsupported";
+  if (!root) return "unconfigured";
+  return undefined;
+}
+
 function policy(root: string | undefined, path: string): string | null {
-  if (process.platform !== "linux") return "この環境では安全にパスを検証できません。";
-  if (!root)
-    return "専用領域が未設定です。管理者が project.json に sharedReadRoot を設定するまで再申請を待ってください。";
+  const code = refusal(root);
+  if (code === "unsupported")
+    return "この OS では資料の読み取り申請を使えません（Linux のみ）。" + scope;
+  if (code === "unconfigured")
+    return "専用領域が未設定です。管理者が project.json に sharedReadRoot を設定するまで再申請を待ってください。" + scope;
   if (typeof root !== "string" || !shelfPath(root) || !shelfPath(path))
     return "専用領域と資料には通常の相対パスが必要です。";
   if ([...root.split("/"), ...path.split("/")].some((part) => sensitive.test(part)))
@@ -154,11 +168,14 @@ export function readOperation(
   const deny = (why: string) => ({
     ...message,
     readAction: "deny",
-    text: "読み取り拒否 " + readPath + "。" + why + (root ? " " + retry : ""),
+    text: "読み取り拒否 " + readPath + "。" + why + (refusal(root) ? "" : " " + retry),
   });
   if (proto.kind === "read.request") {
     const problem = policy(root, readPath);
-    if (problem) return { ...deny(problem), ...(!root && { readCode: "unconfigured" }) };
+    if (problem) {
+      const readCode = refusal(root);
+      return { ...deny(problem), ...(readCode && { readCode }) };
+    }
     if (created.mode === "cloud" || created.agent === "claude-cloud")
       return deny("ローカルスレッド専用です。");
     return {
