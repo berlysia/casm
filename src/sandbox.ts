@@ -3,7 +3,7 @@
 // state directories are writable; the network stays open (the provider and the web are allowed).
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { failure } from "./state.ts";
 
 // Relative to $HOME. Directories get an empty tmpfs (Linux) or a read deny (macOS); files get
@@ -53,7 +53,7 @@ export type SandboxPlan = {
   // Explicit source->target bind overlays applied in order after base hides and exposes.
   mounts?: readonly BindMount[];
   // macOS agy uses private temp storage and one exception under .gemini.
-  agyOAuth?: string;
+  agyOAuth?: { token: string; tokenLink: string };
 };
 export type Launch = { command: string; args: string[] };
 
@@ -161,12 +161,15 @@ function sbplString(path: string): string {
 export function seatbeltProfile(plan: SandboxPlan): string {
   const hidden = hiddenPaths(plan);
   const writable = [...plan.writable, ...plan.exposedWritable];
+  const auth = plan.agyOAuth;
   return [
     "(version 1)",
     "(allow default)",
     "(deny file-write*)",
-    plan.agyOAuth
-      ? '(allow file-write* (literal "/dev/null"))'
+    // Reads and pseudo-tty operations already inherit allow default. A PTY needs
+    // its master, numbered slave and the controlling terminal for shell redirection.
+    auth
+      ? '(allow file-write* (literal "/dev/null") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$") (literal "/dev/tty"))'
       : `(allow file-write* ${["/dev", "/private/tmp", "/private/var/folders"]
           .map((path) => `(subpath ${sbplString(path)})`)
           .join(" ")})`,
@@ -175,11 +178,17 @@ export function seatbeltProfile(plan: SandboxPlan): string {
     `(allow file-read* ${[...plan.exposedReadOnly, ...writable]
       .map((path) => `(subpath ${sbplString(path)})`)
       .join(" ")})`,
-    ...(plan.agyOAuth
+    ...(auth
       ? [
-          `(allow file-read* (literal ${sbplString(plan.agyOAuth)}))`,
-          `(deny file-write* (literal ${sbplString(plan.agyOAuth)}))`,
-          '(deny process-exec (literal "/usr/bin/security"))',
+          `(allow file-read* (literal ${sbplString(auth.token)}))`,
+          // rename checks the link itself, not just its target. Protect ancestor
+          // directory entries too, while leaving other CLI state files writable.
+          ...[auth.token, auth.tokenLink, dirname(auth.tokenLink), dirname(dirname(auth.tokenLink))]
+            .map((path) => `(deny file-write* (literal ${sbplString(path)}))`),
+          ...["/usr/bin/security", "/bin/launchctl", "/usr/bin/open"].flatMap((path) => [
+            `(deny process-exec (literal ${sbplString(path)}))`,
+            `(deny file-read-data (literal ${sbplString(path)}))`,
+          ]),
         ]
       : []),
   ].join("\n");

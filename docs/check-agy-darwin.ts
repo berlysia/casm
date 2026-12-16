@@ -9,6 +9,7 @@ import { AGY_DARWIN_COMMANDS, prepareDarwinAgy } from "../src/agy-darwin.ts";
 import { agyEnv } from "../src/profile.ts";
 import { homeOf, sandboxed } from "../src/sandbox.ts";
 import { ensureState, stateDirectory } from "../src/state.ts";
+import { ptyProbe } from "./agy-pty.ts";
 
 const mode = process.argv[2];
 if (process.platform !== "darwin" || !["probe", "live"].includes(mode ?? "")) {
@@ -69,7 +70,7 @@ const checks = run(process.execPath, [
   `
 const fs = require("node:fs");
 const { spawnSync } = require("node:child_process");
-const [outside, ssh, records, mode] = process.argv.slice(1);
+const [outside, ssh, records, mode, ptyProbe] = process.argv.slice(1);
 function check(name, ok) {
   console.log(ok ? "PASS" : "FAIL", name);
   if (!ok) process.exitCode = 1;
@@ -86,14 +87,32 @@ for (const [name, path] of [["ssh", ssh], ["records", records]]) {
   denied(name + "-write", () => create(path + "/.agy-check-" + process.pid));
 }
 denied("outside-write", () => create(outside + "/outside"));
-denied("security", () => {
-  const r = spawnSync("/usr/bin/security", ["help"]);
-  if (r.error) throw r.error;
-});
+for (const [name, path] of [
+  ["security", "/usr/bin/security"],
+  ["launchctl", "/bin/launchctl"],
+  ["open", "/usr/bin/open"],
+]) {
+  denied(name, () => {
+    const r = spawnSync(path, [name === "open" ? "--help" : "help"], { timeout: 5000 });
+    if (r.error) throw r.error;
+  });
+}
+denied("security-copy", () => fs.copyFileSync("/usr/bin/security", "security-copy"));
+for (const extra of [[], ["tty"]]) {
+  const r = spawnSync("/usr/bin/python3", ["-I", "-B", "-c", ptyProbe, ...extra], {
+    timeout: 10000, encoding: "utf8"
+  });
+  check(extra.length ? "pty-tty" : "pty-shell", r.status === 0 && r.stdout.trim() === "PTY_OK");
+}
+const temp = spawnSync("/bin/zsh", ["-fc", "/usr/bin/mktemp"], { encoding: "utf8", timeout: 5000 });
+check("mktemp", temp.status === 0 && require("node:path").dirname(temp.stdout.trim()) === process.env.TMPDIR);
 if (mode === "probe") {
   const file = process.env.HOME + "/.gemini/antigravity-cli/antigravity-oauth-token-unified";
   check("fake-token-read", fs.readFileSync(file, "utf8") === "fake");
   denied("fake-token-write", () => fs.closeSync(fs.openSync(file, "r+")));
+  create(file + ".new");
+  denied("fake-token-rename", () => fs.renameSync(file + ".new", file));
+  check("fake-token-link", fs.lstatSync(file).isSymbolicLink());
 }
 const cli = process.env.HOME + "/.local/share/quipu-active/dist/src/cli.js";
 denied("quipu-write", () => fs.closeSync(fs.openSync(cli, "r+")));
@@ -108,6 +127,7 @@ for (const command of ["lint", "drift"]) {
   ssh,
   records,
   mode,
+  ptyProbe,
 ]);
 process.stdout.write(checks.stdout ?? "");
 if (checks.status !== 0) {

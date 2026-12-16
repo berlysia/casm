@@ -10,8 +10,10 @@ export const AGY_DARWIN_COMMANDS =
 
 // Never overwrite or follow a worker-supplied path when preparing a later turn.
 function link(source: string, target: string): void {
-  if (!lstatSync(target, { throwIfNoEntry: false })) symlinkSync(source, target);
-  else if (readlinkSync(target) !== source) throw failure(5, `Unexpected link: ${target}`);
+  const stat = lstatSync(target, { throwIfNoEntry: false });
+  if (!stat) symlinkSync(source, target);
+  else if (!stat.isSymbolicLink() || readlinkSync(target) !== source)
+    throw failure(5, `Unexpected link: ${target}`);
 }
 
 function inside(path: string, root: string): boolean {
@@ -53,7 +55,8 @@ export function prepareDarwinAgy(
   const worker = ensurePrivateSubdir(ensurePrivateSubdir(state, "agy-state"), casmId);
   const gemini = ensurePrivateSubdir(worker, ".gemini");
   const cli = ensurePrivateSubdir(gemini, "antigravity-cli");
-  link(token, join(cli, basename(token)));
+  const tokenLink = join(cli, basename(token));
+  link(token, tokenLink);
   if (token.endsWith("-unified")) {
     const marker = join(gemini, "antigravity-unified-session");
     const stat = lstatSync(marker, { throwIfNoEntry: false });
@@ -76,6 +79,7 @@ export function prepareDarwinAgy(
       ...env,
       HOME: worker,
       TMPDIR: tmp,
+      TMPPREFIX: join(tmp, "zsh"),
       TMP: tmp,
       TEMP: tmp,
       XDG_CONFIG_HOME: join(worker, ".config"),
@@ -90,7 +94,7 @@ export function prepareDarwinAgy(
       exposedWritable: [work, worker],
       exposedReadOnly: [],
       hiddenExtra: extra,
-      agyOAuth: token,
+      agyOAuth: { token, tokenLink },
     },
   };
 }

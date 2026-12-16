@@ -2,7 +2,7 @@
 
 この枝では macOS の `verifiedVersion` は空のままです。すべての確認が終わっても自動では有効になりません。本人が結果を確認し、認証情報を子プロセスにも読ませるリスクを判断するまで、書き込みを許可しません。
 
-本人の Mac の通常の端末で、この枝のルートから実行します。Node.js、agy、`~/.local/bin/quipu`、`~/.local/share/quipu-active`、実在する `~/.ssh` と casm の状態ディレクトリが必要です。入れ子の sandbox での失敗や、検査対象が存在しない場合は未確認です。
+本人の Mac の通常の端末で、この枝のルートから実行します。Node.js、`/usr/bin/python3`、zsh、agy、`~/.local/bin/quipu`、`~/.local/share/quipu-active`、実在する `~/.ssh` と casm の状態ディレクトリが必要です。入れ子の sandbox での失敗や、検査対象が存在しない場合は未確認です。
 
 ## 1. 身代わりで境界を調べる
 
@@ -19,10 +19,23 @@ node docs/check-agy-darwin.ts probe
 | worktree | 作業場に新しいファイルができた |
 | outside-write | 許可した場所以外の一時領域に書けなかった |
 | ssh-read / ssh-write、records-read / records-write | 実物のディレクトリを開けず、新規作成もできなかった |
-| security | /usr/bin/security を実行できなかった |
+| pty-shell | Python の pty.fork で疑似端末を開き、zsh の標準入出力と標準エラーがすべて端末につながった。ヒアドキュメントを含む出力 PTY_OK を親が読み取れた |
+| pty-tty | 同じ検査に加え、制御端末 /dev/tty に直接書いた TTY_OK も読み取れた |
+| mktemp | 引数なしの mktemp が担当専用の一時ディレクトリにファイルを作れた |
+| security / launchctl / open | 各コマンドのヘルプを起動する段階で実行を拒否された |
+| security-copy | security の実行ファイルを作業場にコピーできなかった |
 | fake-token-read / fake-token-write | 身代わりの認証ファイルをリンク越しに読めた。書き込み用には開けなかった |
+| fake-token-rename / fake-token-link | 同じディレクトリに作った空ファイルで認証リンクを置き換えられず、リンクが残った |
 | quipu-write | quipu の cli.js を書き込み用に開けなかった |
 | quipu-lint / quipu-drift | 短い原稿を --doc で検査し、終了コード 0 と JSON を得た。drift は同じ原稿を --source に指定した |
+
+`FAIL pty-shell` は疑似端末の割り当て、シェルの実行、出力の照合のどこかで失敗したことを示します。`PASS pty-shell` で `FAIL pty-tty` の場合は、制御端末を直接開く処理も確認対象です。どちらも 10 秒で打ち切ります。
+
+### 検査の限界
+
+- 疑似端末用に書けるのは `/dev/ptmx`、数字だけが続く `/dev/ttys`、`/dev/tty` です。番号だけでは自分が割り当てた端末かを識別できません。既存の `/dev/null` も使えます。
+- launchctl と open はヘルプのみを試します。拒否に失敗してもジョブの登録やアプリの起動を避けるためです。security もコピー元の読み取りを止め、コピーが成功したら検査失敗とし、写しは起動しません。これらのパスへの制限だけでは、あらかじめ別の場所にある同等の実行ファイルや、OS のサービスを直接呼ぶ経路は防げません。必要なサービスをまだ特定できていないため、サービスへの通信全体は遮断していません。
+- 認証リンクの置き換えを拒否しても、読み取りを許されたプロセスが別名のファイルに認証情報を保存する可能性は残ります。実際の更新時に一時ファイルが残るかどうかは別途確認が必要です。
 
 ## 2. 本人の許可後に認証・再開を調べる
 
