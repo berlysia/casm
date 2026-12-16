@@ -121,6 +121,81 @@ test("a worker explicitly waiting for the person gets the recommendation exactly
   }
 });
 
+test("a confirmed recommendation does not wake the thread but rides along with its next wake once", async () => {
+  const box = projectBox();
+  try {
+    // Went on with the recommendation and stopped for something else.
+    box.setResult(
+      [
+        askLine,
+        line({ kind: "state", state: "blocked", waitFor: "coordinator", reason: "別件" }),
+      ].join("\n"),
+    );
+    const created = await thread(box);
+    const view = () => threadView(box.dir, "demo", created.thread);
+    const card = view().cards[0]!.card;
+    answer(box.dir, "demo", card, "1", {}, human);
+    box.setResult("ok");
+    // The answer alone only confirms what the thread went on with.
+    assert.deepEqual(await runHub(box.dir, box.env, hubOnce), { woke: 0 });
+    assert.equal(box.logs().length, 1);
+    send(box.dir, "demo", created.thread, "続きをお願いします", {}, human, false);
+    assert.deepEqual(await runHub(box.dir, box.env, hubOnce), { woke: 1 });
+    await settle(box.dir);
+    const body = prompts(box).at(-1)!;
+    assert.match(body, /続きをお願いします/);
+    assert.match(
+      body,
+      new RegExp(`カード ${card} に人が答え、推奨どおり選択肢 1「A」で確定した`),
+    );
+    assert.doesNotMatch(body, /やり直す/);
+    const answered = view().cards[0]!.answered!.seq;
+    const delivered = readEvents(box.dir, "demo").filter((e) => e.kind === "delivered");
+    assert.ok((delivered.at(-1)!.seqs as number[]).includes(answered));
+    // Told once: the following wake does not repeat it.
+    send(box.dir, "demo", created.thread, "もう一つ", {}, human, false);
+    assert.deepEqual(await runHub(box.dir, box.env, hubOnce), { woke: 1 });
+    await settle(box.dir);
+    assert.doesNotMatch(prompts(box).at(-1)!, /推奨どおり/);
+    assert.deepEqual(view().undelivered, []);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("the recommended option with the person's words wakes the thread once, words and all", async () => {
+  const box = projectBox();
+  try {
+    box.setResult(
+      [
+        askLine,
+        line({ kind: "state", state: "blocked", waitFor: "coordinator", reason: "別件" }),
+      ].join("\n"),
+    );
+    const created = await thread(box);
+    const view = () => threadView(box.dir, "demo", created.thread);
+    const card = view().cards[0]!.card;
+    answer(box.dir, "demo", card, "1", {}, human, "ただし急がない");
+    box.setResult("ok");
+    // Words always have something to tell, so this is an ordinary answer, not a ride-along.
+    assert.deepEqual(await runHub(box.dir, box.env, hubOnce), { woke: 1 });
+    await settle(box.dir);
+    const body = prompts(box).at(-1)!;
+    assert.match(body, new RegExp(`カード ${card} で人が選択肢 1`));
+    assert.match(body, /^> ただし急がない$/m);
+    assert.doesNotMatch(body, /で確定した。進めた案のままでよく/);
+    const answered = view().cards[0]!.answered!.seq;
+    const claimed = readEvents(box.dir, "demo")
+      .filter((e) => e.kind === "queue.claimed")
+      .flatMap((e) => e.seqs as number[]);
+    assert.equal(claimed.filter((seq) => seq === answered).length, 1);
+    assert.deepEqual(view().undelivered, []);
+    assert.deepEqual(await runHub(box.dir, box.env, hubOnce), { woke: 0 });
+  } finally {
+    box.cleanup();
+  }
+});
+
 test("a human wait does not replay an obsolete confirmation or override a separate blocking question", () => {
   const same = {
     v: 1,

@@ -110,6 +110,7 @@ export const KNOWN = new Set([
   "card.answered",
   "card.relayed",
   "card.withdrawn",
+  "card.reminded",
   "delivered",
   "preview.requested",
   "preview.started",
@@ -387,6 +388,26 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
   return false;
 }
 
+// Answers that only confirm what the thread went on with. They never wake it (deliverable), but
+// the thread still has to learn the question is settled, or it reports the card as unanswered.
+// The hub adds them to the thread's next wake; once delivered, the card stops proceeding.
+export function confirmedAnswers(
+  events: Event[],
+  thread: string,
+  cards: Map<string, Card>,
+): Event[] {
+  if (thread === COORD) return [];
+  const { delivered, reserved } = queueIndex(events);
+  return events.filter((e) => {
+    if (e.kind !== "card.answered" || delivered.has(e.seq) || reserved.has(e.seq)) return false;
+    const card = cards.get(e.card as string);
+    return (
+      card?.thread === thread &&
+      card.answered?.seq === e.seq &&
+      confirmsProceeding(card, e.option, e.text)
+    );
+  });
+}
 // The notice that stands for each card's answer. The hub writes a second one only when the first
 // was never delivered, so the first no longer counts.
 export function relaysOf(events: Event[]): Map<unknown, Event> {
