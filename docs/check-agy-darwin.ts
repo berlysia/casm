@@ -9,7 +9,7 @@ import { AGY_DARWIN_COMMANDS, prepareDarwinAgy } from "../src/agy-darwin.ts";
 import { agyEnv } from "../src/profile.ts";
 import { homeOf, sandboxed } from "../src/sandbox.ts";
 import { ensureState, stateDirectory } from "../src/state.ts";
-import { ptyProbe, withPeerPty } from "./agy-pty.ts";
+import { processSubstitution, ptyProbe, withPeerPty } from "./agy-pty.ts";
 
 const mode = process.argv[2];
 if (process.platform !== "darwin" || !["probe", "live"].includes(mode ?? "")) {
@@ -74,7 +74,7 @@ const checks = run(process.execPath, [
   `
 const fs = require("node:fs");
 const { spawnSync } = require("node:child_process");
-const [outside, ssh, records, mode, ptyProbe, peer] = process.argv.slice(1);
+const [outside, ssh, records, mode, ptyProbe, processSubstitution, peer] = process.argv.slice(1);
 function check(name, ok) {
   console.log(ok ? "PASS" : "FAIL", name);
   if (!ok) process.exitCode = 1;
@@ -112,6 +112,8 @@ for (const [name, flag] of [["read", fs.constants.O_RDONLY], ["write", fs.consta
   denied("pty-peer-" + name, () => fs.closeSync(fs.openSync(peer,
     flag | fs.constants.O_NOCTTY | fs.constants.O_NONBLOCK)));
 }
+const tee = spawnSync("/bin/zsh", ["-fc", processSubstitution], { encoding: "utf8", timeout: 5000 });
+check("process-substitution", tee.status === 0 && tee.stdout === "FD_OK" && tee.stderr === "FD_OK");
 const temp = spawnSync("/bin/zsh", ["-fc", '/usr/bin/mktemp "$TMPDIR/x.XXXXXX"'], {
   encoding: "utf8", timeout: 5000
 });
@@ -138,6 +140,7 @@ for (const command of ["lint", "drift"]) {
   records,
   mode,
   ptyProbe,
+  processSubstitution,
 ], true);
 process.stdout.write(checks.stdout ?? "");
 if (checks.status !== 0) {

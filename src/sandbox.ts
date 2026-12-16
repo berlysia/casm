@@ -167,7 +167,7 @@ export function seatbeltProfile(plan: SandboxPlan): string {
     "(allow default)",
     "(deny file-write*)",
     auth
-      ? '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/fd/1") (literal "/dev/fd/2"))'
+      ? '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/fd/[0-9]+$"))'
       : `(allow file-write* ${["/dev", "/private/tmp", "/private/var/folders"]
           .map((path) => `(subpath ${sbplString(path)})`)
           .join(" ")})`,

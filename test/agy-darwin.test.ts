@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readlinkSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ptyProbe, withPeerPty } from "../docs/agy-pty.ts";
+import { processSubstitution, ptyProbe, withPeerPty } from "../docs/agy-pty.ts";
 import { agy } from "../src/adapters/agy.ts";
 import { prepareDarwinAgy } from "../src/agy-darwin.ts";
 import { writeConfined } from "../src/proc.ts";
@@ -66,7 +66,8 @@ test("darwin agy keeps the gate closed and isolates HOME, temp, OAuth and quipu 
   }
   assert(profile.includes('(literal "/dev/ptmx")'));
   assert(profile.includes('(literal "/dev/tty")'));
-  assert(profile.includes('(literal "/dev/fd/1") (literal "/dev/fd/2")'));
+  assert(profile.includes('(regex #"^/dev/fd/[0-9]+$")'));
+  assert(!profile.includes('(subpath "/dev/fd")'));
   assert(!profile.includes("/dev/dtracehelper"));
   assert(profile.includes("(allow pseudo-tty)"));
   const slave = '(regex #"^/dev/ttys[0-9]+$")';
@@ -230,7 +231,7 @@ test("PTY probe reads zsh output and mktemp uses private temp storage", (t) => {
   assert.match(peer.stdout.trim(), /^\/dev\/ttys[0-9]+$/);
 });
 
-test("Seatbelt rejects replacing the OAuth link while regular state stays writable", (t) => {
+test("Seatbelt protects the OAuth link and allows zsh process substitution", (t) => {
   if (process.platform !== "darwin") return t.skip("macOS only");
   const box = sandbox({}, false, { ps: "optional" });
   t.after(box.cleanup);
@@ -262,4 +263,9 @@ test("Seatbelt rejects replacing the OAuth link while regular state stays writab
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readlinkSync(link), token);
   assert.equal(prepareDarwinAgy(box.env, dir, "one", cwd).env.HOME, env.HOME);
+  const shell = sandboxed(plan, "/bin/zsh", ["-fc", processSubstitution]);
+  const tee = spawnSync(shell.command, shell.args, { cwd, env, encoding: "utf8", timeout: 5000 });
+  assert.equal(tee.status, 0, tee.stderr);
+  assert.equal(tee.stdout, "FD_OK");
+  assert.equal(tee.stderr, "FD_OK");
 });

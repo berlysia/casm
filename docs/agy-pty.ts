@@ -1,3 +1,7 @@
+// tee can still print to stdout when opening the substituted descriptor fails.
+// Return the second copy via stderr so the caller can check both independently.
+export const processSubstitution = "printf FD_OK | /usr/bin/tee >(/bin/cat >&2)";
+
 // Passed inline to Python because the worker cannot read the host checkout.
 export const ptyProbe = String.raw`
 import errno, os, pty, sys

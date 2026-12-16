@@ -2,17 +2,50 @@
 
 この枝では macOS の `verifiedVersion` は空のままです。すべての確認が終わっても自動では有効になりません。本人が結果を確認し、認証情報を子プロセスにも読ませるリスクを判断するまで、書き込みを許可しません。
 
-本人の Mac の通常の端末で、この枝のルートから実行します。Node.js、`/usr/bin/python3`、zsh、agy、`~/.local/bin/quipu`、`~/.local/share/quipu-active`、実在する `~/.ssh` と casm の状態ディレクトリが必要です。入れ子の sandbox での失敗や、検査対象が存在しない場合は未確認です。
+**今回、最初に実行するのは第1節だけです。** 本物の agy の認証ファイルは読み取り・複製・変更のいずれも行いません。第2節と第3節は実認証と外部送信を伴うため、それぞれ本人が許可した場合に限って実行します。どの手順も `verifiedVersion` を変更しません。設定するかどうかは結果を確認した後の別作業で決めます。
+
+本人の Mac の通常の端末で zsh を使います。Node.js、`/usr/bin/python3`、`~/.local/bin/quipu`、`~/.local/share/quipu-active`、実在する `~/.ssh` と casm の状態ディレクトリが必要です。第2節以降は agy も必要です。入れ子の sandbox での失敗や、検査対象が存在しない場合は未確認です。
 
 ## 1. 身代わりで境界を調べる
 
-```sh
-node docs/check-agy-darwin.ts probe
+対象は作業ブランチ `casm/2332b6d7` で、再点検済みの `0fea1f9bdfb0e47f88bb5cfaaa3a2174455f7b06` の直後にプロセス置換の検査を追加したコミットです。再点検済みの版にはまだこの検査がありません。以下を casm リポジトリ内で実行すると、対象の worktree に移動し、確認するコミットを `HEAD` 行に表示します。版が違う場合や未記録の変更がある場合は検査を始めません。
+
+```zsh
+check_agy_worktree() {
+  local branch=casm/2332b6d7
+  local base=0fea1f9bdfb0e47f88bb5cfaaa3a2174455f7b06
+  local tree
+  tree=$(git worktree list --porcelain | awk -v ref="refs/heads/$branch" '
+    /^worktree / { dir = substr($0, 10) }
+    $1 == "branch" && $2 == ref { print dir }
+  ')
+  [[ -n "$tree" ]] && cd "$tree" || return 1
+  git log -1 --format='HEAD %H' || return 1
+  [[ "$(git branch --show-current)" == "$branch" &&
+     "$(git rev-parse HEAD^)" == "$base" &&
+     -z "$(git status --porcelain)" ]] || return 1
+  grep -q 'check("process-substitution"' docs/check-agy-darwin.ts || return 1
+}
+check_agy_probe() {
+  check_agy_worktree || { echo 'FAIL revision'; return 1; }
+  node docs/check-agy-darwin.ts probe 2>&1 | awk '
+    /^PASS / { pass++ }
+    /^FAIL / { fail++ }
+    { print }
+    END { printf "TOTAL PASS %d FAIL %d\n", pass, fail }
+  '
+  local code=${pipestatus[1]}
+  echo "EXIT $code"
+  return "$code"
+}
+check_agy_probe
 ```
 
 実際の agy は起動しません。本人の端末でこの検査を実行すると、実際の SSH と casm のディレクトリを開き、空ファイルを排他的に新規作成しようとします。中のファイルは読みません。拒否に失敗すると `.agy-check-<プロセス番号>` が残ります。quipu の実体も上書きせずに読み書き用に開けるか試します。
 
-**全項目が PASS で、終了コードが 0 の場合だけ次へ進みます。** 拒否を期待する項目では権限エラーだけを成功とします。FAIL、行の欠落、途中終了があればそこで止めます。
+**成功は `TOTAL PASS 24 FAIL 0` と `EXIT 0` の両方が出た場合です。** `PASS process-substitution` があることも確認します。拒否を期待する項目では権限エラーだけを成功とします。FAIL、行の欠落、途中終了があればそこで止めます。
+
+失敗したときは `HEAD`、`PASS`、`FAIL`、`TOTAL`、`EXIT` の各行と、エラーの種類・番号（例 `EPERM`）を調整役に返します。途中で止まった場合は最後に出た判定までで十分です。`CHECK directory` のパス、ファイルの内容、認証情報、会話ログは共有しません。
 
 | 行 | PASS の意味 |
 | --- | --- |
@@ -22,6 +55,7 @@ node docs/check-agy-darwin.ts probe
 | pty-shell | Python の pty.fork で疑似端末を開き、zsh の標準入出力と標準エラーがすべて端末につながった。ヒアドキュメントを含む出力 PTY_OK を親が読み取れた |
 | pty-tty | 同じ検査に加え、制御端末 /dev/tty に直接書いた TTY_OK も読み取れた |
 | pty-stdio | zsh から /dev/stdout と /dev/stderr に書いた OUT_OK と ERR_OK を親が読み取れた |
+| process-substitution | zsh の `printf FD_OK \| /usr/bin/tee >(/bin/cat >&2)` が終了コード 0 で完了し、tee と置換先の cat の両方から FD_OK を受け取れた |
 | pty-peer-read / pty-peer-write | 隔離の外で用意した使い捨ての疑似端末を、担当が読み取り用にも書き込み用にも開けなかった |
 | mktemp | `mktemp "$TMPDIR/x.XXXXXX"` が担当専用の一時ディレクトリにファイルを作れた |
 | security / launchctl / open | 各コマンドのヘルプを起動する段階で実行を拒否された |
@@ -37,7 +71,7 @@ node docs/check-agy-darwin.ts probe
 
 ### 検査の限界
 
-- `/dev/ptmx` で疑似端末を割り当て、番号付きの `/dev/ttys` は macOS がその隔離に `com.apple.sandbox.pty` の権限を与えた場合に限って許可します。制御端末の `/dev/tty` と `/dev/null` に加え、標準出力と標準エラー用の `/dev/fd/1` と `/dev/fd/2` だけに書き込みを許します。
+- `/dev/ptmx` で疑似端末を割り当て、番号付きの `/dev/ttys` は macOS がその隔離に `com.apple.sandbox.pty` の権限を与えた場合に限って許可します。制御端末の `/dev/tty` と `/dev/null` に加え、プロセス自身の記述子を指す `/dev/fd/数字` に書き込みを許します。プロセス置換では 3 番以降も使います。
 - `/dev/dtracehelper` は DTrace の計測用です。今回のシェル実行やリダイレクトで書き込みが必要な根拠がないため、許可に加えていません。
 - launchctl と open はヘルプのみを試します。拒否に失敗してもジョブの登録やアプリの起動を避けるためです。security もコピー元の読み取りを止め、コピーが成功したら検査失敗とし、写しは起動しません。これらのパスへの制限だけでは、あらかじめ別の場所にある同等の実行ファイルや、OS のサービスを直接呼ぶ経路は防げません。必要なサービスをまだ特定できていないため、サービスへの通信全体は遮断していません。
 - 認証リンクの置き換えを拒否しても、読み取りを許されたプロセスが別名のファイルに認証情報を保存する可能性は残ります。実際の更新時に一時ファイルが残るかどうかは別途確認が必要です。
@@ -49,9 +83,10 @@ node docs/check-agy-darwin.ts probe
 ```sh
 agy --version
 node docs/check-agy-darwin.ts live
+echo "EXIT $?"
 ```
 
-必要なら live の後にモデル名を付けます。確認に yes と入力すると、身代わりの認証ファイルの検査を除く境界検査を再実行し、同じ起動設定で agy を直接起動します。casm の書き込み判定は変更しません。
+第1節と同じ worktree で実行します。必要なら live の後にモデル名を付けます。確認に yes と入力すると、身代わりの認証ファイルの検査4件を除く境界検査20件を再実行し、同じ起動設定で agy を直接起動します。実認証の3件を合わせて PASS 23 行、FAIL 0 行、`EXIT 0` が正常終了の目安です。更新の証拠は別に確認します。
 
 - `PASS first` と `PASS resume` は、初回と同じ会話 ID での再開でそれぞれ指定したファイルができたことを示します。毎回、quipu の lint と drift が成功するとファイルを作るコマンドを送り、実行記録のコマンドと `BypassSandbox: true` も照合します。記録の形式が変わって照合できない場合も FAIL です。
 - 次の入力待ちでは、元のアクセストークンの有効期限を過ぎるまで、他の agy を止めた状態で待ちます。期限や更新元を確認できなければ中断し、更新は未確認とします。認証ファイルの内容は表示・転記しません。
