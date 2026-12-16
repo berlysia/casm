@@ -1,6 +1,7 @@
 // A delivery the hub takes in alone, before and after it reads as such: the coordinator's
 // conversation, the thread list, "あなたの確認待ち" and the phone's list tab count, side by side
-// with one that needs the person. Each row: 1440px with no thread open, then 390px on the list.
+// with one that needs the person. Each row: 1440px with no thread open, then 390px on the
+// conversation tab and on the list tab, the same tabs before and after.
 import { expect, type Browser, type Page } from "@playwright/test";
 import { autoDeliveryLabel } from "../../src/project/auto-delivery.ts";
 import { diagnoseProject } from "../../src/project/diagnostics.ts";
@@ -26,23 +27,34 @@ const manual: DeliveryStatus = {
   automation: { state: "excluded", reason: "納品前確認を指定中: 画面を本人が確認" },
 };
 // The branch took in main again; the hub delivers it once the new head passes its check.
-const waiting: DeliveryStatus = {
+const checking: DeliveryStatus = {
   ...manual,
   automation: { state: "excluded", reason: "最新コミットの verify が通過していません" },
 };
-const after: DeliveryStatus = {
-  ...waiting,
-  auto: "検査待ち",
-  label: autoDeliveryLabel("検査待ち"),
-};
+// Nothing left but the hub's next pass: the longest wait, on a long title, at 390px.
+const queued: DeliveryStatus = { ...manual, automation: { state: "waiting" } };
+const fixed = (delivery: DeliveryStatus, wait: string): DeliveryStatus => ({
+  ...delivery,
+  auto: wait,
+  label: autoDeliveryLabel(wait),
+});
 
-function threads(delivery: DeliveryStatus): ThreadView[] {
+function threads(after: boolean): ThreadView[] {
   return [
     thread("coord", "調整役", "idle"),
     {
       ...thread("t-a1b362de", "main を取り込み直して検査を待つ自動取り込みの案件", "review_ready"),
       branch: "casm/a1b362de",
-      delivery,
+      delivery: after ? fixed(checking, "検査待ち") : checking,
+    },
+    {
+      ...thread(
+        "t-5c7d9e21",
+        "検査を通って取り込みの順番を待つ、題名がとても長い自動取り込みの案件",
+        "review_ready",
+      ),
+      branch: "casm/5c7d9e21",
+      delivery: after ? fixed(queued, "取り込みの順番待ち") : queued,
     },
     {
       ...thread("t-0be1d0c3", "納品前確認つきで本人の承認を待つ案件", "review_ready"),
@@ -53,8 +65,8 @@ function threads(delivery: DeliveryStatus): ThreadView[] {
   ];
 }
 
-async function shoot(page: Page, list: ThreadView[], width: number, fixed: boolean) {
-  const [, auto, held] = list as [ThreadView, ThreadView, ThreadView];
+async function shoot(page: Page, list: ThreadView[], width: number, after: boolean) {
+  const [, auto, long, held] = list as [ThreadView, ThreadView, ThreadView, ThreadView];
   const service = { running: true, generation: "a", gitHead: null, updateAvailable: false };
   const diagnostics = diagnoseProject(
     {
@@ -91,59 +103,83 @@ async function shoot(page: Page, list: ThreadView[], width: number, fixed: boole
     ...Object.fromEntries(list.map((t) => [base + "/threads/" + t.thread, response(t, [])])),
   });
   await page.goto(workspace);
+  const pictures: string[] = [];
   const main = page.locator(".pane-main");
   const slim = main.locator(`[data-card="delivery:${auto.thread}"]`);
+  const queuedLine = main.locator(`[data-card="delivery:${long.thread}"]`);
   await expect(main.locator(`[data-card="delivery:${held.thread}"]`)).toBeVisible();
   await expect(main.getByRole("button", { name: /承認\s*1(?!\d)/ })).toBeVisible();
-  const listTab = page.getByRole("tab", { name: /スレッド一覧/ });
+  if (after) {
+    // 1: one grey line that says what it waits for, no approval button or amber frame.
+    for (const [line, wait] of [
+      [slim, "検査待ち"],
+      [queuedLine, "取り込みの順番待ち"],
+    ] as const) {
+      const label = line.locator(".delivery-auto-label");
+      await expect(label).toHaveText(autoDeliveryLabel(wait));
+      await expect(line).toHaveClass(/delivery-auto-wait/);
+      await expect(line).not.toHaveClass(/sys-ok/);
+      await expect(line.getByRole("button", { name: "納品案を確認" })).toHaveCount(0);
+      await expect(line.locator(".card-delivery")).toHaveCount(0);
+      // 4: the long wait stays whole inside the line, even at 390px.
+      expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      const box = (await line.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
+  } else {
+    await expect(slim.getByRole("button", { name: "納品案を確認" })).toBeVisible();
+  }
   if (width > 600) {
     const quick = page.locator(".quick-list");
-    if (fixed) {
-      // 1: one quiet line, no approval button or amber frame.
-      await expect(slim).toContainText(autoDeliveryLabel("検査待ち"));
-      await expect(slim.getByRole("button", { name: "納品案を確認" })).toHaveCount(0);
-      await expect(slim.locator(".card-delivery")).toHaveCount(0);
-      // 3: only the held one waits on the person.
-      await expect(quick.getByText(auto.title!)).toHaveCount(0);
-    } else {
-      await expect(slim.getByRole("button", { name: "納品案を確認" })).toBeVisible();
-      await expect(quick.getByText(auto.title!)).toBeVisible();
-    }
+    // 3: before, both automatic ones wait on the person; after, only the held one.
+    for (const t of [auto, long])
+      await expect(quick.getByText(t.title!)).toHaveCount(after ? 0 : 1);
     await expect(quick.getByText(held.title!)).toBeVisible();
   } else {
+    await expect(page.getByRole("tab", { name: /調整役/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      width,
+    );
+    pictures.push((await page.screenshot()).toString("base64"));
+    const listTab = page.getByRole("tab", { name: /スレッド一覧/ });
     await listTab.click();
+    await expect(listTab).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator(".pane-list")).toBeVisible();
+    // 4: the list tab counts only what needs the person.
+    await expect(listTab.locator(".tab-badge")).toHaveText(after ? "1" : "3");
   }
   // 2: the list says what the automatic one waits for.
   const row = page.locator(".pane-list .thread-row", { hasText: auto.title! });
-  await expect(row).toContainText(fixed ? autoDeliveryLabel("検査待ち") : "未納品（承認待ち）");
-  await expect(row).toHaveClass(fixed ? /^(?!.*needs-you)/ : /needs-you/);
-  if (width <= 600)
-    // 4: the list tab counts only what needs the person.
-    await expect(listTab.locator(".tab-badge")).toHaveText(fixed ? "1" : "2");
+  await expect(row).toContainText(after ? autoDeliveryLabel("検査待ち") : "未納品（承認待ち）");
+  await expect(row).toHaveClass(after ? /^(?!.*needs-you)/ : /needs-you/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
     width,
   );
-  return (await page.screenshot()).toString("base64");
+  pictures.push((await page.screenshot()).toString("base64"));
+  return pictures;
 }
 
 export async function sceneSheet(browser: Browser): Promise<Buffer> {
   const rows: { title: string; pictures: string[] }[] = [];
-  for (const [title, delivery, fixed] of [
-    ["変更前: 自動で入る案件が承認待ちに見える", waiting, false],
-    ["変更後: 自動で入る案件は待っているものだけを示す", after, true],
+  for (const [title, after] of [
+    ["変更前: 自動で入る案件が承認待ちに見える（1440px、390px の会話、390px の一覧）", false],
+    ["変更後: 自動で入る案件は灰色の1行で待っているものだけを示す（同じ並び）", true],
   ] as const) {
     const pictures: string[] = [];
     for (const width of [1440, 390]) {
       const page = await browser.newPage({ viewport: { width, height: 844 }, locale: "ja-JP" });
       try {
-        pictures.push(await shoot(page, threads(delivery), width, fixed));
+        pictures.push(...(await shoot(page, threads(after), width, after)));
       } finally {
         await page.close();
       }
     }
     rows.push({ title, pictures });
   }
-  const sheet = await browser.newPage({ viewport: { width: 1860, height: 844 } });
+  const sheet = await browser.newPage({ viewport: { width: 2280, height: 844 } });
   try {
     await sheet.setContent(
       "<style>body{margin:0;background:#555;color:#fff;font:600 20px sans-serif}" +
