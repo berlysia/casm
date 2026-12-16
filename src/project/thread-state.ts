@@ -149,6 +149,8 @@ export function explainRejection(reason: string): string | null {
       "このスレッドはまだ納品案を確認できる段階にありません。review_ready の報告と検査の結果が届き、納品の段階が承認待ちになってから出し直してください。",
     "unknown replyTo": '"replyTo" に一致する人の発言が見つかりません。seq 番号を確かめてください。',
     "send to self": "自分宛てには送れません。宛先を確かめてください。",
+    "unknown card":
+      "その番号のカードが見つかりません。スレッドが確かめられるのは自分のカードだけです。番号（c-N）を確かめてください。",
     "no link to that thread":
       "依存でつながっていないスレッドには送れません。必要なら調整役への報告（post）に書いてください。",
     "unknown proposal": "その seq 番号の記憶の提案が見つかりません。",
@@ -158,8 +160,6 @@ export function explainRejection(reason: string): string | null {
       "そのカードには人が先に答えています。答えは取り消せないので取り下げず、届いた答えに従ってください。",
     "named agent needs routeReason":
       '担当を名指しするときは、名指しした理由を "routeReason" に 1 行（1〜200 文字）で書いてください。理由がなければ "agent":"auto" と "work"・"size" で頼んでください。',
-    "unknown card":
-      "その番号のカードが見つかりません。スレッドが確かめられるのは自分のカードだけです。番号（c-N）を確かめてください。",
   };
   return fixed[code] ?? null;
 }
