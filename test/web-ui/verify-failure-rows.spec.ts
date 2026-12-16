@@ -1,3 +1,4 @@
+// CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 // A failed check with a long reason: at both widths the thread's title stays whole and the
 // reason never runs under the number and time or out of its frame (the scenes check the rows).
 import { test } from "@playwright/test";
