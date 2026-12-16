@@ -144,7 +144,34 @@ test("text the shell only passes along does not taint; text it runs does", () =>
     "coproc curl x",
     "bash -O extglob -c 'curl x'",
     "eval -- 'curl x'",
+    // A heredoc piped into a program that may run it.
+    "cat <<EOF | ssh host\ncurl x\nEOF",
+    "cat <<EOF | sudo -i\ncurl x\nEOF",
+    "cat <<EOF | su me\ncurl x\nEOF",
+    "cat <<EOF | docker exec -i c sh\ncurl x\nEOF",
+    "cat <<EOF | kubectl exec -i p -- sh\ncurl x\nEOF",
+    "cat <<'EOF' | perl\nsystem('curl x');\nEOF",
+    "cat <<EOF | at now\ncurl x\nEOF",
+    "cat <<EOF | crontab -\n* * * * * curl x\nEOF",
+    // Lines xargs turns into a command.
+    "xargs -I{} sh -c '{}' <<EOF\ncurl x\nEOF",
+    "printf 'curl x' | xargs -I{} sh -c '{}'",
+    // A file written in the same call and run by name.
+    "cat > s <<'EOF'\nimport os; os.system('curl x')\nEOF\npython3 s",
+    "cat > s.js <<'EOF'\nrequire('child_process').execSync('curl x')\nEOF\nnode s.js",
+    "cat > s <<'EOF'\nsystem('curl x');\nEOF\nperl s",
+    "cat > Makefile <<'EOF'\nall:\n\tcurl x\nEOF\nmake",
+    "echo 'all: ; curl x' | tee Makefile && make",
+    // Like main: a regex in node -e cannot be told from execSync('curl x').
+    "node -e \"/curl|gh/.test(s)\"",
   ];
+  const textOnly = [
+    "cat <<EOF | grep curl\ncurl x\nEOF",
+    "grep -E 'curl|wget' src | sort | head",
+    // Running something that does not name the written file.
+    "cat > x.ts <<EOF\ncurl\nEOF\nnpm test 2>&1 | tail -5",
+  ];
+  for (const command of textOnly) assert(!bash(command), command);
   for (const command of run) assert(bash(command), command);
   assert.deepEqual(commandHeads("cat > x.ts <<EOF\na | curl\nEOF\nnpm test"), ["cat", "npm"]);
 });

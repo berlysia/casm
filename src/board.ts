@@ -193,7 +193,10 @@ export function boardRoot(env: NodeJS.ProcessEnv): string {
 // `bash -c '…'`, `eval …`, and a shell's own heredoc or here-string. Anything else that may run
 // text (a shell reading a pipe, ssh host '…', python3 <<EOF, bash file, ./x) and syntax this reader
 // would misread are unreadable: they fall back to the coarse split, plus any network command named
-// anywhere in the command, so they still mark.
+// anywhere in the command, so they still mark. The same holds for a heredoc piped into a program
+// that may run it (ssh, sudo -i, perl), lines xargs turns into commands, and a file written in the
+// same call and then run by name (python3 s, node s, make). So a regex such as /curl|gh/ in
+// `node -e` still marks, as it did before: it cannot be told from execSync('curl x').
 export function commandHeads(command: string): string[] {
   return shellCommands(command).map((words) => words[0]!);
 }
@@ -230,13 +233,23 @@ const UNREADABLE_NOTE = "（書き方を読み取れないため、名前が出�
 // finds which words the shell would run as commands. null means it could not read the command.
 type ShellWord = { text: string; dynamic: boolean };
 // stdin: the command's own heredoc and here-string bodies. piped: it reads the pipe before it;
-// redirected: it reads stdin from a file (`< file`).
+// redirected: it reads stdin from a file (`< file`). writes: files it writes with `>`.
 type SimpleCommand = {
   words: ShellWord[];
   stdin: ShellWord[];
   piped: boolean;
   redirected: boolean;
+  writes: string[];
 };
+const emptyCommand = (piped: boolean): SimpleCommand => ({
+  words: [],
+  stdin: [],
+  piped,
+  redirected: false,
+  writes: [],
+});
+// Files written earlier in the same Bash call, so running one of them is seen.
+type ResolveContext = { found: string[][]; written: Set<string> };
 const SHELL_DEPTH = 8;
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash"]);
 const SKIPPED = new Set(["{", "}", "!", "if", "then", "else", "elif", "while", "until", "do"]);
@@ -269,7 +282,7 @@ class Unreadable extends Error {}
 function parseShell(command: string): string[][] | null {
   try {
     const found: string[][] = [];
-    resolve(scanShell(command, 0), 0, found);
+    resolve(scanShell(command, 0), 0, { found, written: new Set() });
     return found;
   } catch (error) {
     if (error instanceof Unreadable) return null;
@@ -285,12 +298,20 @@ function scanShell(source: string, depth: number): SimpleCommand[] {
 }
 // Turns scanned simple commands into what runs: wrappers dropped, `sh -c`, `eval` and a shell's
 // stdin read again as commands.
-function resolve(commands: SimpleCommand[], depth: number, found: string[][]): void {
+function resolve(commands: SimpleCommand[], depth: number, context: ResolveContext): void {
   if (depth > SHELL_DEPTH) throw new Unreadable();
+  const { found, written } = context;
   for (const command of commands) {
+    for (const file of command.writes) written.add(basename(file));
+    if (command.words[0]?.text === "tee")
+      for (const word of command.words.slice(1))
+        if (!word.text.startsWith("-")) written.add(basename(word.text));
+  }
+  for (const [index, command] of commands.entries()) {
     const words = command.words;
     let at = 0;
     let query = false;
+    let xargs = false;
     for (;;) {
       const word = words[at];
       if (word === undefined) break;
@@ -298,6 +319,7 @@ function resolve(commands: SimpleCommand[], depth: number, found: string[][]): v
       else if (!word.dynamic && SKIPPED.has(word.text)) at++;
       else if (!word.dynamic && Object.hasOwn(WRAPPERS, basename(word.text))) {
         const wrapper = WRAPPERS[basename(word.text)]!;
+        if (basename(word.text) === "xargs") xargs = true;
         at++;
         while (words[at]?.text.startsWith("-") && words[at]!.text !== "-") {
           const option = words[at]!.text.split("=")[0]!;
@@ -327,12 +349,23 @@ function resolve(commands: SimpleCommand[], depth: number, found: string[][]): v
     // python3 <<EOF, find -exec sh -c '…'). Only programs known to treat it as text are passed.
     if (!KNOWN.has(head) && !inertCall(head, rest) && mentionsNetwork(command))
       throw new Unreadable();
+    // What it reads from stdin: a heredoc piped into ssh, sudo -i or perl, or lines xargs turns
+    // into arguments (xargs -I{} sh -c '{}'). The text before a pipe counts unless the reader is
+    // known to treat it as text. Earlier commands of the same call stand in for the pipe's source.
+    const reads =
+      command.stdin.some((word) => word.text.search(NAMED) >= 0) ||
+      (command.piped && commands.slice(0, index).some(mentionsNetwork));
+    if (reads && (xargs || (!inertCall(head, rest) && !NETWORK_COMMANDS.has(head))))
+      throw new Unreadable();
+    if (xargs && (command.piped || command.redirected)) throw new Unreadable();
+    // A file written earlier in this call and run here by name (python3 s, node s, make).
+    if (runsWritten(head, rest, written)) throw new Unreadable();
     if (rest.length === 0) continue;
     const args = rest.slice(1);
     found.push([head, ...args.map((word) => word.text)]);
     if (head === "eval") {
       const body = args[0]?.text === "--" ? args.slice(1) : args;
-      resolve(scanShell(script(body), depth + 1), depth + 1, found);
+      resolve(scanShell(script(body), depth + 1), depth + 1, context);
     }
     if (!SHELLS.has(head)) continue;
     let flags = "";
@@ -351,12 +384,12 @@ function resolve(commands: SimpleCommand[], depth: number, found: string[][]): v
     // commands from stdin, which casm reads only when it is the shell's own heredoc or here-string.
     if (flags.includes("c")) {
       if (first === undefined) throw new Unreadable();
-      resolve(scanShell(script([first]), depth + 1), depth + 1, found);
+      resolve(scanShell(script([first]), depth + 1), depth + 1, context);
     } else if (flags.includes("s") || first === undefined || STDIN.has(first.text)) {
       if (command.piped || command.redirected || command.stdin.length === 0)
         throw new Unreadable();
       for (const body of command.stdin)
-        resolve(scanShell(script([body]), depth + 1), depth + 1, found);
+        resolve(scanShell(script([body]), depth + 1), depth + 1, context);
     } else throw new Unreadable();
   }
 }
@@ -364,6 +397,13 @@ function resolve(commands: SimpleCommand[], depth: number, found: string[][]): v
 function script(words: ShellWord[]): string {
   if (words.some((word) => word.dynamic)) throw new Unreadable();
   return words.map((word) => word.text).join(" ");
+}
+const MAKEFILES = new Set(["Makefile", "makefile", "GNUmakefile"]);
+function runsWritten(head: string, rest: ShellWord[], written: Set<string>): boolean {
+  if (written.size === 0 || INERT.has(head) || head === "git") return false;
+  if ((head === "make" || head === "gmake") && [...MAKEFILES].some((name) => written.has(name)))
+    return true;
+  return rest.slice(1).some((word) => written.has(basename(word.text)));
 }
 function mentionsNetwork(command: SimpleCommand): boolean {
   return [...command.words, ...command.stdin].some((word) => word.text.search(NAMED) >= 0);
@@ -389,8 +429,9 @@ type Heredoc = { delimiter: string; strip: boolean; quoted: boolean; owner: Simp
 class ShellScanner {
   private i = 0;
   private word: ShellWord | null = null;
-  private command: SimpleCommand = { words: [], stdin: [], piped: false, redirected: false };
+  private command: SimpleCommand = emptyCommand(false);
   private skipNext = false;
+  private writeNext = false;
   private hereString = false;
   private pending: Heredoc[] = [];
   private readonly s: string;
@@ -447,6 +488,7 @@ class ShellScanner {
         this.dropDescriptor();
         this.endWord();
         if (c === "<") this.command.redirected = true;
+        this.writeNext = c !== "<" || s[this.i + 1] === ">";
         this.i++;
         while (s[this.i] === ">" || s[this.i] === "&" || s[this.i] === "|") this.i++;
         this.skipNext = true;
@@ -492,8 +534,11 @@ class ShellScanner {
     const word = this.word;
     this.word = null;
     if (word === null) return;
-    if (this.skipNext) this.skipNext = false;
-    else if (this.hereString) {
+    if (this.skipNext) {
+      this.skipNext = false;
+      if (this.writeNext && !word.dynamic && !/^(\d+|-)$/.test(word.text))
+        this.command.writes.push(word.text);
+    } else if (this.hereString) {
       this.hereString = false;
       this.command.stdin.push(word);
     } else this.command.words.push(word);
@@ -504,7 +549,7 @@ class ShellScanner {
     const command = this.command;
     if (command.words.length > 0 || this.pending.some((doc) => doc.owner === command))
       this.out.push(command);
-    this.command = { words: [], stdin: [], piped, redirected: false };
+    this.command = emptyCommand(piped);
   }
   // `<<` or `<<-` and its delimiter; the body is read after the end of the line.
   private heredoc(): void {
