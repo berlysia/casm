@@ -35,6 +35,8 @@ export type Registration = { id: string; clientDataJSON: string; attestationObje
 
 export type CoordinatorSetting = { agent: string; model: string | null; effort: string | null };
 export type InboxResponse = InboxJson & {
+  // Delivery decisions ready for the coordinator pane’s jump button.
+  approvalThreads?: string[];
   archived?: { projectId: string; revision: number };
   hub: { running: boolean };
   // What project.json names; the running session (threads[coord]) may still be on the previous one.
