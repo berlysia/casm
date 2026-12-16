@@ -37,7 +37,13 @@ export type ReviewDecision =
       docsOnly?: boolean | undefined;
       verifyOnly?: boolean;
     }
-  | { kind: "escalate"; reason: string; docsOnly?: boolean | undefined; verifyOnly?: boolean };
+  | {
+      kind: "escalate";
+      reason: string;
+      docsOnly?: boolean | undefined;
+      verifyOnly?: boolean;
+      conflictDeferred?: boolean;
+    };
 
 export function returned(events: Event[], view: ThreadView) {
   return events.some(
@@ -71,6 +77,7 @@ export function reviewHook(
   let docsOnly: boolean | undefined;
   let repeated = false;
   let verifyFailed = false;
+  let conflictDeferred = false;
   if (tree && verify && !tree.removed) {
     const check = verifyOf(events, thread);
     const run = events.findLast(
@@ -151,6 +158,8 @@ export function reviewHook(
             conflict: { branch, base, tree: { ...tree } },
             docsOnly,
           };
+        // Do not let a later automatic delivery sweep return the same reported conflict.
+        conflictDeferred = repeated && target === "refs/heads/" + branch;
       }
     } catch (error) {
       if (ssh && isSshLocked(error)) {
@@ -171,6 +180,7 @@ export function reviewHook(
       ].join("\n"),
       docsOnly,
       verifyOnly,
+      ...(conflictDeferred && { conflictDeferred }),
     };
   if (problems.length)
     return { kind: "return", reason: problems.join("\n"), docsOnly, verifyOnly };
@@ -252,33 +262,71 @@ export function reviewEvents(
       ? reported
       : { ...reported, docsOnly: decision.docsOnly };
   if (decision.kind === "pass") return [{ ...report, verifySeq }];
+  const result =
+    decision.kind === "escalate"
+      ? decision.reason
+      : returnWork(decision, events, view, config, record, env, verifySeq);
+  const deferred = decision.kind === "return" ? decision.conflict : decision.conflictDeferred;
+  return typeof result === "string"
+    ? [
+        {
+          ...report,
+          verifySeq,
+          reviewIssue: result,
+          ...(decision.verifyOnly === true && { verifyOnly: true }),
+          ...(deferred && { conflictDeferred: true }),
+        },
+      ]
+    : result;
+}
+
+// Older hubs appended the progress and message together without a message flag.
+function conflictReturn(events: Event[], index: number) {
+  const message = events[index]!;
+  const previous = events[index - 1];
+  return (
+    message.reviewConflict === true ||
+    (previous?.kind === "delivery.progress" &&
+      previous.origin === "hub" &&
+      previous.thread === message.thread &&
+      previous.stage === "conflict" &&
+      previous.seq + 1 === message.seq)
+  );
+}
+
+// Worker and ledger locks are held, including when the base advances after a report.
+export function returnWork(
+  decision: Extract<ReviewDecision, { kind: "return" }>,
+  events: Event[],
+  view: ThreadView,
+  config: ProjectConfig,
+  record: SessionRecord | null,
+  env: NodeJS.ProcessEnv,
+  verifySeq?: number,
+): NewEvent[] | string {
+  const { conflict } = decision;
   const attempts = events.filter(
-    (e) =>
+    (e, index) =>
       e.kind === "message" &&
       e.origin === "hub" &&
       e.thread === view.thread &&
-      e.reviewReturn === true,
+      e.reviewReturn === true &&
+      conflictReturn(events, index) === !!conflict,
   ).length;
-  if (
-    decision.kind === "escalate" ||
-    attempts >= 2 ||
-    view.autonomousWakes >= config.autonomy.coordinatorTurns
-  )
-    return [
-      {
-        ...report,
-        verifySeq,
-        reviewIssue: decision.reason,
-        // Marks an issue a passing retry of the check settles (verify.ts retryCleared).
-        ...(decision.verifyOnly === true && { verifyOnly: true }),
-      },
-    ];
-  const { conflict } = decision;
+  const stop = (reason: string) =>
+    decision.reason +
+    "\n" +
+    reason +
+    (conflict
+      ? "。停止理由と取り込み先との差分を確認し、必要な対応を thread.send で伝えてください。"
+      : "");
+  if (attempts >= 2)
+    return stop(conflict ? "衝突の自動展開は2回までです" : "通常の自動差し戻しは2回までです");
+  if (view.autonomousWakes >= config.autonomy.coordinatorTurns)
+    return stop("自律起床の上限に達しました");
   const next: NewEvent[] = [];
   if (conflict) {
-    const issue = [
-      { ...report, verifySeq, reviewIssue: decision.reason + "\n衝突の自動展開を見送りました" },
-    ];
+    const issue = stop("安全に展開できる条件がそろわず、衝突の自動展開を見送りました");
     if (
       !record ||
       !view.handle ||
@@ -315,6 +363,7 @@ export function reviewEvents(
       thread: view.thread,
       from: "hub",
       reviewReturn: true,
+      ...(conflict && { reviewConflict: true }),
       casmId: view.casmId,
       turn: view.turns,
       // The check this return rests on, so the same result never returns the thread twice.
