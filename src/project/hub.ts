@@ -84,7 +84,7 @@ import { coordinationCheck } from "./coordination.ts";
 import { stallSignals } from "./stall.ts";
 import { missingRelays } from "./relay.ts";
 import { startPreviews } from "./preview.ts";
-import { startVerifies, verifyConfig, verifyOf } from "./verify.ts";
+import { retryAsked, retryCleared, startVerifies, verifyConfig, verifyOf } from "./verify.ts";
 import { collectClaims, retractStale, steerRunning } from "./steer.ts";
 
 export type HubOptions = Limits & {
@@ -266,6 +266,22 @@ function unchangedThreads(
     if (unchangedWorktree(record)) found.add(view.thread);
   }
   return found;
+}
+
+// A speculative preview can expand a conflict and wake both recipients, so manual delivery
+// prepares only once the review passed. A report flagged by the review is released by a retry
+// that passed for the failure it rests on. Never delay an approved or ongoing delivery.
+export function deliveryCandidate(view: ThreadView, events: Event[], config: ProjectConfig) {
+  if (
+    view.state !== "review_ready" ||
+    view.delivery?.stage !== "review" ||
+    config.delivery?.mode === "auto" ||
+    approvedDelivery(events, view.thread) ||
+    preparationWait(events, view.thread)
+  )
+    return true;
+  const report = reviewReport(events, view);
+  return report !== undefined && (!report.reviewIssue || retryCleared(events, view, report));
 }
 
 function reportAndClose(
@@ -811,21 +827,10 @@ async function prepare(
     collectClaims(dir, project);
     retractStale(dir, project, recordLookup(dir));
     limitSends(dir, project, config);
-    // A speculative preview can expand a conflict and wake both recipients.
-    // Defer it until the review passes. Never delay an approved or ongoing delivery.
     const delivery = views(dir, project);
-    const candidates = delivery.list.filter((view) => {
-      if (
-        view.state !== "review_ready" ||
-        view.delivery?.stage !== "review" ||
-        config.delivery?.mode === "auto" ||
-        approvedDelivery(delivery.events, view.thread) ||
-        preparationWait(delivery.events, view.thread)
-      )
-        return true;
-      const report = reviewReport(delivery.events, view);
-      return report !== undefined && !report.reviewIssue;
-    });
+    const candidates = delivery.list.filter((view) =>
+      deliveryCandidate(view, delivery.events, config),
+    );
     resumeDeliveries(dir, project, candidates, env, ssh);
     const review = views(dir, project);
     const unchanged = unchangedThreads(dir, review.events, review.list, ssh);
@@ -835,7 +840,9 @@ async function prepare(
       project,
       config,
       review.list.filter(
-        (view) => !unchanged.has(view.thread) && verifyCandidate(view, review.events),
+        (view) =>
+          !unchanged.has(view.thread) &&
+          (verifyCandidate(view, review.events) || retryAsked(view, review.events)),
       ),
     );
     try {

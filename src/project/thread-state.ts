@@ -164,6 +164,20 @@ export function explainRejection(reason: string): string | null {
       "そのカードには人が先に答えています。答えは取り消せないので取り下げず、届いた答えに従ってください。",
     "named agent needs routeReason":
       '担当を名指しするときは、名指しした理由を "routeReason" に 1 行（1〜200 文字）で書いてください。理由がなければ "agent":"auto" と "work"・"size" で頼んでください。',
+    "verify not configured":
+      "このプロジェクトにはホスト検査（verify）が設定されていないため、やり直せません。",
+    "thread busy":
+      "担当が動いているか、終わっているため、検査をやり直せません。担当が止まってから出し直してください。",
+    "stale verify head":
+      '"head" が担当の作業枝の最新のコミットと一致しません。未納品の残作業にある最新の head を省略せずに書いてください。枝が進んだなら、hub が新しいコミットを検査します。',
+    "verify needs approval":
+      "外部資料を参照した案件の検査は、納品案の承認の後に走ります。やり直しは頼めません。",
+    "verify running":
+      "検査が走っているか、ほかの検査の終了を待っています。結果が届いてから判断してください。",
+    "no failed verify for head":
+      "この head の最新の検査は失敗していません（未実行・通過・見送り・承認後の検査のいずれか）。やり直せるのは、作業枝の最新コミットで失敗した検査だけです。",
+    "verify retry used":
+      "同じコミットと同じ検査設定のやり直しは 1 回までで、すでに使っています。やり直しても落ちたので、出力の要点を添えて thread.send で担当に直しを頼んでください。",
   };
   return fixed[code] ?? null;
 }
