@@ -3,7 +3,7 @@
 // state directories are writable; the network stays open (the provider and the web are allowed).
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { failure } from "./state.ts";
 
 // Relative to $HOME. Directories get an empty tmpfs (Linux) or a read deny (macOS); files get
@@ -52,6 +52,8 @@ export type SandboxPlan = {
   hiddenExtra: string[];
   // Explicit source->target bind overlays applied in order after base hides and exposes.
   mounts?: readonly BindMount[];
+  // macOS agy uses private temp storage and one exception under .gemini.
+  agyOAuth?: { token: string; tokenLink: string; state: string };
 };
 export type Launch = { command: string; args: string[] };
 
@@ -159,18 +161,46 @@ function sbplString(path: string): string {
 export function seatbeltProfile(plan: SandboxPlan): string {
   const hidden = hiddenPaths(plan);
   const writable = [...plan.writable, ...plan.exposedWritable];
+  const auth = plan.agyOAuth;
   return [
     "(version 1)",
     "(allow default)",
     "(deny file-write*)",
-    `(allow file-write* ${["/dev", "/private/tmp", "/private/var/folders"]
-      .map((path) => `(subpath ${sbplString(path)})`)
-      .join(" ")})`,
+    auth
+      ? '(allow file-write* (literal "/dev/null") (literal "/dev/tty"))'
+      : `(allow file-write* ${["/dev", "/private/tmp", "/private/var/folders"]
+          .map((path) => `(subpath ${sbplString(path)})`)
+          .join(" ")})`,
     `(allow file-write* ${writable.map((path) => `(subpath ${sbplString(path)})`).join(" ")})`,
     `(deny file-read* ${hidden.map((path) => `(subpath ${sbplString(path)})`).join(" ")})`,
     `(allow file-read* ${[...plan.exposedReadOnly, ...writable]
       .map((path) => `(subpath ${sbplString(path)})`)
       .join(" ")})`,
+    ...(auth
+      ? [
+          // Process substitution needs data writes, not changes to mode or timestamps.
+          '(allow file-write-data (regex #"^/dev/fd/[0-9]+$"))',
+          // Node walks the parent chain with lstat before loading the entry point.
+          ...[auth.state, join(auth.state, "worktrees"), join(auth.state, "agy-state")].map(
+            (path) => `(allow file-read-metadata (literal ${sbplString(path)}))`,
+          ),
+          // Unlike application.sb we allow reads by default, so deny peer PTYs
+          // before granting access to slaves allocated inside this sandbox.
+          "(allow pseudo-tty)",
+          '(allow file-read* file-write* file-ioctl (literal "/dev/ptmx"))',
+          '(deny file-read* file-write* file-ioctl (regex #"^/dev/ttys[0-9]+$"))',
+          '(allow file-read* file-write* file-ioctl (require-all (regex #"^/dev/ttys[0-9]+$") (extension "com.apple.sandbox.pty")))',
+          `(allow file-read* (literal ${sbplString(auth.token)}))`,
+          // rename checks the link itself, not just its target. Protect ancestor
+          // directory entries too, while leaving other CLI state files writable.
+          ...[auth.token, auth.tokenLink, dirname(auth.tokenLink), dirname(dirname(auth.tokenLink))]
+            .map((path) => `(deny file-write* (literal ${sbplString(path)}))`),
+          ...["/usr/bin/security", "/bin/launchctl", "/usr/bin/open"].flatMap((path) => [
+            `(deny process-exec (literal ${sbplString(path)}))`,
+            `(deny file-read-data (literal ${sbplString(path)}))`,
+          ]),
+        ]
+      : []),
   ].join("\n");
 }
 
