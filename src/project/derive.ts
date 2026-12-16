@@ -10,6 +10,7 @@ import {
 } from "./thread-state.ts";
 import { isNotice } from "./message-source.ts";
 import { independentReview, independentReviewLabel } from "./independent-review.ts";
+import { pendingRetry, verifyConfig, verifyKey, verifyOf, verifyWaitOf } from "./verify.ts";
 import { queueIndex } from "./queue-state.ts";
 import {
   approvedDelivery,
@@ -22,8 +23,8 @@ import { createHash } from "node:crypto";
 import { filesOf } from "./files.ts";
 import { directTaintReason, directTaints } from "./taint-basis.ts";
 import type { SessionRecord } from "../state.ts";
-import { COORD, LEDGER_VERSION } from "./store.ts";
-import type { AutonomyPolicy } from "./store.ts";
+import { autoAuthorized, COORD, LEDGER_VERSION, policyOf } from "./store.ts";
+import type { AutonomyPolicy, ProjectConfig, VerifyConfig } from "./store.ts";
 import type {
   Card,
   Decision,
@@ -824,15 +825,81 @@ export function deliveryAutomation(
   return { state: "waiting" };
 }
 
-// A recheck is shown only where the approval itself would be: a ready thread the person
-// approves (manual policy, a hold, or a gate). The hub takes the rest in by itself.
-export function awaitsRecheck(view: ThreadView, policy: AutonomyPolicy, gate: unknown) {
+type DecisionPolicy = AutonomyPolicy & { authorized?: boolean; verify?: VerifyConfig | null };
+
+export function decisionPolicy(config: ProjectConfig, events: Event[]) {
+  return {
+    ...policyOf(config),
+    authorized: autoAuthorized(config, events),
+    verify: verifyConfig(config),
+  };
+}
+
+// A gate can outlive a check. Hide only waits the hub can clear on its own.
+// Unknown reasons stay visible, including when the producer changes its wording.
+const automaticWaits = new Set([
+  pendingInputReason,
+  "未回答のカードがあります",
+  "推奨で進めたカードが未確認です",
+  "スレッドの作業完了を待っています",
+  "納品案が変わりました",
+  "verify を実行中です",
+  "最新コミットの verify が通過していません",
+]);
+
+function approvalReason(view: ThreadView, policy: DecisionPolicy, gate?: Record<string, unknown>) {
+  if (view.deliveryHold) return holdLabel(view.deliveryHold);
+  if (policy.delivery.mode === "manual") return view.delivery?.next;
+  if (policy.authorized === false)
+    return "端末または passkey による自動取り込みの設定承認が必要です";
+  if (view.rejected || view.directTainted) return automaticBlock(view);
+  if (!gate) return;
+  const reason = String(gate.reason);
+  if (automaticWaits.has(reason)) return;
+  if (policy.verify?.screenshot && reason === "UI 変更のラスタ画像がスレッドの棚にありません")
+    return;
+  return reason;
+}
+
+// A failed check cannot be approved. Show a stop so holdUnprepared doesn't
+// fold it into the count of approvals that will eventually become ready.
+function automaticCheckFailure(events: Event[], view: ThreadView, policy: DecisionPolicy) {
+  const { thread, delivery } = view;
+  if (
+    policy.delivery.mode !== "auto" ||
+    policy.authorized === false ||
+    !policy.verify ||
+    view.deliveryHold ||
+    view.directTainted ||
+    view.state !== "review_ready" ||
+    delivery?.stage !== "review" ||
+    !delivery.head
+  )
+    return;
+  const check = verifyOf(events, thread);
+  if (check?.state !== "failed" || check.commit !== delivery.head) return;
+  const key = verifyKey(policy.verify);
+  const started = events.findLast((e) => e.kind === "verify.started" && e.about === thread);
+  if (
+    started?.commandKey !== key ||
+    pendingRetry(events, thread, delivery.head, key) ||
+    verifyWaitOf(events, thread)
+  )
+    return;
+  return "ホスト検査に失敗しました" + (check.reason ? "（" + check.reason + "）" : "");
+}
+
+export function awaitsRecheck(
+  view: ThreadView,
+  policy: DecisionPolicy,
+  gate?: Record<string, unknown>,
+) {
   const { delivery } = view;
   return (
     !!delivery?.recheck &&
     delivery.stage === "review" &&
     view.state === "review_ready" &&
-    (policy.delivery.mode === "manual" || !!view.deliveryHold || !!gate)
+    !!approvalReason(view, policy, gate)
   );
 }
 
@@ -840,7 +907,7 @@ const IMAGE = /\.(?:png|jpe?g|webp|gif)$/i;
 export function decisionsOf(
   events: Event[],
   views: ThreadView[],
-  policy: AutonomyPolicy,
+  policy: DecisionPolicy,
   ssh: { operations: string[]; command: string } | null = null,
   pending: PendingReason = pendingSummary,
 ): DecisionsResponse {
@@ -854,10 +921,12 @@ export function decisionsOf(
         items.push({ id: card.card, kind: "ask", thread, title, reason: card.question, card });
     if (ssh?.operations.includes(thread)) continue;
     const gate = deliveryGate(events, thread, view.undelivered.length > 0);
+    const failure = automaticCheckFailure(events, view, policy);
+    const approval = delivery?.stage === "review" ? approvalReason(view, policy, gate) : undefined;
     if (
       delivery &&
       (["stopped", "cleanup", "legacy"].includes(delivery.stage) ||
-        (delivery.stage === "review" && delivery.reason) ||
+        (delivery.stage === "review" && (delivery.reason || failure)) ||
         (delivery.stage === "checks" &&
           /changes_requested|review_required|\((?:fail|cancel)\)/i.test(delivery.reason ?? "")))
     ) {
@@ -866,7 +935,7 @@ export function decisionsOf(
         id: "stop:" + thread,
         thread,
         title,
-        reason: describeReason(view, delivery.reason ?? delivery.next, pending),
+        reason: describeReason(view, delivery.reason ?? failure ?? delivery.next, pending),
         stage: delivery.stage,
       });
     } else if (
@@ -874,19 +943,11 @@ export function decisionsOf(
       (delivery.stage === "conflict" ||
         (delivery.review &&
           (delivery.stage === "integrated" ||
-            (delivery.stage === "review" &&
-              view.state === "review_ready" &&
-              (policy.delivery.mode === "manual" || view.deliveryHold || gate)))))
+            (delivery.stage === "review" && view.state === "review_ready" && approval))))
     ) {
       // Shown, not enforced: the person may still approve held work nobody else has checked.
       const review = independentReview(events, view);
-      const base = describeReason(
-        view,
-        delivery.reason ??
-          (view.deliveryHold && automaticBlock(view)) ??
-          (policy.delivery.mode === "auto" && gate ? String(gate.reason) : delivery.next),
-        pending,
-      );
+      const base = describeReason(view, delivery.reason ?? approval ?? delivery.next, pending);
       const reason =
         review && (review.state === "missing" || review.state === "requested")
           ? base + "　" + independentReviewLabel(review)
