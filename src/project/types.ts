@@ -336,6 +336,11 @@ export type Resolution = {
   head: string;
   beforeImage?: string;
   afterImage?: string;
+  // The reviewer's own words, shown as data: authority and external changes in separate boxes.
+  gained?: string;
+  lost?: string;
+  sources?: string;
+  used?: string;
 };
 
 export type Decision =

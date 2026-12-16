@@ -247,6 +247,12 @@ export function assessment(
     after: String(reviewed?.after ?? head.slice(0, 12)),
     unchanged: String(reviewed?.unchanged ?? "未確認"),
     opinion: reviewed ? reviewed.thread + "　" + reviewed.opinion : "独立した点検結果がありません",
+    ...Object.fromEntries(
+      (["gained", "lost", "sources", "used"] as const).flatMap((key) => {
+        const text: unknown = reviewed?.[key];
+        return typeof text === "string" ? [[key, text]] : [];
+      }),
+    ),
     ...(beforeImage && { beforeImage }),
     ...(afterImage && { afterImage }),
     diff:

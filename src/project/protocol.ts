@@ -107,6 +107,11 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       unchanged: { type: "text", min: 1, max: 300 },
       opinion: { type: "text", min: 1, max: 300 },
       focus: { type: "text", min: 1, max: 400, optional: true },
+      // authority: what becomes possible and what no longer is; external: sources and their use.
+      gained: { type: "text", min: 1, max: 300, optional: true },
+      lost: { type: "text", min: 1, max: 300, optional: true },
+      sources: { type: "text", min: 1, max: 300, optional: true },
+      used: { type: "text", min: 1, max: 300, optional: true },
     },
   },
   post: { roles: ["thread"], fields: { text: { type: "text", min: 1, max: 8000, newline: true } } },
@@ -287,8 +292,11 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
   },
   "resolution.check": (value) => {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(value.head))) return "bad head";
-    if (["authority", "external", "unknown"].includes(String(value.result)) && !value.focus)
-      return "missing focus";
+    if (value.result === "authority" && (!value.gained || !value.lost))
+      return "missing gained or lost";
+    if (value.result === "external" && (!value.sources || !value.used))
+      return "missing sources or used";
+    if (value.result === "unknown" && !value.focus) return "missing focus";
     return null;
   },
   "thread.reviewed": ({ head, checks }) => {

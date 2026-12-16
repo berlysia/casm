@@ -25,6 +25,7 @@ function card(
   unchanged: string,
   opinion: string,
   focus = "",
+  scope: Pick<Resolution, "gained" | "lost" | "sources" | "used"> = {},
 ): Decision {
   return {
     kind: "delivery",
@@ -44,6 +45,7 @@ function card(
       head: "b".repeat(40),
       from: "a".repeat(40),
       diff: "- " + before + "\n+ " + after,
+      ...scope,
       ...(reason === "appearance" && { beforeImage, afterImage }),
     },
   };
@@ -112,7 +114,11 @@ const items: Decision[] = [
     "編集者も作成できます。",
     "リンクを無効にできるのは管理者だけです。",
     "編集者が管理者の確認を経ずに共有できます。",
-    "新しくできること　編集者による共有\nできなくなること　なし",
+    "編集者が作ったリンクも、管理者の確認なしで公開してよいですか？",
+    {
+      gained: "編集者が共有リンクを作り、外部の人に渡せます。",
+      lost: "なし。管理者の操作はすべて残ります。",
+    },
   ),
   card(
     "t-5e6f7081",
@@ -123,7 +129,11 @@ const items: Decision[] = [
     "例　2026-12-16",
     "どちらの形式でも入力できます。",
     "変更は入力例だけです。日付を保存する処理には影響しません。",
-    "読んだ資料　日付ライブラリの公式ガイド「日付の形式」\n使った箇所　設定画面の入力欄に添える例",
+    "公式ガイドの表記に合わせた入力例で進めますか？",
+    {
+      sources: "日付ライブラリの公式ガイド「日付の形式」",
+      used: "設定画面の入力欄に添える例だけです。",
+    },
   ),
   card(
     "t-6f708192",
@@ -135,6 +145,18 @@ const items: Decision[] = [
     "オンラインでは一度だけ送信します。",
     "通信が切れる状況を再現できず、重複送信の可能性が残ります。",
     "重複送信の可能性が残ったまま、この変更を入れますか？",
+  ),
+  // The hub judged the lines sensitive although the reviewer reported no change.
+  card(
+    "t-708192a3",
+    "古い下書きの整理",
+    "authority",
+    "衝突を解いた後の動きを確認してください",
+    "30 日後に一覧から隠します。",
+    "30 日後に一覧から隠します。",
+    "下書きの保存先は同じです。",
+    "衝突の両側を残しました。",
+    "承認・権限・削除・外部送信に関わる可能性があります",
   ),
 ];
 
@@ -157,7 +179,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       try {
         const coord = thread("coord", "調整役", "idle");
         const service = { running: true, generation: "a", gitHead: null, updateAvailable: false };
-        const counts = { ask: 1, delivery: 5, stop: 0, total: 6, rechecking: 0 };
+        const counts = { ask: 1, delivery: 6, stop: 0, total: 7, rechecking: 0 };
         await serveWorkspace(
           page,
           {
@@ -210,6 +232,22 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
               await page.mouse.move(0, 0);
             }
             await expect(panel.locator("details")).not.toHaveAttribute("open", "");
+            const reason = item.kind === "delivery" ? item.resolution?.reason : undefined;
+            const scope =
+              reason === "authority"
+                ? ["権限や操作の変化", "新しくできること", "できなくなること"]
+                : reason === "external"
+                  ? ["外部参照の内容", "読んだ資料", "使った箇所"]
+                  : undefined;
+            await expect(panel.locator(".resolution-scope")).toHaveCount(scope ? 1 : 0);
+            if (scope) {
+              const group = panel.getByRole("group", { name: scope[0] });
+              await expect(group.locator("strong")).toHaveText(scope.slice(1));
+              const told =
+                item.kind === "delivery" &&
+                [item.resolution?.gained, item.resolution?.sources].some(Boolean);
+              await expect(group.locator(".resolution-missing")).toHaveCount(told ? 0 : 2);
+            }
             if (i >= 3) {
               const background = await panel
                 .locator("button")

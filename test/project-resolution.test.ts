@@ -399,3 +399,109 @@ test("independent comparisons require a full head and a specific question for un
   assert.equal(typeof check({ ...data, focus: undefined }, "thread"), "string");
   assert.equal(typeof check(data, "coordinator"), "string");
 });
+
+test("authority and external comparisons name each side in its own field", () => {
+  const data = {
+    kind: "resolution.check",
+    about: "t-12345678",
+    head: "a".repeat(40),
+    summary: "変更",
+    before: "前",
+    after: "今",
+    unchanged: "同じ",
+    opinion: "比較した",
+  };
+  const authority = { ...data, result: "authority", gained: "共有できる", lost: "なし" };
+  const external = { ...data, result: "external", sources: "公式ガイド", used: "入力例" };
+  assert.deepEqual(check(authority, "thread"), authority);
+  assert.deepEqual(check(external, "thread"), external);
+  assert.match(String(check({ ...authority, lost: undefined }, "thread")), /gained or lost/);
+  assert.match(String(check({ ...external, used: undefined }, "thread")), /sources or used/);
+  assert.equal(typeof check({ ...authority, gained: "x".repeat(301) }, "thread"), "string");
+});
+
+test("the reviewer's authority and source accounts reach the card as separate data", (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const run = (...args: string[]) => git(box.repo, ...args);
+  const start = run("rev-parse", "HEAD");
+  const commit = (text: string, ...parents: string[]) => {
+    writeFileSync(join(box.repo, "work.ts"), text);
+    run("add", "work.ts");
+    return run(
+      "commit-tree",
+      run("write-tree"),
+      ...parents.flatMap((p) => ["-p", p]),
+      "-m",
+      "test",
+    );
+  };
+  const thread = "t-00000001";
+  const reviewer = "t-00000002";
+  const event = { v: 1, at: "", thread, origin: "hub" } as const;
+  const base = commit("update();\n", start);
+  const first = commit("fs.rmSync(path);\n", start);
+  const head = commit("fs.rmSync(path);\nupdate();\n", first, base);
+  const judge = (fields: Record<string, string>) =>
+    assessment(
+      [
+        {
+          ...event,
+          seq: 1,
+          kind: "delivery.approved",
+          origin: "human",
+          plan: { repo: box.repo, head: first },
+        },
+        { ...event, seq: 2, kind: "delivery.progress", stage: "conflict", approval: 1, base },
+        {
+          ...event,
+          seq: 3,
+          kind: "thread.requested",
+          thread: "coord",
+          origin: "agent",
+          workKind: "review",
+          after: [thread],
+        },
+        { ...event, seq: 4, kind: "thread.created", thread: reviewer, requestSeq: 3 },
+        {
+          ...event,
+          seq: 5,
+          kind: "resolution.check",
+          origin: "agent",
+          thread: reviewer,
+          about: thread,
+          head,
+          opinion: "比較した",
+          ...fields,
+        },
+        {
+          ...event,
+          seq: 6,
+          kind: "report",
+          thread: "coord",
+          about: reviewer,
+          state: "review_ready",
+        },
+      ],
+      thread,
+      head,
+      process.env,
+    );
+  const told = judge({
+    result: "authority",
+    gained: "削除できる",
+    lost: "なし",
+    sources: "手引き",
+  });
+  assert.equal(told?.reason, "authority");
+  assert.equal(told?.gained, "削除できる");
+  assert.equal(told?.lost, "なし");
+  assert.equal(told?.sources, "手引き");
+  assert.equal(told?.used, undefined);
+  assert.equal(told?.opinion, reviewer + "　比較した");
+  // The hub can call a change sensitive on its own; the card then has no account to show.
+  const silent = judge({ result: "same" });
+  assert.equal(silent?.reason, "authority");
+  assert.equal(silent?.gained, undefined);
+  assert.equal(silent?.lost, undefined);
+});
