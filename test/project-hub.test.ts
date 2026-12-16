@@ -249,7 +249,9 @@ test("repeated coordinator rejections alone cannot drive a wake loop or strand l
     await settle(box.dir);
     return woke;
   };
-  box.setResult(line({ kind: "state", state: "review_ready" }));
+  // Answer the person each turn so only the rejected state line can ask for another wake.
+  const replied = line({ kind: "reply", text: "了解" });
+  box.setResult(replied + "\n" + line({ kind: "state", state: "review_ready" }));
   say(box.dir, "demo", "開始", {}, human, false);
   assert.equal(await cycle(), 1);
   assert.equal(await cycle(), 1);
@@ -273,7 +275,7 @@ test("repeated coordinator rejections alone cannot drive a wake loop or strand l
   ).coordinator.block;
   assert.equal(block?.action, "send_to_resume");
   assert.match(block!.summary, /同じ理由/);
-  box.setResult("ok");
+  box.setResult(replied);
   say(box.dir, "demo", "別の依頼", {}, human, false);
   assert.equal(await cycle(), 1);
   assert.match(prompts(box).at(-1)!, /別の依頼/);

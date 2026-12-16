@@ -244,6 +244,8 @@ for (const hold of ["before", "after"])
       const msg = say(box.dir, "demo", "新しい優先事項", {}, human, false, { interrupt: true });
       assert.equal(msg.interrupt, true);
       assert.equal(readEvents(box.dir, "demo").at(-1)!.casmId, first);
+      // The replayed turn answers the person, so a further wake could only come from the replay.
+      box.setResult('@casm {"kind":"reply","text":"了解"}');
       assert.equal(await sweep(box.dir, box.env, "demo", hubOnce), 1);
       await settle(box.dir);
       const events = readEvents(box.dir, "demo");
