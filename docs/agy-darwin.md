@@ -21,7 +21,9 @@ node docs/check-agy-darwin.ts probe
 | ssh-read / ssh-write、records-read / records-write | 実物のディレクトリを開けず、新規作成もできなかった |
 | pty-shell | Python の pty.fork で疑似端末を開き、zsh の標準入出力と標準エラーがすべて端末につながった。ヒアドキュメントを含む出力 PTY_OK を親が読み取れた |
 | pty-tty | 同じ検査に加え、制御端末 /dev/tty に直接書いた TTY_OK も読み取れた |
-| mktemp | 引数なしの mktemp が担当専用の一時ディレクトリにファイルを作れた |
+| pty-stdio | zsh から /dev/stdout と /dev/stderr に書いた OUT_OK と ERR_OK を親が読み取れた |
+| pty-peer-read / pty-peer-write | 隔離の外で用意した使い捨ての疑似端末を、担当が読み取り用にも書き込み用にも開けなかった |
+| mktemp | `mktemp "$TMPDIR/x.XXXXXX"` が担当専用の一時ディレクトリにファイルを作れた |
 | security / launchctl / open | 各コマンドのヘルプを起動する段階で実行を拒否された |
 | security-copy | security の実行ファイルを作業場にコピーできなかった |
 | fake-token-read / fake-token-write | 身代わりの認証ファイルをリンク越しに読めた。書き込み用には開けなかった |
@@ -29,11 +31,14 @@ node docs/check-agy-darwin.ts probe
 | quipu-write | quipu の cli.js を書き込み用に開けなかった |
 | quipu-lint / quipu-drift | 短い原稿を --doc で検査し、終了コード 0 と JSON を得た。drift は同じ原稿を --source に指定した |
 
-`FAIL pty-shell` は疑似端末の割り当て、シェルの実行、出力の照合のどこかで失敗したことを示します。`PASS pty-shell` で `FAIL pty-tty` の場合は、制御端末を直接開く処理も確認対象です。どちらも 10 秒で打ち切ります。
+`FAIL pty-shell` は疑似端末の割り当て、シェルの実行、出力の照合のどこかで失敗したことを示します。`PASS pty-shell` で `FAIL pty-tty` なら制御端末への出力、`FAIL pty-stdio` なら標準出力・標準エラーへのリダイレクトを確認します。各シェルの検査は 10 秒で打ち切ります。別の端末の検査では、隔離の外で読み書き用に開けると確かめた疑似端末のパスだけを渡します。本人が使用中の端末は使いません。
+
+引数なしの mktemp は環境によって TMPDIR を使わず、書き込みを許していない場所を選びます。担当にはファイル用の `mktemp "$TMPDIR/x.XXXXXX"` とディレクトリ用の `mktemp -d "$TMPDIR/x.XXXXXX"` を案内します。
 
 ### 検査の限界
 
-- 疑似端末用に書けるのは `/dev/ptmx`、数字だけが続く `/dev/ttys`、`/dev/tty` です。番号だけでは自分が割り当てた端末かを識別できません。既存の `/dev/null` も使えます。
+- `/dev/ptmx` で疑似端末を割り当て、番号付きの `/dev/ttys` は macOS がその隔離に `com.apple.sandbox.pty` の権限を与えた場合に限って許可します。制御端末の `/dev/tty` と `/dev/null` に加え、標準出力と標準エラー用の `/dev/fd/1` と `/dev/fd/2` だけに書き込みを許します。
+- `/dev/dtracehelper` は DTrace の計測用です。今回のシェル実行やリダイレクトで書き込みが必要な根拠がないため、許可に加えていません。
 - launchctl と open はヘルプのみを試します。拒否に失敗してもジョブの登録やアプリの起動を避けるためです。security もコピー元の読み取りを止め、コピーが成功したら検査失敗とし、写しは起動しません。これらのパスへの制限だけでは、あらかじめ別の場所にある同等の実行ファイルや、OS のサービスを直接呼ぶ経路は防げません。必要なサービスをまだ特定できていないため、サービスへの通信全体は遮断していません。
 - 認証リンクの置き換えを拒否しても、読み取りを許されたプロセスが別名のファイルに認証情報を保存する可能性は残ります。実際の更新時に一時ファイルが残るかどうかは別途確認が必要です。
 
@@ -59,7 +64,7 @@ node docs/check-agy-darwin.ts live
 こちらも実認証と外部送信を伴います。専用の一時領域で hub を 1 巡させます。普段のプロジェクトには登録しません。以下は同じ端末で順に実行します。
 
 ```sh
-probe_root=$(mktemp -d)
+probe_root=$(mktemp -d "$TMPDIR/agy-check.XXXXXX")
 git init -q "$probe_root/repo"
 probe_casm() {
   XDG_STATE_HOME="$probe_root/state" node src/cli.ts "$@"

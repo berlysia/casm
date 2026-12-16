@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readlinkSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ptyProbe } from "../docs/agy-pty.ts";
+import { ptyProbe, withPeerPty } from "../docs/agy-pty.ts";
 import { agy } from "../src/adapters/agy.ts";
 import { prepareDarwinAgy } from "../src/agy-darwin.ts";
 import { writeConfined } from "../src/proc.ts";
@@ -66,7 +66,17 @@ test("darwin agy keeps the gate closed and isolates HOME, temp, OAuth and quipu 
   }
   assert(profile.includes('(literal "/dev/ptmx")'));
   assert(profile.includes('(literal "/dev/tty")'));
-  assert(profile.includes('(regex #"^/dev/ttys[0-9]+$")'));
+  assert(profile.includes('(literal "/dev/fd/1") (literal "/dev/fd/2")'));
+  assert(!profile.includes("/dev/dtracehelper"));
+  assert(profile.includes("(allow pseudo-tty)"));
+  const slave = '(regex #"^/dev/ttys[0-9]+$")';
+  assert.deepEqual(
+    profile.split("\n").filter((line) => line.includes("/dev/ttys")),
+    [
+      `(deny file-read* file-write* file-ioctl ${slave})`,
+      `(allow file-read* file-write* file-ioctl (require-all ${slave} (extension "com.apple.sandbox.pty")))`,
+    ],
+  );
   assert(!profile.includes('(subpath "/dev")'));
   const cli = join(home, ".gemini", "antigravity-cli");
   for (const path of [join(home, ".gemini"), cli, join(cli, "antigravity-oauth-token-unified")]) {
@@ -180,6 +190,7 @@ test("worker wraps initial and resumed agy writes and keeps hidden targets behin
     assert.equal(args[2], "agy");
     assert.equal(args.includes("--conversation"), resume);
     assert.match(args.at(-1), /BypassSandbox: true/);
+    assert(args.at(-1).includes('mktemp "$TMPDIR/x.XXXXXX"'));
     const lines: string[] = args[1].split("\n");
     const deny = lines.findIndex((line) => line.startsWith("(deny file-read* "));
     assert(deny >= 0);
@@ -206,9 +217,17 @@ test("PTY probe reads zsh output and mktemp uses private temp storage", (t) => {
   const result = spawnSync("/usr/bin/python3", ["-I", "-B", "-c", ptyProbe], options);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), "PTY_OK");
-  const temp = spawnSync("/bin/zsh", ["-fc", "/usr/bin/mktemp"], options);
+  const temp = spawnSync("/bin/zsh", ["-fc", '/usr/bin/mktemp "$TMPDIR/x.XXXXXX"'], options);
   assert.equal(temp.status, 0, temp.stderr);
-  assert(temp.stdout.startsWith(box.root + "/"));
+  assert(temp.stdout.startsWith(join(box.root, "x.")));
+  assert(statSync(temp.stdout.trim()).isFile());
+  const peer = spawnSync(
+    "/usr/bin/python3",
+    ["-I", "-B", "-c", withPeerPty, process.execPath, "-e", "console.log(process.argv[1])"],
+    options,
+  );
+  assert.equal(peer.status, 0, peer.stderr);
+  assert.match(peer.stdout.trim(), /^\/dev\/ttys[0-9]+$/);
 });
 
 test("Seatbelt rejects replacing the OAuth link while regular state stays writable", (t) => {

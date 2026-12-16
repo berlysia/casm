@@ -6,7 +6,8 @@ import { ensurePrivateSubdir, failure } from "./state.ts";
 
 // Repeat on resume too. Only the inner sandbox is skipped. The outer profile covers descendants.
 export const AGY_DARWIN_COMMANDS =
-  "macOS では casm がプロセス全体を隔離しています。run_command は毎回 BypassSandbox: true を指定してください。";
+  "macOS では casm がプロセス全体を隔離しています。run_command は毎回 BypassSandbox: true を指定してください。" +
+  '一時ファイルは mktemp "$TMPDIR/x.XXXXXX"、一時ディレクトリは mktemp -d "$TMPDIR/x.XXXXXX" で作ってください。';
 
 // Never overwrite or follow a worker-supplied path when preparing a later turn.
 function link(source: string, target: string): void {

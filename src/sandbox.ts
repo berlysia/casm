@@ -166,10 +166,8 @@ export function seatbeltProfile(plan: SandboxPlan): string {
     "(version 1)",
     "(allow default)",
     "(deny file-write*)",
-    // Reads and pseudo-tty operations already inherit allow default. A PTY needs
-    // its master, numbered slave and the controlling terminal for shell redirection.
     auth
-      ? '(allow file-write* (literal "/dev/null") (literal "/dev/ptmx") (regex #"^/dev/ttys[0-9]+$") (literal "/dev/tty"))'
+      ? '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/fd/1") (literal "/dev/fd/2"))'
       : `(allow file-write* ${["/dev", "/private/tmp", "/private/var/folders"]
           .map((path) => `(subpath ${sbplString(path)})`)
           .join(" ")})`,
@@ -180,6 +178,12 @@ export function seatbeltProfile(plan: SandboxPlan): string {
       .join(" ")})`,
     ...(auth
       ? [
+          // Unlike application.sb we allow reads by default, so deny peer PTYs
+          // before granting access to slaves allocated inside this sandbox.
+          "(allow pseudo-tty)",
+          '(allow file-read* file-write* file-ioctl (literal "/dev/ptmx"))',
+          '(deny file-read* file-write* file-ioctl (regex #"^/dev/ttys[0-9]+$"))',
+          '(allow file-read* file-write* file-ioctl (require-all (regex #"^/dev/ttys[0-9]+$") (extension "com.apple.sandbox.pty")))',
           `(allow file-read* (literal ${sbplString(auth.token)}))`,
           // rename checks the link itself, not just its target. Protect ancestor
           // directory entries too, while leaving other CLI state files writable.

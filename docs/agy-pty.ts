@@ -10,6 +10,9 @@ OK
 EOF
 if [[ $1 == tty ]]; then
     printf TTY_OK > /dev/tty || exit 2
+elif [[ $1 == stdio ]]; then
+    printf 'OUT_OK ' > /dev/stdout || exit 3
+    printf ERR_OK > /dev/stderr || exit 4
 fi
 """
 pid, master = pty.fork()
@@ -30,7 +33,23 @@ try:
 finally:
     os.close(master)
     _, status = os.waitpid(pid, 0)
-if status != 0 or output.split() != [b"PTY_OK"] + ([b"TTY_OK"] if sys.argv[1:] else []):
+extra = {"tty": [b"TTY_OK"], "stdio": [b"OUT_OK", b"ERR_OK"]}.get(sys.argv[-1], [])
+if status != 0 or output.split() != [b"PTY_OK"] + extra:
     sys.exit("unexpected shell status or PTY output")
 print("PTY_OK")
+`;
+
+// Keep a disposable PTY open outside Seatbelt. Only its pathname reaches the
+// sandbox, never its descriptors or the name of an actual user's terminal.
+export const withPeerPty = String.raw`
+import os, subprocess, sys
+master, slave = os.openpty()
+try:
+    path = os.ttyname(slave)
+    for flags in (os.O_RDONLY, os.O_WRONLY):
+        os.close(os.open(path, flags | os.O_NOCTTY | os.O_NONBLOCK))
+    sys.exit(subprocess.call([*sys.argv[1:], path], close_fds=True, timeout=120))
+finally:
+    os.close(slave)
+    os.close(master)
 `;

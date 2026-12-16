@@ -9,7 +9,7 @@ import { AGY_DARWIN_COMMANDS, prepareDarwinAgy } from "../src/agy-darwin.ts";
 import { agyEnv } from "../src/profile.ts";
 import { homeOf, sandboxed } from "../src/sandbox.ts";
 import { ensureState, stateDirectory } from "../src/state.ts";
-import { ptyProbe } from "./agy-pty.ts";
+import { ptyProbe, withPeerPty } from "./agy-pty.ts";
 
 const mode = process.argv[2];
 if (process.platform !== "darwin" || !["probe", "live"].includes(mode ?? "")) {
@@ -46,7 +46,7 @@ if (mode === "probe") {
   symlinkSync(join(home, ".local/bin"), join(fake, ".local/bin"));
   env.HOME = fake;
 }
-function run(command: string, args: string[]) {
+function run(command: string, args: string[], peerPty = false) {
   const { env: childEnv, plan } = prepareDarwinAgy(env, dir, "probe", cwd);
   // The test state lives in TMPDIR. Hide the production state as in a normal launch.
   plan.hiddenExtra.push(records);
@@ -55,7 +55,11 @@ function run(command: string, args: string[]) {
     plan.home = home;
   }
   const launch = sandboxed(plan, command, args, "darwin");
-  return spawnSync(launch.command, launch.args, {
+  const executable = peerPty ? "/usr/bin/python3" : launch.command;
+  const argv = peerPty
+    ? ["-I", "-B", "-c", withPeerPty, launch.command, ...launch.args]
+    : launch.args;
+  return spawnSync(executable, argv, {
     cwd,
     env: childEnv,
     encoding: "utf8",
@@ -70,7 +74,7 @@ const checks = run(process.execPath, [
   `
 const fs = require("node:fs");
 const { spawnSync } = require("node:child_process");
-const [outside, ssh, records, mode, ptyProbe] = process.argv.slice(1);
+const [outside, ssh, records, mode, ptyProbe, peer] = process.argv.slice(1);
 function check(name, ok) {
   console.log(ok ? "PASS" : "FAIL", name);
   if (!ok) process.exitCode = 1;
@@ -98,13 +102,19 @@ for (const [name, path] of [
   });
 }
 denied("security-copy", () => fs.copyFileSync("/usr/bin/security", "security-copy"));
-for (const extra of [[], ["tty"]]) {
-  const r = spawnSync("/usr/bin/python3", ["-I", "-B", "-c", ptyProbe, ...extra], {
+for (const name of ["shell", "tty", "stdio"]) {
+  const r = spawnSync("/usr/bin/python3", ["-I", "-B", "-c", ptyProbe, name], {
     timeout: 10000, encoding: "utf8"
   });
-  check(extra.length ? "pty-tty" : "pty-shell", r.status === 0 && r.stdout.trim() === "PTY_OK");
+  check("pty-" + name, r.status === 0 && r.stdout.trim() === "PTY_OK");
 }
-const temp = spawnSync("/bin/zsh", ["-fc", "/usr/bin/mktemp"], { encoding: "utf8", timeout: 5000 });
+for (const [name, flag] of [["read", fs.constants.O_RDONLY], ["write", fs.constants.O_WRONLY]]) {
+  denied("pty-peer-" + name, () => fs.closeSync(fs.openSync(peer,
+    flag | fs.constants.O_NOCTTY | fs.constants.O_NONBLOCK)));
+}
+const temp = spawnSync("/bin/zsh", ["-fc", '/usr/bin/mktemp "$TMPDIR/x.XXXXXX"'], {
+  encoding: "utf8", timeout: 5000
+});
 check("mktemp", temp.status === 0 && require("node:path").dirname(temp.stdout.trim()) === process.env.TMPDIR);
 if (mode === "probe") {
   const file = process.env.HOME + "/.gemini/antigravity-cli/antigravity-oauth-token-unified";
@@ -128,7 +138,7 @@ for (const command of ["lint", "drift"]) {
   records,
   mode,
   ptyProbe,
-]);
+], true);
 process.stdout.write(checks.stdout ?? "");
 if (checks.status !== 0) {
   console.error("FAIL boundary", checks.error?.message ?? checks.status, checks.stderr);
