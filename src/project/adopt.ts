@@ -48,7 +48,7 @@ export function inspectCandidate(
   start: string,
   base: string,
   env: NodeJS.ProcessEnv,
-): void {
+) {
   const { repo, head } = plan;
   if (!Number(git(repo, ["rev-list", "--count", start + ".." + head], env)))
     throw failure(4, "作業枝にコミットがありません");
@@ -61,7 +61,7 @@ export function inspectCandidate(
   if (protectedPath) throw failure(4, "保護パスを変更しています: " + protectedPath);
   if (missingUiImage(dir, project, thread, events, paths))
     throw failure(4, "UI 変更のラスタ画像がスレッドの棚にありません");
-  if (mergeConflicts(repo, fork, base, head, env)) throw failure(4, "既定の枝との衝突があります");
+  return mergeConflicts(repo, fork, base, head, env);
 }
 
 export function candidateDiff(
