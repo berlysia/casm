@@ -68,14 +68,14 @@ test("reload drafts carry both composers and reply targets and are consumed on w
     [sub, "スレッドの下書き"],
   ] as const) {
     await pane.getByRole("button", { name: "返信", exact: true }).first().click();
-    await pane.locator("textarea").fill(text);
+    await pane.locator(".composer textarea").fill(text);
   }
   await Promise.all([
     page.waitForEvent("load"),
     page.getByRole("button", { name: "新しい画面を読み込む（静的更新）" }).click(),
   ]);
-  await expect(main.locator("textarea")).toHaveValue("調整役の下書き");
-  await expect(sub.locator("textarea")).toHaveValue("スレッドの下書き");
+  await expect(main.locator(".composer textarea")).toHaveValue("調整役の下書き");
+  await expect(sub.locator(".composer textarea")).toHaveValue("スレッドの下書き");
   await expect(page.getByRole("button", { name: "返信を解除" })).toHaveCount(2);
   expect(await page.evaluate(() => sessionStorage.getItem("casm.reloadDraft.demo"))).toBeNull();
 });
@@ -123,7 +123,7 @@ test("the workspace page has panes, chat bubbles, a working line, undelivered ma
   await expect(main.locator(".msg-left").first()).toBeVisible();
   await expect(page.locator(".pane-list .is-selected")).toHaveCount(1);
   await expect(main.getByRole("button", { name: "スレッドを開く" }).first()).toBeVisible();
-  await main.locator("textarea").fill("未配達の発言");
+  await main.locator(".composer textarea").fill("未配達の発言");
   await main.getByRole("button", { name: "調整役に送る" }).click();
   await expect(main.locator(".msg-right").filter({ hasText: "未配達の発言" })).toContainText(
     "届け待ち",
@@ -268,9 +268,9 @@ test("project actions bind passkeys to the project version or proposal and archi
   await page.goto(workspace);
   await expect(page.getByText("接続中", { exact: true })).toBeVisible();
   archiveProject(dir, "demo", { assurance: "tty" });
-  await expect(page.locator(".pane-main textarea")).toBeDisabled();
+  await expect(page.locator(".pane-main .composer textarea")).toBeDisabled();
   await page.locator(".pane-main").getByRole("button", { name: "復元", exact: true }).click();
-  await expect(page.locator(".pane-main textarea")).toBeEnabled();
+  await expect(page.locator(".pane-main .composer textarea")).toBeEnabled();
 });
 test("working conversations stream into a disclosure and provide interruption and scoped replies", async ({
   page,
@@ -308,7 +308,7 @@ test("working conversations stream into a disclosure and provide interruption an
   const event = main.locator("[data-seq]").filter({ hasText: "配色案" });
   const seq = Number(await event.getAttribute("data-seq"));
   await event.getByRole("button", { name: "返信" }).click();
-  await main.locator("textarea").fill("割り込み");
+  await main.locator(".composer textarea").fill("割り込み");
   await main.getByRole("button", { name: "割り込んで送る" }).click();
   await expect
     .poll(() => readEvents(windowServer.dir, "demo").at(-1))

@@ -61,7 +61,7 @@ test("both sends are recorded and appear in their respective conversations", asy
     ["スレッドの会話", "スレッド", questions, "青で進めてください"],
   ] as const) {
     const pane = page.getByRole("region", { name: paneName });
-    await pane.getByRole("textbox").fill(text);
+    await pane.getByRole("textbox", { name: `${recipient}への発言`, exact: true }).fill(text);
     await pane.getByRole("button", { name: `${recipient}に送る` }).click();
     await expect
       .poll(() =>
