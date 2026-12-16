@@ -8,7 +8,7 @@ import type { Browser } from "@playwright/test";
 import { spawnSync } from "node:child_process";
 import { FILE_BYTES } from "../../src/project/files.ts";
 
-export type Sheet = { name: string; png: Buffer; changed: boolean };
+export type Sheet = { name: string; png: Buffer; changed: boolean; standIn?: boolean };
 export type Picture = { png: Buffer; shown: string[]; left: string[]; unchanged: string[] };
 export type Plan = { shown: Sheet[]; left: Sheet[]; unchanged: Sheet[] };
 
@@ -47,34 +47,71 @@ export function planSheets(
   return { shown, left, unchanged: sheets.filter((one) => !one.changed) };
 }
 
+// The scene shown for a branch that changes the screens without changing any scene file, such
+// as a change to the shared look. A branch that changes a screen should add or change the scene
+// that shows it; this one only keeps such a branch from showing no picture at all.
+export const STAND_IN_SCENE = "conversation-clarity-scenes.ts";
+const SCREEN_DIRS = ["src/project/web/client/", "src/project/web/static/"];
+
+export type SceneChoice = { changed: Set<string>; standIn?: string };
+
 // Scene files that differ from the default branch, in the worktree or in commits not yet on it.
-// The newest merge base among the known default refs is used, because a local main can lag
-// behind the branch's last sync. Without any such ref, no scene counts as changed.
-export function changedScenes(cwd: string, names: string[]): Set<string> {
-  const run = (args: string[]) => {
-    const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+// The hub's approved checks run in a fresh clone whose refs name the branch itself, so the hub
+// passes the commit to compare with in CASM_VERIFY_BASE, or the repository whose refs know the
+// default branch in CASM_VERIFY_REFS. Otherwise the newest merge base among the known default
+// refs is used, because a local main can lag behind the branch's last sync. Without any such
+// ref, no scene counts as changed.
+export function changedScenes(
+  cwd: string,
+  names: string[],
+  env: NodeJS.ProcessEnv = process.env,
+): SceneChoice {
+  const run = (args: string[], at = cwd) => {
+    const result = spawnSync("git", args, { cwd: at, encoding: "utf8" });
     return result.status === 0 ? result.stdout.trim() : undefined;
   };
-  const top = run(["rev-parse", "--show-toplevel"]);
-  if (!top) return new Set();
+  const prefix = run(["rev-parse", "--show-prefix"]);
+  if (prefix === undefined) return { changed: new Set() };
+  const base = env.CASM_VERIFY_BASE || newestBase(run, env.CASM_VERIFY_REFS || cwd);
+  if (!base) return { changed: new Set() };
+  const lines = (out: string | undefined) => (out ?? "").split("\n").filter(Boolean);
+  const paths = [
+    ...lines(run(["diff", "--name-only", base, "--", ":/"])),
+    ...lines(run(["ls-files", "--others", "--exclude-standard", "--full-name", "--", ":/"])),
+  ];
+  return chooseScenes(paths, prefix, names);
+}
+
+function newestBase(
+  run: (args: string[], at?: string) => string | undefined,
+  refs: string,
+): string | undefined {
+  const head = run(["rev-parse", "--verify", "HEAD^{commit}"]);
+  if (!head) return undefined;
   const bases = new Set<string>();
   for (const ref of ["origin/HEAD", "origin/main", "origin/master", "main", "master"]) {
-    const base = run(["merge-base", "HEAD", ref]);
+    const base = run(["merge-base", head, ref], refs);
     if (base) bases.add(base);
   }
-  const base = [...bases].find((one) =>
+  return [...bases].find((one) =>
     [...bases].every(
-      (other) =>
-        spawnSync("git", ["merge-base", "--is-ancestor", other, one], { cwd }).status === 0,
+      (other) => run(["merge-base", "--is-ancestor", other, one], refs) !== undefined,
     ),
   );
-  if (!base) return new Set();
-  const paths = [
-    ...(run(["diff", "--name-only", "--relative", base, "--", "."]) ?? "").split("\n"),
-    ...(run(["ls-files", "--others", "--exclude-standard", "--", "."]) ?? "").split("\n"),
-  ];
-  const changed = new Set(paths.map((path) => path.split("/").at(-1)));
-  return new Set(names.filter((name) => changed.has(name)));
+}
+
+// The scenes whose files the branch changed, from repository paths and the scenes' folder as a
+// repository prefix. A branch that changed only screen files shows STAND_IN_SCENE instead.
+export function chooseScenes(paths: string[], prefix: string, names: string[]): SceneChoice {
+  const touched = new Set(paths);
+  const changed = new Set(names.filter((name) => touched.has(prefix + name)));
+  if (
+    changed.size === 0 &&
+    names.includes(STAND_IN_SCENE) &&
+    paths.some((path) => SCREEN_DIRS.some((screens) => path.startsWith(screens)))
+  )
+    return { changed: new Set([STAND_IN_SCENE]), standIn: STAND_IN_SCENE };
+  return { changed };
 }
 
 // A heading, the shown sheets one above the other under their file names, then the names of
@@ -106,6 +143,8 @@ export function heading({ shown, left, unchanged }: Plan): string {
   const all = shown.length + left.length + unchanged.length;
   const changed = shown.length + left.length;
   if (changed === 0) return `この枝で変えた場面はありません（全 ${all} 場面のテストは実行済み）`;
+  if ([...shown, ...left].every((sheet) => sheet.standIn))
+    return `この枝は場面を変えずに画面のファイルを変えたため、代表の場面を載せています（全 ${all} 場面のテストは実行済み）`;
   return `この枝で変えた場面 ${changed} 個のうち ${shown.length} 個を等倍で載せています（全 ${all} 場面のテストは実行済み）`;
 }
 
