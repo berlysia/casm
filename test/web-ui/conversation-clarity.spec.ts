@@ -88,11 +88,13 @@ for (const width of [1440, 390]) {
     await expect(main.locator(".chat")).not.toContainText("thread.created");
 
     const notes = [
-      [main.locator('[data-card="c-8"] .card-note'), "調整役が"],
-      [main.locator('[data-card="c-9"] .card-note'), "スレッドが"],
+      [main.locator('[data-card="c-8"] .card-note'), "調整役"],
+      [main.locator('[data-card="c-9"] .card-note'), "スレッド"],
     ] as const;
     for (const [note, asker] of notes) {
-      await expect(note).toContainText(asker + "その答えに合わせてやり直します");
+      await expect(note).toHaveText(
+        `${asker}は推奨案で進めています。別の案を選ぶと、回答に合わせてやり直します。`,
+      );
       // Measure the last line: it must hold more than a stray character or two.
       const last = await note.evaluate((el) => {
         const range = document.createRange();
