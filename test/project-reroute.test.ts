@@ -125,6 +125,14 @@ test("coordinator controls only its own messages and approved branches refuse pe
     threadView(b.dir, "demo", thread).undelivered.map((e) => e.seq),
     [foreign.seq, human.seq],
   );
+  const info = { kind: "thread.send", thread, text: "参考", notice: true };
+  ingest("coord", info);
+  const notice = threadView(b.dir, "demo", thread).notices![0]!;
+  assert.equal(notice.text, "参考");
+  ingest("coord", act(notice.seq));
+  assert.equal(threadView(b.dir, "demo", thread).notices, undefined);
+  ingest("coord", { ...info, files: ["human/att/a/test.png"] });
+  assert.match(String(b.events().findLast((e) => e.kind === "protocol.rejected")?.reason), /参考連絡/);
   b.add("delivery.approved");
   ingest(peer, { kind: "send", to: thread, text: "extra" }, act(human.seq));
   ingest("coord", { kind: "thread.send", thread, text: "extra" });
