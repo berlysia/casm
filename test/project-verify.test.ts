@@ -47,6 +47,7 @@ const IDENTITY = {
   GIT_COMMITTER_EMAIL: "t@example.com",
 };
 Object.assign(process.env, IDENTITY);
+const REPLY = '@casm {"kind":"reply","text":"了解"}';
 const READY = '終えた\n@casm {"kind":"state","state":"review_ready"}';
 
 function configure(box: ReturnType<typeof projectBox>, verify: unknown): void {
@@ -312,7 +313,7 @@ for (const check of ["passed", "failed", "disabled", "skipped"] as const) {
   test(`review wakes only the intended recipient (verify ${check})`, async () => {
     const box = projectBox(IDENTITY);
     try {
-      box.setResult("ok");
+      box.setResult(REPLY);
       say(box.dir, "demo", "開始", {}, human, false);
       await runHub(box.dir, box.env, hubOnce);
       await settle(box.dir);
@@ -461,7 +462,7 @@ for (const scenario of ["ui", "conflict", "rejected", "budget"] as const) {
   test(`review hook returns work without waking coordinator: ${scenario}`, async () => {
     const box = projectBox(IDENTITY);
     try {
-      box.setResult("ok");
+      box.setResult(REPLY);
       say(box.dir, "demo", "開始", {}, human, false);
       const sweep = async () => {
         const { woke } = await runHub(box.dir, box.env, hubOnce);
@@ -840,7 +841,7 @@ for (const path of ["manual", "failed", "switch", "compact", "interrupted", "out
     const talk = (text: string, interrupt = false) =>
       say(box.dir, "demo", text, {}, human, false, { interrupt });
     const switchAgent = () => setCoordinator(box.dir, "demo", { agent: "codex" }, "human");
-    box.setResult("ok");
+    box.setResult(REPLY);
     talk("開始");
     await sweep();
     const ask = {
@@ -875,7 +876,7 @@ for (const path of ["manual", "failed", "switch", "compact", "interrupted", "out
       title: "雲",
       brief: "続き",
     };
-    const ready = () => box.setResult(`@casm ${JSON.stringify(request)}`);
+    const ready = () => box.setResult(`${REPLY}\n@casm ${JSON.stringify(request)}`);
     if (path === "compact") {
       const file = join(projectPath(box.dir, "demo"), "project.json");
       const config = JSON.parse(readFileSync(file, "utf8"));
@@ -1003,7 +1004,7 @@ async function answeredBeforeSwitch(
     }
     assert.notEqual(coord().casmId, before);
   };
-  box.setResult("ok");
+  box.setResult(REPLY);
   talk("開始");
   await runHub(box.dir, box.env, hubOnce);
   await settle(box.dir);

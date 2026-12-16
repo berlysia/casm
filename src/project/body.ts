@@ -1,6 +1,7 @@
 // casm project: the text the hub hands a thread or the coordinator when it wakes them.
 // Agent-written strings are quoted line by line with "> ", so no agent text can start a line with
 // the hub's own markers ("[casm hub]", "[seq").
+import { unanswered } from "./unanswered.ts";
 import { externalSender, isNotice } from "./message-source.ts";
 import {
   threadDisplay,
@@ -257,6 +258,14 @@ export function withoutRelays(prompt: string, relays: RelaySpan[]): string {
       prompt,
     );
 }
+export function unansweredLine(message: Event): string {
+  const sender = message.origin === "human"
+    ? "本人"
+    : externalSender(message.from) + "の代理投稿（本人の承認ではない）";
+  const excerpt = clip(String(message.text).replace(/\s+/gu, " ").trim(), 120);
+  return quote("#" + message.seq + " " + message.at + " " + sender + " " + excerpt);
+}
+
 function messageBody(event: Event, head: string): Rendered {
   if (event.readAction === "request" && event.thread === COORD) {
     const decision = (kind: string) =>
@@ -520,6 +529,27 @@ export function eventBody(
   }
   if (event.kind === MEMORY_READ_KIND && event.origin === "agent")
     return memoryReadBody(event, head);
+  if (
+    event.kind === "coordination.check" &&
+    event.origin === "hub" &&
+    Array.isArray(event.unanswered)
+  ) {
+    const { open } = unanswered(all);
+    const lines = event.unanswered.flatMap((seq) => {
+      const message = open.get(seq);
+      return message ? [unansweredLine(message)] : [];
+    });
+    return {
+      text: lines.length
+        ? [
+            head + " [casm hub] 次の発言に reply がありません。地の文は本人に届きません。",
+            'このターンで @casm {"kind":"reply","text":"…"} を出してください。まだ答えられないときは理由と次の対応を短く伝え、ask の問いは繰り返さないでください。',
+            ...lines,
+          ].join("\n")
+        : head + " [casm hub] 返信済みです。再送は不要です。",
+      tainted: false,
+    };
+  }
   if (event.kind === "coordination.check" && event.origin === "hub") {
     const targets = Array.isArray(event.targets)
       ? event.targets

@@ -24,7 +24,10 @@ export function coordinationCheck(
   if (!waiting.length) return null;
 
   const events = visible(history);
-  const lastCheck = events.findLast((e) => e.kind === "coordination.check")?.seq ?? 0;
+  // A missed reply does not acknowledge a change of settings for blocked workers.
+  const lastCheck = events.findLast(
+    (e) => e.kind === "coordination.check" && Array.isArray(e.targets),
+  )?.seq ?? 0;
   let changed = 0;
   let verify: unknown = null;
   let policy: unknown;
