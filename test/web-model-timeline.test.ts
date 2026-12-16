@@ -448,9 +448,9 @@ test("no conversation shows a ledger event by its internal name", () => {
   const coord = view({ thread: "coord", role: "coordinator" });
   // The ledger records these for one side only: a worker's lifecycle, and the coordinator's
   // own lifecycle, requests and checks of branches.
-  const workerOnly = /^thread\.(reviewed|failed|closed|paused)$/;
+  const workerOnly = /^(thread\.(reviewed|failed|closed|paused)|verify\.prioritize)$/;
   const coordinatorOnly =
-    /^(coordinator\.|verify\.|thread\.(requested|refused)$|review\.images\.skipped$)/;
+    /^(coordinator\.|verify\.(?!prioritize$)|thread\.(requested|refused)$|review\.images\.skipped$)/;
   for (const kind of new Set([...KNOWN, "verify.changed"]))
     for (const result of [
       !coordinatorOnly.test(kind) &&
@@ -695,5 +695,34 @@ test("a withdrawn card is named in its asker's conversation, the thread's or the
   assert.match(
     relayed.items.map((item) => (item.kind === "divider" ? item.text : "")).join("\n"),
     /調査が質問 c-6 を取り下げました/,
+  );
+});
+
+test("a handoff note folds to one line naming its writer and keeps the whole text", () => {
+  const note = "続きに要る事柄。\n".repeat(120);
+  const coord = view({ thread: "coord", role: "coordinator" });
+  const coordinator = coordinatorTimeline(
+    { threads: [] },
+    {
+      view: coord,
+      events: [event(6521, "handoff", { origin: "agent", thread: "coord", text: note })],
+    },
+  );
+  assert.deepEqual(coordinator.items, [
+    {
+      kind: "handoff",
+      seq: 6521,
+      at,
+      summary: "調整役の引き継ぎの文",
+      text: note,
+    },
+  ]);
+  const thread = threadTimeline({
+    view: view(),
+    events: [event(40, "handoff", { origin: "agent", thread: "worker", text: note })],
+  });
+  assert.deepEqual(
+    thread.items.map((item) => item.kind === "handoff" && [item.summary, item.text]),
+    [["スレッド（codex）の引き継ぎの文", note]],
   );
 });

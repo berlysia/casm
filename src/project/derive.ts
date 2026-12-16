@@ -75,6 +75,7 @@ export const KNOWN = new Set([
   "project.archived",
   "project.unarchived",
   "thread.reviewed",
+  "verify.prioritize",
   "thread.created",
   "thread.deferred",
   "thread.started",
@@ -747,6 +748,18 @@ export function deliveryAutomation(
   return { state: "waiting" };
 }
 
+// A recheck is shown only where the approval itself would be: a ready thread the person
+// approves (manual policy, a hold, or a gate). The hub takes the rest in by itself.
+export function awaitsRecheck(view: ThreadView, policy: AutonomyPolicy, gate: unknown) {
+  const { delivery } = view;
+  return (
+    !!delivery?.recheck &&
+    delivery.stage === "review" &&
+    view.state === "review_ready" &&
+    (policy.delivery.mode === "manual" || !!view.deliveryHold || !!gate)
+  );
+}
+
 const IMAGE = /\.(?:png|jpe?g|webp|gif)$/i;
 export function decisionsOf(
   events: Event[],
@@ -816,6 +829,18 @@ export function decisionsOf(
         reason,
         stage: delivery.stage,
       });
+    } else if (awaitsRecheck(view, policy, gate)) {
+      // An approval that went back to the coordinator keeps its place, so pressing its button
+      // never makes it vanish; it says why it cannot be approved and stays out of the counts.
+      items.push({
+        kind: "delivery",
+        id: "delivery:" + thread,
+        thread,
+        title,
+        reason: delivery!.recheck!,
+        stage: delivery!.stage,
+        recheck: delivery!.recheck!,
+      });
     } else if (
       view.state === "failed" ||
       (view.state === "paused" && !open.length) ||
@@ -844,7 +869,14 @@ export function decisionsOf(
       reason: "SSH 鍵の解除を待っています: " + ssh!.command,
     });
   }
-  const counts = { ask: 0, delivery: 0, stop: 0, total: items.length };
-  for (const item of items) counts[item.kind]++;
+  const counts = { ask: 0, delivery: 0, stop: 0, total: 0, rechecking: 0 };
+  for (const item of items) {
+    if (item.kind === "delivery" && item.recheck) {
+      counts.rechecking++;
+      continue;
+    }
+    counts[item.kind]++;
+    counts.total++;
+  }
   return { items, counts, cursor: events.at(-1)?.seq ?? 0 };
 }

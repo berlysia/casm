@@ -17,11 +17,14 @@ export function errorText(error: unknown) {
 }
 
 export class HttpError extends Error {
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, wait?: string) {
     super(message);
     this.status = status;
+    if (wait) this.wait = wait;
   }
   readonly status: number;
+  // The server's mark for a refusal that clears without the person (see FailureWait).
+  readonly wait?: string;
 }
 
 export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
@@ -39,7 +42,12 @@ export async function api<T>(path: string, body?: unknown, signal?: AbortSignal)
     ...(signal && { signal }),
   });
   const value = await response.json().catch(() => null);
-  if (!response.ok) throw new HttpError(response.status, value?.error ?? `HTTP ${response.status}`);
+  if (!response.ok)
+    throw new HttpError(
+      response.status,
+      value?.error ?? `HTTP ${response.status}`,
+      typeof value?.wait === "string" ? value.wait : undefined,
+    );
   return value;
 }
 

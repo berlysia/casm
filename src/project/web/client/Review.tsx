@@ -22,6 +22,7 @@ import { VERDICTS } from "./model/status.ts";
 import { verifySummary } from "./model/verify.ts";
 import { SectionButton } from "./ThreadOperation.tsx";
 import { useDeliveryPlan, useThreadClose } from "./thread-actions.ts";
+import { PlanProblemNote } from "./PlanProblem.tsx";
 import { Button, CopyIconButton, PendingContent } from "./ui/index.tsx";
 import { useThreadOperation, useWorkspace } from "./workspace-context.ts";
 
@@ -323,7 +324,7 @@ function MergeBox({
     data.view.thread,
     threadSwitching,
   );
-  const { plan, preview, clearPlan, pending, refreshPending, verifying } = useDeliveryPlan(
+  const { plan, preview, clearPlan, pending, refreshPending, verifying, problem } = useDeliveryPlan(
     data.view,
     data.verify?.state,
   );
@@ -360,6 +361,7 @@ function MergeBox({
           return preview("preview");
         }}
       />
+      <PlanProblemNote problem={problem} />
       {plan && showDetails && (
         <>
           <PlanView plan={plan} />
