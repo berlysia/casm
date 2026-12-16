@@ -5,6 +5,8 @@ import { test } from "node:test";
 import { renew } from "../src/project/coordinator.ts";
 import { answer, say, vouchedBySession } from "../src/project/human.ts";
 import { runHub } from "../src/project/hub.ts";
+import { ingestLive, ingestTurn, type LiveLines } from "../src/project/ingest.ts";
+import { processProposals, topicBody } from "../src/project/memory.ts";
 import { inboxText } from "../src/project/render.ts";
 import { append, readEvents } from "../src/project/store.ts";
 import { allThreads, newThread } from "../src/project/thread.ts";
@@ -540,4 +542,51 @@ test("an outside report stays local across dispatch, follow-ups and coordinator 
   await renew(box.dir, box.env, "demo", human);
   await settle(box.dir);
   assert.equal(kinds(box, "turn.finished").at(-1)?.tainted, false);
+});
+
+test("memory rejections reach the coordinator and repeated attempts exhaust autonomous wakes", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  setConfig(box, (config) => (config.autonomy.coordinatorTurns = 2));
+  box.setResult(line({ kind: "memory.delete", topic: "gone", why: "済み" }));
+  say(box.dir, "demo", "整理", {}, human, false);
+  assert.equal(await cycle(box), 1);
+  assert.equal(kinds(box, "memory.delete.requested")[0]?.thread, "coord");
+  for (let i = 0; i < 2; i++) {
+    assert.equal(await cycle(box), 1);
+    assert.match(prompts(box).at(-1)!, /記憶「gone」.*\n> 理由: topic not found/);
+  }
+  assert.equal(await cycle(box), 0);
+  assert.equal(await cycle(box), 0);
+  assert.equal(kinds(box, "memory.rejected").length, 3);
+  assert.equal(kinds(box, "coordinator.paused").length, 1);
+});
+
+test("a live deletion waits for the turn's final taint and stays between its writes", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  box.setResult("ok");
+  say(box.dir, "demo", "調整", {}, human, false);
+  await cycle(box);
+  const record = readRecord(box.dir, kinds(box, "thread.created")[0]!.casmId as string);
+  const live: LiveLines = new Map();
+  const budget = { bytes: 0, lines: 0 };
+  const write = { kind: "memory.propose", topic: "tmp", op: "append", temporary: true, why: "進捗" };
+  for (const input of [
+    { ...write, text: "予定" },
+    { kind: "memory.delete", topic: "tmp", why: "済み" },
+    { ...write, text: "追記" },
+  ])
+    assert.ok(ingestLive(box.dir, record, line(input), false, budget, live));
+  processProposals(box.dir, "demo");
+  assert.equal(kinds(box, "memory.delete.requested").length, 0);
+  assert.ok(ingestTurn(box.dir, record, "", "done", null, true, { live, budget }).ok);
+  processProposals(box.dir, "demo");
+  const request = kinds(box, "memory.delete.requested")[0]!;
+  assert.equal(request.tainted, true);
+  const writes = kinds(box, "memory.proposed");
+  assert.ok(writes[0]!.seq < request.seq && request.seq < writes[1]!.seq);
+  assert.equal(kinds(box, "memory.rejected")[0]?.reason, "tainted");
+  assert.equal(topicBody(box.dir, "demo", "tmp"), "予定\n追記\n");
+  assert.equal(kinds(box, "memory.applied")[1]?.temporary, true);
 });

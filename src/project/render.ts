@@ -336,6 +336,10 @@ function eventSummary(event: Event): string {
       ]
         .filter(Boolean)
         .join("　");
+    case "memory.delete.requested":
+      return [field("topic"), field("why")].join("  ");
+    case "memory.deleted":
+      return field("topic");
     case "memory.proposed":
       return [field("topic"), field("op"), field("why"), field("text")].filter(Boolean).join("  ");
     case "memory.accepted":

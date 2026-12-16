@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync, symlinkSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { putByPerson } from "../src/project/files.ts";
+import { recordAnswer } from "../src/project/human.ts";
 import { runHub } from "../src/project/hub.ts";
 import { cardsOf } from "../src/project/derive.ts";
 import {
@@ -252,6 +253,8 @@ test("deleting a topic rebuilds the index, retires pending proposals and withdra
   assert.equal(deleted.kind, "memory.deleted");
   assert.equal(deleted.origin, "human");
   assert.equal(deleted.topic, "rules");
+  assert.equal(deleted.previous, "# rules\n");
+  assert.equal(deleted.description, "保存する説明");
   const other = addProposal("rules-more", true);
   processProposals(dir, "demo");
   assert.equal(topicBody(dir, "demo", "rules"), null);
@@ -289,4 +292,161 @@ test("memory deletion refuses symlinked topics and parent directories", (t) => {
   assert.throws(() => deleteTopic(dir, "demo", "safe", { assurance: "tty" }), /Unsafe directory/);
   assert.match(readFileSync(join(root + "-original", "safe.md"), "utf8"), /keep/);
   assert.equal(kinds(box, "memory.deleted").length, 0);
+});
+
+function memoryFixture(t: TestContext) {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const { dir } = box;
+  const agent = { origin: "agent", thread: "coord", why: "役目を終えた" } as const;
+  return {
+    box, dir,
+    write: (topic: string, fields: Record<string, unknown> = {}) => append(dir, "demo", {
+      ...agent, kind: "memory.proposed", topic, text: "# 予定\n本文", op: "replace", ...fields,
+    }),
+    remove: (topic: string, tainted = false) => append(dir, "demo", {
+      ...agent, kind: "memory.delete.requested", topic, tainted,
+    }),
+    step: () => processProposals(dir, "demo"),
+    cards: () => [...cardsOf(readEvents(dir, "demo")).values()],
+  };
+}
+
+test("temporary deletion saves the full body and description and respects later writes", (t) => {
+  const { box, dir, write, remove, step } = memoryFixture(t);
+  write("first", { temporary: true, description: "整理用" });
+  write("first", { op: "append", text: "追記" });
+  const request = remove("first");
+  write("first", { text: "新規" });
+  write("last", { temporary: true });
+  remove("last");
+  step();
+  step();
+  assert.equal(kinds(box, "ask").length, 0);
+  const deleted = kinds(box, "memory.deleted");
+  assert.equal(deleted.length, 2);
+  assert.equal(deleted[0]?.about, request.seq);
+  assert.equal(deleted[0]?.previous, "# 予定\n本文\n追記\n");
+  assert.equal(deleted[0]?.description, "整理用");
+  assert.equal(topicBody(dir, "demo", "first"), "新規\n");
+  assert.equal(topicBody(dir, "demo", "last"), null);
+  assert.doesNotMatch(indexText(dir, "demo")!, /last/);
+});
+
+test("permanent writes cannot be downgraded and only explicit approval deletes", (t) => {
+  const { box, dir, write, remove, step, cards } = memoryFixture(t);
+  for (const op of ["replace", "append"]) {
+    write(op);
+    write(op, { op, temporary: true });
+    remove(op);
+  }
+  step();
+  step();
+  assert.equal(cards().length, 2);
+  for (const card of cards()) {
+    assert.equal(card.irreversible, true);
+    assert.match(card.question, /(replace|append).*\n.*役目を終えた\n.*予定/);
+    assert.deepEqual(card.options.map((o) => o.label), ["削除する", "残す"]);
+  }
+  recordAnswer(dir, "demo", cards()[0]!.card, "1", { assurance: "tty" });
+  recordAnswer(dir, "demo", cards()[1]!.card, "2", { assurance: "tty" });
+  step();
+  assert.equal(topicBody(dir, "demo", "replace"), null);
+  assert.ok(topicBody(dir, "demo", "append"));
+  assert.equal(kinds(box, "memory.rejected")[0]?.reason, "declined");
+  assert.equal(kinds(box, "memory.deleted")[0]?.previous, "# 予定\n本文\n");
+});
+
+test("updates invalidate deletion approval and personal deletion retires unanswered cards", (t) => {
+  const { box, dir, write, remove, step, cards } = memoryFixture(t);
+  write("old");
+  remove("old");
+  write("other");
+  remove("other");
+  step();
+  recordAnswer(dir, "demo", cards()[0]!.card, "1", { assurance: "tty" });
+  // Change just the body without adding a pending proposal or advancing generation.
+  const path = join(memoryDir(dir, "demo"), "topics", "old.md");
+  writeFileSync(path, readFileSync(path, "utf8").replace("# 予定\n本文", "更新"));
+  deleteTopic(dir, "demo", "other", { assurance: "tty" });
+  assert.ok(cards()[1]?.withdrawn);
+  step();
+  step();
+  assert.equal(topicBody(dir, "demo", "old"), "更新\n");
+  assert.ok(kinds(box, "memory.rejected").some((e) => e.reason === "topic changed"));
+});
+
+test("personal and tainted deletions are refused before asking, even for temporary notes", (t) => {
+  const { box, dir, write, remove, step, cards } = memoryFixture(t);
+  write("personal", { temporary: true });
+  write("outside", { temporary: true, tainted: true });
+  step();
+  writeByPerson(dir, "demo", { topic: "personal", op: "append", text: "本人" });
+  remove("personal");
+  remove("outside", true);
+  step();
+  assert.deepEqual(kinds(box, "memory.rejected").map((e) => e.reason), ["written by person", "tainted"]);
+  assert.equal(cards().length, 0);
+  assert.ok(topicBody(dir, "demo", "personal"));
+  assert.ok(topicBody(dir, "demo", "outside"));
+});
+
+test("index keeps permanent topics first, including promoted notes, and warns at 50", (t) => {
+  const { dir, write, remove, step, cards } = memoryFixture(t);
+  write("tmp", { temporary: true });
+  write("promoted", { temporary: true });
+  write("fixed");
+  write("promoted", { temporary: false });
+  remove("promoted");
+  step();
+  assert.equal(cards().length, 1);
+  const index = indexText(dir, "demo")!;
+  assert.match(index, /\[promoted\][\s\S]*\[tmp\]/);
+  assert.match(index, /\[fixed\][\s\S]*\[tmp\]/);
+  for (let i = 3; i < 50; i++) {
+    if (i === 49) assert.doesNotMatch(memoryHead(dir, "demo")!, /記憶の整理/);
+    writeByPerson(dir, "demo", { topic: "x" + i, op: "replace", text: "x" });
+  }
+  const head = memoryHead(dir, "demo")!;
+  assert.ok(head.includes(Buffer.byteLength(indexText(dir, "demo")!) + "/4096 バイト、50/64 件"));
+  assert.match(head, /記憶の整理/);
+  assert.doesNotMatch(head, /載っていない/);
+});
+
+test("byte warning starts at 3276 and a whole UTF-8 line fits exactly at 4096", (t) => {
+  const { dir, write, step } = memoryFixture(t);
+  write("size");
+  step();
+  const path = join(memoryDir(dir, "demo"), "MEMORY.md");
+  for (const bytes of [3275, 3276, 4096]) {
+    const index = "あ" + "x".repeat(bytes - 4) + "\n";
+    writeFileSync(path, index);
+    assert.equal(memoryHead(dir, "demo")!.includes("記憶の整理"), bytes >= 3276);
+    assert.deepEqual(indexHead(index + "次\n"), bytes === 4096
+      ? { shown: [index.trim()], omitted: ["次"] }
+      : { shown: [index.trim(), "次"], omitted: [] });
+  }
+});
+
+test("legacy topics stay protected even if their body mentions temporary", (t) => {
+  const { dir, write, remove, step, cards } = memoryFixture(t);
+  write("legacy");
+  step();
+  const path = join(memoryDir(dir, "demo"), "topics", "legacy.md");
+  writeFileSync(path, "旧形式\n<!-- source: seq=9 thread=coord temporary -->\n");
+  remove("legacy");
+  step();
+  assert.equal(cards().length, 1);
+  assert.match(topicBody(dir, "demo", "legacy")!, /^旧形式/);
+});
+
+test("a coordinator's rejected write is addressed to it, not a worker", (t) => {
+  const { box, write, step } = memoryFixture(t);
+  write("size", { text: "x".repeat(4095) });
+  write("size", { op: "append", text: "追記" });
+  write("size", { op: "append", text: "追記", thread: "t-00000001" });
+  step();
+  const rejected = kinds(box, "memory.rejected");
+  assert.deepEqual(rejected.map((e) => e.thread), ["coord", undefined]);
+  assert.equal(rejected[0]?.reason, "topic over 4096 bytes");
 });

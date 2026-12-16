@@ -148,6 +148,7 @@ export const KNOWN = new Set([
   "recorder.done",
   "recorder.failed",
   "memory.proposed",
+  "memory.delete.requested",
   "memory.accepted",
   "memory.applied",
   "memory.deleted",
@@ -234,7 +235,7 @@ export function cardsOf(events: Event[]): Map<string, Card> {
         casmId: event.casmId,
         turn: typeof event.turn === "number" ? event.turn : Number.POSITIVE_INFINITY,
       });
-    } else if (event.kind === "memory.rejected" && event.reason === "topic deleted") {
+    } else if (event.kind === "memory.rejected" && typeof event.about === "number") {
       for (const card of cards.values())
         if (card.origin === "hub" && card.about === event.about && isOpen(card))
           card.withdrawn = event.seq;
@@ -413,7 +414,11 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
     (event.action === "thread.close" || event.feedback === true)
   )
     return thread === COORD && event.thread === COORD;
-  if (event.kind === "coordination.check" || event.kind === "ci.status")
+  if (
+    event.kind === "coordination.check" ||
+    event.kind === "ci.status" ||
+    event.kind === "memory.rejected"
+  )
     return thread === COORD && event.thread === COORD && event.origin === "hub";
   if (event.kind === STALL_KIND) return thread === COORD && isStallSignal(event);
   // The coordinator's own look back at the ledger; the answer rides on its next wake.

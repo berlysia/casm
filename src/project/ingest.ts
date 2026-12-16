@@ -482,6 +482,8 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         tainted: context.tainted,
       };
     }
+    case "memory.delete":
+      return { kind: "memory.delete.requested", ...common, ...fields };
     case "memory.propose":
       return { kind: "memory.proposed", ...common, ...fields };
     case "memory.accept": {
@@ -678,7 +680,15 @@ function eventsFor(
       defer?.push(proto);
       continue;
     }
-    if (defer && (proto.kind === "file.put" || proto.kind === "preview.request")) {
+    // A later external read taints the entire turn. Keep coordinator writes and
+    // deletions together until the final taint is known, preserving their order.
+    if (
+      defer &&
+      (proto.kind === "file.put" ||
+        proto.kind === "preview.request" ||
+        proto.kind === "memory.delete" ||
+        (proto.kind === "memory.propose" && context.record.project!.role === "coordinator"))
+    ) {
       defer.push(proto);
       continue;
     }
@@ -994,7 +1004,7 @@ export function ingestTurn(
   const parsed = read(remaining, binding.role, options.budget ?? { lines: 0, bytes: 0 });
   if (options.live?.failed)
     parsed.rejected.push(...failedLiveLines(options.live.failed, remaining));
-  // After snapshot, replay validated puts with the final taint and session checks.
+  // After snapshot, replay deferred operations with the final taint and session checks.
   // withoutLive removed any echoes, and read already charged the live budget.
   const deferred = options.live?.deferred;
   if (status !== "interrupted" && deferred) {
