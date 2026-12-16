@@ -124,11 +124,11 @@ export function deliveryPlan(
     !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) ||
     (tree ? branch !== "casm/" + record.casmId.slice(0, 8) : !branch.startsWith("claude/"))
   )
-    throw failure(2, "作業枝の確定した head がありません");
+    throw failure(2, "作業ブランチの確定した head がありません");
   const ref = "refs/heads/" + branch;
   git(repo, ["check-ref-format", ref], env);
   const actual = tree ? git(repo, ["rev-parse", "--verify", ref], env) : remoteHead(repo, ref, env);
-  if (actual !== head) throw failure(4, "作業枝の head が変わりました");
+  if (actual !== head) throw failure(4, "作業ブランチの head が変わりました");
   const events = readEvents(dir, project);
   const created = events.findLast(
     (e) => e.seq === view.createdSeq || (e.kind === "thread.base" && e.thread === thread),
@@ -146,16 +146,16 @@ export function deliveryPlan(
     intermediate && intermediate.seq > (applied?.seq ?? 0)
       ? String(intermediate.targetRef).slice("refs/heads/".length)
       : base;
-  if (branch === base || branch === target) throw failure(2, "作業枝を納品先に指定できません");
+  if (branch === base || branch === target) throw failure(2, "作業ブランチを納品先に指定できません");
   if (
     config.release &&
     (base !== config.release.integration ||
       target === config.release.verified ||
       repo !== config.repo)
   )
-    throw failure(4, "枝の設定が変わりました。納品先を再確認してください");
+    throw failure(4, "ブランチの設定が変わりました。納品先を再確認してください");
   const verify = verifyConfig(config);
-  if (config.release && !verify) throw failure(4, "検査済みの枝を使うには verify が必要です");
+  if (config.release && !verify) throw failure(4, "検査済みのブランチを使うには verify が必要です");
   let proposalHead = head;
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!;
@@ -236,7 +236,7 @@ export function deliveryPlan(
       !/^[a-f0-9]{40,64}$/.test(plan.cloudSource.head) ||
       remoteHead(repo, "refs/heads/" + plan.cloudSource.branch, env) !== plan.cloudSource.head)
   )
-    throw failure(4, "cloud 枝の head が変わりました");
+    throw failure(4, "クラウドブランチの head が変わりました");
   return { ...plan, id: sha(JSON.stringify([project, thread, record.casmId, plan])) };
 }
 
@@ -476,7 +476,7 @@ function fetchCloud(plan: DeliveryPlan, branch: string, expected: string, env: N
   const ref = "refs/remotes/origin/" + branch;
   git(plan.repo, ["fetch", "--no-tags", "origin", "+refs/heads/" + branch + ":" + ref], env);
   if (git(plan.repo, ["rev-parse", ref], env) !== expected)
-    throw failure(4, "cloud 枝の head が変わりました");
+    throw failure(4, "クラウドブランチの head が変わりました");
 }
 function updateWorktree(
   dir: string,
@@ -495,7 +495,7 @@ function updateWorktree(
     saveRecord(dir, record);
   }
   if (!record.worktree || !existsSync(record.worktree.path))
-    throw failure(4, "既定の枝を取り込む worktree がありません");
+    throw failure(4, "デフォルトブランチを取り込む worktree がありません");
   const path = record.worktree.path;
   const merging = repoGit(path, ["rev-parse", "--verify", "MERGE_HEAD"], env).stdout?.trim();
   if (!merging) {
@@ -639,7 +639,7 @@ function returnLateConflict(
     const result = returnWork(
       {
         kind: "return",
-        reason: `既定の枝（${base}）との衝突: ${conflicts.join(", ").slice(0, 1500)}`,
+        reason: `デフォルトブランチ（${base}）との衝突: ${conflicts.join(", ").slice(0, 1500)}`,
         conflict: { branch: plan.defaultBranch, base, tree: record.worktree },
       },
       latest,
@@ -865,15 +865,15 @@ function cleanDelivery(
     remote === plan.previousRemoteHead &&
     ancestor(repo, remote, head, env);
   if (remote && remote !== head && !prior)
-    throw failure(4, "リモート枝に別の変更があり削除を保留しました");
+    throw failure(4, "リモートブランチに別の変更があり削除を保留しました");
   const cloudRef = plan.cloudSource ? "refs/heads/" + plan.cloudSource.branch : null;
   const cloudHead = cloudRef ? remoteHead(repo, cloudRef, env) : null;
   if (cloudHead && cloudHead !== plan.cloudSource?.head)
-    throw failure(4, "cloud 枝に別の変更があり削除を保留しました");
+    throw failure(4, "クラウドブランチに別の変更があり削除を保留しました");
   if (plan.localBranch) {
     const list = git(repo, ["for-each-ref", "--format=%(refname) %(objectname)", ref], env);
     if (list && list !== ref + " " + head)
-      throw failure(4, "ローカル枝に別の変更があり削除を保留しました");
+      throw failure(4, "ローカルブランチに別の変更があり削除を保留しました");
     checkTree(plan, env);
     const registration = git(repo, ["worktree", "list", "--porcelain", "-z"], env)
       .split("\0\0")
@@ -894,7 +894,7 @@ function cleanDelivery(
           .split("\n")
           .includes("branch " + ref)
       )
-        throw failure(4, "別の worktree が作業枝を使用しています");
+        throw failure(4, "別の worktree が作業ブランチを使用しています");
       git(repo, ["update-ref", "-d", ref, head], env);
       progress("localRemoved", { ref, head });
     }
@@ -912,7 +912,7 @@ function cleanDelivery(
       repoGit(repo, ["show-ref", "--verify", "--quiet", ref], env).status !== 1) ||
     (plan.worktree && existsSync(plan.worktree))
   )
-    throw failure(4, "枝または worktree が残っています");
+    throw failure(4, "作業ブランチまたは worktree が残っています");
   progress("remoteRemoved", { ref, head, cloud: plan.cloudSource });
 }
 function manualMergeReady(
@@ -944,7 +944,7 @@ function manualMergeReady(
       config.verify &&
       !verifiedFor(readEvents(dir, project), thread, checkedHead, config)
     )
-      return review("承認した作業枝の verify を再確認してください");
+      return review("承認した作業ブランチの verify を再確認してください");
     return git(repo, ["rev-parse", head + "^{tree}"], env);
   }
   if (!approval.base) return review("承認時の納品先を確認できません");
@@ -1157,7 +1157,7 @@ function advance(
         remoteHead(repo, "refs/heads/" + plan.cloudSource.branch, env) !== plan.cloudSource.head) ||
         (!plan.localBranch && remoteHead(repo, ref, env) !== head))
     ) {
-      progress("review", { reason: "cloud 枝の head が承認後に変わりました", invalidated: true });
+      progress("review", { reason: "クラウドブランチの head が承認後に変わりました", invalidated: true });
       return;
     }
     const merged = history.findLast((e) => e.stage === "merged");
@@ -1195,7 +1195,7 @@ function advance(
             env,
           )
         ) {
-          invalidate("作業枝の head が承認後に変わりました");
+          invalidate("作業ブランチの head が承認後に変わりました");
           return;
         }
         if (current !== prior) {
@@ -1236,7 +1236,7 @@ function advance(
       const result = approvedHeadVerify(dir, project, thread, approval, plan, env);
       if (result === "running" || result === "waiting") {
         progress("checks", {
-          reason: result === "waiting" ? HOST_CHECK_WAIT : "承認した作業枝をホストで検査中です",
+          reason: result === "waiting" ? HOST_CHECK_WAIT : "承認した作業ブランチをホストで検査中です",
         });
         return;
       }
@@ -1254,7 +1254,7 @@ function advance(
       return;
     }
     if (plan.intermediate) {
-      if (!plan.localBranch) throw failure(4, "中間統合にはローカル枝が必要です");
+      if (!plan.localBranch) throw failure(4, "中間統合にはローカルブランチが必要です");
       checkTree(plan, env);
       const targetRef = "refs/heads/" + plan.target;
       const commit = integrate(repo, targetRef, head, message.subject + "\n\n" + message.body, env);
@@ -1390,7 +1390,7 @@ function advance(
         // Never move the user's checkout. Publish only a child of the exact verified base.
         const remote = remoteHead(repo, ref, env);
         if (remote !== plan.previousRemoteHead || (remote && !ancestor(repo, remote, head, env)))
-          throw failure(4, "リモート枝に別の変更があります");
+          throw failure(4, "リモートブランチに別の変更があります");
         const tree = verifiedTree || git(repo, ["rev-parse", head + "^{tree}"], env);
         mergeCommit = createMerge(
           repo,
@@ -1402,7 +1402,7 @@ function advance(
         );
         checkTree(plan, env);
         if (plan.localBranch && git(repo, ["rev-parse", ref], env) !== head)
-          throw failure(4, "作業枝の head が承認後に変わりました");
+          throw failure(4, "作業ブランチの head が承認後に変わりました");
         if (
           readConfig(dir, project).delivery?.route !== "direct" ||
           endpoint(repo, env).remoteId !== plan.remoteId
@@ -1432,14 +1432,14 @@ function advance(
               remote !== history.findLast((e) => e.stage === "pushed")?.head) ||
             (remote && (!plan.localBranch || !ancestor(repo, remote, head, env)))
           )
-            throw failure(4, "リモート枝に別の変更があります");
+            throw failure(4, "リモートブランチに別の変更があります");
           pushRef(repo, ref, remote, head, env);
         }
         progress("pushed", { head });
       }
       if (!reached) {
         if (remoteHead(repo, ref, env) !== head) {
-          progress("review", { reason: "PR の作業枝が承認後に変わりました", invalidated: true });
+          progress("review", { reason: "PR の作業ブランチが承認後に変わりました", invalidated: true });
           return;
         }
         const previous = history.findLast((e) => typeof e.pr === "number")?.pr as
@@ -1457,7 +1457,7 @@ function advance(
             () => {
               if (plan.localBranch && git(repo, ["rev-parse", ref], env) !== head) {
                 progress("review", {
-                  reason: "作業枝の head が承認後に変わりました",
+                  reason: "作業ブランチの head が承認後に変わりました",
                   invalidated: true,
                 });
                 return false;
@@ -1499,7 +1499,7 @@ function advance(
         // A merge queue or delayed fetch can leave an accepted merge in flight. A merged
         // receipt already on base without the signed head is an incompatible merge strategy.
         if (receipt && ancestor(repo, receipt, base, env))
-          throw failure(4, "PR 統合後の既定の枝に承認済み head がありません");
+          throw failure(4, "PR 統合後のデフォルトブランチに承認済み head がありません");
         progress("merging", { pr });
         return;
       }
@@ -1514,7 +1514,7 @@ function advance(
       });
       cleaning = true;
     }
-    if (!reached) throw failure(4, "既定の枝に採用した head がありません");
+    if (!reached) throw failure(4, "デフォルトブランチに採用した head がありません");
     if (approvedDelivery(readEvents(dir, project), thread)?.seq !== approval.seq) return;
     cleanDelivery(dir, plan, record, progress, env, pushRef);
     append(dir, project, {
@@ -1608,23 +1608,23 @@ function cleanAdopted(
     if (git(tree.path, ["status", "--porcelain", "--untracked-files=all"], env))
       return "worktree に未コミットの変更があります";
     if (!published(git(tree.path, ["rev-parse", "HEAD"], env)))
-      return "worktree に既定の枝に無いコミットがあります";
+      return "worktree にデフォルトブランチに無いコミットがあります";
     git(repo, ["worktree", "remove", tree.path], env);
   }
   const local = git(repo, ["for-each-ref", "--format=%(objectname)", ref], env);
   if (local) {
-    if (!published(local)) return "ローカル枝に既定の枝に無いコミットがあります";
+    if (!published(local)) return "ローカルブランチにデフォルトブランチに無いコミットがあります";
     if (
       git(repo, ["worktree", "list", "--porcelain"], env)
         .split("\n")
         .includes("branch " + ref)
     )
-      return "別の worktree が作業枝を使用しています";
+      return "別の worktree が作業ブランチを使用しています";
     git(repo, ["update-ref", "-d", ref, local], env);
   }
   const remote = remoteHead(repo, ref, env);
   if (remote) {
-    if (!published(remote)) return "リモート枝に既定の枝に無いコミットがあります";
+    if (!published(remote)) return "リモートブランチにデフォルトブランチに無いコミットがあります";
     pushWithLease(repo, ref, remote, "", env);
   }
   return "";
@@ -1651,7 +1651,7 @@ function auditAdoption(
     const branch = tree?.branch ?? record.cloud?.branch;
     const head = tree?.head ?? record.cloud?.head;
     const repo = tree?.repo ?? record.cwd;
-    if (!branch || !head) throw failure(4, "採用時の作業枝または head が不明です");
+    if (!branch || !head) throw failure(4, "採用時の作業ブランチまたは head が不明です");
     const config = readConfig(dir, project);
     const base = defaultBranch(repo, config.release ?? config.defaultBranch, env);
     const tip = latestBase(repo, base, env);
@@ -1732,7 +1732,7 @@ function autoDelivery(
     if (conflicts) {
       const report = reviewReport(events, view);
       if (!report)
-        throw failure(4, "既定の枝との衝突があります。hub が報告時に自動展開の条件を確認します");
+        throw failure(4, "デフォルトブランチとの衝突があります。hub が報告時に自動展開の条件を確認します");
       if (report.conflictDeferred) throw failure(4, String(report.reviewIssue));
       returnLateConflict(dir, project, view, record, plan, base, conflicts, env, true);
       return;
@@ -1740,7 +1740,7 @@ function autoDelivery(
     const proof = !record.cloud && contentMerged(dir, project, thread, events, plan, base, env);
     if (!proof && view.delivery?.stage !== "review") return;
     if (proof && plan.previousRemoteHead && plan.previousRemoteHead !== plan.head)
-      throw failure(4, "リモート枝の先端が作業結果と異なります");
+      throw failure(4, "リモートブランチの先端が作業結果と異なります");
     if (
       !proof &&
       !ancestor(plan.repo, base, plan.head, env) &&
@@ -1878,7 +1878,7 @@ function syncBlocked(
         about: thread,
         syncRequest: request.seq,
         state: "blocked",
-        reason: "既定の枝を取り込めませんでした。" + (error as Error).message,
+        reason: "デフォルトブランチを取り込めませんでした。" + (error as Error).message,
       });
   }
   return true;
@@ -2217,7 +2217,7 @@ export function resumeDeliveries(
             plan.head + " " + unfinishedUpdate.base
           ) {
             finishSync(dir, record, plan, current, String(unfinishedUpdate.base), progress, env);
-          } else throw failure(4, "既定の枝の取り込み中に head が変わりました");
+          } else throw failure(4, "デフォルトブランチの取り込み中に head が変わりました");
         } catch (error) {
           if (isSshLocked(error)) throw error;
           progress("stopped", { reason: (error as Error).message });

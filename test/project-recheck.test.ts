@@ -7,7 +7,7 @@ import { awaitsRecheck, decisionPolicy, decisionsOf } from "../src/project/deriv
 import { VERIFY_CONFIG_INVALID, verifyConfigInvalid } from "../src/project/verify.ts";
 import { holdUnprepared } from "../src/project/decision-ready.ts";
 import type { AutonomyPolicy, ProjectConfig } from "../src/project/store.ts";
-import type { Event, ThreadView } from "../src/project/types.ts";
+import { MISSING_UI_IMAGE_REASONS, type Event, type ThreadView } from "../src/project/types.ts";
 import type { SessionRecord } from "../src/state.ts";
 import { event, thread } from "./web-ui/shot-fixture.ts";
 
@@ -74,7 +74,7 @@ test("the reason follows what moved the branch", () => {
   const moved = queue([review, turn(2)], synced);
   assert.equal(
     moved.view.delivery?.recheck,
-    "作業枝が更新されたため、調整役が確認中です。調整役の確認が終わると、承認できるかが決まります",
+    "作業ブランチが更新されたため、調整役が確認中です。調整役の確認が終わると、承認できるかが決まります",
   );
   const conflict = event(3, "delivery.progress", {
     thread: id,
@@ -184,13 +184,15 @@ test("automatic gates stay visible unless the hub can clear the wait", () => {
     "中間統合先が指定されています",
     "作業の開始コミットを確認できません",
     "origin が未設定です",
-    "作業枝にコミットがありません",
-    "リモート枝の先端が作業結果と異なります",
+    "作業ブランチにコミットがありません",
+    "リモートブランチの先端が作業結果と異なります",
     "worktree に承認後の変更があります",
     "初めて見る停止理由",
-    "UI 変更のラスタ画像がスレッドの棚にありません",
+    ...MISSING_UI_IMAGE_REASONS,
   ]) assert.equal(list(reason).items[0]?.reason, reason);
-  assert.equal(list("UI 変更のラスタ画像がスレッドの棚にありません", true).counts.total, 0);
+  // A gate recorded before the wording changed still counts as waiting for the picture.
+  for (const reason of MISSING_UI_IMAGE_REASONS)
+    assert.equal(list(reason, true).counts.total, 0);
   for (const reason of ["verify を実行中です", "スレッドの作業完了を待っています", "納品案が変わりました"])
     assert.equal(list(reason).counts.total, 0);
 });

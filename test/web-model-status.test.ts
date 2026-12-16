@@ -416,7 +416,7 @@ test("Web UI plan labels leave CLI text, refs, commands and the proposed PR inta
   assert.ok(web.includes('["test","作業枝"]（撮影した PNG を保存し、ファイル一覧に表示）'));
   assert.match(web, /承認後に作業ブランチ/);
   assert.match(web, /PR 概要  既定の枝/);
-  assert.match(cli, /削除するリモート枝  casm\/作業枝/);
+  assert.match(cli, /削除するリモートブランチ  casm\/作業枝/);
   assert.equal(describePlan(plan), cli);
   const intermediate = describeWebPlan({ ...plan, intermediate: true, target: "staging" });
   assert.match(intermediate, /中間統合先  staging/);

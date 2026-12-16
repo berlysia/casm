@@ -107,7 +107,7 @@ test("casm --help splits worker and project commands and points to casm project 
     const result = await cli(box.env, ["--help"]);
     assert.equal(result.code, 0);
     assert.match(result.stdout, /worker \/ session 操作/);
-    assert.match(result.stdout, /project（調整役とスレッドで仕事を進める）/);
+    assert.match(result.stdout, /project（調整役とスレッドで作業を進める）/);
     assert.ok(result.stdout.includes("casm project --help"));
     assert.ok(result.stdout.includes("casm hub run --project <name>"));
     const spawnHelp = await cli(box.env, ["spawn", "--help"]);
@@ -226,7 +226,7 @@ test("a person-only command run without a terminal points to the terminal or the
     assert.equal((await cli(box.env, ["project", "init", "demo", "--cwd", repo])).code, 0);
     const result = await cli(box.env, ["memory", "write", "demo", "style", "--", "x"]);
     assert.equal(result.code, 13);
-    assert.match(result.stderr, /needs the person at a terminal.*自分の端末.*Web の窓/);
+    assert.match(result.stderr, /needs the person at a terminal.*自分の端末.*Web UI/);
   } finally {
     box.cleanup();
   }

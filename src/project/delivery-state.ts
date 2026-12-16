@@ -166,7 +166,7 @@ export function recheckReason(mine: Event[], after: number): string {
     later.some((e) => e.kind === "delivery.progress" && test(e));
   const updating = later.findLast((e) => e.kind === "delivery.progress" && e.stage === "updating");
   const branch = String(
-    (updating?.plan as { defaultBranch?: unknown } | undefined)?.defaultBranch ?? "既定の枝",
+    (updating?.plan as { defaultBranch?: unknown } | undefined)?.defaultBranch ?? "デフォルトブランチ",
   );
   const cause = later.findLast(breaksSync);
   const why = progress((e) => e.invalidated === true)
@@ -177,7 +177,7 @@ export function recheckReason(mine: Event[], after: number): string {
         ? branch + " を取り込んだため"
         : cause?.kind === "thread.target" || cause?.kind === "thread.base"
           ? "納品先が変わったため"
-          : "作業枝が更新されたため";
+          : "作業ブランチが更新されたため";
   // The coordinator may also send it back, so the outlook promises no approval.
   return why + "、調整役が確認中です。" + recheckOutlook;
 }

@@ -47,7 +47,7 @@ test("an approval is prepared once the host check passed on the head it would ap
   const thread = "t-11111111";
   const v = view(thread);
   assert.equal(unprepared([], v, plain), null, "no check configured, nothing to wait for");
-  assert.equal(unprepared([], v, verify), "最新の作業枝のホスト検査を待っています");
+  assert.equal(unprepared([], v, verify), "最新の作業ブランチのホスト検査を待っています");
   const waiting = event({ kind: "verify.waiting", thread: "coord", about: thread });
   assert.equal(unprepared([waiting], v, verify), "ホスト検査の順番待ちです");
   const run = started(thread, HEAD);
@@ -56,7 +56,7 @@ test("an approval is prepared once the host check passed on the head it would ap
   assert.equal(unprepared([run, failed], v, verify), "ホスト検査に失敗しました（exit 1）");
   const old = started(thread, OLD);
   const oldPass = event({ kind: "verify.finished", about: thread, started: old.seq, ok: true });
-  assert.equal(unprepared([old, oldPass], v, verify), "最新の作業枝のホスト検査を待っています");
+  assert.equal(unprepared([old, oldPass], v, verify), "最新の作業ブランチのホスト検査を待っています");
   const again = started(thread, HEAD);
   const pass = event({ kind: "verify.finished", about: thread, started: again.seq, ok: true });
   assert.equal(unprepared([run, failed, again, pass], v, verify), null);
@@ -85,7 +85,7 @@ test("a check that takes screenshots counts once its picture is on the shelf", (
     commandKey: JSON.stringify({ command: ["true"], screenshot: true }),
   });
   const pass = event({ kind: "verify.finished", about: thread, started: run.seq, ok: true });
-  assert.equal(unprepared([run, pass], view(thread), shots), "検査の画像が棚にありません");
+  assert.equal(unprepared([run, pass], view(thread), shots), "検査で撮影した画像が保存されていません");
   const put = event({
     kind: "file.put",
     thread,
@@ -105,7 +105,7 @@ test("a check that takes screenshots counts once its picture is on the shelf", (
   const passed = event({ kind: "verify.finished", about: thread, started: again.seq, ok: true });
   assert.equal(
     unprepared([before, oldPut, again, passed], view(thread), shots),
-    "検査の画像が棚にありません",
+    "検査で撮影した画像が保存されていません",
   );
 });
 

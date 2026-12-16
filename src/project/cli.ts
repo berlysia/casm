@@ -211,7 +211,7 @@ const START = `はじめ方（4 ステップ）:
 
 // What casm <command> --help prints. "(person only)" commands refuse agent sessions (exit 13).
 const HELP: Record<string, string> = {
-  project: `casm project — 調整役（coordinator）とスレッドで仕事を進める
+  project: `casm project — 調整役（coordinator）とスレッドで作業を進める
 
 ${START}
 使い方:
@@ -235,12 +235,12 @@ ${START}
   作った後で変えるときは Web の調整役の欄か casm coordinator set を使う。
 
   policy は自律ポリシーの表示と変更。オプションなしなら現在の値を表示し、付けたものだけを変える。
-  --limit は調整役が連続で自動起票できる上限、--turns は人の発言なしに調整役を起こせる
+  --limit は調整役が連続で自動起票できる上限、--turns は人の発言なしに調整役を再開できる
   回数の上限（どちらも 1 以上の整数。既定は 12 と 10）。--turns はスレッドごとにも同じ上限で
   数えるため、下げるとスレッドへの伝言や検査後の自動差し戻しも早く止まることがある。
 
   verify は、スレッドが review_ready になったとき hub がそのブランチで走らせる確認のコマンド。
-  --screenshot で標準出力の PNG 1 枚を棚に保存する。ログは標準エラーに出す。
+  --screenshot で標準出力の PNG 1 枚をファイル一覧に保存する。ログは標準エラーに出す。
   --preview を加えると作業途中の依頼でも同じコマンドをホストで実行する。
   途中の結果は依頼元へ、納品検査の結果は調整役へ届く。
 
@@ -248,9 +248,9 @@ ${START}
   ~/.config/casm/project-instructions.txt（1 行 1 つ）の共通の読み元の後に足す。
 
   ci は、hub が GitHub の CI の結果を読み、赤になったとき・緑に戻ったとき・読めなくなったときに
-  調整役へ知らせる設定。origin が github.com なら既定で有効で、origin/HEAD の枝の各 workflow の
+  調整役へ知らせる設定。origin が github.com なら既定で有効で、origin/HEAD のブランチの各 workflow の
   最新の完了した実行を 30 分ごとに見る。読むのは hub の gh（PR の納品と同じ資格情報）。
-  --branch で見る枝、--workflow で workflow（ファイル名か名前）、--interval で間隔（分、5 以上）を
+  --branch で見るブランチ、--workflow で workflow（ファイル名か名前）、--interval で間隔（分、5 以上）を
   変える。--off で止め、--default で既定に戻す。オプションなしなら現在の設定を表示する。
 
 例:
@@ -272,8 +272,8 @@ ${START}
   casm coordinator renew <project>   調整役のセッションを新しくする（本人のみ）
   casm coordinator set <project> --agent <a> [--model <m>] [--effort <e>]   調整役のエージェント・モデルを替える（本人のみ）
   casm memory read|write|delete ...         プロジェクトの記憶
-  casm files list|add ...            プロジェクトの棚（共有ファイル）
-  casm web ...                       Tailscale 越しの Web の窓（passkey で本人確認）
+  casm files list|add ...            プロジェクトのファイル一覧（共有ファイル）
+  casm web ...                       Tailscale 越しに使う Web UI（passkey で本人確認）
   casm upgrade                       casm を更新し、web と hub を新しいコードで再起動する（本人のみ）
 
 「本人のみ」のコマンドは、自分の端末から直接実行する（エージェントのセッションからは拒まれる）。
@@ -283,8 +283,8 @@ ${START}
 使い方:
   casm thread list <project> [--json]
   casm thread read <project> <thread> [--seq <n>] [--json]
-      --seq は窓の投稿に出る番号（#1234）で 1 件だけ出す。パーマリンクの ?seq= と同じ番号。調整役の会話は coord
-  casm thread reroute <project> <thread> <seq[,seq...]> [--now]   （本人のみ。既定は元枝の取り込みを待つ）
+      --seq は Web UI の投稿に出る番号（#1234）で 1 件だけ出す。パーマリンクの ?seq= と同じ番号。調整役の会話は coord
+  casm thread reroute <project> <thread> <seq[,seq...]> [--now]   （本人のみ。既定は元のブランチの取り込みを待つ）
   casm thread withdraw <project> <thread> <seq[,seq...]>   （本人のみ。未配達の発言を取り下げる）
   casm thread send <project> <thread> [--reply-to <seq>] -- <message|->
   casm thread hold <project> <thread> [--off] [--reason <t>]   （本人のみ。--off で解除し、auto なら自動納品を再開）
@@ -296,13 +296,13 @@ ${START}
       パイプやリダイレクトを使わず、自分の端末で --hold -- "依頼文" のように引数で渡します。
   casm thread target <project> <thread> <ref>
   casm thread close <project> <thread> [--verdict adopted|patched|redone|discarded] [--plan <id>]   （本人のみ）
-      adopted は納品案を表示。--plan <id> で承認すると hub が既定の枝へ納品し、枝と worktree を削除する
+      adopted は納品案を表示。--plan <id> で承認すると hub がデフォルトブランチへ納品し、作業ブランチと worktree を削除する
 
   <thread> は t- と 16 進 8 桁（例: t-0123abcd）。casm thread list <project> で確かめる。
   調整役は失敗したスレッドを @casm {"kind":"thread.close","thread":"t-0123abcd","reason":"別の手段に引き継いだため"} で閉じられる。
   調整役待ちで変更のない元は thread.new の handoffFrom または thread.handoff で対応を記録し、
   先の完了後に thread.close に handedTo と理由を指定すると「引き継ぎ済み」で閉じられる。
-  未配達の入力・未回答のカード・再開処理が残る間は閉じられない。採否は記録せず、枝と worktree は残る。
+  未配達の入力・未回答のカード・再開処理が残る間は閉じられない。採否は記録せず、作業ブランチと worktree は残る。
   ふだんスレッドは調整役が作る。人は list / read で様子を見て、send で伝え、close で閉じる。
 
 例:
@@ -411,12 +411,12 @@ ${START}
     4. 動いている web と hub のうち、古いコードで動いているものを再起動する
   systemd（casm-web.service・casm-hub.service）や launchd で動いているものはそのサービスごと
   再起動し、端末で起動したものは自分の後継を起動して引き継ぐ。止まっているものは起動しない。
-  hub を再起動しても動いているターンは切れない（エージェントは hub と別に動き、hub は起こしかけの
+  hub を再起動しても動いているターンは切れない（エージェントは hub と別に動き、hub は始めかけの
   ターンを渡し終えてから止まる）。
   結果は標準出力に JSON で出す（web・hub それぞれ restarted / current / stopped / failed）。
   再起動後に稼働とコードの一致を確認する。失敗したものがあると終了コード 4。
   --rollback は保存した直前の版に戻し、同じビルドと再起動を行う。
-  作業中の変更がある場合や帳簿の互換性を確認できない場合は復旧を中止する。
+  作業中の変更がある場合やイベントログの互換性を確認できない場合は復旧を中止する。
 
 例:
   casm upgrade
@@ -429,7 +429,7 @@ ${START}
   casm hub status [--json]
   casm hub restart               （本人のみ）
 
-  新しい依頼や答えを見つけて、調整役とスレッドのエージェントを起こす。別の端末で起動したままにする。
+  新しい依頼や答えを見つけて、調整役とスレッドのエージェントを起動・再開する。別の端末で起動したままにする。
   --project を省くと全プロジェクトを巡回する。--once は一巡して終わる。
   --max-concurrent は同時に動かすスレッドの数（1〜16、既定 3）。回答や人の追送による再開にも使える。
   --max-human は回答や人の追送による再開の追加枠（0〜16、既定 1）。
@@ -440,13 +440,13 @@ ${START}
   casm hub run --project my-app
   casm hub run --once
 `,
-  web: `casm web — Tailscale 越しに使う Web の窓（passkey で本人確認）
+  web: `casm web — Tailscale 越しに使う Web UI（passkey で本人確認）
 
 使い方:
   casm web                       127.0.0.1 で待ち受ける（Tailscale Serve で公開する）
   casm web status [--json]
   casm web restart               （本人のみ）
-  casm web open [<project>]      動いている窓の URL を出し、手元のデスクトップならブラウザで開く（--print で出すだけ）
+  casm web open [<project>]      動いている Web UI の URL を出し、手元のデスクトップならブラウザで開く（--print で出すだけ）
   casm web enroll                passkey を登録する URL を出す（本人のみ）
   casm web passkeys              登録済みの passkey を一覧
   casm web revoke <id>           passkey を取り消す（本人のみ）
@@ -469,7 +469,7 @@ ${START}
 
   renew は調整役のセッションを新しく始め直す。文脈が長くなりすぎたときや、やり直したいときに使う。
   set は調整役のエージェント・モデル・effort を替える（省いた --model・--effort は CLI の既定）。
-  動いているセッションはそのまま続き、hub が次に調整役を起こすときに、帳簿の要約を渡して
+  動いているセッションはそのまま続き、hub が次に調整役を再開するときに、イベントログの要約を渡して
   新しい組み合わせのセッションを始める。Web の調整役の欄からも替えられる。
 
 例:
@@ -490,7 +490,7 @@ ${START}
   casm memory read my-app
   casm memory write my-app style --description "書き方の約束" -- "テストは node:test で書く"
 `,
-  files: `casm files — プロジェクトの棚（スレッドと共有するファイル）
+  files: `casm files — プロジェクトのファイル一覧（スレッドと共有するファイル）
 
 使い方:
   casm files list <project>
@@ -1151,7 +1151,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       const relaunch = stopped();
       progress(
         "web",
-        relaunch ? "止まった。新しいコードで起き直す（サービス管理が起こし直す）" : "止まった",
+        relaunch ? "止まった。新しいコードで起動し直す（サービス管理が再起動する）" : "止まった",
       );
       return relaunch ? RELAUNCH_EXIT : 0;
     }

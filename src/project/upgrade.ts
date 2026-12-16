@@ -95,7 +95,7 @@ function compatible(
       readConfig(dir, project).schemaVersion !== LEDGER_VERSION ||
       readEvents(dir, project).some((e) => e.v !== LEDGER_VERSION)
     )
-      throw failure(4, project + " の帳簿の互換性を確認できません");
+      throw failure(4, project + " のイベントログの互換性を確認できません");
   }
 }
 

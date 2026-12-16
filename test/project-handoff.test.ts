@@ -134,7 +134,7 @@ test("a successor that started after a dependency still lets the source close", 
   assert.equal(f.problem(), undefined);
   // Kinds this version does not know still keep the source open, and the refusal names them.
   f.add("thread.unheard", { origin: "hub", thread: to });
-  assert.match(f.problem()!, /未対応の帳簿記録があります.*thread\.unheard/);
+  assert.match(f.problem()!, /未対応のイベントログの記録があります.*thread\.unheard/);
   assert.doesNotMatch(f.problem()!, /thread\.handed/);
 });
 

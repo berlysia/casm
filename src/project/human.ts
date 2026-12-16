@@ -44,14 +44,14 @@ function requireHuman(env: NodeJS.ProcessEnv, tty: Tty, what: string, bodyOnStdi
   if (!isHuman(env, tty, bodyOnStdin))
     throw failure(
       13,
-      `${what} needs the person at a terminal (agent sessions cannot do this) — 自分の端末で casm を直接実行するか、Web の窓（casm web、passkey で本人確認）から操作する`,
+      `${what} needs the person at a terminal (agent sessions cannot do this) — 自分の端末で casm を直接実行するか、Web UI（casm web、passkey で本人確認）から操作する`,
     );
 }
 export function checkMessage(text: string): string {
   if (text.length < 1 || text.length > 8000)
     throw failure(
       2,
-      `Message must be 1-8000 characters (got ${text.length}) — 長い資料は casm files add で棚に置き、本文ではその名前を示す`,
+      `Message must be 1-8000 characters (got ${text.length}) — 長い資料は casm files add でファイル一覧に保存し、本文ではその名前を示す`,
     );
   const problem = textProblem(text, true);
   if (problem !== null) throw failure(2, `Message has a ${problem}`);

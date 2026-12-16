@@ -111,7 +111,7 @@ test("a restarted hub reuses the PR and guards cleanup against replacement of ei
   git(w.repo, "push", "--force", "origin", plan.head + ":refs/heads/" + plan.branch);
   git(w.tree.path, "commit", "--allow-empty", "-m", "local replacement");
   w.run();
-  assert.match(w.view().delivery!.reason!, /ローカル枝/);
+  assert.match(w.view().delivery!.reason!, /ローカルブランチ/);
   git(w.tree.path, "reset", "--hard", plan.head);
   w.run();
   w.run();

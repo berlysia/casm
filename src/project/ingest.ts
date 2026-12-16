@@ -87,11 +87,11 @@ function retainedChanges(record: SessionRecord | null): string | undefined {
       if (dirty.status !== 0) return "作業場所の変更の有無を確認できません　" + record.cwd;
       if (dirty.stdout) return "作業場所に未コミットの変更があります　" + record.cwd;
     }
-    if (record?.cloud?.branch) return "クラウドの作業枝を確認してください　" + record.cloud.branch;
+    if (record?.cloud?.branch) return "クラウドの作業ブランチを確認してください　" + record.cloud.branch;
     return;
   }
   const ref = tree.branch + " " + tree.head;
-  if (tree.head !== tree.base || tree.commits > 0) return "作業枝に変更が残っています　" + ref;
+  if (tree.head !== tree.base || tree.commits > 0) return "作業ブランチに変更が残っています　" + ref;
   if (tree.error || tree.removed) return "変更の有無を確認できません　" + ref;
   const dirty = repoGit(tree.path, ["--no-optional-locks", "status", "--porcelain"]);
   const head = repoGit(tree.path, ["rev-parse", "HEAD"]);
@@ -162,7 +162,7 @@ function closeFailed(
     events.some(
       (e) => e.thread === thread && (e.kind === "thread.started" || e.kind === "turn.finished"),
     )
-      ? "セッション記録がなく、作業枝の変更の有無を確認できません　" + session.casmId
+      ? "セッション記録がなく、作業ブランチの変更の有無を確認できません　" + session.casmId
       : retainedChanges(record);
   return {
     kind: "thread.closed",
@@ -240,7 +240,7 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         view.delivery.head !== fields.head ||
         view.state !== "review_ready"
       )
-        return "衝突解消後の最新の作業枝を指定してください";
+        return "衝突解消後の最新の作業ブランチを指定してください";
       return { kind, ...common, ...fields };
     }
     case "post":
@@ -345,14 +345,14 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
       const view = deriveThread(events, thread, lookup);
       const record = view.casmId && lookup(view.casmId);
       if (!record || record.cloud || !record.worktree?.head || record.worktree.removed)
-        return "ローカルの作業枝が必要です";
+        return "ローカルの作業ブランチが必要です";
       if (
         !waitingForSync(view) ||
         approvedDelivery(events, thread) ||
         view.delivery?.stage === "conflict" ||
         view.delivery?.stage === "updating"
       )
-        return "hub か調整役を待って停止した作業枝だけ同期できます";
+        return "hub か調整役を待って停止した作業ブランチだけ同期できます";
       return {
         kind,
         ...common,
@@ -426,7 +426,7 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
       if (approvedDelivery(events, thread)) return "承認済みの納品の検査はすでに先に進みます";
       const lookup = recordLookup(context.dir);
       const view = deriveThread(events, thread, lookup);
-      if (!view.casmId || !lookup(view.casmId)?.worktree) return "作業枝のないスレッドです";
+      if (!view.casmId || !lookup(view.casmId)?.worktree) return "作業ブランチのないスレッドです";
       const started = events.findLast((e) => e.kind === "verify.started" && e.about === thread);
       if (
         started &&

@@ -330,7 +330,7 @@ test("hub delivery disables the decision button while the list still contains th
     stage: "merging",
     owner: "hub",
     label: "未納品（マージ待ち）",
-    next: "既定の枝への到達を確認する",
+    next: "デフォルトブランチへの取り込みを確認する",
     reason: null,
   };
   view.delivery.automation = { state: "waiting" };

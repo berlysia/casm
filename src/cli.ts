@@ -52,7 +52,7 @@ const USAGE = `usage: casm <command> [options]
 worker / session 操作（エージェント CLI を起動し、やりとりする）:
 ${WORKER_USAGE}
 
-project（調整役とスレッドで仕事を進める）:
+project（調整役とスレッドで作業を進める）:
   はじめ方:
     1. casm project init <name> --cwd <repo>   プロジェクトを作る
     2. casm hub run --project <name>           調整役とスレッドを動かす（別の端末で起動したまま）

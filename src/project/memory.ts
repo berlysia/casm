@@ -420,7 +420,7 @@ function processDeletion(dir: string, project: string, request: Event): void {
         tainted,
         question: `恒久記憶「${topic}」を削除しますか？${tainted ? "（外部資料の参照あり）" : ""}\n理由　${String(request.why)}\n本文の冒頭　${clip(snapshot.body.trim(), 160)}`,
         options: [
-          { label: "削除する", consequence: "本文と索引の項目を削除し、削除前の内容を帳簿に残します。" },
+          { label: "削除する", consequence: "本文と索引の項目を削除し、削除前の内容をイベントログに残します。" },
           { label: "残す", consequence: "記憶をそのまま残します。" },
         ],
         recommended: null,

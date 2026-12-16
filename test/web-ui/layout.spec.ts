@@ -169,7 +169,7 @@ test("a long backlog of undelivered threads stays one line above the coordinator
     delivery: {
       stage: "legacy",
       label: "未納品（要確認）",
-      next: "過去の採用結果と既定の枝への到達・後始末を確認する",
+      next: "過去の採用結果とデフォルトブランチへの取り込み・後始末を確認する",
       owner: "調整役",
       reason: "ローカル枝または worktree が残っています",
     },
