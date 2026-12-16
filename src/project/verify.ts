@@ -608,13 +608,45 @@ export async function runVerify(dir: string, project: string, thread: string): P
       git(process.cwd(), ["clone", "--shared", "--no-checkout", "--", process.cwd(), checkout]);
       git(checkout, ["checkout", "--detach", String(started.commit)]);
     }
-    await checkCommit(dir, project, started, checkout ?? process.cwd());
+    const cwd = checkout ?? process.cwd();
+    await withSceneBase(started, process.cwd(), () => checkCommit(dir, project, started, cwd));
   } catch (error) {
     appendEvents(dir, project, () => [
       finishedEvent(started, { ok: false, exitCode: null, reason: errorMessage(error as Error) }),
     ]);
   } finally {
     if (checkout) rmSync(checkout, { recursive: true, force: true });
+  }
+}
+
+// The clone's own refs name the checked commit's branch as its default, so a picture of the
+// scenes the branch changed would find none. An approved check passes what to compare with: the
+// default branch's commit it was merged onto, if any, and the repository whose refs know the
+// default branch. A release check takes no picture and gets neither.
+export function sceneBaseEnv(started: Event, source: string): Record<string, string> {
+  if (started.approval === undefined) return {};
+  return {
+    CASM_VERIFY_REFS: source,
+    ...(typeof started.base === "string" && { CASM_VERIFY_BASE: started.base }),
+  };
+}
+
+// Set sceneBaseEnv for the command only while it runs, and put the earlier values back after,
+// even when the check throws, so nothing is left for a later check in the same process.
+export async function withSceneBase<T>(
+  started: Event,
+  source: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  const set = sceneBaseEnv(started, source);
+  const before = Object.keys(set).map((key) => [key, process.env[key]] as const);
+  Object.assign(process.env, set);
+  try {
+    return await run();
+  } finally {
+    for (const [key, value] of before)
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
   }
 }
 
