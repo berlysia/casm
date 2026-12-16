@@ -342,7 +342,7 @@ for (const [gate, expected] of [
   ["verify", /verify/],
   ["empty", /コミット/],
 ] as const) {
-  test("auto delivery queues " + gate + " without publishing or touching the index", async (t) => {
+  test("auto delivery blocks " + gate + " without publishing or touching the index", async (t) => {
     const w = await fixture(t);
     const policy = enableAuto(w);
     if (gate === "direct")
@@ -385,13 +385,15 @@ for (const [gate, expected] of [
       head: w.view().delivery!.head,
       checks: "対象外の理由を確認",
     });
-    const reason = decisionsOf(w.events(), [w.view()], policy).items[0]!.reason;
+    const automation = deliveryAutomation(w.events(), w.view(), "auto", true, false);
+    assert.equal(automation.state, "excluded");
+    const reason = automation.reason;
     assert.match(reason, expected);
     if (gate === "mail") assert.match(reason, /未配達.*本人.*「wait」/);
-    assert.deepEqual(deliveryAutomation(w.events(), w.view(), "auto", true, false), {
-      state: "excluded",
-      reason,
-    });
+    const queue = decisionsOf(w.events(), [w.view()], policy);
+    if (["direct", "protected", "conflict", "rejected", "ui", "empty"].includes(gate))
+      assert.equal(queue.items[0]?.reason, reason);
+    else assert.equal(queue.counts.total, 0);
     assert.equal(w.remote(), "");
     assert.equal(git(w.tree.path, "ls-files", "-u"), "");
     assert.equal(existsSync(join(w.bare, "calls")), false);
