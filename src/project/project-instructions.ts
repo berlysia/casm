@@ -1,6 +1,6 @@
 // casm project: instructions shared across projects and set per project, read again on every turn.
-// The common list lives in ~/.config/casm/project-instructions.txt (one source per line; dotfiles
-// deploys it), the project's own list in project.json `instructions`. A source is an https URL or
+// The common list lives in ~/.config/casm/project-instructions.txt (one source per line, written
+// by the user), the project's own list in project.json `instructions`. A source is an https URL or
 // an absolute path. The supervisor reads them before each launch, so a turn always gets the
 // current text; when a source cannot be read, the last copy that was read is used and the turn is
 // told so. The text is joined after the role appendix (instructions.ts).

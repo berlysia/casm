@@ -101,7 +101,7 @@ test(
   async () => {
     const b = sandbox();
     const started: ReturnType<typeof fakeRuntime>[] = [];
-    const service = "com.berlysia.casm-hub";
+    const service = "com.example.casm-hub";
     const loaded = `user/${process.getuid!()}/${service}`;
     try {
       const old = fakeRuntime(b.dir, "hub", { service });
