@@ -11,8 +11,9 @@ import {
   useMatch,
   useMatchRoute,
 } from "@tanstack/react-router";
-import { errorText, inboxQuery, projectsQuery, threadQuery } from "./data.ts";
+import { errorText, inboxQuery, projectsQuery } from "./data.ts";
 import { validateLibrarySearch } from "./Library.tsx";
+import { loadConversation } from "./reload-reading.ts";
 import { SystemProvider } from "./System.tsx";
 import { Projects } from "./Projects.tsx";
 import { Enroll } from "./Enroll.tsx";
@@ -59,7 +60,7 @@ const projectRoute = createRoute({
   loader: async ({ params: { project } }) => {
     await Promise.all([
       cache.ensureQueryData(inboxQuery(project)),
-      cache.ensureQueryData(threadQuery(project, "coord")),
+      loadConversation(cache, project, "coord"),
     ]);
   },
   component: ProjectScreen,
@@ -85,7 +86,7 @@ const threadRoute = createRoute({
   path: "t/$thread",
   loader: async ({ params: { project, thread } }) => {
     try {
-      await cache.ensureQueryData(threadQuery(project, thread));
+      await loadConversation(cache, project, thread);
       return true;
     } catch {
       // Keep the workspace and its event stream alive. The pane observes this query for a retry.
