@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { wakeBody } from "../src/project/body.ts";
-import { cardsOf, deriveThread } from "../src/project/derive.ts";
+import { automaticBlock, cardsOf, deriveThread } from "../src/project/derive.ts";
 import { wakeDecision } from "../src/project/diagnostics.ts";
 import { runHub } from "../src/project/hub.ts";
 import { say } from "../src/project/human.ts";
@@ -60,10 +60,12 @@ test("a delivery gate becomes a sign after ten minutes with the same reason", ()
 });
 
 test("a stop only the person can clear is a sign only until the coordinator reviews the head", () => {
-  const reason = "スレッドが直接外部を参照しました";
-  const events = [ev("delivery.gate", { thread: "t-1", reason }, 0)];
   const stage = { stage: "review" as const, label: "", next: "", owner: "人", reason: null };
   const unreviewed = view({ directTainted: true, delivery: stage });
+  // The hub records the gate with automaticBlock's reason; build it the same way, not by copy.
+  const reason = automaticBlock(unreviewed);
+  assert.ok(reason);
+  const events = [ev("delivery.gate", { thread: "t-1", reason }, 0)];
   const later = T0 + 12 * 60_000;
   assert.equal(detectStalls(events, [coord, unreviewed], later)[0]?.key, "gate:t-1");
   const review = { head: "a".repeat(40), at: at(1), checks: "ok" };
