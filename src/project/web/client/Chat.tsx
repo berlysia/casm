@@ -243,14 +243,18 @@ function DividerText({ text, action }: { text: string; action: DividerAction | n
 
 // Thread and card ids in a post open what they name; an unanswered question says so.
 function useIdLinks(main: boolean): LinkId {
-  const { inbox, openThread, jumpCard } = useWorkspace();
+  const { inbox, diagnosticByThread, openThread, jumpCard } = useWorkspace();
   // The workspace makes new functions on each render, and the inbox on each refresh. A post
   // renders its text again only when a link in it would show something else.
   const actions = useRef({ openThread, jumpCard });
   useLayoutEffect(() => {
     actions.current = { openThread, jumpCard };
   });
-  const key = useMemo(() => idTargets(inbox.threads), [inbox.threads]);
+  const key = useMemo(
+    () =>
+      idTargets(inbox.threads, (thread) => diagnosticByThread.get(thread)?.display.state),
+    [inbox.threads, diagnosticByThread],
+  );
   const targets = useMemo(() => JSON.parse(key) as Record<string, IdTarget>, [key]);
   return useCallback(
     (id: string) => {
@@ -259,6 +263,7 @@ function useIdLinks(main: boolean): LinkId {
       return {
         label: target.label,
         open: target.kind === "card" && target.open,
+        badge: target.badge,
         go: () =>
           target.kind === "thread"
             ? void actions.current.openThread(target.id)

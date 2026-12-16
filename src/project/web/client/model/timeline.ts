@@ -41,6 +41,8 @@ const INTERNAL_EVENTS = new Set([
   "card.relayed",
   // The asker's own conversation says so; elsewhere it stays in the log.
   "card.withdrawn",
+  // A reminder never reaches the person; the hub answers its writer.
+  "card.reminded",
   "compact.started",
   "coordination.check",
   "stall.signal",
