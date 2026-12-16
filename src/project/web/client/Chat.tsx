@@ -615,6 +615,31 @@ function HandoffNote({
   );
 }
 
+// Inside an open run, words that were no reply are one of its lines: the run already folds them,
+// so they show whole under a quiet label instead of folding a second time.
+function RunAside({
+  item,
+  main,
+  permalink,
+}: {
+  item: Extract<ConversationItem, { kind: "aside" }>;
+  main: boolean;
+  permalink?: ReactNode;
+}) {
+  const linkId = useIdLinks(main);
+  return (
+    <div className="run-aside">
+      <div className="sys-divider run-aside-head">
+        <span className="sys-body">
+          <span className="sys-text">{item.summary}</span>
+          <RowStamp at={item.at} permalink={permalink} />
+        </span>
+      </div>
+      <SanitizedContent className="run-aside-text" text={item.text} linkId={linkId} />
+    </div>
+  );
+}
+
 function Row({
   diagnostic,
   item,
@@ -622,6 +647,7 @@ function Row({
   controls,
   onReply,
   permalink,
+  inRun = false,
 }: {
   diagnostic: DeliveryDiagnostic;
   controls?: ReactNode;
@@ -629,6 +655,7 @@ function Row({
   main: boolean;
   onReply?: (() => void) | undefined;
   permalink?: ReactNode;
+  inRun?: boolean;
 }) {
   switch (item.kind) {
     case "message":
@@ -674,8 +701,10 @@ function Row({
           <div className="brief-text">{item.text}</div>
         </details>
       );
-    case "handoff":
     case "aside":
+      if (inRun) return <RunAside item={item} main={main} permalink={permalink} />;
+      return <HandoffNote item={item} main={main} permalink={permalink} />;
+    case "handoff":
       return <HandoffNote item={item} main={main} permalink={permalink} />;
     case "log":
       return (
@@ -753,6 +782,49 @@ function StatusRun({
         </span>
         <RowStamp at={run.findLast((item) => item.at)?.at ?? null} />
       </button>
+    </div>
+  );
+}
+
+// How long a run takes to open or close (style.css .status-run-body).
+const RUN_MOTION_MS = 180;
+const reducedMotion = () =>
+  typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// A run's heading and, while open, its lines on a rail beneath it. Closing, the lines stay until
+// they have folded away, so a reader sees where they went.
+function StatusRunBlock({
+  run,
+  open,
+  toggle,
+  children,
+}: {
+  run: ConversationItem[];
+  open: boolean;
+  toggle: () => void;
+  children: ReactNode;
+}) {
+  const [closing, setClosing] = useState(false);
+  const [was, setWas] = useState(open);
+  if (was !== open) {
+    setWas(open);
+    setClosing(!open && !reducedMotion());
+  }
+  useEffect(() => {
+    if (!closing) return;
+    const timer = setTimeout(() => setClosing(false), RUN_MOTION_MS);
+    return () => clearTimeout(timer);
+  }, [closing]);
+  return (
+    <div className="status-run-block" data-open={open}>
+      <StatusRun run={run} open={open} toggle={toggle} />
+      {(open || closing) && (
+        <div className="status-run-body" data-closing={closing || undefined} inert={closing}>
+          <div className="status-run-clip">
+            <div className="status-run-rows">{children}</div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -983,13 +1055,6 @@ export function Chat({
     });
   // The detail log shows every line in its place.
   const blocks = detail ? visible.map((item) => [item]) : statusRuns(visible);
-  type Heading = { run: ConversationItem[]; open: boolean };
-  const rows = blocks.flatMap((run): (ConversationItem | Heading)[] => {
-    if (run.length === 1) return run;
-    const open = run.some((item) => unfolded.has(item.seq));
-    const heading = { run, open };
-    return open ? [heading, ...run] : [heading];
-  });
 
   return (
     <div
@@ -1009,21 +1074,15 @@ export function Chat({
           </button>
         </div>
       )}
-      {rows.map((item) =>
-        "run" in item ? (
-          <StatusRun
-            key={`run-${item.run[0]!.seq}`}
-            run={item.run}
-            open={item.open}
-            toggle={() => toggleRun(item.run, !item.open)}
-          />
-        ) : (
+      {blocks.map((run) => {
+        const row = (item: ConversationItem, inRun = false) => (
           <div key={rowKey(item)} data-seq={item.seq} data-row={rowKey(item)} tabIndex={-1}>
             {item.kind === "message" && item.replyTo && quote(item.replyTo, item.side)}
             <Row
               diagnostic={diagnostic}
               item={item}
               main={main}
+              inRun={inRun}
               permalink={permalinkOf(item)}
               controls={
                 item.kind === "message" &&
@@ -1068,8 +1127,20 @@ export function Chat({
               }
             />
           </div>
-        ),
-      )}
+        );
+        if (run.length === 1) return row(run[0]!);
+        const open = run.some((item) => unfolded.has(item.seq));
+        return (
+          <StatusRunBlock
+            key={`run-${run[0]!.seq}`}
+            run={run}
+            open={open}
+            toggle={() => toggleRun(run, !open)}
+          >
+            {run.map((item) => row(item, true))}
+          </StatusRunBlock>
+        );
+      })}
       {outgoing.map((item) => (
         <MessageBubble
           key={`sending-${item.attempt}`}
