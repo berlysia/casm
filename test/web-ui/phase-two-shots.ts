@@ -1,5 +1,6 @@
 // Run after build:web. Firefox uses the built application and the Hub's diagnostic read model.
 import { expect, firefox } from "@playwright/test";
+import { firefoxJapanese, japanesePages } from "./japanese-locale.ts";
 import { mkdir } from "node:fs/promises";
 import { diagnoseProject } from "../../src/project/diagnostics.ts";
 import { cardsOf } from "../../src/project/derive.ts";
@@ -78,9 +79,12 @@ function sync() {
       events.filter((e) => e.thread === view.thread),
     );
 }
-const browser = await firefox.launch({
-  ...(process.env.FIREFOX_BIN && { executablePath: process.env.FIREFOX_BIN }),
-});
+const browser = japanesePages(
+  await firefox.launch({
+    ...firefoxJapanese,
+    ...(process.env.FIREFOX_BIN && { executablePath: process.env.FIREFOX_BIN }),
+  }),
+);
 try {
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 },
