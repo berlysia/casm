@@ -6,7 +6,7 @@ import { markAutomaticDeliveries } from "../src/project/auto-delivery.ts";
 import { inboxText, threadListText } from "../src/project/render.ts";
 import type { Event, ProjectConfig } from "../src/project/store.ts";
 import { othersHoldDelivery } from "../src/project/thread-state.ts";
-import type { DeliveryStatus, ThreadView } from "../src/project/types.ts";
+import type { Card, DeliveryStatus, ThreadView } from "../src/project/types.ts";
 import { awaitsDeliveryApproval } from "../src/project/web/client/model/cards.ts";
 import { awaitsPersonOn } from "../src/project/web/client/model/status.ts";
 
@@ -141,7 +141,15 @@ test("what needs the person keeps the approval label", () => {
     ["拒否された指示行", unreviewed({ rejected: 1 }), [approved()], "auto"],
     ["外部参照", unreviewed({ directTainted: true }), [approved()], "auto"],
     ["停止理由", view({ reason: "push に失敗しました" }), [approved()], "auto"],
-    ["調整役の再確認", view({ recheck: "調整役が確認中です" }), [approved()], "auto"],
+    [
+      "調整役の再確認",
+      view({ recheck: "調整役が確認中です" }),
+      [approved(), gate("保護パスに変更があります")],
+      "auto",
+    ],
+    // Without a session the hub refuses it; until then it cannot be called automatic.
+    ["作業セッションなし", view({}, { casmId: null }), [approved()], "auto"],
+    ["再開の手がかりなし", view({}, { handle: null }), [approved()], "auto"],
   ];
   for (const [name, v, events, mode] of cases) {
     const delivery = marked(events, v, mode);
@@ -154,4 +162,46 @@ test("what needs the person keeps the approval label", () => {
   marked(events, held);
   assert.equal(awaitsDeliveryApproval(held), true);
   assert.match(inboxText("demo", [held], events), /納品案を確認: casm thread close/);
+});
+
+function card(proceeding: boolean): Card {
+  return {
+    card: "c-1",
+    seq: 1,
+    thread: id,
+    question: "どちらにしますか",
+    options: [
+      { label: "A", consequence: "A にする" },
+      { label: "B", consequence: "B にする" },
+    ],
+    recommended: 0,
+    cardSha256: "hash",
+    origin: "agent",
+    about: null,
+    irreversible: false,
+    proceeding,
+    tainted: false,
+    answered: null,
+    withdrawn: null,
+  };
+}
+
+test("a wait on the person reads as such before the hub records a gate", () => {
+  const input = { seq: 9, at, v: 1, kind: "message", origin: "human", thread: id } as Event;
+  const cases: [ThreadView, string][] = [
+    [view({}, { cards: [card(false)] }), "質問の回答待ち"],
+    [view({}, { cards: [card(true)] }), "カードの確認待ち"],
+    [view({}, { undelivered: [input] }), "入力の配達待ち"],
+  ];
+  for (const [v, wait] of cases) assert.equal(marked([approved()], v).auto, wait);
+});
+
+test("a recheck the decision list no longer shows reads as automatic in the CLI too", () => {
+  const v = view({ recheck: "調整役が確認中です" });
+  const events = [approved()];
+  const delivery = marked(events, v);
+  assert.equal(delivery.recheck, undefined);
+  assert.equal(delivery.auto, "取り込みの順番待ち");
+  assert.match(threadListText([v], "demo"), /自動で入ります（取り込みの順番待ち）/);
+  assert.match(inboxText("demo", [v], events), /手で納品するとき:/);
 });

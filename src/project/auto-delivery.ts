@@ -3,7 +3,14 @@
 // The decision list (decisionsOf + holdUnprepared) stays the one judgement of what needs the
 // person. This only names what the rest is waiting for; it never decides what may be delivered.
 import { holdUnprepared, unprepared } from "./decision-ready.ts";
-import { approvalReason, decisionPolicy, decisionsOf, deliveryGate } from "./derive.ts";
+import {
+  approvalReason,
+  automaticBlock,
+  awaitsRecheck,
+  decisionPolicy,
+  decisionsOf,
+  deliveryGate,
+} from "./derive.ts";
 import type { DecisionPolicy } from "./derive.ts";
 import { pendingInputReason } from "./delivery-state.ts";
 import { hubRuntime } from "./runtime.ts";
@@ -38,6 +45,9 @@ function waitOf(
   gate?: Record<string, unknown>,
 ) {
   if (view.state !== "review_ready") return "作業の完了待ち";
+  // A card or an input the hub has yet to hand over holds it before any gate is written.
+  const block = automaticBlock(view);
+  if (block) return WAITS[block] ?? "準備待ち";
   const check = verifyOf(events, view.thread);
   if (check?.state === "running" && check.commit === view.delivery?.head) return "検査中";
   if (verifyWaitOf(events, view.thread)) return "検査の順番待ち";
@@ -61,6 +71,9 @@ export function automaticWait(
     policy.delivery.mode !== "auto" ||
     policy.authorized === false ||
     view.role !== "thread" ||
+    // The hub refuses these; until it says so, they are not certain to go in on their own.
+    !view.casmId ||
+    !view.handle ||
     !view.branch ||
     view.deliveryHold ||
     delivery?.owner !== "人" ||
@@ -110,6 +123,18 @@ export function projectDecisions(
   );
 }
 
+// A recheck stays only where the decision list shows it (awaitsRecheck), in every view.
+export function settleRechecks(events: Event[], views: ThreadView[], config: ProjectConfig) {
+  const policy = decisionPolicy(config, events);
+  for (const view of views)
+    if (
+      view.delivery?.recheck &&
+      !awaitsRecheck(view, policy, deliveryGate(events, view.thread, view.undelivered.length > 0))
+    )
+      delete view.delivery.recheck;
+  return views;
+}
+
 export function markProjectDeliveries(
   dir: string,
   project: string,
@@ -117,6 +142,7 @@ export function markProjectDeliveries(
   views: ThreadView[],
   config: ProjectConfig,
 ) {
+  settleRechecks(events, views, config);
   if (config.archivedAt) return views;
   return markAutomaticDeliveries(
     events,
@@ -133,6 +159,7 @@ export function markAutomaticDeliveries(
   config: ProjectConfig,
   decisions: DecisionsResponse = readyDecisions(events, views, config),
 ) {
+  settleRechecks(events, views, config);
   const policy = decisionPolicy(config, events);
   for (const view of views) {
     const wait = view.delivery && automaticWait(events, view, policy, decisions, config);

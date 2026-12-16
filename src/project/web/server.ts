@@ -47,7 +47,7 @@ import {
 import { deleteTopic, topicSnapshot, topicEntries } from "../memory.ts";
 import { verifyConfig, verifyOf, verifyWaitOf } from "../verify.ts";
 import { holdUnprepared } from "../decision-ready.ts";
-import { markAutomaticDeliveries } from "../auto-delivery.ts";
+import { markAutomaticDeliveries, settleRechecks } from "../auto-delivery.ts";
 import { pendingSummary } from "../thread-state.ts";
 import type { ThreadView } from "../types.ts";
 import { projectDiagnostics } from "../diagnostics.ts";
@@ -801,17 +801,9 @@ export async function createWebHandler(
                 : [],
             )
           : undefined;
+        // The conversation shows a recheck exactly where the decision list does.
+        settleRechecks(all, threads, metadata);
         for (const view of threads) {
-          // The conversation shows a recheck exactly where the decision list does.
-          if (
-            view.delivery?.recheck &&
-            !awaitsRecheck(
-              view,
-              policy,
-              deliveryGate(all, view.thread, view.undelivered.length > 0),
-            )
-          )
-            delete view.delivery.recheck;
           if (!view.delivery || metadata.archivedAt) continue;
           view.delivery.automation = deliveryAutomation(
             all,
@@ -850,7 +842,7 @@ export async function createWebHandler(
         const p = project(name!);
         const events = readEvents(dir, p);
         const settings = readConfig(dir, p);
-        const list = allThreads(dir, p, events);
+        const list = settleRechecks(events, allThreads(dir, p, events), settings);
         if (!settings.archivedAt)
           markAutomaticDeliveries(
             events,
