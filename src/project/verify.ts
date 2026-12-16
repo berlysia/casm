@@ -15,6 +15,14 @@ import {
   withHostCheckLock,
 } from "./host-check.ts";
 import { FILE_BYTES, putVerifyScreenshot, rasterMime } from "./files.ts";
+import {
+  FAILED_TESTS_MAX,
+  failedTestsOf,
+  flakyTests,
+  scanFailedTests,
+  testKey,
+  type FailedTest,
+} from "./failed-tests.ts";
 import { git } from "./git.ts";
 import { threadView } from "./thread.ts";
 import { cliPath } from "../proc.ts";
@@ -576,6 +584,36 @@ function finishedEvent(
   };
 }
 
+// What the ledger keeps about tests: the ones a failure named, and for a retry that passed, the
+// ones its first failure named. Those failed and then passed on the same commit, so each is
+// marked flaky with how many overturned failures have named it so far (failed-tests.ts
+// flakyTests). A pass that is no retry keeps nothing.
+export function testRecord(
+  events: Event[],
+  started: Event,
+  ok: boolean,
+  run: { failedTests: FailedTest[]; failedTestsMore: boolean },
+): Record<string, unknown> {
+  if (!ok) {
+    if (!run.failedTests.length) return {};
+    return {
+      failedTests: run.failedTests,
+      ...(run.failedTestsMore && { failedTestsMore: true }),
+    };
+  }
+  if (typeof started.retry !== "number") return {};
+  const retry = events.find((e) => e.seq === started.retry && e.kind === "verify.retry");
+  const first = events.find((e) => e.seq === retry?.failed && e.kind === "verify.finished");
+  if (!first) return {};
+  const tests = failedTestsOf(first);
+  const flaky = flakyTests(events, tests, first.seq);
+  return {
+    retriedTests: tests,
+    ...(first.failedTestsMore === true && { retriedTestsMore: true }),
+    ...(flaky.length > 0 && { flakyTests: flaky }),
+  };
+}
+
 // The branch moved under the check, so the result says nothing about either commit.
 // The next sweep sees a head it has not checked and starts the check again.
 function movedReason(from: unknown, to: string | null): string {
@@ -697,6 +735,7 @@ async function checkCommit(dir: string, project: string, started: Event, cwd: st
       tail: result.out.slice(-TAIL),
       ...(moved && { movedTo: after }),
     });
+    Object.assign(finished, testRecord(events, started, finished.ok, result));
     if (!additions.length) return [finished];
     return [...additions, { ...finished, screenshot: additions[0]!.path }];
   });
@@ -706,6 +745,9 @@ export async function runVerifyCommand(verify: VerifyConfig, cwd: string) {
   const timeoutMs = Math.min(Math.max(verify.timeoutSec ?? DEFAULT_TIMEOUT_SEC, 1), 7200) * 1000;
   const chunks: Buffer[] = [];
   let bytes = 0;
+  // The whole log passes through here, so the failed tests are known beyond the kept tail.
+  // Each stream keeps its own lines.
+  const scans = { stdout: scanFailedTests(cwd), stderr: scanFailedTests(cwd) };
   const result = await new Promise<{ exitCode: number | null; reason: string | null; out: string }>(
     (resolve) => {
       let out = "";
@@ -718,16 +760,21 @@ export async function runVerifyCommand(verify: VerifyConfig, cwd: string) {
         env: { ...process.env, CI: process.env.CI ?? "1" },
       });
       closeSync(devNull);
-      const keep = (chunk: Buffer): void => {
-        out = (out + chunk.toString("utf8")).slice(-TAIL * 2);
+      const keep = (stream: "stdout" | "stderr") => {
+        const decoder = new TextDecoder();
+        return (chunk: Buffer): void => {
+          const text = decoder.decode(chunk, { stream: true });
+          scans[stream].push(text);
+          out = (out + text).slice(-TAIL * 2);
+        };
       };
       if (verify.screenshot) {
         child.stdout?.on("data", (chunk: Buffer) => {
           bytes += chunk.length;
           if (bytes <= FILE_BYTES) chunks.push(chunk);
         });
-      } else child.stdout?.on("data", keep);
-      child.stderr?.on("data", keep);
+      } else child.stdout?.on("data", keep("stdout"));
+      child.stderr?.on("data", keep("stderr"));
       const timer = setTimeout(() => {
         try {
           process.kill(-child.pid!, "SIGKILL");
@@ -755,7 +802,12 @@ export async function runVerifyCommand(verify: VerifyConfig, cwd: string) {
       else result.reason = "verify の標準出力に PNG が必要です";
     }
   }
-  return { ...result, image };
+  const out = scans.stdout.result();
+  const err = scans.stderr.result();
+  const all = [...new Map([...out.tests, ...err.tests].map((t) => [testKey(t), t])).values()];
+  const failedTests = all.slice(0, FAILED_TESTS_MAX);
+  const failedTestsMore = out.more || err.more || all.length > FAILED_TESTS_MAX;
+  return { ...result, image, failedTests, failedTestsMore };
 }
 
 // Check framing without decompressing untrusted pixels. Reject extra stdout after IEND.
