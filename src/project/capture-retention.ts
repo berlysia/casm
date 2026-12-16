@@ -47,6 +47,21 @@ export function capturePlan(dir: string, project: string, events: Event[], now =
   const policy = policyOf(readConfig(dir, project));
   const pending = new Set(decisionsOf(events, views, policy).items
     .filter((item) => item.kind === "delivery").map((item) => item.thread));
+  // While resolving a post-approval conflict, the decision can disappear from the queue.
+  // Keep its evidence through re-review, until the next approval or closure.
+  const approvals = new Map<string, number>();
+  const resolving = new Set<string>();
+  for (const event of events) {
+    if (!event.thread) continue;
+    if (event.kind === "delivery.approved") {
+      approvals.set(event.thread, event.seq);
+      resolving.delete(event.thread);
+    } else if (
+      event.kind === "delivery.progress" && event.origin === "hub" &&
+      event.stage === "conflict" && typeof event.approval === "number" &&
+      event.approval === approvals.get(event.thread)
+    ) resolving.add(event.thread);
+  }
   const questions = [...cardsOf(events).values()].filter(isOpen);
   const references = questions.map((card) => JSON.stringify(index.get(card.seq)));
   const retired = retiredShots(events);
@@ -69,26 +84,29 @@ export function capturePlan(dir: string, project: string, events: Event[], now =
       (typeof branch !== "string" || merged?.into === "refs/heads/" + branch);
     if (closed && !adopted && (merged || (closed.verdict !== undefined &&
         closed.verdict !== "discarded"))) continue;
-    const keepLatest = !closed || (!adopted && age < 30 * DAY);
-    let kept = false;
+    if (!closed && questions.some((q) => q.thread === thread)) continue;
+    const protectChecks = !closed && (pending.has(thread) || resolving.has(thread));
+    const kept = new Set<string>();
     for (const put of captures.get(thread) ?? []) {
       if (!capture(put, index)) continue;
       const path = String(put.path);
       if (retired.has(path) || byPath.get(path)?.length !== 1 || (closed && put.seq >= closed.seq))
         continue;
-      const protectedShot = !closed && (questions.some((q) => q.thread === thread) ||
-          references.some((text) => text.includes(path) || text.includes(path.split("/")[1]!)) ||
-          (pending.has(thread) && put.preview === undefined));
+      const kind = put.preview === undefined ? "verify" : "preview";
+      if (protectChecks && kind === "verify") continue;
       try {
         checkedCapture(dir, project, put);
       } catch {
         continue; // Missing, replaced or unsafe. It cannot stand in for the newest picture.
       }
-      if (keepLatest && !kept) {
-        kept = true;
+      // A discarded branch gets a single grace copy across both kinds.
+      const slot = !closed ? kind : !adopted && age < 30 * DAY ? "last" : null;
+      if (slot && !kept.has(slot)) {
+        kept.add(slot);
         continue;
       }
-      if (!protectedShot) result.push(put);
+      const name = path.split("/")[1]!;
+      if (!references.some((text) => text.includes(name))) result.push(put);
     }
   }
   return result;

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { copyFileSync, mkdtempSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -54,10 +56,12 @@ function fixture(t: TestContext) {
   return { dir, add, events, read, plan, run, enable, shot };
 }
 
-test("opt in, keep the newest across both kinds, retain proof and immutable attachments", (t) => {
+test("opt in, keep the newest of each kind, retain proof and immutable attachments", (t) => {
   const { dir, events, read, plan, run, enable, shot } = fixture(t);
   const old = shot();
   const [copy] = snapshotAttachments(dir, project, [old], "shelf");
+  const oldPreview = shot(true);
+  const checkPath = shot();
   const latest = shot(true);
   const missing = () => missingUiImage(dir, project, thread, events(), ["src/client/x.tsx"]);
   const readiness = () => {
@@ -68,24 +72,26 @@ test("opt in, keep the newest across both kinds, retain proof and immutable atta
   const check = verifyOf(events(), thread);
   assert.equal(readiness(), null);
   assert.equal(missing(), false);
-  assert.deepEqual(plan(), [old]);
+  assert.deepEqual(plan(), [oldPreview, old]);
   run();
   assert.deepEqual(read(old), png);
   enable();
   run();
   assert.equal(read(old), null);
+  assert.equal(read(oldPreview), null);
+  assert.deepEqual(read(checkPath), png);
   assert.deepEqual(read(latest), png);
   assert.deepEqual(read(copy!.id), png);
   assert.equal(missing(), false);
   assert.deepEqual(verifyOf(events(), thread), check);
   assert.equal(readiness(), null);
-  assert.deepEqual(filesOf(events(), thread), []);
-  assert.deepEqual(reviewImages(events(), new Map([[thread, false]]), 5).images, []);
+  assert.deepEqual(filesOf(events(), thread), [checkPath]);
+  assert.deepEqual(reviewImages(events(), new Map([[thread, false]]), 5).images, [checkPath]);
   assert.equal(retiredShots(events()).get(old)?.commit, commit);
   run();
-  assert.equal(events().filter((e) => e.kind === "capture.retired").length, 1);
+  assert.equal(events().filter((e) => e.kind === "capture.retired").length, 2);
   enable(false);
-  shot();
+  shot(true);
   run();
   assert.deepEqual(read(latest), png);
 });
@@ -112,7 +118,7 @@ test("a retry report keeps the flaky test and the retired screenshot's commit to
 
 for (const adopted of [true, false]) {
   test("closed, adopted=" + adopted + ": exact 3 and 30 day boundaries", (t) => {
-    const { add, read, plan, run, enable, shot } = fixture(t);
+    const { dir, events, add, read, plan, run, enable, shot } = fixture(t);
     enable();
     const old = shot(true);
     const latest = shot();
@@ -126,6 +132,8 @@ for (const adopted of [true, false]) {
     assert.deepEqual(plan(at + 30 * day - 1), []);
     run(at + 30 * day);
     assert.equal(read(latest), null);
+    assert.equal(missingUiImage(dir, project, thread, events(), ["client/app.tsx"]), false);
+    assert.deepEqual(reviewImages(events(), new Map([[thread, false]]), 5).images, []);
   });
 }
 
@@ -133,12 +141,86 @@ test("open card, answer and pending delivery", (t) => {
   const { add, plan, shot } = fixture(t);
   const first = shot();
   shot();
-  const card = add({ kind: "ask", origin: "agent", thread, question: first, options: [] });
+  const card = add({ kind: "ask", origin: "agent", thread, question: "どちらにしますか", options: [] });
   assert.deepEqual(plan(), []);
   add({ kind: "card.answered", origin: "human", thread, card: "c-" + card.seq, option: 0 });
   assert.deepEqual(plan(), [first]);
   add({ kind: "delivery.progress", origin: "hub", thread, stage: "conflict" });
   assert.deepEqual(plan(), []);
+});
+
+test("a card in another conversation protects a closed thread's image until answered", (t) => {
+  const { add, read, run, enable, shot } = fixture(t);
+  enable();
+  const named = shot();
+  const other = shot();
+  const close = add({ kind: "thread.closed", origin: "hub", thread, verdict: "adopted", merged: { commit } });
+  const card = add({ kind: "ask", origin: "agent", thread: "coord", question: named, options: [] });
+  const due = Date.parse(close.at) + 3 * day;
+  run(due);
+  assert.deepEqual(read(named), png);
+  assert.equal(read(other), null);
+  add({ kind: "card.answered", origin: "human", thread: "coord", card: "c-" + card.seq, option: 0 });
+  run(due);
+  assert.equal(read(named), null);
+});
+
+test("a capture after closure never enters the closed thread's cleanup", (t) => {
+  const { add, read, run, enable, shot } = fixture(t);
+  enable();
+  const before = shot();
+  const close = add({ kind: "thread.closed", origin: "hub", thread, verdict: "discarded" });
+  const after = shot(true);
+  run(Date.parse(close.at) + 3 * day);
+  assert.deepEqual(read(before), png);
+  run(Date.parse(close.at) + 30 * day);
+  assert.equal(read(before), null);
+  assert.deepEqual(read(after), png);
+});
+
+test("post-approval conflict keeps checks through re-review outside the decision queue", (t) => {
+  const { add, plan, shot } = fixture(t);
+  const old = shot();
+  shot();
+  const approval = add({ kind: "delivery.approved", origin: "human", thread, plan: { head: commit } });
+  add({ kind: "delivery.progress", origin: "hub", thread, stage: "conflict", approval: approval.seq });
+  add({ kind: "delivery.progress", origin: "hub", thread, stage: "review" });
+  assert.deepEqual(plan(), []);
+  add({ kind: "delivery.approved", origin: "human", thread, plan: { head: commit } });
+  assert.deepEqual(plan(), [old]);
+});
+
+test("a ledger append while checking the PNG stops the entire stale cleanup", (t) => {
+  const { add, events, plan, read, run, enable, shot } = fixture(t);
+  enable();
+  const old = shot();
+  const other = shot();
+  shot();
+  assert.deepEqual(plan(), [other, old]);
+  // Insert a real card during planning, without racing a second process against the lock.
+  const original = fs.readSync;
+  let inserted = false;
+  try {
+    fs.readSync = new Proxy(original, {
+      apply(target, receiver, args) {
+        const count = Reflect.apply(target, receiver, args);
+        if (!inserted && Buffer.isBuffer(args[1]) && args[1].equals(png)) {
+          inserted = true;
+          add({ kind: "ask", thread, origin: "agent", question: "確認しますか", options: [] });
+        }
+        return count;
+      },
+    });
+    syncBuiltinESMExports();
+    run();
+  } finally {
+    fs.readSync = original;
+    syncBuiltinESMExports();
+  }
+  assert.ok(inserted);
+  assert.deepEqual(read(old), png);
+  assert.deepEqual(read(other), png);
+  assert.equal(retiredShots(events()).size, 0);
 });
 
 test("leave unknown, changed, duplicate, agent and symlink entries alone", (t) => {
