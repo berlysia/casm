@@ -253,3 +253,38 @@ html:has(.decision-list) {
     display: none;
   }
 }
+/* Approvals the hub holds back until their checks are done: a count, and why for stalled ones. */
+.decision-preparing {
+  margin: 0.5rem 0 0.75rem;
+  font-size: 0.85rem;
+  color: var(--fg-secondary);
+}
+.decision-preparing p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+}
+.decision-preparing p span {
+  color: var(--muted);
+}
+.decision-preparing ul {
+  list-style: none;
+  margin: 0.4rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+.decision-preparing li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.decision-preparing-reason {
+  flex-basis: 100%;
+  border-inline-start: 3px solid var(--amber-border);
+  padding-inline-start: 0.6rem;
+}

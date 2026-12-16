@@ -4,7 +4,14 @@ import { createServer } from "node:http";
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { COORD, appendEvents, policyOf, readConfig, setPolicy } from "../src/project/store.ts";
+import {
+  COORD,
+  append,
+  appendEvents,
+  policyOf,
+  readConfig,
+  setPolicy,
+} from "../src/project/store.ts";
 import type { NewEvent } from "../src/project/store.ts";
 import { requireRecord } from "../src/run.ts";
 import { readRecord, saveRecord } from "../src/state.ts";
@@ -82,6 +89,22 @@ function worker(dir: string) {
   return { thread: T, casmId, turn: 1 };
 }
 
+// Held work reaches the person only after an independent check, here one already closed.
+function independentlyChecked(dir: string) {
+  const request = append(dir, "demo", {
+    kind: "thread.requested",
+    origin: "agent",
+    thread: COORD,
+    workKind: "review",
+    after: [T],
+  });
+  const reviewer = "t-0000beef";
+  appendEvents(dir, "demo", () => [
+    { kind: "thread.created", origin: "hub", thread: reviewer, requestSeq: request.seq },
+    { kind: "thread.closed", origin: "human", thread: reviewer, verdict: "adopted" },
+  ]);
+}
+
 for (const hold of [null, "human", "agent"] as const)
   test(`review notification under automatic delivery (hold: ${hold ?? "none"})`, async (t) => {
     const box = projectBox();
@@ -96,6 +119,7 @@ for (const hold of [null, "human", "agent"] as const)
       { ...project, policyRevision: project.policyRevision ?? 0 },
     );
     const turn = worker(dir);
+    if (hold) independentlyChecked(dir);
     const r = recorder();
     let clock = Date.now();
     const run = () => notifyOnce(dir, config, r.send, { now: () => clock });
@@ -189,6 +213,7 @@ for (const [name, { manual, unauthorized, events }] of Object.entries(kept))
         { ...project, policyRevision: project.policyRevision ?? 0 },
       );
       const turn = worker(dir);
+      if (name === "hold") independentlyChecked(dir);
       if (unauthorized)
         // The policy still says auto, but no person approved this revision.
         appendEvents(dir, "demo", () => [
@@ -581,6 +606,7 @@ test("a held review keeps one approval notice across a mechanical sync", async (
   t.after(box.cleanup);
   const { dir } = box;
   const turn = worker(dir);
+  independentlyChecked(dir);
   const r = recorder();
   let time = Date.now();
   // Each pass is a grace period after the last, so a held approval goes out on the next pass.
@@ -672,6 +698,7 @@ test("an automatic delivery that stops being automatic is sent after the grace p
     { ...project, policyRevision: project.policyRevision ?? 0 },
   );
   const turn = worker(dir);
+  independentlyChecked(dir);
   const r = recorder();
   let clock = Date.now();
   const run = () => notifyOnce(dir, config, r.send, { now: () => clock });
