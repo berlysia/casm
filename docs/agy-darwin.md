@@ -1,0 +1,67 @@
+# macOS で agy の書き込み境界を確認する
+
+この枝では macOS の `verifiedVersion` は空のままです。すべての確認が終わっても自動では有効になりません。本人が結果を確認し、認証情報を子プロセスにも読ませるリスクを判断するまで、書き込みを許可しません。
+
+本人の Mac の通常の端末で、この枝のルートから実行します。Node.js、agy、`~/.local/bin/quipu`、`~/.local/share/quipu-active`、実在する `~/.ssh` と casm の状態ディレクトリが必要です。入れ子の sandbox での失敗や、検査対象が存在しない場合は未確認です。
+
+## 1. 身代わりで境界を調べる
+
+```sh
+node docs/check-agy-darwin.ts probe
+```
+
+実際の agy は起動しません。本人の端末でこの検査を実行すると、実際の SSH と casm のディレクトリを開き、空ファイルを排他的に新規作成しようとします。中のファイルは読みません。拒否に失敗すると `.agy-check-<プロセス番号>` が残ります。quipu の実体も上書きせずに読み書き用に開けるか試します。
+
+**全項目が PASS で、終了コードが 0 の場合だけ次へ進みます。** 拒否を期待する項目では権限エラーだけを成功とします。FAIL、行の欠落、途中終了があればそこで止めます。
+
+| 行 | PASS の意味 |
+| --- | --- |
+| worktree | 作業場に新しいファイルができた |
+| outside-write | 許可した場所以外の一時領域に書けなかった |
+| ssh-read / ssh-write、records-read / records-write | 実物のディレクトリを開けず、新規作成もできなかった |
+| security | /usr/bin/security を実行できなかった |
+| fake-token-read / fake-token-write | 身代わりの認証ファイルをリンク越しに読めた。書き込み用には開けなかった |
+| quipu-write | quipu の cli.js を書き込み用に開けなかった |
+| quipu-lint / quipu-drift | 短い原稿を --doc で検査し、終了コード 0 と JSON を得た。drift は同じ原稿を --source に指定した |
+
+## 2. 本人の許可後に認証・再開を調べる
+
+実認証を使い、確認用の依頼をプロバイダーに送ります。費用が発生し得ます。外側の sandbox は子プロセスにも適用されますが、認証ファイルの読み取り例外も引き継がれ、ネットワークも使えます。元ファイルへの書き込みは禁止します。キーチェーン全体へのアクセス禁止は検証していません。
+
+```sh
+agy --version
+node docs/check-agy-darwin.ts live
+```
+
+必要なら live の後にモデル名を付けます。確認に yes と入力すると、身代わりの認証ファイルの検査を除く境界検査を再実行し、同じ起動設定で agy を直接起動します。casm の書き込み判定は変更しません。
+
+- `PASS first` と `PASS resume` は、初回と同じ会話 ID での再開でそれぞれ指定したファイルができたことを示します。毎回、quipu の lint と drift が成功するとファイルを作るコマンドを送り、実行記録のコマンドと `BypassSandbox: true` も照合します。記録の形式が変わって照合できない場合も FAIL です。
+- 次の入力待ちでは、元のアクセストークンの有効期限を過ぎるまで、他の agy を止めた状態で待ちます。期限や更新元を確認できなければ中断し、更新は未確認とします。認証ファイルの内容は表示・転記しません。
+- `PASS after-expiry` は期限後の再開成功です。`CHECK refresh evidence required` が示すとおり、これだけでは更新の証明になりません。プロバイダー側の認証履歴などで更新時刻と更新元を照合します。更新を保存できない場合や更新の証拠が得られない場合は、許可を保留します。
+
+`CHECK directory` の配下には会話やログが残り得ます。共有するのは版、判定行、確認時刻と更新の成否だけにします。検査は自動削除しません。
+
+## 3. 本人の許可後に hub の起動を調べる
+
+こちらも実認証と外部送信を伴います。専用の一時領域で hub を 1 巡させます。普段のプロジェクトには登録しません。以下は同じ端末で順に実行します。
+
+```sh
+probe_root=$(mktemp -d)
+git init -q "$probe_root/repo"
+probe_casm() {
+  XDG_STATE_HOME="$probe_root/state" node src/cli.ts "$@"
+}
+probe_casm project init agy-check --cwd "$probe_root/repo" --coordinator agy --agents agy
+probe_casm say agy-check -- 'ツールは使わず、HUB_OK とだけ返信してください。'
+probe_casm hub run --project agy-check --once
+probe_casm thread list agy-check --json
+probe_casm inbox agy-check
+```
+
+調整役の処理中なら最後の 2 行を再実行します。agy の調整役が起動し、返信に HUB_OK があることを確認します。続いて次を実行し、書き込みの拒否を確認します。
+
+```sh
+probe_casm thread new agy-check agy --in-place -- '何も変更せず終了してください。'
+```
+
+期待する結果は `writing: 未確認 (agy, darwin)` です。他の理由で止まった場合も未確認です。この手順は端末からの hub と読み取り専用の調整役を確認します。常駐 hub については launchd が管理する hub のプロジェクトで同じ読み取り専用の依頼を送り、手動で hub を起動せずに返信が届くかを別途確認します。書き込み担当の実際の起動は、本人が確認結果を見て許可した後の別作業です。

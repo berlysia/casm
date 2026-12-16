@@ -54,7 +54,8 @@ import {
 } from "./profile.ts";
 import { codexRolloutModel } from "./models.ts";
 import { agySandboxPlan, hiddenStateDir, homeOf, opencodeStateDirs, sandboxed } from "./sandbox.ts";
-import type { Launch } from "./sandbox.ts";
+import type { Launch, SandboxPlan } from "./sandbox.ts";
+import { AGY_DARWIN_COMMANDS, prepareDarwinAgy } from "./agy-darwin.ts";
 import { snapshot } from "./worktree.ts";
 import { snapshotLines, ingestLive, ingestTurn } from "./project/ingest.ts";
 import type { LiveLines } from "./project/ingest.ts";
@@ -375,6 +376,8 @@ export async function worker(dir: string, id: string): Promise<void> {
   const input = prepareAttachmentInput(dir, record);
   if (input.directory) process.once("exit", input.cleanup);
   if (input.text) prompt += "\n\n" + input.text;
+  const darwinAgy = record.agent === "agy" && record.write && process.platform === "darwin";
+  if (darwinAgy) prompt = `${AGY_DARWIN_COMMANDS}\n\n${prompt}`;
   const argv = cloud
     ? []
     : adapter.argv({
@@ -444,16 +447,20 @@ export async function worker(dir: string, id: string): Promise<void> {
       );
   } else if (record.agent === "agy") {
     env = agyEnv(env);
-    if (process.platform === "linux") {
-      const agyStateDir = prepareAgyStateDir(dir, record.casmId);
-      const plan = agySandboxPlan(
+    let plan: SandboxPlan | undefined;
+    if (darwinAgy) {
+      ({ env, plan } = prepareDarwinAgy(env, dir, record.casmId, record.cwd));
+    } else if (process.platform === "linux") {
+      plan = agySandboxPlan(
         homeOf(process.env),
         dir,
-        agyStateDir,
+        prepareAgyStateDir(dir, record.casmId),
         record.cwd,
         record.write,
         process.env,
       );
+    }
+    if (plan) {
       if (record.project) ensureShelfRoot(dir, record.project.name);
       plan.exposedReadOnly.push(...projectReadable(dir, record.project));
       if (input.directory) plan.exposedReadOnly.push(input.directory);

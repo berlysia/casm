@@ -52,6 +52,8 @@ export type SandboxPlan = {
   hiddenExtra: string[];
   // Explicit source->target bind overlays applied in order after base hides and exposes.
   mounts?: readonly BindMount[];
+  // macOS agy uses private temp storage and one exception under .gemini.
+  agyOAuth?: string;
 };
 export type Launch = { command: string; args: string[] };
 
@@ -163,14 +165,23 @@ export function seatbeltProfile(plan: SandboxPlan): string {
     "(version 1)",
     "(allow default)",
     "(deny file-write*)",
-    `(allow file-write* ${["/dev", "/private/tmp", "/private/var/folders"]
-      .map((path) => `(subpath ${sbplString(path)})`)
-      .join(" ")})`,
+    plan.agyOAuth
+      ? '(allow file-write* (literal "/dev/null"))'
+      : `(allow file-write* ${["/dev", "/private/tmp", "/private/var/folders"]
+          .map((path) => `(subpath ${sbplString(path)})`)
+          .join(" ")})`,
     `(allow file-write* ${writable.map((path) => `(subpath ${sbplString(path)})`).join(" ")})`,
     `(deny file-read* ${hidden.map((path) => `(subpath ${sbplString(path)})`).join(" ")})`,
     `(allow file-read* ${[...plan.exposedReadOnly, ...writable]
       .map((path) => `(subpath ${sbplString(path)})`)
       .join(" ")})`,
+    ...(plan.agyOAuth
+      ? [
+          `(allow file-read* (literal ${sbplString(plan.agyOAuth)}))`,
+          `(deny file-write* (literal ${sbplString(plan.agyOAuth)}))`,
+          '(deny process-exec (literal "/usr/bin/security"))',
+        ]
+      : []),
   ].join("\n");
 }
 
