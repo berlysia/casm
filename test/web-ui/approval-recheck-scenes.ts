@@ -168,11 +168,10 @@ const items: Decision[] = [
     "編集者も追加できます。",
     "共有先を削除できるのは管理者だけです。",
     "編集者の判断で共有先が増えます。",
-    "管理者の確認なしで共有先を追加してよいですか？",
+    "ShareDestinationApprovalPolicyForExternalCollaborators の設定で管理者の確認なしに共有先を追加してよいですか？",
     {
       gained: "編集者が共有先を追加できます。",
       lost: "なし",
-      reviewerFocus: true,
     },
   ),
   // A check recorded before the separate fields: the reviewer's account is in the focus.
@@ -265,6 +264,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
             const resolution = item.kind === "delivery" ? item.resolution : undefined;
             const focus = panel.locator(".resolution-focus");
             if (resolution?.focus) {
+              await expect(focus).toHaveCSS("overflow-wrap", "anywhere");
               await expect(focus.locator("strong")).toHaveText("注意点");
               await expect(focus).toHaveText("注意点" + resolution.focus);
             } else await expect(focus).toHaveCount(0);
@@ -288,7 +288,10 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
             await expect(panel.locator(".resolution-scope")).toHaveCount(scopes.length);
             for (const [name, firstLabel, first, secondLabel, second] of scopes) {
               const group = panel.getByRole("group", { name });
-              const missing = resolution?.reviewerFocus ? "この欄への記載なし" : "点検役の記載なし";
+              const missing =
+                item.thread === "t-8192a3b4"
+                  ? "欄を分けた記載なし。上の注意点に点検役の説明があります"
+                  : "点検役の記載なし";
               await expect(group.locator(":scope > div")).toHaveText([
                 firstLabel + (first ?? missing),
                 secondLabel + (second ?? missing),

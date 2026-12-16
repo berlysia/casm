@@ -35,7 +35,7 @@ import {
 } from "../src/project/web/client/model/status.ts";
 import { verifySummary } from "../src/project/web/client/model/verify.ts";
 
-test("resolution boxes do not promise an explanation in the reviewer’s focus", () => {
+test("only legacy accounts point readers to the focus", () => {
   const mixed = resolutionScopes({
     reason: "external",
     gained: "編集者も共有できる",
@@ -51,6 +51,12 @@ test("resolution boxes do not promise an explanation in the reviewer’s focus",
     ["使った箇所", undefined],
   ]);
   assert.equal(mixed.missing, "この欄への記載なし");
+  for (const reason of ["authority", "external"] as const) {
+    assert.equal(
+      resolutionScopes({ reason, reviewerFocus: true }).missing,
+      "欄を分けた記載なし。上の注意点に点検役の説明があります",
+    );
+  }
   assert.equal(resolutionScopes({ reason: "authority" }).missing, "点検役の記載なし");
 });
 

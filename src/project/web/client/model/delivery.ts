@@ -29,8 +29,12 @@ export function resolutionScopes(
         ["使った箇所", resolution.used],
       ],
     });
-  // A focus can contain only a question, even when the hub adds a second group.
-  const missing = resolution.reviewerFocus ? "この欄への記載なし" : "点検役の記載なし";
+  // Stored comparisons used to flag any focus, including a question beside another pair.
+  const missing = !resolution.reviewerFocus
+    ? "点検役の記載なし"
+    : groups.length > 1
+      ? "この欄への記載なし"
+      : "欄を分けた記載なし。上の注意点に点検役の説明があります";
   return { groups, missing };
 }
 

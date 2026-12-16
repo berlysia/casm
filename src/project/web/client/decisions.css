@@ -304,6 +304,7 @@ html:has(.decision-list) {
   color: var(--accent-fg);
 }
 .resolution-focus {
+  overflow-wrap: anywhere;
   padding: 0.65rem;
   white-space: pre-line;
   background: var(--amber-bg);
