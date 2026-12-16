@@ -128,6 +128,36 @@ function cardLines(card: Card): string {
     ].join("\n"),
   );
 }
+// The hub's answer to each ask.remind of the last turn, read from the ledger now: the reminder
+// itself never reaches the person, who sees the card and its state beside every c-N.
+export function reminderLines(all: Event[], current: ThreadView, cards: Map<string, Card>) {
+  const named = new Set(
+    all
+      .filter(
+        (e) =>
+          e.kind === "card.reminded" &&
+          e.thread === current.thread &&
+          e.casmId === current.casmId &&
+          e.turn === current.turns,
+      )
+      .map((e) => String(e.card)),
+  );
+  return [...named].flatMap((id) => {
+    const card = cards.get(id);
+    if (card === undefined) return [];
+    const answered = card.answered;
+    const chose =
+      answered?.option == null
+        ? "文で答えた"
+        : `選択肢 ${answered.option}「${answered.label}」${answered.text === undefined ? "" : "に文を添えた"}`;
+    const state = answered
+      ? `回答済み（seq ${answered.seq} で${chose}）。未回答と書かず、この答えに合わせて進める`
+      : card.withdrawn !== null
+        ? "取り下げ済み。答えは来ないので、催促しない"
+        : "未回答。本人には、カードと本文の番号の横の札で見えている。本文で催促しない";
+    return [`[casm hub] 催促したカード ${id} は${state}。\n${cardLines(card)}`];
+  });
+}
 // What the person chose on a card, with the messages they sent to its thread in reply to it.
 // A message sent on their behalf is no part of their answer; only the thread gets it.
 export function answerLines(card: Card, all: Event[], max = 8000): string {
@@ -159,7 +189,9 @@ function answerRoute(card: Card, about: ThreadView | undefined, all: Event[]): s
   const { seq, option, text } = card.answered!;
   if (queueIndex(visible(all)).delivered.has(seq)) return "スレッドにも届いている。";
   if (confirmsProceeding(card, option, text))
-    return "スレッドが進めた推奨案と同じなので、スレッドには届けていない。";
+    return about?.state === "done" || about?.state === "failed"
+      ? "スレッドが進めた推奨案と同じなので、スレッドには届けていない。"
+      : "スレッドが進めた推奨案と同じなので、スレッドは起こさず、次に起きたときに hub が確定を伝える。このカードは回答済みで、人に未回答と伝えない。";
   if (about?.state === "done" || about?.state === "failed")
     return `スレッドは${about.state === "done" ? "完了" : "失敗"}していて答えを受け取っていない。続きが要るかを調整役が判断する${overturn(card) || "。"}`;
   return "スレッドにも hub が届けるので、伝え直さない。";
@@ -340,6 +372,12 @@ export function eventBody(
   }
   if (event.kind === "card.answered") {
     const card = cards.get(event.card as string);
+    // Only the bare recommended option: words beside it make an ordinary answer (below).
+    if (confirmsProceeding(card, event.option, event.text))
+      return {
+        text: `${head} [casm hub] カード ${String(event.card)} に人が答え、推奨どおり選択肢 ${String(event.option)}「${String(event.label)}」で確定した。進めた案のままでよく、やり直しは要らない。このカードを未回答として報告しない`,
+        tainted: card?.tainted === true,
+      };
     const asked = card === undefined ? "" : `（問い: ${card.question}）`;
     // The person's own words on the card: theirs as much as a message they sent.
     const words =
@@ -666,6 +704,7 @@ export function wakeBody(
         (e) =>
           e.kind === "feedback.limit" && e.casmId === receipt.casmId && e.turn === receipt.turn,
       ));
+  const reminded = current ? reminderLines(all, current, cards) : [];
   const rejection = current?.turnRejection && rejectionNotice(current.turnRejection);
   // Every line the thread wrote last turn that was not accepted, whatever state it ended in,
   // unless the hub's review return already carries them.
@@ -719,6 +758,7 @@ export function wakeBody(
               (extra ? " 1ターン1件までのため2件目以降は記録していません。" : ""),
           ]
         : []),
+      ...reminded,
       ...(head === null ? [] : [head]),
       ...parts.map((part) => part.text),
     ].join("\n\n"),

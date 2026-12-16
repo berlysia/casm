@@ -154,6 +154,8 @@ export function explainRejection(reason: string): string | null {
       "このスレッドはまだ納品案を確認できる段階にありません。review_ready の報告と検査の結果が届き、納品の段階が承認待ちになってから出し直してください。",
     "unknown replyTo": '"replyTo" に一致する人の発言が見つかりません。seq 番号を確かめてください。',
     "send to self": "自分宛てには送れません。宛先を確かめてください。",
+    "unknown card":
+      "その番号のカードが見つかりません。スレッドが確かめられるのは自分のカードだけです。番号（c-N）を確かめてください。",
     "no link to that thread":
       "依存でつながっていないスレッドには送れません。必要なら調整役への報告（post）に書いてください。",
     "unknown proposal": "その seq 番号の記憶の提案が見つかりません。",
