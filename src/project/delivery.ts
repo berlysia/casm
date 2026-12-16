@@ -770,10 +770,15 @@ export function prepareDelivery(
     }
     // The person approves the head the coordinator reviewed. Integrating the default
     // branch waits until after approval (manualMergeReady) so the item is not withdrawn.
-    const current = threadView(dir, project, thread);
+    let current = threadView(dir, project, thread);
     if (awaitingApproval(current, plan)) return prepared(plan);
     checkTree(plan, env);
     const base = checkedBase ?? latestBase(plan.repo, plan.defaultBranch, env);
+    // The coordinator may have reviewed this head while Git was fetching.
+    if (checkedBase === undefined) {
+      current = threadView(dir, project, thread);
+      if (awaitingApproval(current, plan)) return prepared(plan);
+    }
     // A hold protects the snapshot even before the coordinator records a review.
     // Fetch for the approval anchor, but leave integration to manualMergeReady.
     if (current.deliveryHold) {
