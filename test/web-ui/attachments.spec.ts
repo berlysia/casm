@@ -1,3 +1,4 @@
+// CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 import { expect, test as baseTest, type Page, type Route, type TestInfo } from "@playwright/test";
 import { once } from "node:events";
 import { mkdir, readFile, writeFile } from "node:fs/promises";

@@ -1,3 +1,4 @@
+// CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 import { expect, test } from "./fixtures.ts";
 import {
   base,
