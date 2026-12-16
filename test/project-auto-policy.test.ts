@@ -243,6 +243,70 @@ test("review checks wait only for approvals to the same destination", async (t) 
   await until(() => verifyOf(w.events(), second.thread)?.state === "passed", 10000);
 });
 
+for (const mode of ["auto", "manual", "awaiting approval", "exhausted"] as const) {
+  test("a conflict after the review report returns once without publishing: " + mode, async (t) => {
+    const w = await fixture(t);
+    if (mode === "auto" || mode === "exhausted") enableAuto(w);
+    if (mode === "exhausted") {
+      for (let i = 0; i < 2; i++) {
+        const message = append(w.dir, "demo", {
+          kind: "message",
+          origin: "hub",
+          thread: w.thread,
+          reviewReturn: true,
+          reviewConflict: true,
+          text: "earlier return",
+        });
+        append(w.dir, "demo", {
+          kind: "delivered",
+          origin: "hub",
+          thread: w.thread,
+          seqs: [message.seq],
+        });
+      }
+    }
+    append(w.dir, "demo", {
+      kind: "report",
+      origin: "hub",
+      thread: "coord",
+      about: w.thread,
+      state: "review_ready",
+      casmId: w.casmId,
+      turn: w.view().turns,
+    });
+    if (mode === "awaiting approval") {
+      append(w.dir, "demo", {
+        kind: "thread.reviewed",
+        origin: "agent",
+        from: "coord",
+        thread: w.thread,
+        head: w.tree.head,
+        checks: "ready",
+      });
+      assert.equal(w.view().delivery?.review?.head, w.tree.head);
+      const policy = policyOf(readConfig(w.dir, "demo"));
+      assert.equal(decisionsOf(w.events(), [w.view()], policy).counts.delivery, 1);
+    }
+    const base = w.advance("out.txt");
+    w.run();
+    w.run();
+    assert.ok(!w.events().some((e) => e.kind === "delivery.approved"));
+    if (mode === "exhausted") {
+      const stopped = w.events().filter((e) => e.stage === "stopped");
+      assert.equal(stopped.length, 1);
+      assert.match(String(stopped[0]?.reason), /衝突の自動展開は2回/);
+      assert.equal(git(w.tree.path, "ls-files", "-u"), "");
+      assert.equal(w.remote(), "");
+      return;
+    }
+    assert.equal(w.view().delivery?.stage, "conflict");
+    assert.equal(w.events().filter((e) => e.reviewConflict === true).length, 1);
+    assert.equal(git(w.tree.path, "rev-parse", "MERGE_HEAD"), base);
+    assert.equal(git(w.tree.path, "rev-parse", "HEAD"), w.tree.head);
+    assert.equal(w.remote(), "");
+  });
+}
+
 test("an unread coordinator notice does not block automatic delivery or survive closure", async (t) => {
   const w = await fixture(t);
   enableAuto(w);
