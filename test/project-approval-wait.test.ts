@@ -6,6 +6,7 @@ import { git, until } from "./helpers.ts";
 import { fixture } from "./project-delivery-fixture.ts";
 import { append, policyOf, readConfig, setVerify } from "../src/project/store.ts";
 import { approvedDelivery } from "../src/project/delivery-state.ts";
+import { prepareDelivery } from "../src/project/delivery.ts";
 import { decisionsOf } from "../src/project/derive.ts";
 import { startVerifies, verifyOf } from "../src/project/verify.ts";
 
@@ -119,4 +120,59 @@ test("without a configured check, overlapping files still need a new plan", asyn
   assert.equal(approvedDelivery(w.events(), w.thread), undefined);
   assert.equal(w.view().delivery?.reason, "納品先と変更ファイルが重なっています");
   assert.equal(w.remote(), "");
+});
+
+for (const retry of [false, true]) {
+  test("held overlap without verify needs one explicit preview before reapproval, retry=" + retry, async (t) => {
+    const w = await fixture(t, '@casm {"kind":"hold.request","reason":"確認"}\n');
+    const seen = w.plan();
+    reviewed(w, seen.head);
+    w.approve(seen.id);
+    const base = advanceSameFile(w, true);
+    w.run();
+    assert.equal(w.view().delivery?.reason, "納品先と変更ファイルが重なっています");
+    assert.equal(approvedDelivery(w.events(), w.thread), undefined);
+    w.run();
+    assert.equal(prepareDelivery(w.dir, "demo", w.thread, w.env, true).head, seen.head);
+    if (retry) {
+      append(w.dir, "demo", {
+        kind: "delivery.prepare",
+        origin: "hub",
+        thread: w.thread,
+        waiting: true,
+        reason: "SSH 待ち",
+      });
+      w.run();
+    } else w.plan();
+    const head = git(w.tree.path, "rev-parse", "HEAD");
+    assert.notEqual(head, seen.head);
+    assert.equal(git(w.tree.path, "rev-parse", "HEAD^2"), base);
+    assert.ok(w.view().deliveryHold);
+    assert.equal(approvedDelivery(w.events(), w.thread), undefined);
+    assert.equal(w.view().delivery?.review, undefined);
+    reviewed(w, head);
+    w.approve(w.plan().id);
+    w.run();
+    assert.equal(w.view().state, "done");
+  });
+}
+
+test("a held preview reopens a returned conflict but leaves a clean unrelated return alone", async (t) => {
+  const w = await fixture(t, '@casm {"kind":"hold.request","reason":"確認"}\n');
+  const seen = w.plan();
+  append(w.dir, "demo", {
+    kind: "delivery.progress",
+    origin: "hub",
+    thread: w.thread,
+    stage: "review",
+    invalidated: true,
+    reason: "納品先との統合で衝突しました",
+  });
+  w.advance("unrelated");
+  assert.equal(w.plan().head, seen.head);
+  const base = advanceSameFile(w, false);
+  assert.throws(() => w.plan(), /衝突解消中/);
+  assert.equal(w.view().delivery?.stage, "conflict");
+  assert.equal(git(w.tree.path, "rev-parse", "MERGE_HEAD"), base);
+  assert.match(git(w.tree.path, "ls-files", "-u"), /out.txt/);
 });

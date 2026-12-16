@@ -672,6 +672,8 @@ export function awaitingApproval(view: ThreadView, plan: DeliveryPlan) {
   );
 }
 
+const overlappingFiles = "納品先と変更ファイルが重なっています";
+
 // Refresh the candidate before showing it for a new approval.
 export function prepareDelivery(
   dir: string,
@@ -742,10 +744,22 @@ export function prepareDelivery(
     // A hold protects the snapshot even before the coordinator records a review.
     // Fetch for the approval anchor, but leave integration to manualMergeReady.
     if (current.deliveryHold) {
-      if (checkedBase || !current.delivery?.reason) return prepared(plan);
-      // An explicit preview can still reopen a conflict returned by integration.
-      const fork = git(plan.repo, ["merge-base", base, plan.head], env);
-      if (!mergeConflicts(plan.repo, fork, base, plan.head, env)) return prepared(plan);
+      if (speculative) return prepared(plan);
+      // An SSH wait masks the stop reason in the view. A new worker turn or
+      // target supersedes the stop, so never apply it to a later candidate.
+      const last = history.findLast((e) => e.kind === "delivery.progress" || breaksSync(e));
+      const overlap =
+        last?.kind === "delivery.progress" &&
+        last.stage === "review" &&
+        last.invalidated === true &&
+        last.reason === overlappingFiles;
+      // An overlap rejected after approval needs a new integrated proposal.
+      // Other returns can only reopen an actual conflict.
+      if (!overlap) {
+        if (!current.delivery?.reason) return prepared(plan);
+        const fork = git(plan.repo, ["merge-base", base, plan.head], env);
+        if (!mergeConflicts(plan.repo, fork, base, plan.head, env)) return prepared(plan);
+      }
     }
     if (ancestor(plan.repo, plan.head, base, env) || ancestor(plan.repo, base, plan.head, env))
       return prepared(plan);
@@ -912,8 +926,7 @@ function manualMergeReady(
     merge.stdout.trim(),
   );
   const config = readConfig(dir, project);
-  if (!mechanical && config.verify === undefined)
-    return review("納品先と変更ファイルが重なっています");
+  if (!mechanical && config.verify === undefined) return review(overlappingFiles);
   if (
     mechanical &&
     config.release &&
@@ -1419,7 +1432,7 @@ function advance(
                 repoGit(repo, ["merge-tree", "--write-tree", head, base], env).status === 1
               ) {
                 updateWorktree(dir, thread, plan, record, env, base, history, progress, approval);
-              } else invalidate("納品先と変更ファイルが重なっています");
+              } else invalidate(overlappingFiles);
               return true;
             },
           )

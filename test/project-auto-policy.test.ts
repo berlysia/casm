@@ -852,6 +852,39 @@ test("only the coordinator can request one sync of a blocked local worker", asyn
   assert.equal(w.remote(), "");
 });
 
+test("identical failures of distinct sync requests each wake the blocked worker once", async (t) => {
+  const w = await fixture(t);
+  const send = coordinatorInput(w);
+  append(w.dir, "demo", {
+    kind: "state",
+    thread: w.thread,
+    origin: "agent",
+    turn: w.view().turns,
+    casmId: w.casmId,
+    state: "blocked",
+    waitFor: "hub",
+  });
+  writeFileSync(join(w.tree.path, "dirty.txt"), "local changes");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const request = send({ kind: "thread.sync", thread: w.thread });
+    assert.equal(request.kind, "thread.sync");
+    w.run();
+    const stopped = w.events().findLast((e) => e.stage === "stopped");
+    assert.equal(stopped?.syncRequest, request.seq);
+    assert.match(String(stopped?.reason), /worktree/);
+    const messages = w.view().undelivered.filter((e) => e.kind === "message");
+    assert.equal(messages.length, 1);
+    append(w.dir, "demo", {
+      kind: "delivered",
+      origin: "hub",
+      thread: w.thread,
+      seqs: [messages[0]!.seq],
+    });
+    w.run();
+    assert.equal(w.events().filter((e) => e.stage === "stopped").length, attempt + 1);
+  }
+});
+
 test("a sync request expires when a later worker turn stops on the same head", async (t) => {
   const w = await fixture(t);
   const send = coordinatorInput(w);
