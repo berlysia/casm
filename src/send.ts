@@ -542,7 +542,7 @@ export async function send(
     if (open.host.type === "codex-daemon") {
       if (options.via === "mailbox")
         throw failure(7, `mailbox: not supported for codex open sessions (${options.target})`);
-      return await sendToOpen(open, openBody(options, env), env);
+      return await sendToOpen(open, openBody(options, env), env, dir);
     }
     if (options.via === "live")
       throw failure(7, `live: not supported for open sessions (${options.target})`);
