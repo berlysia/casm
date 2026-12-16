@@ -49,8 +49,11 @@ export const DELIVERY_STAGES = {
 
 // The coordinator has yet to check the plan, or the hub is moving it. The person may still
 // approve early from the thread, but nothing waits on them, so lists and notices stay quiet.
-export function othersHoldDelivery(delivery: Pick<DeliveryStatus, "owner"> | null | undefined) {
-  return delivery?.owner === "調整役" || delivery?.owner === "hub";
+// The same holds for a delivery the hub will take in alone (auto, from the decision list).
+export function othersHoldDelivery(
+  delivery: Pick<DeliveryStatus, "owner" | "auto"> | null | undefined,
+) {
+  return delivery?.owner === "調整役" || delivery?.owner === "hub" || !!delivery?.auto;
 }
 
 const askErrors = new Map([

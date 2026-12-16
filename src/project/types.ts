@@ -84,6 +84,9 @@ export type DeliveryStatus = {
   head?: string;
   review?: CoordinatorReview;
   automation?: DeliveryAutomation;
+  // What a delivery the hub takes in without the person waits for (auto-delivery.ts).
+  // Set only where no approval or stop for it is in the decision list.
+  auto?: string;
   stage: string;
   label: string;
   next: string;

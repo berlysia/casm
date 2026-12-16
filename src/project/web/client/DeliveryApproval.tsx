@@ -53,7 +53,8 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
   // Back with the coordinator: the card keeps its place and says when it can be approved.
   const recheck = delivery ? undefined : owner.delivery?.recheck;
   // The hub takes these in without a person, so one line says what happens and opens the thread.
-  if (!recheck && (automation?.state === "waiting" || automation?.state === "running"))
+  const auto = !recheck && !delivery && owner.delivery?.auto;
+  if (auto || (!recheck && (automation?.state === "waiting" || automation?.state === "running")))
     return (
       <div
         role="status"
@@ -72,7 +73,11 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
               {name}
             </AsyncButton>
             <span className="delivery-auto-label">
-              {automation.state === "running" ? "自動統合中" : "自動統合は有効・取り込み待ち"}
+              {automation?.state === "running"
+                ? "自動統合中"
+                : auto
+                  ? owner.delivery!.label
+                  : "自動統合は有効・取り込み待ち"}
             </span>
             {label && <ThreadProcessingBadge id={owner.thread} />}
           </span>
