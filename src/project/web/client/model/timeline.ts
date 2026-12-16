@@ -335,7 +335,11 @@ function notice(event: Event): ConversationItem {
     case "delivery.approved":
       return divider(
         event,
-        event.auto === true ? "納品を自動で承認しました" : "納品が承認されました",
+        event.inheritedFrom
+          ? "衝突解消後の検査と点検を経て承認を引き継ぎました" + reason
+          : event.auto === true
+            ? "納品を自動で承認しました"
+            : "納品が承認されました",
       );
     case "delivery.prepare":
       return event.waiting === true

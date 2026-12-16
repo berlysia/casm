@@ -8,6 +8,7 @@ import {
   type DecisionsResponse,
   type DeliveryPlan,
   type DeliveryStatus,
+  type Resolution,
   type Preparing,
   type ThreadView,
 } from "../../types.ts";
@@ -107,7 +108,14 @@ function DecisionList({
   threads: ThreadView[] | undefined;
   data: DecisionsResponse;
 }) {
-  const [selection, setSelection] = useState({ id: items[0]?.id, index: 0 });
+  const [selection, setSelection] = useState(() => {
+    const target = new URLSearchParams(window.location.hash.split("?")[1]).get("thread");
+    const index = Math.max(
+      0,
+      items.findIndex((item) => item.kind === "delivery" && item.thread === target),
+    );
+    return { id: items[index]?.id, index };
+  });
   const present = items.findIndex((item) => item.id === selection.id);
   const index = present >= 0 ? present : Math.min(selection.index, items.length - 1);
   const current = items[index];
@@ -117,7 +125,9 @@ function DecisionList({
   const hubDelivery =
     delivery?.owner === "hub" || delivery?.automation?.state === "waiting" ? delivery : undefined;
   const version =
-    current?.kind === "ask" ? current.card.cardSha256 : [current?.stage, current?.reason];
+    current?.kind === "ask"
+      ? current.card.cardSha256
+      : [current?.stage, current?.reason, current?.kind === "delivery" && current.resolution?.head];
   const action = useDecisionAction(
     project,
     JSON.stringify([current?.id, version, readOnly, !!hubDelivery]),
@@ -210,9 +220,10 @@ function DecisionList({
                           ? "自動取り込み待ち"
                           : status?.label
                         : item.kind === "delivery"
-                          ? item.stage === "conflict"
-                            ? "取り込み時の衝突を確認"
-                            : "この作業を取り込みますか？"
+                          ? (item.resolution?.title ??
+                            (item.stage === "conflict"
+                              ? "取り込み時の衝突を確認"
+                              : "この作業を取り込みますか？"))
                           : item.reason}
                   </span>
                   {item.kind === "delivery" && (
@@ -322,7 +333,7 @@ function DecisionDetail({
           run={run}
         />
       )}
-      {item.kind === "delivery" && thread && !!item.images?.length && (
+      {item.kind === "delivery" && thread && !item.resolution && !!item.images?.length && (
         <DecisionShots project={project} thread={thread} images={item.images} />
       )}
       {item.kind === "delivery" && thread && item.stage !== "conflict" && (
@@ -339,6 +350,7 @@ function DecisionDetail({
           disabled={disabled || !!hubDelivery || !!item.recheck}
           pending={pending}
           run={run}
+          resolution={item.resolution}
           reviewedHead={item.review?.head}
           delivering={hubDelivery}
           recheck={item.recheck}
@@ -471,6 +483,7 @@ function DecisionDelivery({
   pending,
   run,
   reviewedHead,
+  resolution,
   delivering,
   recheck,
 }: Pick<ReturnType<typeof useDecisionAction>, "pending" | "run"> & {
@@ -478,10 +491,13 @@ function DecisionDelivery({
   thread: string;
   disabled: boolean;
   reviewedHead: string | undefined;
+  resolution: Resolution | undefined;
   delivering: DeliveryStatus | undefined;
   // Why the item cannot be approved now; the button stays, disabled, with this beside it.
   recheck: string | undefined;
 }) {
+  const [editing, setEditing] = useState(false);
+  const [note, setNote] = useState("");
   const [plan, setPlan] = useState<DeliveryPlan>();
   const [problem, setProblem] = useState<PlanProblem | null>(null);
   const [retrying, setRetrying] = useState(false);
@@ -527,6 +543,102 @@ function DecisionDelivery({
       await api(base + "/close", { credential });
     });
     setPlan(undefined);
+  }
+  if (resolution) {
+    const send = (text: string) =>
+      void run("change", async (signal) => {
+        await api(
+          base + "/send",
+          { text: "承認後の変更（" + resolution.head + "）について、" + text },
+          signal,
+        );
+        setEditing(false);
+        setNote("");
+      });
+    const primary = resolution.reason === "behavior" || resolution.reason === "appearance";
+    return (
+      <section className="resolution" aria-label="承認後の変更">
+        <strong>
+          {
+            {
+              behavior: "動きの変更",
+              appearance: "見た目の変更",
+              authority: "権限や操作の変更",
+              external: "承認後の外部参照",
+              unknown: "確認できなかった点",
+              same: "承認後の変更",
+            }[resolution.reason]
+          }
+        </strong>
+        {resolution.focus && <p className="resolution-focus">{resolution.focus}</p>}
+        <div className="resolution-pair">
+          {(
+            [
+              ["承認したとき", resolution.before, resolution.beforeImage],
+              ["今", resolution.after, resolution.afterImage],
+            ] as const
+          ).map(([label, text, path]) => (
+            <div key={label}>
+              <strong>{label}</strong>
+              {path && resolution.reason === "appearance" && (
+                <Thumbnail path={path} project={project} />
+              )}
+              {text}
+            </div>
+          ))}
+        </div>
+        <p>
+          <strong>変わらないこと</strong>　{resolution.unchanged}
+        </p>
+        <p>
+          <strong>点検役の見立て</strong>　{resolution.opinion}
+        </p>
+        <details>
+          <summary>承認したときからの差分</summary>
+          <pre className="decision-plan">{resolution.diff}</pre>
+        </details>
+        {plan && <pre className="decision-plan">{describePlan(plan)}</pre>}
+        <PlanProblemNote problem={problem} />
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant={primary ? "primary" : "secondary"}
+            disabled={disabled}
+            onClick={onClick}
+          >
+            {plan ? "納品案を承認して入れる" : "このまま入れる"}
+          </Button>
+          <Button
+            size="sm"
+            disabled={disabled}
+            onClick={() => send("承認したときの動きに戻し、ほかの変更を保って再検査してください。")}
+          >
+            前の動きに戻す
+          </Button>
+          <Button
+            size="sm"
+            disabled={disabled}
+            aria-expanded={editing}
+            onClick={() => setEditing(!editing)}
+          >
+            一言添えて直してもらう
+          </Button>
+        </div>
+        {editing && (
+          <>
+            <textarea
+              aria-label="修正の依頼"
+              value={note}
+              disabled={disabled}
+              onChange={(e) => setNote(e.target.value)}
+            />
+            <Button size="sm" disabled={disabled || !note.trim()} onClick={() => send(note.trim())}>
+              担当に送る
+            </Button>
+          </>
+        )}
+      </section>
+    );
   }
   const button = (
     <DeliveryPlanButton
