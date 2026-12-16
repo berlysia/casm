@@ -202,7 +202,7 @@ test("the ledger keeps the failed tests, and a passing retry marks those of its 
   const body = eventBody(finished, new Map(), new Map(), [...events, finished]);
   assert.match(
     body.text,
-    /揺れているテスト（最初の検査で落ち、同じコミットのやり直しで通った。帳簿に記録）: test\/a\.test\.ts › slow one（これまで 2 回）/,
+    /揺れているテスト（最初の検査で落ち、同じコミットのやり直しで通った。イベントログに記録）: test\/a\.test\.ts › slow one（これまで 2 回）/,
   );
   assert.match(body.text, /自動取り込みは続く/);
   const unnamed = { ...finished, retriedTests: [], flakyTests: undefined } as Event;

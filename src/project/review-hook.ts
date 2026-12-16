@@ -146,7 +146,7 @@ export function reviewHook(
       docsOnly = docsOrTestsOnly(paths);
       if (!captureDeferred && missingUiImage(dir, project, thread, events, paths))
         problems.push(
-          "UI 変更のラスタ画像が棚にありません。画面を撮り file.put で棚に置いてください。",
+          "UI 変更のラスタ画像がファイル一覧にありません。画面を撮り file.put でファイル一覧に保存してください。",
         );
       const conflicts = mergeConflicts(tree.repo, fork, base, tree.head, env);
       if (conflicts) {
@@ -174,8 +174,8 @@ export function reviewHook(
     return {
       kind: "escalate",
       reason: [
-        "同じ検査結果ですでに一度差し戻しました。作業枝は変わっていません。" +
-          "枝の変更と関係ない失敗なら検査のやり直し（verify.retry）を、そうでなければ担当への直しの依頼を判断してください。",
+        "同じ検査結果ですでに一度差し戻しました。作業ブランチは変わっていません。" +
+          "作業ブランチの変更と関係ない失敗なら検査のやり直し（verify.retry）を、そうでなければ担当への直しの依頼を判断してください。",
         ...problems,
       ].join("\n"),
       docsOnly,
@@ -323,7 +323,7 @@ export function returnWork(
   if (attempts >= 2)
     return stop(conflict ? "衝突の自動展開は2回までです" : "通常の自動差し戻しは2回までです");
   if (view.autonomousWakes >= config.autonomy.coordinatorTurns)
-    return stop("自律起床の上限に達しました");
+    return stop("自律再開の上限に達しました");
   const next: NewEvent[] = [];
   if (conflict) {
     const issue = stop("安全に展開できる条件がそろわず、衝突の自動展開を見送りました");

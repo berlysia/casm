@@ -298,7 +298,7 @@ test("project threads are told to limit the load they put on the host", () => {
     /同時に動かすプロセスをホストの CPU コア数まで、負荷をかけるコマンド 1 回の実行時間を 60 秒まで/,
   );
   assert.match(thread, /先に時計・タイムアウト・待ち時間の差し替えやモックで再現できないか試す/);
-  assert.match(thread, /起こしたプロセスの停止は同じコマンドの中で済ませる/);
+  assert.match(thread, /起動したプロセスの停止は同じコマンドの中で済ませる/);
   assert.match(thread, /止まったことを確かめられないときは、その旨を報告に書く/);
   assert.match(
     thread,
