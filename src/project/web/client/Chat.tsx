@@ -103,6 +103,17 @@ function Time({ at }: { at: string | null }) {
   ) : null;
 }
 
+// The right end of every line between the messages. The time comes last, so it stands at the same
+// place whatever the text before it and whether or not the line has a number.
+function RowStamp({ at, permalink }: { at: string | null; permalink?: ReactNode }) {
+  return (
+    <span className="row-stamp">
+      {permalink}
+      <Time at={at} />
+    </span>
+  );
+}
+
 function OpenShelfFile({ path }: { path: string }) {
   const { open } = useLibrary();
   const { project } = useWorkspace();
@@ -200,7 +211,7 @@ function ThreadCreated({
           <ThreadProcessingBadge id={action.thread} />
         </span>
         {state && !processing && <StateBadge state={state} />}
-        <Time at={item.at} />
+        <RowStamp at={item.at} />
       </div>
     </div>
   );
@@ -220,7 +231,7 @@ function ThreadRequested({
         <span className="thread-start-label">{wait ? "作成待ち" : "作成依頼"}</span>
         <span className="thread-start-title">{title}</span>
         {agent && <span className="thread-start-agent">{agent}</span>}
-        <Time at={at} />
+        <RowStamp at={at} />
         {wait && <span className="thread-start-wait">{wait}</span>}
       </summary>
       <p>{title}</p>
@@ -593,8 +604,10 @@ function HandoffNote({
           <span className="sys-text" title={item.summary}>
             {item.summary}
           </span>
-          <Time at={item.at} />
-          {permalink && <span onClick={(e) => e.preventDefault()}>{permalink}</span>}
+          <RowStamp
+            at={item.at}
+            permalink={permalink && <span onClick={(e) => e.preventDefault()}>{permalink}</span>}
+          />
         </span>
       </summary>
       {item.text && <SanitizedContent className="handoff-text" text={item.text} linkId={linkId} />}
@@ -686,16 +699,17 @@ function Row({
       return (
         <div role="separator" className={`sys-divider${item.tone ? " sys-" + item.tone : ""}`}>
           <div className={item.action?.kind === "thread" ? "sys-body sys-thread-row" : "sys-body"}>
-            <DividerText text={item.text} action={item.action} />
-            <Time at={item.at} />
-            {permalink}
-            {item.action?.kind === "file" && <OpenShelfFile path={item.action.path} />}
-            {item.action?.kind === "diff" && (
-              <SectionButton variant="secondary" size="xs" section="diff">
-                <FileDiff className="size-3" aria-hidden="true" />
-                <span>変更差分を見る</span>
-              </SectionButton>
-            )}
+            <span className="sys-main">
+              <DividerText text={item.text} action={item.action} />
+              {item.action?.kind === "file" && <OpenShelfFile path={item.action.path} />}
+              {item.action?.kind === "diff" && (
+                <SectionButton variant="secondary" size="xs" section="diff">
+                  <FileDiff className="size-3" aria-hidden="true" />
+                  <span>変更差分を見る</span>
+                </SectionButton>
+              )}
+            </span>
+            <RowStamp at={item.at} permalink={permalink} />
           </div>
         </div>
       );
@@ -729,7 +743,7 @@ function StatusRun({
             </span>
           ))}
         </span>
-        <Time at={run.findLast((item) => item.at)?.at ?? null} />
+        <RowStamp at={run.findLast((item) => item.at)?.at ?? null} />
       </button>
     </div>
   );

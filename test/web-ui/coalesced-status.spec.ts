@@ -1,8 +1,8 @@
 // CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 import { expect, test } from "@playwright/test";
 import { eventPage } from "../../src/project/web/history.ts";
-import { aside, openConversation, replies, widths } from "./coalesced-status-scenes.ts";
-import { event, response, thread } from "./shot-fixture.ts";
+import { aside, openConversation, replies, stampsAlign, widths } from "./coalesced-status-scenes.ts";
+import { event, openStatusRuns, response, thread } from "./shot-fixture.ts";
 
 for (const width of widths) {
   test(`neighbouring status lines fold to one and open in place at ${width}px`, async ({
@@ -41,6 +41,17 @@ for (const width of widths) {
     await pane.getByRole("checkbox", { name: "詳細ログを表示" }).check();
     await expect(toggles).toHaveCount(0);
     await expect(pane.locator('[data-seq="16"]')).toBeVisible();
+  });
+}
+
+for (const width of [1800, ...widths]) {
+  test(`times line up at the right end whatever the text at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const pane = await openConversation(page);
+    await stampsAlign(pane);
+    await openStatusRuns(pane);
+    await stampsAlign(pane);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   });
 }
 

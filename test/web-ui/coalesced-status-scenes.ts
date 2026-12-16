@@ -3,7 +3,7 @@
 // is also how the conversation looked before they folded. The last turn answered without a reply:
 // its words keep one folded line.
 // Fixture data only; whoever runs it owns the browser and decides where the PNG goes.
-import { expect, type Browser, type Page } from "@playwright/test";
+import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 import {
   base,
   event,
@@ -81,6 +81,32 @@ export async function openConversation(page: Page, path = "") {
   return pane;
 }
 
+// Every line between the messages ends with its time at the same place, whatever the text before
+// it and whether or not it has a number, and the text stops before both.
+export async function stampsAlign(pane: Locator) {
+  const lines = await pane
+    .locator(".sys-body:has(.row-stamp), .status-run-toggle")
+    .evaluateAll((rows) =>
+      rows.map((row) => {
+        const box = (selector: string) => row.querySelector(selector)!.getBoundingClientRect();
+        const words = box(".sys-text, .status-run-counts, .thread-start-title");
+        return {
+          text: row.textContent!.slice(0, 40),
+          words: words.right,
+          stamp: box(".row-stamp").left,
+          time: box("time").right,
+          inside: row.scrollWidth <= row.clientWidth,
+        };
+      }),
+    );
+  expect(lines.length).toBeGreaterThan(3);
+  for (const line of lines) {
+    expect(Math.abs(line.time - lines[0]!.time), line.text).toBeLessThanOrEqual(1);
+    expect(line.words, line.text).toBeLessThanOrEqual(line.stamp);
+    expect(line.inside, line.text).toBe(true);
+  }
+}
+
 export async function sceneSheet(browser: Browser): Promise<Buffer> {
   const figures: string[] = [];
   for (const open of [false, true])
@@ -96,6 +122,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
         if (open) await openStatusRuns(pane);
         else await expect(pane.getByText(replies[1])).toBeInViewport();
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        await stampsAlign(pane);
         const png = await page.screenshot({ animations: "disabled" });
         const label = open
           ? "まとめた行をすべて開いたところ（まとめる前の並びに相当）"
