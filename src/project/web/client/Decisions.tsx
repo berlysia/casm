@@ -615,7 +615,13 @@ function DecisionDelivery({
             {boxes.map(([label, text]) => (
               <div key={label}>
                 <strong>{label}</strong>
-                {text ?? <span className="resolution-missing">点検役の記載なし</span>}
+                {text ?? (
+                  <span className="resolution-missing">
+                    {resolution.reviewerFocus
+                      ? "欄を分けた記載なし。上の注意点に点検役の説明があります"
+                      : "点検役の記載なし"}
+                  </span>
+                )}
               </div>
             ))}
           </div>

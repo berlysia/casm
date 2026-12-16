@@ -253,6 +253,8 @@ export function assessment(
         return typeof text === "string" ? [[key, text]] : [];
       }),
     ),
+    // Older checks described both sides in focus alone; the card points there instead.
+    ...(typeof reviewed?.focus === "string" && reviewed.focus !== "" && { reviewerFocus: true }),
     ...(beforeImage && { beforeImage }),
     ...(afterImage && { afterImage }),
     diff:

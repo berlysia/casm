@@ -341,6 +341,8 @@ export type Resolution = {
   lost?: string;
   sources?: string;
   used?: string;
+  // The reviewer wrote a focus, which older checks used for both sides of a pair.
+  reviewerFocus?: boolean;
 };
 
 export type Decision =

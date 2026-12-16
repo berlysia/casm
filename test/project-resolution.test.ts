@@ -418,6 +418,31 @@ test("authority and external comparisons name each side in its own field", () =>
   assert.match(String(check({ ...authority, lost: undefined }, "thread")), /gained or lost/);
   assert.match(String(check({ ...external, used: undefined }, "thread")), /sources or used/);
   assert.equal(typeof check({ ...authority, gained: "x".repeat(301) }, "thread"), "string");
+  // A pair begun in the new fields must be complete even when a focus is also written.
+  const focus = "管理者の確認を経ずに共有できますか？";
+  assert.match(String(check({ ...authority, lost: undefined, focus }, "thread")), /gained or lost/);
+  assert.match(String(check({ ...external, sources: undefined, focus }, "thread")), /sources/);
+});
+
+test("older comparisons that describe authority or sources only in focus are still accepted", () => {
+  const data = {
+    kind: "resolution.check",
+    about: "t-12345678",
+    head: "a".repeat(40),
+    summary: "変更",
+    before: "前",
+    after: "今",
+    unchanged: "同じ",
+    opinion: "比較した",
+  };
+  for (const [result, focus] of [
+    ["authority", "新しくできること　編集者による共有。できなくなること　なし"],
+    ["external", "読んだ資料　公式ガイド。使った箇所　入力例"],
+  ]) {
+    const older = { ...data, result, focus };
+    assert.deepEqual(check(older, "thread"), older);
+    assert.match(String(check({ ...data, result }, "thread")), /or focus/);
+  }
 });
 
 test("the reviewer's authority and source accounts reach the card as separate data", (t) => {
@@ -499,9 +524,25 @@ test("the reviewer's authority and source accounts reach the card as separate da
   assert.equal(told?.sources, "手引き");
   assert.equal(told?.used, undefined);
   assert.equal(told?.opinion, reviewer + "　比較した");
+  assert.equal(told?.reviewerFocus, undefined);
+  const sourced = judge({
+    result: "authority",
+    gained: "削除できる",
+    lost: "なし",
+    sources: "公式ガイド",
+    used: "削除の確認文",
+  });
+  assert.equal(sourced?.sources, "公式ガイド");
+  assert.equal(sourced?.used, "削除の確認文");
   // The hub can call a change sensitive on its own; the card then has no account to show.
   const silent = judge({ result: "same" });
   assert.equal(silent?.reason, "authority");
   assert.equal(silent?.gained, undefined);
   assert.equal(silent?.lost, undefined);
+  assert.equal(silent?.reviewerFocus, undefined);
+  // An older check kept both sides in focus; the card says where to read them.
+  const older = judge({ result: "authority", focus: "削除できる。できなくなることはない" });
+  assert.equal(older?.gained, undefined);
+  assert.equal(older?.reviewerFocus, true);
+  assert.match(older!.focus, /削除できる。できなくなることはない/);
 });

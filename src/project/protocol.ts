@@ -292,10 +292,13 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
   },
   "resolution.check": (value) => {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(value.head))) return "bad head";
-    if (value.result === "authority" && (!value.gained || !value.lost))
-      return "missing gained or lost";
-    if (value.result === "external" && (!value.sources || !value.used))
-      return "missing sources or used";
+    // Either both fields of a pair, or the older single focus that described them together.
+    const pair = (a: unknown, b: unknown, names: string) => {
+      if (a || b) return a && b ? null : "missing " + names.replace(" and ", " or ");
+      return value.focus ? null : "missing " + names + ", or focus";
+    };
+    if (value.result === "authority") return pair(value.gained, value.lost, "gained and lost");
+    if (value.result === "external") return pair(value.sources, value.used, "sources and used");
     if (value.result === "unknown" && !value.focus) return "missing focus";
     return null;
   },
