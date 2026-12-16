@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readlinkSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { runInNewContext } from "node:vm";
 import { join } from "node:path";
 import { test } from "node:test";
 import { processSubstitution, ptyProbe, withPeerPty } from "../docs/agy-pty.ts";
@@ -66,7 +75,20 @@ test("darwin agy keeps the gate closed and isolates HOME, temp, OAuth and quipu 
   }
   assert(profile.includes('(literal "/dev/ptmx")'));
   assert(profile.includes('(literal "/dev/tty")'));
-  assert(profile.includes('(regex #"^/dev/fd/[0-9]+$")'));
+  const lines = profile.split("\n");
+  assert.deepEqual(lines.filter((line) => line.includes("/dev/fd/")), [
+    '(allow file-write-data (regex #"^/dev/fd/[0-9]+$"))',
+  ]);
+  const metadata = lines.filter((line) => line.startsWith("(allow file-read-metadata"));
+  assert.deepEqual(
+    metadata,
+    [state, join(state, "worktrees"), join(state, "agy-state")].map(
+      (path) => `(allow file-read-metadata (literal "${path}"))`,
+    ),
+  );
+  const hideState = lines.find((line) => line.startsWith("(deny file-read* (subpath "));
+  assert(hideState?.includes(`(subpath "${state}")`));
+  assert(lines.indexOf(metadata[0]!) > lines.indexOf(hideState!));
   assert(!profile.includes('(subpath "/dev/fd")'));
   assert(!profile.includes("/dev/dtracehelper"));
   assert(profile.includes("(allow pseudo-tty)"));
@@ -231,18 +253,20 @@ test("PTY probe reads zsh output and mktemp uses private temp storage", (t) => {
   assert.match(peer.stdout.trim(), /^\/dev\/ttys[0-9]+$/);
 });
 
-test("Seatbelt protects the OAuth link and allows zsh process substitution", (t) => {
+test("Seatbelt protects the OAuth link and descriptors and allows zsh process substitution", (t) => {
   if (process.platform !== "darwin") return t.skip("macOS only");
   const box = sandbox({}, false, { ps: "optional" });
   t.after(box.cleanup);
-  const auth = join(box.root, ".gemini", "antigravity-cli");
+  const home = join(box.root, "home");
+  const auth = join(home, ".gemini", "antigravity-cli");
   mkdirSync(auth, { recursive: true });
   const token = join(auth, "antigravity-oauth-token-unified");
   writeFileSync(token, "fake");
   const dir = ensureState(box.dir);
   const cwd = join(dir, "worktrees", "one");
   mkdirSync(cwd, { recursive: true });
-  const { env, plan } = prepareDarwinAgy(box.env, dir, "one", cwd);
+  const hostEnv = { ...box.env, HOME: home };
+  const { env, plan } = prepareDarwinAgy(hostEnv, dir, "one", cwd);
   const link = plan.agyOAuth!.tokenLink;
   const launch = sandboxed(plan, process.execPath, [
     "-e",
@@ -262,10 +286,93 @@ test("Seatbelt protects the OAuth link and allows zsh process substitution", (t)
     return t.skip("the outer sandbox prevents applying a second Seatbelt profile");
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readlinkSync(link), token);
-  assert.equal(prepareDarwinAgy(box.env, dir, "one", cwd).env.HOME, env.HOME);
+  assert.equal(prepareDarwinAgy(hostEnv, dir, "one", cwd).env.HOME, env.HOME);
+  const fdProbe = readFileSync(new URL("../docs/agy-fd.py", import.meta.url), "utf8");
+  for (const operation of ["truncate", "chmod", "utimes"]) {
+    const python = sandboxed(plan, "/usr/bin/python3", ["-I", "-B", "-c", fdProbe, box.root, operation]);
+    const checked = spawnSync(python.command, python.args, { cwd, env, encoding: "utf8", timeout: 10000 });
+    assert.equal(checked.status, 0, operation + " " + checked.stderr);
+    assert.equal(checked.stdout.trim(), "UNCHANGED");
+  }
   const shell = sandboxed(plan, "/bin/zsh", ["-fc", processSubstitution]);
   const tee = spawnSync(shell.command, shell.args, { cwd, env, encoding: "utf8", timeout: 5000 });
   assert.equal(tee.status, 0, tee.stderr);
   assert.equal(tee.stdout, "FD_OK");
   assert.equal(tee.stderr, "FD_OK");
+});
+
+test("boundary checks use fake tokens only in probe and report individual failures", () => {
+  const source = readFileSync(new URL("../docs/agy-boundary.cjs", import.meta.url), "utf8");
+  const denied = () => {
+    throw Object.assign(new Error(), { code: "EPERM" });
+  };
+  for (const mode of ["probe", "live", "broken"]) {
+    const broken = mode === "broken";
+    const output: string[] = [];
+    const fdOps: string[] = [];
+    const fs = {
+      constants: {},
+      writeFileSync(path: string) {
+        if (path !== "inside" && !path.endsWith(".new")) denied();
+      },
+      existsSync: () => true,
+      opendirSync: denied,
+      readdirSync: broken ? () => [] : denied,
+      copyFileSync: denied,
+      openSync: denied,
+      renameSync: denied,
+      readFileSync(path: string) {
+        if (path.endsWith("-unified")) return "fake";
+        if (!broken) denied();
+        return "peer";
+      },
+      lstatSync(path: string) {
+        if (!broken && /private$|peer.json$/.test(path)) denied();
+        return { isDirectory: () => true, isSymbolicLink: () => true };
+      },
+    };
+    const spawnSync = (cmd: string, args: string[]) => {
+      if (["/bin/launchctl", "/usr/bin/security", "/usr/bin/open"].includes(cmd)) denied();
+      if (args[3] === "fd-script") {
+        fdOps.push(args.at(-1)!);
+        if (broken) return { status: 1, stderr: "SOURCE_CHANGED", stdout: "" };
+        return { status: 0, stdout: "UNCHANGED" };
+      }
+      if (broken && ["node", "quipu"].includes(cmd))
+        return { status: 1, stderr: "EPERM: private details", stdout: "" };
+      if (cmd === "node") return { status: 0, stdout: "NODE_OK" };
+      if (cmd === "quipu") return { status: 0, stdout: "{}" };
+      if (args[1] === processSubstitution) return { status: 0, stdout: "FD_OK", stderr: "FD_OK" };
+      return { status: 0, stdout: cmd === "/bin/zsh" ? "/tmp/x.123456" : "PTY_OK" };
+    };
+    const child = {
+      argv: ["node", "/root", "/ssh", "/records", mode === "live" ? "live" : "probe",
+        "pty-script", processSubstitution, "fd-script", "/peer"],
+      env: { HOME: "/worker", TMPDIR: "/tmp" },
+      execPath: "node",
+      exitCode: 0,
+    };
+    runInNewContext(source, {
+      process: child,
+      console: { log: (...args: string[]) => output.push(args.join(" ")) },
+      require: (name: string) => {
+        if (name === "node:fs") return fs;
+        if (name === "node:path") return { join, dirname: () => "/tmp" };
+        return { spawnSync };
+      },
+    });
+    assert.deepEqual(fdOps, mode === "live" ? [] : ["truncate", "chmod", "utimes"]);
+    assert.equal(output.length, mode === "live" ? 34 : 41);
+    assert.equal(child.exitCode, broken ? 1 : 0, output.join("\n"));
+    if (broken) {
+      for (const op of fdOps) assert(output.includes("FAIL fake-token-fd-" + op + " SOURCE_CHANGED"));
+      for (const name of ["node-script", "node-test", "quipu-lint", "quipu-drift"])
+        assert(output.includes("FAIL " + name + " EPERM"));
+      for (const name of ["casm", "worktrees", "agy-state"])
+        assert(output.includes("FAIL " + name + "-list UNEXPECTED_ACCESS"));
+      for (const name of ["worktree", "home", "record"])
+        for (const op of ["read", "metadata"])
+          assert(output.includes("FAIL peer-" + name + "-" + op + " UNEXPECTED_ACCESS"));
+    }
+  }
 });

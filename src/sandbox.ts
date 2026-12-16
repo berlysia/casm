@@ -53,7 +53,7 @@ export type SandboxPlan = {
   // Explicit source->target bind overlays applied in order after base hides and exposes.
   mounts?: readonly BindMount[];
   // macOS agy uses private temp storage and one exception under .gemini.
-  agyOAuth?: { token: string; tokenLink: string };
+  agyOAuth?: { token: string; tokenLink: string; state: string };
 };
 export type Launch = { command: string; args: string[] };
 
@@ -167,7 +167,7 @@ export function seatbeltProfile(plan: SandboxPlan): string {
     "(allow default)",
     "(deny file-write*)",
     auth
-      ? '(allow file-write* (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/fd/[0-9]+$"))'
+      ? '(allow file-write* (literal "/dev/null") (literal "/dev/tty"))'
       : `(allow file-write* ${["/dev", "/private/tmp", "/private/var/folders"]
           .map((path) => `(subpath ${sbplString(path)})`)
           .join(" ")})`,
@@ -178,6 +178,12 @@ export function seatbeltProfile(plan: SandboxPlan): string {
       .join(" ")})`,
     ...(auth
       ? [
+          // Process substitution needs data writes, not changes to mode or timestamps.
+          '(allow file-write-data (regex #"^/dev/fd/[0-9]+$"))',
+          // Node walks the parent chain with lstat before loading the entry point.
+          ...[auth.state, join(auth.state, "worktrees"), join(auth.state, "agy-state")].map(
+            (path) => `(allow file-read-metadata (literal ${sbplString(path)}))`,
+          ),
           // Unlike application.sb we allow reads by default, so deny peer PTYs
           // before granting access to slaves allocated inside this sandbox.
           "(allow pseudo-tty)",

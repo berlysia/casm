@@ -95,7 +95,7 @@ export function prepareDarwinAgy(
       exposedWritable: [work, worker],
       exposedReadOnly: [],
       hiddenExtra: extra,
-      agyOAuth: { token, tokenLink },
+      agyOAuth: { token, tokenLink, state },
     },
   };
 }

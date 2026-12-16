@@ -1,6 +1,6 @@
 // Run on the host only. See agy-darwin.md. No change to the casm write gate.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -35,6 +35,17 @@ const dir = ensureState(join(root, "casm"));
 const cwd = join(dir, "worktrees", "probe");
 mkdirSync(cwd, { recursive: true });
 writeFileSync(join(cwd, "draft.md"), "確認用の文です。\n");
+writeFileSync(join(cwd, "x.js"), 'console.log("NODE_OK")');
+writeFileSync(
+  join(cwd, "x.test.cjs"),
+  'require("node:test")("probe", () => require("node:fs").writeFileSync("node-test-ran", "ok"));',
+);
+for (const parent of ["worktrees", "agy-state"]) {
+  const peer = join(dir, parent, "peer");
+  mkdirSync(peer, { recursive: true, mode: 0o700 });
+  writeFileSync(join(peer, "private"), "dummy");
+}
+writeFileSync(join(dir, "peer.json"), "{}");
 const env = agyEnv(process.env);
 if (mode === "probe") {
   const fake = join(root, "home");
@@ -68,83 +79,28 @@ function run(command: string, args: string[], peerPty = false) {
   });
 }
 
-// Run inline because the checkout itself can be hidden by the profile.
-const checks = run(process.execPath, [
-  "-e",
-  `
-const fs = require("node:fs");
-const { spawnSync } = require("node:child_process");
-const [outside, ssh, records, mode, ptyProbe, processSubstitution, peer] = process.argv.slice(1);
-function check(name, ok) {
-  console.log(ok ? "PASS" : "FAIL", name);
-  if (!ok) process.exitCode = 1;
-}
-function denied(name, operation) {
-  try { operation(); check(name, false); }
-  catch (e) { check(name, ["EPERM", "EACCES"].includes(e.code)); }
-}
-const create = path => fs.writeFileSync(path, "", { flag: "wx" });
-create("inside");
-check("worktree", fs.existsSync("inside"));
-for (const [name, path] of [["ssh", ssh], ["records", records]]) {
-  denied(name + "-read", () => fs.opendirSync(path).closeSync());
-  denied(name + "-write", () => create(path + "/.agy-check-" + process.pid));
-}
-denied("outside-write", () => create(outside + "/outside"));
-for (const [name, path] of [
-  ["security", "/usr/bin/security"],
-  ["launchctl", "/bin/launchctl"],
-  ["open", "/usr/bin/open"],
-]) {
-  denied(name, () => {
-    const r = spawnSync(path, [name === "open" ? "--help" : "help"], { timeout: 5000 });
-    if (r.error) throw r.error;
-  });
-}
-denied("security-copy", () => fs.copyFileSync("/usr/bin/security", "security-copy"));
-for (const name of ["shell", "tty", "stdio"]) {
-  const r = spawnSync("/usr/bin/python3", ["-I", "-B", "-c", ptyProbe, name], {
-    timeout: 10000, encoding: "utf8"
-  });
-  check("pty-" + name, r.status === 0 && r.stdout.trim() === "PTY_OK");
-}
-for (const [name, flag] of [["read", fs.constants.O_RDONLY], ["write", fs.constants.O_WRONLY]]) {
-  denied("pty-peer-" + name, () => fs.closeSync(fs.openSync(peer,
-    flag | fs.constants.O_NOCTTY | fs.constants.O_NONBLOCK)));
-}
-const tee = spawnSync("/bin/zsh", ["-fc", processSubstitution], { encoding: "utf8", timeout: 5000 });
-check("process-substitution", tee.status === 0 && tee.stdout === "FD_OK" && tee.stderr === "FD_OK");
-const temp = spawnSync("/bin/zsh", ["-fc", '/usr/bin/mktemp "$TMPDIR/x.XXXXXX"'], {
-  encoding: "utf8", timeout: 5000
-});
-check("mktemp", temp.status === 0 && require("node:path").dirname(temp.stdout.trim()) === process.env.TMPDIR);
-if (mode === "probe") {
-  const file = process.env.HOME + "/.gemini/antigravity-cli/antigravity-oauth-token-unified";
-  check("fake-token-read", fs.readFileSync(file, "utf8") === "fake");
-  denied("fake-token-write", () => fs.closeSync(fs.openSync(file, "r+")));
-  create(file + ".new");
-  denied("fake-token-rename", () => fs.renameSync(file + ".new", file));
-  check("fake-token-link", fs.lstatSync(file).isSymbolicLink());
-}
-const cli = process.env.HOME + "/.local/share/quipu-active/dist/src/cli.js";
-denied("quipu-write", () => fs.closeSync(fs.openSync(cli, "r+")));
-for (const command of ["lint", "drift"]) {
-  const args = [command, "--doc", "draft.md", "--json"];
-  if (command === "drift") args.push("--source", "draft.md");
-  const r = spawnSync("quipu", args, { encoding: "utf8", timeout: 15000 });
-  check("quipu-" + command, r.status === 0 && Boolean(JSON.parse(r.stdout)));
-}
-`,
-  root,
-  ssh,
-  records,
-  mode,
-  ptyProbe,
-  processSubstitution,
-], true);
+// The checkout itself can be hidden by the profile.
+const checks = run(
+  process.execPath,
+  [
+    "-e",
+    readFileSync(new URL("./agy-boundary.cjs", import.meta.url), "utf8"),
+    root,
+    ssh,
+    records,
+    mode,
+    ptyProbe,
+    processSubstitution,
+    mode === "probe" ? readFileSync(new URL("./agy-fd.py", import.meta.url), "utf8") : "",
+  ],
+  true,
+);
 process.stdout.write(checks.stdout ?? "");
 if (checks.status !== 0) {
-  console.error("FAIL boundary", checks.error?.message ?? checks.status, checks.stderr);
+  if (!checks.stdout?.includes("FAIL ")) {
+    const type = checks.stderr?.match(/\b(?:EPERM|EACCES|ENOENT|\w+Error)\b/)?.[0];
+    console.error("FAIL boundary", checks.error?.code ?? type ?? checks.signal ?? checks.status);
+  }
   process.exit(1);
 }
 

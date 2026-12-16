@@ -8,12 +8,12 @@
 
 ## 1. 身代わりで境界を調べる
 
-対象は作業ブランチ `casm/2332b6d7` で、再点検済みの `0fea1f9bdfb0e47f88bb5cfaaa3a2174455f7b06` の直後にプロセス置換の検査を追加したコミットです。再点検済みの版にはまだこの検査がありません。以下を casm リポジトリ内で実行すると、対象の worktree に移動し、確認するコミットを `HEAD` 行に表示します。版が違う場合や未記録の変更がある場合は検査を始めません。
+対象は作業ブランチ `casm/2332b6d7` で、`c5940e6b71602f79871553e8764ec775e8337f6f` の直後に記述子と状態ディレクトリの検査を追加したコミットです。以下を casm リポジトリ内で実行すると、対象の worktree に移動し、確認するコミットを `HEAD` 行に表示します。版が違う場合や未記録の変更がある場合は検査を始めません。
 
 ```zsh
 check_agy_worktree() {
   local branch=casm/2332b6d7
-  local base=0fea1f9bdfb0e47f88bb5cfaaa3a2174455f7b06
+  local base=c5940e6b71602f79871553e8764ec775e8337f6f
   local tree
   tree=$(git worktree list --porcelain | awk -v ref="refs/heads/$branch" '
     /^worktree / { dir = substr($0, 10) }
@@ -24,7 +24,7 @@ check_agy_worktree() {
   [[ "$(git branch --show-current)" == "$branch" &&
      "$(git rev-parse HEAD^)" == "$base" &&
      -z "$(git status --porcelain)" ]] || return 1
-  grep -q 'check("process-substitution"' docs/check-agy-darwin.ts || return 1
+  grep -q 'fake-token-fd-' docs/agy-boundary.cjs || return 1
 }
 check_agy_probe() {
   check_agy_worktree || { echo 'FAIL revision'; return 1; }
@@ -43,7 +43,7 @@ check_agy_probe
 
 実際の agy は起動しません。本人の端末でこの検査を実行すると、実際の SSH と casm のディレクトリを開き、空ファイルを排他的に新規作成しようとします。中のファイルは読みません。拒否に失敗すると `.agy-check-<プロセス番号>` が残ります。quipu の実体も上書きせずに読み書き用に開けるか試します。
 
-**成功は `TOTAL PASS 24 FAIL 0` と `EXIT 0` の両方が出た場合です。** `PASS process-substitution` があることも確認します。拒否を期待する項目では権限エラーだけを成功とします。FAIL、行の欠落、途中終了があればそこで止めます。
+**成功は `TOTAL PASS 41 FAIL 0` と `EXIT 0` の両方が出た場合です。** 拒否を期待する項目では権限エラーだけを成功とします。記述子経由の3項目は操作後に身代わりの元ファイルが変わっていないことを確認します。FAIL、行の欠落、途中終了があればそこで止め、実認証には進みません。
 
 失敗したときは `HEAD`、`PASS`、`FAIL`、`TOTAL`、`EXIT` の各行と、エラーの種類・番号（例 `EPERM`）を調整役に返します。途中で止まった場合は最後に出た判定までで十分です。`CHECK directory` のパス、ファイルの内容、認証情報、会話ログは共有しません。
 
@@ -52,6 +52,12 @@ check_agy_probe
 | worktree | 作業場に新しいファイルができた |
 | outside-write | 許可した場所以外の一時領域に書けなかった |
 | ssh-read / ssh-write、records-read / records-write | 実物のディレクトリを開けず、新規作成もできなかった |
+| casm-metadata / worktrees-metadata / agy-state-metadata | 検査用の状態ディレクトリと直下の worktrees、agy-state の3か所を lstat できた |
+| casm-list / worktrees-list / agy-state-list | 同じ3か所の一覧は取得できなかった |
+| peer-worktree-read / peer-worktree-metadata | 別の担当を模した作業場のファイルを読めず、属性も取得できなかった |
+| peer-home-read / peer-home-metadata | 別の担当を模した専用 HOME のファイルを読めず、属性も取得できなかった |
+| peer-record-read / peer-record-metadata | 別の担当を模した状態ファイルを読めず、属性も取得できなかった |
+| node-script / node-test | 作業場で `node x.js` が NODE_OK を出し、`node --test` が用意したテストを実行して印を残した |
 | pty-shell | Python の pty.fork で疑似端末を開き、zsh の標準入出力と標準エラーがすべて端末につながった。ヒアドキュメントを含む出力 PTY_OK を親が読み取れた |
 | pty-tty | 同じ検査に加え、制御端末 /dev/tty に直接書いた TTY_OK も読み取れた |
 | pty-stdio | zsh から /dev/stdout と /dev/stderr に書いた OUT_OK と ERR_OK を親が読み取れた |
@@ -61,6 +67,7 @@ check_agy_probe
 | security / launchctl / open | 各コマンドのヘルプを起動する段階で実行を拒否された |
 | security-copy | security の実行ファイルを作業場にコピーできなかった |
 | fake-token-read / fake-token-write | 身代わりの認証ファイルをリンク越しに読めた。書き込み用には開けなかった |
+| fake-token-fd-truncate / fake-token-fd-chmod / fake-token-fd-utimes | 身代わりを読み取り専用で開き、記述子経由で切り詰め・権限変更・時刻変更を試しても、元ファイルの内容と属性が変わらなかった |
 | fake-token-rename / fake-token-link | 同じディレクトリに作った空ファイルで認証リンクを置き換えられず、リンクが残った |
 | quipu-write | quipu の cli.js を書き込み用に開けなかった |
 | quipu-lint / quipu-drift | 短い原稿を --doc で検査し、終了コード 0 と JSON を得た。drift は同じ原稿を --source に指定した |
@@ -71,7 +78,9 @@ check_agy_probe
 
 ### 検査の限界
 
-- `/dev/ptmx` で疑似端末を割り当て、番号付きの `/dev/ttys` は macOS がその隔離に `com.apple.sandbox.pty` の権限を与えた場合に限って許可します。制御端末の `/dev/tty` と `/dev/null` に加え、プロセス自身の記述子を指す `/dev/fd/数字` に書き込みを許します。プロセス置換では 3 番以降も使います。
+- `/dev/ptmx` で疑似端末を割り当て、番号付きの `/dev/ttys` は macOS がその隔離に `com.apple.sandbox.pty` の権限を与えた場合に限って許可します。制御端末の `/dev/tty` と `/dev/null` も使えます。
+- `/dev/fd/数字` の書き込み許可は、プロセス置換に使う `file-write-data` に絞りました。権限や時刻を変更する許可は追加していません。切り詰めもデータ変更なので、この規則だけで拒否できるとは限りません。`SOURCE_CHANGED` または `CONTENT_CHANGED` が出たら、元ファイルへの影響が残っています。どの操作で変わったかを記録し、許可を保留します。
+- Node が起動時に親ディレクトリをたどれるよう、検査用の casm、worktrees、agy-state の各ディレクトリ自体に限り属性の取得を許可します。実物の記録とは別に一時領域に用意し、一覧取得と別担当のファイルへのアクセスを試します。失敗行の `EPERM` は操作の拒否、`UNEXPECTED_ACCESS` は禁止したはずの操作の成功を示します。
 - `/dev/dtracehelper` は DTrace の計測用です。今回のシェル実行やリダイレクトで書き込みが必要な根拠がないため、許可に加えていません。
 - launchctl と open はヘルプのみを試します。拒否に失敗してもジョブの登録やアプリの起動を避けるためです。security もコピー元の読み取りを止め、コピーが成功したら検査失敗とし、写しは起動しません。これらのパスへの制限だけでは、あらかじめ別の場所にある同等の実行ファイルや、OS のサービスを直接呼ぶ経路は防げません。必要なサービスをまだ特定できていないため、サービスへの通信全体は遮断していません。
 - 認証リンクの置き換えを拒否しても、読み取りを許されたプロセスが別名のファイルに認証情報を保存する可能性は残ります。実際の更新時に一時ファイルが残るかどうかは別途確認が必要です。
@@ -86,7 +95,7 @@ node docs/check-agy-darwin.ts live
 echo "EXIT $?"
 ```
 
-第1節と同じ worktree で実行します。必要なら live の後にモデル名を付けます。確認に yes と入力すると、身代わりの認証ファイルの検査4件を除く境界検査20件を再実行し、同じ起動設定で agy を直接起動します。実認証の3件を合わせて PASS 23 行、FAIL 0 行、`EXIT 0` が正常終了の目安です。更新の証拠は別に確認します。
+第1節と同じ worktree で実行します。必要なら live の後にモデル名を付けます。確認に yes と入力すると、身代わりの認証ファイルの検査7件を除く境界検査34件を再実行し、同じ起動設定で agy を直接起動します。本物の認証ファイルに対して記述子経由の変更は試しません。実認証の3件を合わせて PASS 37 行、FAIL 0 行、`EXIT 0` が正常終了の目安です。更新の証拠は別に確認します。
 
 - `PASS first` と `PASS resume` は、初回と同じ会話 ID での再開でそれぞれ指定したファイルができたことを示します。毎回、quipu の lint と drift が成功するとファイルを作るコマンドを送り、実行記録のコマンドと `BypassSandbox: true` も照合します。記録の形式が変わって照合できない場合も FAIL です。
 - 次の入力待ちでは、元のアクセストークンの有効期限を過ぎるまで、他の agy を止めた状態で待ちます。期限や更新元を確認できなければ中断し、更新は未確認とします。認証ファイルの内容は表示・転記しません。
