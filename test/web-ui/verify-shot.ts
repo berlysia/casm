@@ -4,8 +4,8 @@
 // Every *-scenes.ts beside this file takes part, in name order. To show another screen, add
 // such a file that exports sceneSheet(browser), with fixture data only; this entry stays the
 // same on every branch. Nothing to show is an error, because the hub needs a picture.
-// Every scene runs, but the picture holds only the scenes the branch changed: see
-// verify-sheet.ts.
+// Every scene runs, but the picture holds only the scenes the branch changed, or a stand-in
+// scene when it changed only screen files: see verify-sheet.ts.
 import { chromium, firefox, type Browser } from "@playwright/test";
 import { readdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -19,7 +19,7 @@ const dir = new URL("./", import.meta.url);
 const names = (await readdir(dir)).filter((name) => name.endsWith("-scenes.ts")).toSorted();
 if (names.length === 0)
   throw new Error("撮影する場面がありません。test/web-ui/<名前>-scenes.ts を追加してください");
-const changed = changedScenes(fileURLToPath(dir), names);
+const { changed, standIn } = changedScenes(fileURLToPath(dir), names);
 
 const browser = process.env.CASM_TEST_CHROMIUM
   ? await chromium.launch()
@@ -32,7 +32,12 @@ try {
   for (const name of names) {
     const { sceneSheet } = (await import(new URL(name, dir).href)) as SceneModule;
     const png = await sceneSheet(browser);
-    sheets.push({ name, png, changed: changed.has(name) });
+    sheets.push({
+      name,
+      png,
+      changed: changed.has(name),
+      ...(name === standIn && { standIn: true }),
+    });
     console.error(`撮影した場面: ${name}（${png.length} バイト）`);
   }
   const joined = await joinSheets(browser, sheets);
