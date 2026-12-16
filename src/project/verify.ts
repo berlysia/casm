@@ -127,6 +127,34 @@ export function verifyWaitOf(events: Event[], thread: string): Event | null {
   return later ? null : waiting;
 }
 
+// The review check the coordinator moved to the front of the host queue: the project's latest
+// verify.prioritize, until that thread's next check starts or is skipped, or the thread closes.
+// A later one replaces it, so a project has at most one.
+export function verifyPriorityOf(events: Event[]): Event | null {
+  const latest = events.findLast((e) => e.kind === "verify.prioritize");
+  if (!latest) return null;
+  const thread = latest.thread;
+  const ended = events.some(
+    (e) =>
+      e.seq > latest.seq &&
+      ((e.about === thread && (e.kind === "verify.started" || e.kind === "verify.skipped")) ||
+        (e.thread === thread && (e.kind === "thread.closed" || e.kind === "thread.failed"))),
+  );
+  return ended ? null : latest;
+}
+
+// Where a check stands in the host queue, from the ledger: when its open wait began and whether
+// the coordinator moved it to the front. A thread that went back to work, hit a conflict or
+// took in main keeps its wait open, so it takes its place back when it asks again.
+function verifyPlace(events: Event[], thread: string, approval: number | undefined) {
+  const prior = verifyWaitOf(events, thread);
+  const first = approval === undefined ? verifyPriorityOf(events) : null;
+  return {
+    ...(prior && prior.approval === approval && { since: Date.parse(prior.at) }),
+    ...(first?.thread === thread && { first: Date.parse(first.at) }),
+  };
+}
+
 // Start the check when the host slot is free. Otherwise record once why it waits and let the
 // next sweep ask again. A lazy commit (the merge to verify) is built only once the slot is granted.
 function startVerify(
@@ -143,7 +171,8 @@ function startVerify(
   const kind = approval === undefined ? "review" : "approved";
   const key = hostCheckKey(dir, project, thread, kind);
   return withHostCheckLock(dir, () => {
-    const reason = hostCheckGate(dir, key, kind);
+    const place = verifyPlace(readEvents(dir, project), thread, approval);
+    const reason = hostCheckGate(dir, key, kind, Date.now(), place);
     if (reason !== null) {
       appendEvents(dir, project, (events) => {
         const prior = verifyWaitOf(events, thread);

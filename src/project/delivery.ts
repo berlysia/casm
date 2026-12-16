@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { createWorktree } from "../worktree.ts";
 import { mergePullRequest, pullMergeCommit } from "./pull-request.ts";
-import { acquireLock, failure, readRecord, saveRecord } from "../state.ts";
+import { acquireLock, failure, readRecord, saveRecord, waitFailure } from "../state.ts";
 import type { Failure, SessionRecord } from "../state.ts";
 import { defaultBranch, git, isSshLocked, hasOrigin, latestBase, repoGit } from "./git.ts";
 import { append, appendEvents, autoAuthorized, readConfig, readEvents } from "./store.ts";
@@ -585,6 +585,19 @@ function finishSync(
   });
 }
 
+// A reviewed head with no stop reason is what the person sees in the approval item.
+// A stop after approval (conflict, failed integration check) carries a reason and
+// lets the next preview integrate the default branch again.
+export function awaitingApproval(view: ThreadView, plan: DeliveryPlan) {
+  const delivery = view.delivery;
+  return (
+    !!plan.localBranch &&
+    delivery?.stage === "review" &&
+    !delivery.reason &&
+    delivery.review?.head === plan.head
+  );
+}
+
 // Refresh the candidate before showing it for a new approval.
 export function prepareDelivery(
   dir: string,
@@ -608,8 +621,9 @@ export function prepareDelivery(
       return plan;
     };
     if (verifyOf(readEvents(dir, project), thread)?.state === "running")
-      throw failure(4, "verify を実行中です");
-    if (approvedDelivery(history, thread)) throw failure(4, "承認済みの納品が進行中です");
+      throw waitFailure("verify を実行中です", "verifying");
+    if (approvedDelivery(history, thread))
+      throw waitFailure("承認済みの納品が進行中です", "delivering");
     let plan = deliveryPlan(dir, project, thread, env);
     const record = readRecord(dir, view.casmId);
     if (plan.intermediate) return prepared(plan);
@@ -630,6 +644,9 @@ export function prepareDelivery(
       saveRecord(dir, record);
       plan = deliveryPlan(dir, project, thread, env);
     }
+    // The person approves the head the coordinator reviewed. Integrating the default
+    // branch waits until after approval (manualMergeReady) so the item is not withdrawn.
+    if (awaitingApproval(threadView(dir, project, thread), plan)) return prepared(plan);
     checkTree(plan, env);
     const base = latestBase(plan.repo, plan.defaultBranch, env);
     if (ancestor(plan.repo, plan.head, base, env) || ancestor(plan.repo, base, plan.head, env))
@@ -644,7 +661,7 @@ export function prepareDelivery(
       history,
       recordProgress(dir, project, thread, plan, history),
     );
-    if (record.worktree?.head === plan.head) throw failure(4, "衝突解消中です");
+    if (record.worktree?.head === plan.head) throw waitFailure("衝突解消中です", "resolving");
     return prepared(deliveryPlan(dir, project, thread, env));
   } catch (error) {
     if (isSshLocked(error))
@@ -778,7 +795,13 @@ function manualMergeReady(
   );
   if (merge.status === 1) return review("納品先との統合で衝突しました");
   if (merge.status !== 0) throw failure(4, merge.stderr || "統合結果を確認できません");
-  if (!canMechanicalSync(repo, head, base, String(approval.base), env, merge.stdout.trim()))
+  // The approved head goes in unchanged. A clean merge that touches the same files
+  // as the default branch is guarded by the integration check, not by a new approval.
+  // Without a configured check, keep requiring disjoint files.
+  if (
+    readConfig(dir, project).verify === undefined &&
+    !canMechanicalSync(repo, head, base, String(approval.base), env, merge.stdout.trim())
+  )
     return review("納品先と変更ファイルが重なっています");
   const result = integrationVerify(
     dir,

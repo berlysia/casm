@@ -1,6 +1,7 @@
 // casm project: thread and card state, derived from the ledger and each thread's casm record.
 // Nothing here writes; the hub and the CLI act on what this returns.
 import { holdLabel, resolveWait, readNotice, threadDisplay, turnRejection } from "./thread-state.ts";
+import { independentReview, independentReviewLabel } from "./independent-review.ts";
 import { queueIndex } from "./queue-state.ts";
 import {
   approvedDelivery,
@@ -67,6 +68,7 @@ export const KNOWN = new Set([
   "project.archived",
   "project.unarchived",
   "thread.reviewed",
+  "verify.prioritize",
   "thread.created",
   "thread.deferred",
   "thread.started",
@@ -119,6 +121,7 @@ export const KNOWN = new Set([
   "coordinator.renewed",
   "coordinator.configured",
   "coordination.check",
+  "stall.signal",
   "ledger.lookup",
   "wake.failed",
   // Stage 2.
@@ -316,6 +319,15 @@ export function isHumanInput(event: Event): boolean {
     (event.kind === "card.relayed" && event.direct === true)
   );
 }
+// The hub's stall signals for the coordinator (stall.ts). A start wakes it without counting
+// toward the autonomy limit; an end only rides along with its next wake.
+export const STALL_KIND = "stall.signal";
+export function isStallSignal(event: Event): boolean {
+  return event.kind === STALL_KIND && event.origin === "hub" && event.thread === COORD;
+}
+export function isStallEnd(event: Event): boolean {
+  return isStallSignal(event) && event.phase === "end";
+}
 export function reviewReport(events: Event[], view: ThreadView) {
   return events.findLast(
     (e) =>
@@ -339,6 +351,7 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
     return thread === COORD && event.thread === COORD;
   if (event.kind === "coordination.check")
     return thread === COORD && event.thread === COORD && event.origin === "hub";
+  if (event.kind === STALL_KIND) return thread === COORD && isStallSignal(event);
   // The coordinator's own look back at the ledger; the answer rides on its next wake.
   if (event.kind === "ledger.lookup")
     return thread === COORD && event.thread === COORD && event.origin === "agent";
@@ -372,14 +385,17 @@ export function relaysOf(events: Event[]): Map<unknown, Event> {
 }
 
 // An answer its thread can act on only rides along with the coordinator's next wake. Once the
-// thread has ended, nobody else can act on it, so it wakes the coordinator.
+// thread has ended, nobody else can act on it, so it wakes the coordinator. A stall signal's end
+// rides along the same way.
 function withoutIdleRelays(pending: Event[], events: Event[]): Event[] {
   const idle = (relay: Event) =>
-    relay.kind === "card.relayed" &&
-    relay.direct !== true &&
-    !events.some(
-      (e) => e.thread === relay.about && (e.kind === "thread.closed" || e.kind === "thread.failed"),
-    );
+    isStallEnd(relay) ||
+    (relay.kind === "card.relayed" &&
+      relay.direct !== true &&
+      !events.some(
+        (e) =>
+          e.thread === relay.about && (e.kind === "thread.closed" || e.kind === "thread.failed"),
+      ));
   return pending.every(idle) ? [] : pending;
 }
 
@@ -421,6 +437,8 @@ function baseView(
   const humanSeqs = new Set(
     events.filter((e) => isHumanInput(e) && deliverable(e, thread, cards)).map((e) => e.seq),
   );
+  // A wake that carried only stall signals does not count toward the limit.
+  const stallSeqs = new Set(events.filter(isStallSignal).map((e) => e.seq));
   // A wake that only carried the coordinator's own ledger lookups is free a few times per input
   // from the person, so checking the facts does not use up the limit; past that it counts, so
   // repeated lookups still stop.
@@ -437,6 +455,7 @@ function baseView(
       !(event.seqs as number[]).some((seq) => humanSeqs.has(seq))
     ) {
       const seqs = event.seqs as number[];
+      if (seqs.length > 0 && seqs.every((seq) => stallSeqs.has(seq))) continue;
       if (freeLookups > 0 && seqs.length > 0 && seqs.every((seq) => lookups.has(seq)))
         freeLookups -= 1;
       else autonomousWakes += 1;
@@ -712,6 +731,18 @@ export function deliveryAutomation(
   return { state: "waiting" };
 }
 
+// A recheck is shown only where the approval itself would be: a ready thread the person
+// approves (manual policy, a hold, or a gate). The hub takes the rest in by itself.
+export function awaitsRecheck(view: ThreadView, policy: AutonomyPolicy, gate: unknown) {
+  const { delivery } = view;
+  return (
+    !!delivery?.recheck &&
+    delivery.stage === "review" &&
+    view.state === "review_ready" &&
+    (policy.delivery.mode === "manual" || !!view.deliveryHold || !!gate)
+  );
+}
+
 const IMAGE = /\.(?:png|jpe?g|webp|gif)$/i;
 export function decisionsOf(
   events: Event[],
@@ -753,10 +784,16 @@ export function decisionsOf(
               view.state === "review_ready" &&
               (policy.delivery.mode === "manual" || view.deliveryHold || gate)))))
     ) {
-      const reason =
+      // Shown, not enforced: the person may still approve held work nobody else has checked.
+      const review = independentReview(events, view);
+      const base =
         delivery.reason ??
         (view.deliveryHold && automaticBlock(view)) ??
         (policy.delivery.mode === "auto" && gate ? String(gate.reason) : delivery.next);
+      const reason =
+        review && (review.state === "missing" || review.state === "requested")
+          ? base + "　" + independentReviewLabel(review)
+          : base;
       // filesOf leaves out what must not stand as delivery evidence, like in-progress previews.
       const images = filesOf(events, thread)
         .filter((path) => IMAGE.test(path))
@@ -770,6 +807,18 @@ export function decisionsOf(
         title,
         reason,
         stage: delivery.stage,
+      });
+    } else if (awaitsRecheck(view, policy, gate)) {
+      // An approval that went back to the coordinator keeps its place, so pressing its button
+      // never makes it vanish; it says why it cannot be approved and stays out of the counts.
+      items.push({
+        kind: "delivery",
+        id: "delivery:" + thread,
+        thread,
+        title,
+        reason: delivery!.recheck!,
+        stage: delivery!.stage,
+        recheck: delivery!.recheck!,
       });
     } else if (
       view.state === "failed" ||
@@ -799,7 +848,14 @@ export function decisionsOf(
       reason: "SSH 鍵の解除を待っています: " + ssh!.command,
     });
   }
-  const counts = { ask: 0, delivery: 0, stop: 0, total: items.length };
-  for (const item of items) counts[item.kind]++;
+  const counts = { ask: 0, delivery: 0, stop: 0, total: 0, rechecking: 0 };
+  for (const item of items) {
+    if (item.kind === "delivery" && item.recheck) {
+      counts.rechecking++;
+      continue;
+    }
+    counts[item.kind]++;
+    counts.total++;
+  }
   return { items, counts, cursor: events.at(-1)?.seq ?? 0 };
 }

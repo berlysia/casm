@@ -9,15 +9,22 @@ import { listProjects, readEvents, runningHostCheck } from "./store.ts";
 
 export const HOST_CHECK_WAIT = "ほかの検査の終了待ち";
 
-// Approved deliveries go first: a person is waiting and main keeps moving under them.
-// Review checks and previews share one first-come queue.
+// Approved deliveries go first: a person is waiting and main keeps moving under them. Next comes
+// the one review check a coordinator moved to the front (verify.prioritize), then review checks
+// and previews in one first-come queue.
 export type HostCheckKind = "approved" | "review" | "preview";
-const RANK: Record<HostCheckKind, number> = { approved: 0, review: 1, preview: 1 };
+
+// The caller's place, read from its ledger so that it outlives the hub's memory.
+// since: when this wait was first recorded (verify.waiting or preview.waiting).
+// first: when the coordinator moved this review check to the front.
+export type HostCheckPlace = { since?: number; first?: number };
 
 type Waiter = { rank: number; since: number; seen: number };
-// Kept by the allocating process (the single hub). A restarted hub rebuilds it on its next sweeps.
+// Kept by the allocating process (the single hub). It only says who is still asking: the order
+// comes from the ledgers, so a waiter that stepped away keeps its place when it asks again.
 const waiters = new Map<string, Waiter>();
-// A waiter the hub stopped asking for (approved elsewhere, closed, archived) stops blocking others.
+// A waiter the hub stopped asking for (its thread went back to work or hit a conflict, approval,
+// close) stops blocking others after this long.
 const STALE_MS = 120_000;
 
 export function hostCheckKey(dir: string, project: string, thread: string, kind: HostCheckKind) {
@@ -46,9 +53,20 @@ function hostCheckRunning(dir: string) {
 
 // Call under withHostCheckLock. Returns null when this check may start now; otherwise registers
 // the caller in the queue and returns the reason it waits. Call hostCheckStarted after a spawn.
-export function hostCheckGate(dir: string, key: string, kind: HostCheckKind, now = Date.now()) {
+export function hostCheckGate(
+  dir: string,
+  key: string,
+  kind: HostCheckKind,
+  now = Date.now(),
+  place: HostCheckPlace = {},
+) {
   const own = waiters.get(key);
-  const mine = { rank: RANK[kind], since: own?.since ?? now, seen: now };
+  const first = kind === "review" ? place.first : undefined;
+  const mine = {
+    rank: kind === "approved" ? 0 : first !== undefined ? 1 : 2,
+    since: first ?? place.since ?? own?.since ?? now,
+    seen: now,
+  };
   waiters.set(key, mine);
   for (const [other, waiter] of waiters)
     if (other !== key && now - waiter.seen > STALE_MS) waiters.delete(other);

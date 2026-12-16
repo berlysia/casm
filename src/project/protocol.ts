@@ -173,6 +173,11 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       checks: { type: "text", min: 1, max: 300 },
     },
   },
+  // Move one review check to the front of the host check queue, behind approved deliveries.
+  "verify.prioritize": {
+    roles: ["coordinator"],
+    fields: { thread: { type: "thread" }, reason: { type: "text", min: 1, max: 300 } },
+  },
   "message.reroute": {
     roles: ["coordinator"],
     fields: {
@@ -254,6 +259,7 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
   "thread.new": ({ routeReason }) =>
     routeReason === undefined || String(routeReason).trim() ? null : "bad routeReason: blank",
   "thread.close": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),
+  "verify.prioritize": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),
   progress: (value) => {
     const items = value.items;
     if (!Array.isArray(items) || items.length < 1 || items.length > 30) return "bad items";

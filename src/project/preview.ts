@@ -125,7 +125,10 @@ export function startPreviews(
         const last = runs.at(-1);
         if (last && Date.now() - Date.parse(last.at) < 60_000) return hold;
         const slot = hostCheckKey(dir, project, thread, "preview");
-        const busy = hostCheckGate(dir, slot, "preview");
+        const wait = events.find((e) => e.kind === "preview.waiting" && e.request === request.seq);
+        const busy = hostCheckGate(dir, slot, "preview", Date.now(), {
+          ...(wait && { since: Date.parse(wait.at) }),
+        });
         if (busy !== null) return [...hold, ...waiting(events, request, busy)];
         const args = [cliPath, "__verify", dir, project, thread, "preview", String(request.seq)];
         const child = spawn(process.execPath, args, {
