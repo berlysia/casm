@@ -16,6 +16,7 @@ import { basename, join } from "node:path";
 import { atomicWrite, ensurePrivateSubdir, failure, type SessionRecord } from "../state.ts";
 import { filesOf, rasterMime, shelfBytes } from "./files.ts";
 import { handoffs } from "./handoff-links.ts";
+import { testLabel, type FailedTest } from "./failed-tests.ts";
 import { pendingProposals } from "./memory.ts";
 import { coordinatorRejection } from "./thread-state.ts";
 import { splitLines } from "./protocol.ts";
@@ -353,6 +354,29 @@ export function retryLine(all: Event[], seq: number): string | null {
   return `同じコミットのやり直し。理由: ${String(retry.reason)}。${before}`;
 }
 
+// A flaky test says how many times a retry of the same commit has overturned its failure.
+function testList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return (value as (FailedTest & { count?: unknown })[])
+    .filter((t) => typeof t?.file === "string" && typeof t?.name === "string")
+    .map((t) => testLabel(t) + (typeof t.count === "number" ? `（これまで ${t.count} 回）` : ""));
+}
+
+// A retry that passed: the tests its first run failed are flaky, since the same commit failed
+// and then passed. Test names come from the thread's code, so they are quoted as data.
+function testLines(event: Event): string[] {
+  if (event.ok !== true || !Array.isArray(event.retriedTests)) return [];
+  const flaky = testList(event.flakyTests);
+  if (!flaky.length) return ["[casm hub] 最初の検査で落ちたテストは出力から特定できなかった。"];
+  const more = event.retriedTestsMore === true ? " ほか" : "";
+  return [
+    quote(
+      `揺れているテスト（最初の検査で落ち、同じコミットのやり直しで通った。帳簿に記録）: ${flaky.join("、")}${more}`,
+    ),
+    "[casm hub] 自動取り込みは続く。人に渡すときは揺れているテストと回数を伝え、直すなら別スレッドを起票する。",
+  ];
+}
+
 const STALL_LABELS: Record<string, string> = {
   gate: "納品が同じ理由で止まり続けています",
   withdrawn: "承認待ちの版が取り込みで繰り返し引っ込んでいます",
@@ -637,6 +661,7 @@ export function eventBody(
       lines.push(
         "[casm hub] 同じコミットのやり直しは使い切った。出力の要点を添えて thread.send で担当に直しを頼む。",
       );
+    lines.push(...testLines(event));
     if (typeof event.screenshot === "string") lines.push("棚の画像: " + event.screenshot);
     if (event.ok !== true && typeof event.tail === "string" && event.tail !== "")
       lines.push(quote(`出力の末尾:\n${clip(event.tail.slice(-1500), 1500)}`));

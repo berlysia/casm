@@ -1,30 +1,35 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { test } from "node:test";
+import { dirname, join } from "node:path";
+import { test, type TestContext } from "node:test";
 import { eventBody } from "../src/project/body.ts";
 import { cardsOf, deriveAll, reviewReport, visible } from "../src/project/derive.ts";
 import { deliveryCandidate, runHub } from "../src/project/hub.ts";
 import { ingestTurn } from "../src/project/ingest.ts";
 import { check } from "../src/project/protocol.ts";
 import { reviewEvents, reviewHook } from "../src/project/review-hook.ts";
-import { append, projectPath, readConfig, readEvents } from "../src/project/store.ts";
+import { append, projectPath, readConfig, readEvents, setVerify } from "../src/project/store.ts";
+import { resetHostCheckQueue } from "../src/project/host-check.ts";
+import { recordTarget } from "../src/project/human.ts";
 import type { Event, ProjectConfig } from "../src/project/store.ts";
 import { coordinatorRejection } from "../src/project/thread-state.ts";
-import { newThread, recordLookup, threadView } from "../src/project/thread.ts";
+import { allThreads, newThread, recordLookup, threadView } from "../src/project/thread.ts";
 import type { ThreadView } from "../src/project/types.ts";
 import {
   pendingRetry,
   retryCleared,
   retryProblem,
+  startVerifies,
   verifyKey,
   verifyOf,
   verifyPriorityOf,
 } from "../src/project/verify.ts";
 import { requireRecord } from "../src/run.ts";
-import { readRecord, saveRecord } from "../src/state.ts";
-import { parentRecord } from "./helpers.ts";
+import { findRecord, readRecord, saveRecord } from "../src/state.ts";
+import { createWorktree, snapshot } from "../src/worktree.ts";
+import { git as gitIn, parentRecord, repo, until } from "./helpers.ts";
+import { fixture } from "./project-delivery-fixture.ts";
 import { hubOnce, projectBox, settle } from "./project-helpers.ts";
 
 const IDENTITY = {
@@ -282,7 +287,14 @@ const passedRetry = (from: number): Event[] =>
       commandKey: KEY,
       retry: from,
     },
-    { seq: from + 2, kind: "verify.finished", about: "t-00000001", started: from + 1, retry: from, ok: true },
+    {
+      seq: from + 2,
+      kind: "verify.finished",
+      about: "t-00000001",
+      started: from + 1,
+      retry: from,
+      ok: true,
+    },
   ] as unknown as Event[];
 
 test("a passing retry settles only a report whose sole issue was the check", () => {
@@ -378,7 +390,14 @@ test("a passing retry of the failure a report rests on lets delivery preparation
     ...failedCheck(),
     { ...retried(3), failed: 2 },
     { ...report, seq: 4 },
-    { seq: 5, kind: "verify.started", about: "t-00000001", commit: HEAD, commandKey: KEY, retry: 3 },
+    {
+      seq: 5,
+      kind: "verify.started",
+      about: "t-00000001",
+      commit: HEAD,
+      commandKey: KEY,
+      retry: 3,
+    },
     { seq: 6, kind: "verify.finished", about: "t-00000001", started: 5, retry: 3, ok: true },
   ] as unknown as Event[];
   assert.equal(retryCleared(early, ready, { ...report, seq: 4 }), false);
@@ -415,9 +434,7 @@ function coordinator(box: ReturnType<typeof projectBox>) {
   saveRecord(box.dir, coord);
   return (proto: object) => {
     const before = readEvents(box.dir, "demo").at(-1)!.seq;
-    assert.ok(
-      ingestTurn(box.dir, coord, "@casm " + JSON.stringify(proto), "done", null, false).ok,
-    );
+    assert.ok(ingestTurn(box.dir, coord, "@casm " + JSON.stringify(proto), "done", null, false).ok);
     return readEvents(box.dir, "demo").filter(
       (e) => e.seq > before && (e.kind === "verify.retry" || e.kind === "protocol.rejected"),
     );
@@ -437,7 +454,7 @@ test("a flaky failure is returned once, then retried on the coordinator's word a
         `const fs = require('node:fs');
         if (!fs.existsSync(${JSON.stringify(marker)})) {
           fs.writeFileSync(${JSON.stringify(marker)}, '');
-          fs.writeSync(2, 'slow test timed out');
+          fs.writeSync(2, 'test at test/slow.test.ts:3:1\\n✖ slow test (900ms)\\n');
           process.exit(1);
         }`,
       ],
@@ -500,6 +517,16 @@ test("a flaky failure is returned once, then retried on the coordinator's word a
     assert.match(body.text, /: 通過/);
     assert.match(body.text, /同じコミットのやり直し。理由: 時間切れで変更と無関係/);
     assert.match(body.text, new RegExp(`前回の検査（seq ${first.seq}）は失敗（exit 1`));
+    // The ledger names the test the first run failed, and the passing retry carries it over.
+    const slow = { file: "test/slow.test.ts", name: "slow test" };
+    assert.deepEqual(first.failedTests, [slow]);
+    assert.deepEqual(second.retriedTests, [slow]);
+    // It failed and then passed on the same commit: flaky, the first time so far.
+    assert.deepEqual(second.flakyTests, [{ ...slow, count: 1, checks: [first.seq] }]);
+    assert.match(
+      body.text,
+      /揺れているテスト（.*）: test\/slow\.test\.ts › slow test（これまで 1 回）/,
+    );
     // Manual delivery: the review report still carries the repeated-result issue, yet the
     // passing retry of that very failure lets the hub prepare the delivery without a new report.
     const ready = list.find((v) => v.thread === thread)!;
@@ -512,12 +539,159 @@ test("a flaky failure is returned once, then retried on the coordinator's word a
     // No third run on the same head.
     await runHub(box.dir, box.env, hubOnce);
     await settle(box.dir);
-    assert.equal(
-      readEvents(box.dir, "demo").filter((e) => e.kind === "verify.started").length,
-      2,
-    );
+    assert.equal(readEvents(box.dir, "demo").filter((e) => e.kind === "verify.started").length, 2);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
     box.cleanup();
   }
+});
+
+// A worktree whose branch holds one commit beside the target branch, so the review really
+// reads the diff, the shelf and the merge.
+function branchTree(t: TestContext, file: string, mainEdit?: string) {
+  const root = mkdtempSync(join(tmpdir(), "casm-retry-tree-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const main = repo(root);
+  const branch = gitIn(main, "branch", "--show-current");
+  const record = findRecord(root, parentRecord(root, null))!;
+  const tree = createWorktree(root, main, record.casmId, process.env);
+  record.mode = "worktree";
+  record.write = true;
+  record.cwd = tree.path;
+  record.worktree = tree;
+  mkdirSync(dirname(join(tree.path, file)), { recursive: true });
+  writeFileSync(join(tree.path, file), "worker\n");
+  snapshot(record, process.env);
+  if (mainEdit) {
+    mkdirSync(dirname(join(main, mainEdit)), { recursive: true });
+    writeFileSync(join(main, mainEdit), "main\n");
+    gitIn(main, "add", "-A");
+    gitIn(main, "commit", "-qm", "advance");
+  }
+  const config = { ...CONFIG, defaultBranch: branch } as ProjectConfig;
+  const events = failedCheck().map((e) =>
+    e.kind === "verify.started" ? { ...e, commit: tree.head } : e,
+  );
+  return { root, tree, config, events, view: view({ casmId: record.casmId }) };
+}
+type Box = ReturnType<typeof branchTree>;
+const decide = (box: Box, events = box.events, at = box.view) =>
+  reviewHook(box.root, "demo", box.config, events, at, box.tree, process.env) as {
+    kind: string;
+    reason: string;
+    verifyOnly?: boolean;
+  };
+
+test("a failed check beside a missing shelf image or a conflict is not its only issue", (t) => {
+  // Only the check failed: the mark lets a passing retry settle the report.
+  const only = decide(branchTree(t, "src/lib.ts"));
+  assert.equal(only.kind, "return");
+  assert.equal(only.verifyOnly, true);
+  // A screen change with no image on the shelf (a hub capture puts one only on a pass).
+  const screen = branchTree(t, "src/project/web/client/app.tsx");
+  const image = decide(screen);
+  assert.equal(image.kind, "return");
+  assert.match(image.reason, /UI 変更のラスタ画像が棚にありません/);
+  assert.match(image.reason, /verify 失敗/);
+  assert.equal(image.verifyOnly, false);
+  // A conflict with the target branch.
+  const clash = branchTree(t, "README", "README");
+  const conflict = decide(clash);
+  assert.equal(conflict.kind, "return");
+  assert.match(conflict.reason, /との衝突: README/);
+  assert.notEqual(conflict.verifyOnly, true);
+  // Escalated as the same result again, the report carries no mark, so the retry's pass
+  // leaves delivery preparation to the coordinator.
+  for (const box of [screen, clash]) {
+    const message = {
+      seq: 3,
+      kind: "message",
+      origin: "hub",
+      reviewReturn: true,
+      thread: "t-00000001",
+      verifySeq: 2,
+    } as unknown as Event;
+    const repeated = [...box.events, message];
+    const delivery = { head: box.tree.head } as ThreadView["delivery"];
+    const ready = view({ casmId: box.view.casmId, turns: 2, delivery });
+    const decision = decide(box, repeated, ready);
+    assert.equal(decision.kind, "escalate");
+    assert.equal(decision.verifyOnly, false);
+    const report = escalated(decision as ReturnType<typeof reviewHook>, repeated, 10);
+    assert.equal(report.verifyOnly, undefined);
+    const after = [...repeated, report, ...passedRetry(11)].map((e) =>
+      e.kind === "verify.started" || e.kind === "verify.retry"
+        ? { ...e, commit: box.tree.head }
+        : e,
+    ) as Event[];
+    assert.equal(retryCleared(after, ready, report), false);
+  }
+});
+
+test("a retry waits behind an approval to the same destination, then records the flaky test", async (t) => {
+  resetHostCheckQueue();
+  const w = await fixture(t);
+  const second = await newThread(
+    w.dir,
+    { ...w.env, FAKE_WRITE: "second.txt" },
+    { project: "demo", origin: "human", agent: "codex", brief: "second", mode: "worktree" },
+  );
+  await settle(w.dir);
+  // The check fails once, naming a test, whenever the test leaves the flag; otherwise it passes.
+  const scratch = mkdtempSync(join(tmpdir(), "casm-retry-wait-"));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const flag = join(scratch, "fail-next");
+  const config = setVerify(w.dir, "demo", {
+    command: [
+      process.execPath,
+      "-e",
+      `const fs = require('node:fs');
+      if (fs.existsSync(${JSON.stringify(flag)})) {
+        fs.unlinkSync(${JSON.stringify(flag)});
+        fs.writeSync(2, 'test at test/slow.test.ts:3:1\\n✖ slow test (900ms)\\n');
+        process.exit(1);
+      }`,
+    ],
+  });
+  const sweep = () => startVerifies(w.dir, w.env, "demo", config, allThreads(w.dir, "demo"));
+  const secondCheck = () => verifyOf(w.events(), second.thread);
+  startVerifies(w.dir, w.env, "demo", config, [w.view()]);
+  await until(() => verifyOf(w.events(), w.thread)?.state === "passed", 10000);
+  // The second thread's check fails before any approval.
+  writeFileSync(flag, "");
+  startVerifies(w.dir, w.env, "demo", config, [threadView(w.dir, "demo", second.thread)]);
+  await until(() => secondCheck()?.state === "failed", 10000);
+  const failed = w.events().findLast((e) => e.kind === "verify.finished")!;
+  assert.deepEqual(failed.failedTests, [{ file: "test/slow.test.ts", name: "slow test" }]);
+  // The first thread's delivery is approved; the coordinator asks to retry the second's check.
+  w.approve(w.plan().id);
+  const head = readRecord(w.dir, second.casmId).worktree!.head;
+  const asked = append(w.dir, "demo", {
+    kind: "verify.retry",
+    origin: "agent",
+    thread: "coord",
+    from: "coord",
+    about: second.thread,
+    commit: head,
+    commandKey: verifyKey(config.verify!),
+    failed: failed.seq,
+    reason: "時間切れ",
+  });
+  // Same destination: the retry waits, still pending, and the failure stays the latest result.
+  sweep();
+  assert.equal(secondCheck()?.state, "failed");
+  assert.equal(
+    pendingRetry(w.events(), second.thread, head, asked.commandKey as string)?.seq,
+    asked.seq,
+  );
+  // Another destination: the retry runs on the same commit and passes.
+  recordTarget(w.dir, "demo", second.thread, "old", { assurance: "tty" });
+  sweep();
+  await until(() => secondCheck()?.state === "passed", 10000);
+  const passed = w.events().findLast((e) => e.kind === "verify.finished")!;
+  assert.equal(passed.retry, asked.seq);
+  assert.equal(w.events().find((e) => e.seq === passed.started)?.commit, head);
+  assert.deepEqual(passed.flakyTests, [
+    { file: "test/slow.test.ts", name: "slow test", count: 1, checks: [failed.seq] },
+  ]);
 });
