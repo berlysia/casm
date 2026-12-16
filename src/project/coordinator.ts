@@ -40,6 +40,7 @@ import { handoffSummary } from "./handoff.ts";
 import { projectDiagnostics, unhandledRequests } from "./diagnostics.ts";
 import { holdLabel, requestLabels } from "./thread-state.ts";
 import { independentReview, independentReviewLabel } from "./independent-review.ts";
+import { suspended } from "./resolution.ts";
 import { outstandingLines } from "./delivery-state.ts";
 import { allThreads, newThread, recordLookup } from "./thread.ts";
 import { verifyPriorityOf, verifyWaitOf } from "./verify.ts";
@@ -80,6 +81,31 @@ export function deliverySummary(dir: string, project: string): string {
     "[casm hub] 未納品の残作業（案件・次の一手・担当）",
     `[casm hub] 現在の納品方針は ${automatic ? "auto" : "manual"}。ホスト検査は${!config.verify ? "未設定" : config.verify.screenshot ? "撮影あり" : "撮影なし"}。この Hub は verify --screenshot に対応しています。`,
     ...handoffSummary(dir, project, events).map((line) => quote(line)),
+    ...views.flatMap((v) => {
+      if (v.state !== "review_ready" || v.delivery?.stage !== "review" || v.delivery.review)
+        return [];
+      const pending = suspended(events, v.thread);
+      if (!pending) return [];
+      const result = events.findLast(
+        (e) =>
+          e.kind === "resolution.check" &&
+          e.about === v.thread &&
+          e.head === v.delivery?.head &&
+          e.seq > pending.conflict.seq,
+      );
+      return [
+        quote(
+          v.thread +
+            " 承認後の衝突解消　承認時 " +
+            pending.conflict.head +
+            " → 現在 " +
+            v.delivery.head +
+            (result
+              ? "　点検役 " + result.thread + "　" + result.opinion
+              : "　この版の独立点検が必要です（resolution.check）"),
+        ),
+      ];
+    }),
     ...views.flatMap((v) => {
       if (!v.deliveryHold || v.state === "done") return [];
       const review = independentReview(events, v);

@@ -1,3 +1,4 @@
+import { decisionHash } from "./decision-data.ts";
 import { ReviewNotice, DeliveryNotice, DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState } from "react";
@@ -29,7 +30,7 @@ function approvalDetail(plan: DeliveryPlan) {
 }
 
 export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
-  const { openThread, diagnostics, positions } = useWorkspace();
+  const { project, openThread, diagnostics, positions } = useWorkspace();
   const name = owner.title || owner.thread;
   const { disabled, delivery, label, close } = useThreadClose(owner.thread, false, name);
   const { plan, preview, clearPlan, pending, refreshPending, verifying, problem } =
@@ -52,6 +53,19 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
   const reason = automation?.state === "excluded" ? null : (delivery ?? owner.delivery)?.reason;
   // Back with the coordinator: the card keeps its place and says when it can be approved.
   const recheck = delivery ? undefined : owner.delivery?.recheck;
+  if (owner.delivery?.resolutionPending && !recheck && !delivery)
+    return (
+      <div className="msg msg-left msg-card" data-card={`delivery:${owner.thread}`}>
+        <Card className="card-delivery">
+          <strong>{name}</strong>　<code>{owner.thread}</code>
+          <p>
+            <a href={decisionHash(project) + "?thread=" + encodeURIComponent(owner.thread)}>
+              承認後の変更を比較する
+            </a>
+          </p>
+        </Card>
+      </div>
+    );
   // The hub takes these in without a person, so one line says what happens and opens the thread.
   if (!recheck && (automation?.state === "waiting" || automation?.state === "running"))
     return (

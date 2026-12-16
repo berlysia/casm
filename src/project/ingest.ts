@@ -2,13 +2,8 @@
 // while the turn runs (stage 2) and again from the final result; a line already taken live is
 // skipped at the end. The final read happens before the record is saved as finished, so the
 // ledger never lags a finished turn even without a hub.
-import {
-  checkHandoff,
-  handoffDeadline,
-  handoffNext,
-  handoffs,
-  linkProblem,
-} from "./handoff.ts";
+import { checkHandoff, handoffDeadline, handoffNext, handoffs, linkProblem } from "./handoff.ts";
+import { reviewerFor, suspended } from "./resolution.ts";
 import { feedbackReceipt } from "./feedback.ts";
 import { LOOKUP_KIND } from "./ledger-lookup.ts";
 import { readOperation } from "./shared-read.ts";
@@ -225,6 +220,19 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
       const card = cardsOf(visible(events)).get(String(fields.card));
       if (card === undefined || (self !== COORD && card.thread !== self)) return "unknown card";
       return { kind: "card.reminded", origin: "agent", ...base(context), card: card.card };
+    }
+    case "resolution.check": {
+      const target = String(fields.about);
+      if (!reviewerFor(events, self, target)) return "対象を after に指定した別の点検役が必要です";
+      const view = deriveThread(events, target, recordLookup(context.dir));
+      if (
+        !suspended(events, target) ||
+        view.delivery?.stage !== "review" ||
+        view.delivery.head !== fields.head ||
+        view.state !== "review_ready"
+      )
+        return "衝突解消後の最新の作業枝を指定してください";
+      return { kind, ...common, ...fields };
     }
     case "post":
     case "progress":
