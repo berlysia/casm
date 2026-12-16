@@ -58,13 +58,15 @@ const handler = await createWebHandler(
   },
   {
     // The CLIs are not installed here; agy offers two models, the others none.
-    listModels: async (agent) =>
-      agent === "agy"
-        ? [
-            { id: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)" },
-            { id: "gemini-4-carbon-high", label: "Gemini 4 Carbon (High)" },
-          ]
-        : [],
+    listModels: async (agent) => ({
+      models:
+        agent === "agy"
+          ? [
+              { id: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)" },
+              { id: "gemini-4-carbon-high", label: "Gemini 4 Carbon (High)" },
+            ]
+          : [],
+    }),
   },
 );
 server.on("request", (req, res) => {
