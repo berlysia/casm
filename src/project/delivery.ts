@@ -19,6 +19,8 @@ import {
   integrationVerify,
   verifiedFor,
   verifyConfig,
+  verifyConfigInvalid,
+  VERIFY_CONFIG_INVALID,
   verifyKey,
   verifyOf,
 } from "./verify.ts";
@@ -347,6 +349,7 @@ export function approveDelivery(
       signedPlan = old;
     }
     if (approvedDelivery(events, thread)) throw failure(4, "承認済みの納品が進行中です");
+    if (verifyConfigInvalid(readConfig(dir, project))) throw failure(4, VERIFY_CONFIG_INVALID);
     if (
       plan.worktree &&
       !plan.hostVerify &&
@@ -1769,6 +1772,7 @@ function autoDelivery(
       autoReady(deriveThread(latest, thread, recordLookup(dir)), record);
       if (deliveryPlan(dir, project, thread, env).id !== plan.id)
         throw failure(4, "納品案が変わりました");
+      if (verifyConfigInvalid(config)) throw failure(4, VERIFY_CONFIG_INVALID);
       if (!verifiedFor(latest, thread, plan.head, config))
         throw failure(4, "最新コミットの verify が通過していません");
       return [

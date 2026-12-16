@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deliveryState } from "../src/project/delivery-state.ts";
-import { awaitsRecheck, decisionsOf } from "../src/project/derive.ts";
+import { awaitsRecheck, decisionPolicy, decisionsOf } from "../src/project/derive.ts";
+import { VERIFY_CONFIG_INVALID, verifyConfigInvalid } from "../src/project/verify.ts";
 import { holdUnprepared } from "../src/project/decision-ready.ts";
 import type { AutonomyPolicy, ProjectConfig } from "../src/project/store.ts";
 import type { Event, ThreadView } from "../src/project/types.ts";
@@ -192,4 +193,36 @@ test("automatic gates stay visible unless the hub can clear the wait", () => {
   assert.equal(list("UI 変更のラスタ画像がスレッドの棚にありません", true).counts.total, 0);
   for (const reason of ["verify を実行中です", "スレッドの作業完了を待っています", "納品案が変わりました"])
     assert.equal(list(reason).counts.total, 0);
+});
+
+test("a verify the hub cannot read stays in the list as a stop that names the setting", () => {
+  // Present but unreadable: verifiedFor never passes, so the gate's wait wording would hide it.
+  const config = { verify: { command: [] } } as unknown as ProjectConfig;
+  const policy = { ...decisionPolicy(config, []), ...auto };
+  assert.equal(policy.verify, null);
+  assert.equal(policy.verifyInvalid, true);
+  const events = [
+    review,
+    event(2, "delivery.gate", {
+      thread: id, origin: "hub", reason: "最新コミットの verify が通過していません",
+    }),
+  ];
+  const { view } = queue(events, reviewed);
+  for (const mode of ["auto", "manual"] as const) {
+    const list = decisionsOf(events, [view], { ...policy, delivery: { mode } });
+    const result = holdUnprepared(list, events, [view], config);
+    assert.equal(result.counts.stop, 1, mode);
+    assert.equal(result.items[0]?.kind, "stop");
+    assert.equal(result.items[0]?.reason, VERIFY_CONFIG_INVALID);
+    assert.match(result.items[0]!.reason, /検査の設定.*読めない/);
+    assert.equal(result.preparing, undefined);
+  }
+  // No verify at all is not a setting error, and a readable one keeps the old behavior.
+  assert.equal(verifyConfigInvalid({} as ProjectConfig), false);
+  assert.equal(verifyConfigInvalid({ verify: { command: ["true"] } } as ProjectConfig), false);
+  assert.equal(decisionPolicy({} as ProjectConfig, []).verifyInvalid, false);
+  assert.equal(decisionsOf(events, [view], { ...auto, verify: { command: ["true"] } }).counts.total, 0);
+  // A thread that is still working is not stopped by the setting.
+  const working = decisionsOf(events, [{ ...view, state: "working" }], policy);
+  assert.equal(working.counts.stop, 0);
 });
