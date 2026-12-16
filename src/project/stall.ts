@@ -59,12 +59,15 @@ export function checkWaits(events: Event[]): string[] {
   return [...waiting.keys()];
 }
 
-// Syncs that pulled back the version the coordinator had handed to the person, with no worker
-// turn in between: a non-mechanical sync that started from the reviewed head, as carried forward
-// by mechanical syncs. Anything else that breaks the chain (a turn, a target change, another
-// pull-back) ends it until the next review.
+// Syncs that pulled back the version the coordinator had handed to the person: a non-mechanical
+// sync whose starting head is the reviewed one. Like deliveryState, the reviewed head itself
+// holds until the next review (a reply turn leaves it as is, and a worker change moves the head
+// so the next sync starts elsewhere); a head carried forward by mechanical syncs holds only until
+// something breaks the chain, as in reviewChains. Pull-backs without a sync (a hold, pending
+// input, a failed check after approval) carry no syncedHead and are not counted.
 export function syncWithdrawals(mine: Event[]): Event[] {
-  let head: string | null = null;
+  let reviewed: string | null = null;
+  let carried: string | null = null;
   const out: Event[] = [];
   for (const e of mine) {
     if (
@@ -73,17 +76,18 @@ export function syncWithdrawals(mine: Event[]): Event[] {
       typeof e.head === "string" &&
       typeof e.checks === "string"
     ) {
-      head = e.head;
+      reviewed = carried = e.head;
       continue;
     }
-    if (head === null) continue;
+    if (reviewed === null) continue;
     if (e.kind === "delivery.progress" && e.origin === "hub" && typeof e.syncedHead === "string") {
-      if (e.mechanicalSync === true) head = e.syncedFrom === head ? e.syncedHead : null;
+      if (e.mechanicalSync === true)
+        carried = carried !== null && e.syncedFrom === carried ? e.syncedHead : null;
       else {
-        if (e.syncedFrom === head) out.push(e);
-        head = null;
+        if (e.syncedFrom === reviewed || e.syncedFrom === carried) out.push(e);
+        carried = null;
       }
-    } else if (breaksSync(e)) head = null;
+    } else if (breaksSync(e)) carried = null;
   }
   return out;
 }

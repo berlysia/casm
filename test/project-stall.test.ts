@@ -102,18 +102,38 @@ test("only recent syncs that pull back the reviewed version, untouched by the wo
   assert.deepEqual(detectStalls(twice, [coord, moving], now), []);
   // Old pull-backs age out.
   assert.deepEqual(detectStalls(twice, [coord, waiting], T0 + 200 * 60_000), []);
-  // Before any review, after a worker turn, or an approval pulled back for another reason: none.
+  // Before any review, from a head the worker changed, a hold, or an approval pulled back for
+  // another reason: none. Only the last sync below counts.
   const unrelated = [
     sync(h("a"), h("b"), 0),
     reviewed(h("b"), 5),
     ev("turn.finished", { thread: "t-1", status: "done" }, 6),
-    sync(h("b"), h("c"), 7),
+    sync(h("e"), h("c"), 7),
     reviewed(h("c"), 10),
+    ev("delivery.progress", { thread: "t-1", stage: "review", invalidated: true, held: true }, 12),
     ev("delivery.progress", { thread: "t-1", stage: "review", invalidated: true, reason: "r" }, 15),
-    reviewed(h("c"), 20),
     sync(h("c"), h("d"), 30),
   ];
   assert.deepEqual(detectStalls(unrelated, [coord, waiting], now), []);
+  // A reply turn that changes no code leaves the reviewed version waiting.
+  const replied = [
+    reviewed(h("a"), 0),
+    ev("turn.finished", { thread: "t-1", status: "done" }, 3),
+    sync(h("a"), h("b"), 5),
+    reviewed(h("b"), 10),
+    sync(h("b"), h("c"), 20),
+  ];
+  assert.equal(detectStalls(replied, [coord, waiting], now)[0]?.key, "withdrawn:t-1");
+  // A carried head no longer holds once a turn breaks the chain.
+  const carried = [
+    reviewed(h("a"), 0),
+    sync(h("a"), h("b"), 5, true),
+    ev("turn.finished", { thread: "t-1", status: "done" }, 6),
+    sync(h("b"), h("c"), 7),
+    reviewed(h("c"), 10),
+    sync(h("c"), h("d"), 20),
+  ];
+  assert.deepEqual(detectStalls(carried, [coord, waiting], now), []);
 });
 
 test("an answered card the thread still waits on is a sign after five minutes", () => {
