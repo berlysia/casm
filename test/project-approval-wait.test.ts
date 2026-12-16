@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import { test } from "node:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -88,6 +90,36 @@ test("a reviewed head stays approvable while the default branch advances on the 
   assert.equal(git(w.repo, "merge-base", "--is-ancestor", seen.head, "origin/trunk"), "");
   assert.equal(git(w.repo, "merge-base", "--is-ancestor", base, "origin/trunk"), "");
   assert.equal(w.events().filter((e) => e.kind === "delivery.approved").length, 1);
+});
+
+test("a review recorded during fetch keeps the preview head awaiting approval", async (t) => {
+  const w = await fixture(t);
+  const seen = w.plan();
+  w.advance("unrelated");
+  // Record the review inside the real fetch call without relying on process timing.
+  const original = childProcess.spawnSync;
+  let inserted = false;
+  try {
+    childProcess.spawnSync = new Proxy(original, {
+      apply(target, receiver, args) {
+        const result = Reflect.apply(target, receiver, args);
+        if (!inserted && args[0] === "git" && args[1]?.[2] === "fetch") {
+          inserted = true;
+          reviewed(w, seen.head);
+        }
+        return result;
+      },
+    });
+    syncBuiltinESMExports();
+    const again = w.plan();
+    assert.ok(inserted);
+    assert.equal(again.head, seen.head);
+  } finally {
+    childProcess.spawnSync = original;
+    syncBuiltinESMExports();
+  }
+  assert.equal(git(w.tree.path, "rev-parse", "HEAD"), seen.head);
+  assert.ok(approvalItem(w));
 });
 
 test("a conflict after approval immediately returns to its worker without another preview", async (t) => {
