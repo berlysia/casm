@@ -1,8 +1,11 @@
+// CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { diagnoseProject } from "../../src/project/diagnostics.ts";
 import { expectPageFits } from "./page-width.ts";
 import { describeWebPlan } from "../../src/project/web/client/model/delivery.ts";
 import type { DeliveryPlan, DeliveryStatus } from "../../src/project/types.ts";
 import {
+  at,
   base,
   event,
   origin,
@@ -42,7 +45,7 @@ const plan: DeliveryPlan = {
   method: "merge commit",
 };
 
-async function fixture(page: Page, diffKind: "long" | "short" | "none") {
+async function fixture(page: Page, diffKind: "long" | "short" | "none", verified = false) {
   const delivery: DeliveryStatus = {
     stage: "review",
     review: { head: "a".repeat(40), at: "2026-12-08T10:42:00+09:00", checks: "報告とテストを確認" },
@@ -77,13 +80,30 @@ async function fixture(page: Page, diffKind: "long" | "short" | "none") {
     coordinator: { agent: "codex", model: null, effort: null },
   };
   const summary = { counts: { total: 1, ask: 0, stop: 0, delivery: 1 }, cursor: 1 };
+  const diagnostics = verified
+    ? diagnoseProject(
+        {
+          schemaVersion: 1,
+          name: project,
+          repo: plan.repo,
+          createdAt: at,
+          coordinator: "codex",
+          agents: ["codex"],
+          autonomy: { coordinatorTurns: 4, threadSendsPerDay: 10 },
+        },
+        [],
+        inbox.threads,
+        { running: true, ssh: null, maxConcurrent: null, activeCount: 0, activeWorkers: [] },
+      )
+    : null;
+  if (diagnostics) diagnostics.threads[id]!.verifyState = "passed";
   await serveWorkspace(
     page,
     {
       "/api/projects": [{ name: project, cards: 0, open: 1, threads: 1 }],
       "/api/system": { staticHash, web: service, hub: service },
       "/api/models": { agents: [] },
-      [base + "/diagnostics"]: null,
+      [base + "/diagnostics"]: diagnostics,
       [base + "/inbox"]: inbox,
       [base + "/decisions"]: {
         items: [
@@ -127,9 +147,10 @@ async function capture(page: Page, entry: string, state: string) {
   });
 }
 
-for (const width of [360, 390, 1440]) {
+for (const width of [320, 360, 390, 1440]) {
   for (const entry of [
     "card",
+    ...(width === 390 ? ["verified card"] : []),
     "banner",
     "decisions",
     "close",
@@ -137,13 +158,19 @@ for (const width of [360, 390, 1440]) {
     "long diff top",
     "long diff bottom",
   ]) {
+    const card = entry === "card" || entry === "verified card";
+    if (width === 320 && !card) continue;
     test(`${entry} keeps the delivery button in place at ${width}px`, async ({ page }) => {
       // At the shorter heights the expanded decision makes the document scrollable.
       const height = entry === "decisions" && width !== 390 ? 540 : width > 390 ? 900 : 844;
       await page.setViewportSize({ width, height });
-      const inbox = await fixture(page, entry.startsWith("long") ? "long" : "short");
+      const inbox = await fixture(
+        page,
+        entry.startsWith("long") ? "long" : "short",
+        entry === "verified card",
+      );
       const workspace = `${secure}/#/p/${project}`;
-      const viaWorkspace = ["card", "banner", "decisions"].includes(entry);
+      const viaWorkspace = card || entry === "banner" || entry === "decisions";
       await page.goto(viaWorkspace ? workspace : workspace + "/t/" + id);
       if (entry === "banner") {
         const banner = page.locator(".coordinator-status");
@@ -154,26 +181,29 @@ for (const width of [360, 390, 1440]) {
         await page.getByRole("link", { name: /判断集中ビュー/ }).click();
       }
       const pane = page.getByRole("region", {
-        name: entry === "card" ? "調整役との会話" : "スレッドの会話",
+        name: card ? "調整役との会話" : "スレッドの会話",
       });
       if (entry === "banner") {
         await pane.getByRole("button", { name: "スレッドを閉じる", exact: true }).click();
-      } else if (entry !== "card" && entry !== "decisions") {
+      } else if (!card && entry !== "decisions") {
         await pane
           .getByRole("tab", {
             name: entry === "close" ? /^採否・終了$/ : /^差分/,
           })
           .click();
       }
-      const area =
-        entry === "card"
-          ? pane.locator(`[data-card="delivery:${id}"]`)
-          : entry === "decisions"
-            ? page.locator(".decision-detail")
-            : pane.locator(".merge-box").nth(entry === "long diff bottom" ? 1 : 0);
+      const area = card
+        ? pane.locator(`[data-card="delivery:${id}"]`)
+        : entry === "decisions"
+          ? page.locator(".decision-detail")
+          : pane.locator(".merge-box").nth(entry === "long diff bottom" ? 1 : 0);
       const button = area.getByRole("button", { name: confirm, exact: true });
       const details = area.locator(".plan, .delivery-plan, .decision-plan");
-      if (entry === "card" && width <= 390)
+      if (entry === "verified card") {
+        await expect(area.getByText("検査 通過")).toBeVisible();
+        expect((await rect(area)).height).toBeLessThanOrEqual(84);
+      }
+      if (card && width <= 390)
         await expect(pane.locator(".coordinator-status")).toHaveCSS("height", "42px");
       await button.scrollIntoViewIfNeeded();
       await expect(button).toBeInViewport();
@@ -283,6 +313,11 @@ for (const width of [360, 390, 1440]) {
             ),
         );
         expect(await rect(ready)).toEqual(before);
+        if (card) {
+          const branch = ready.getByText(target, { exact: true });
+          await expect(branch).toBeVisible();
+          expect(await branch.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        }
         await expect(details).toBeVisible();
         const fullText = area.locator("pre.delivery-plan, pre.decision-plan, .plan-raw pre");
         expect(await fullText.textContent()).toBe(
@@ -295,6 +330,13 @@ for (const width of [360, 390, 1440]) {
         expect(await observation.evaluate((result) => result.failures)).toEqual([]);
         expect(requests).toBe(1);
         await expectPageFits(page);
+        if (entry === "verified card" && process.env.CASM_CAPTURE_DELIVERY_SLOT_SHOTS) {
+          await ready.evaluate((el) => el.scrollIntoView({ block: "center" }));
+          await page.screenshot({
+            path: new URL("delivery-card-verified-390.png", shots).pathname,
+            animations: "disabled",
+          });
+        }
         if (screenshot) await capture(page, entry, "ready");
         if (entry === "decisions") {
           const bottom = approvals.last();
@@ -350,7 +392,9 @@ test("a preview opened from Close remains available in a diff without a patch", 
     const pane = page.getByRole("region", { name: "スレッドの会話" });
     await pane.getByRole("tab", { name: /^採否・終了$/ }).click();
     await pane.getByRole("button", { name: confirm, exact: true }).click();
-    await pane.getByRole("tab", { name: /^差分/ }).click();
+    const diffTab = pane.getByRole("tab", { name: /^差分/ });
+    await diffTab.click();
+    await expect(diffTab).toHaveAttribute("aria-selected", "true");
     const busy = pane.getByRole("button", { name: checking });
     await expect(busy).toBeDisabled();
     const before = await rect(busy);

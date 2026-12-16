@@ -831,8 +831,18 @@
   }
 
   @container (width < 39rem) {
+    /* Put Details beside the thread so both badges and the target fit below. */
     .delivery-thread {
-      flex-basis: 100%;
+      order: -2;
+      flex-basis: calc(100% - 5rem);
+    }
+
+    .delivery-row-toggle {
+      order: -1;
+    }
+
+    .delivery-row {
+      column-gap: 0.25rem;
     }
   }
 
@@ -850,7 +860,7 @@
 
   .delivery-row > .delivery-row-action {
     /* Reserve the approval label's space through preview and loading. */
-    flex: 1 1 7rem;
+    flex: 1 1 11.5rem;
     min-width: 0;
     max-width: min(14rem, 100%);
     margin-inline-start: auto;
