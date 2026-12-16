@@ -555,7 +555,7 @@ async function wake(
   // Answers that confirm the recommendation ride along; they never wake a thread by themselves.
   const batch = [...pending, ...confirmedAnswers(known, view.thread, cards)];
   const byThread = new Map(list.map((v) => [v.thread, v]));
-  const head = memoryHead(dir, project);
+  const head = memoryHead(dir, project, view.thread === COORD ? "coordinator" : "thread");
   const recovering = view.thread === COORD && view.state === "failed";
   const previous = view.casmId ? recordLookup(dir)(view.casmId) : null;
   const interrupted = previous?.reason === "interrupted" && !recovering;
