@@ -591,7 +591,7 @@ test("a failed check beside a missing shelf image or a conflict is not its only 
   const screen = branchTree(t, "src/project/web/client/app.tsx");
   const image = decide(screen);
   assert.equal(image.kind, "return");
-  assert.match(image.reason, /UI 変更のラスタ画像が棚にありません/);
+  assert.match(image.reason, /UI 変更のラスタ画像がファイル一覧にありません/);
   assert.match(image.reason, /verify 失敗/);
   assert.equal(image.verifyOnly, false);
   // A conflict with the target branch.
