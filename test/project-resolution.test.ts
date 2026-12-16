@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readRecord, saveRecord } from "../src/state.ts";
 import { assessment, inspectResolution, reviewerFor } from "../src/project/resolution.ts";
+import { resolutionScopes } from "../src/project/web/client/model/delivery.ts";
 import { approvedDelivery } from "../src/project/delivery-state.ts";
 import { decisionsOf } from "../src/project/derive.ts";
 import { append, policyOf, readConfig, setVerify } from "../src/project/store.ts";
@@ -613,7 +614,7 @@ test("older comparisons that describe authority or sources only in focus are sti
   }
 });
 
-test("the reviewer's authority and source accounts reach the card as separate data", (t) => {
+function comparisonJudge(t: TestContext) {
   const box = projectBox();
   t.after(box.cleanup);
   const run = (...args: string[]) => git(box.repo, ...args);
@@ -681,6 +682,36 @@ test("the reviewer's authority and source accounts reach the card as separate da
       head,
       process.env,
     );
+  return { judge, reviewer };
+}
+
+test("the approval model points to focus only for a matching legacy comparison", (t) => {
+  const { judge } = comparisonJudge(t);
+  const authority = { result: "authority", focus: "削除できる。できなくなることはない" };
+  const external = {
+    result: "external",
+    focus: "読んだ資料　製品の用語集。使った箇所　ヘルプの見出しと本文の用語",
+  };
+  for (const account of [external, authority]) {
+    const resolution = judge(account, account.result === "external");
+    assert.ok(resolution);
+    assert.equal(resolution.reason, account.result);
+    assert.ok(resolution.focus.includes(account.focus));
+    assert.equal(resolution.reviewerFocus, true);
+    assert.equal(
+      resolutionScopes(resolution).missing,
+      "欄を分けた記載なし。上の注意点に点検役の説明があります",
+    );
+  }
+
+  const other = judge(authority, true);
+  assert.equal(other?.reason, "external");
+  assert.equal(other.reviewerFocus, undefined);
+  assert.equal(resolutionScopes(other).missing, "点検役の記載なし");
+});
+
+test("the reviewer's authority and source accounts reach the card as separate data", (t) => {
+  const { judge, reviewer } = comparisonJudge(t);
   const told = judge({
     result: "authority",
     gained: "削除できる",
