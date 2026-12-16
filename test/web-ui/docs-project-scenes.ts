@@ -2,10 +2,15 @@
 import { expect, type Browser } from "@playwright/test";
 import { serveWorkspace, staticHash } from "./shot-fixture.ts";
 
-export async function sceneSheet(browser: Browser): Promise<Buffer> {
+// The two scenes of docs/project.md. Each is taken twice from the same fixture: the dialog
+// alone for the sheet below, and the whole 1120x820 page for the files in shots/.
+async function captureScenes(
+  browser: Browser,
+  target: "dialog" | "page",
+): Promise<Record<"details" | "empty", Buffer>> {
   const origin = "https://hub.test";
   const service = { running: true, generation: "A", gitHead: null, updateAvailable: false };
-  const pictures: string[] = [];
+  const pictures = {} as Record<"details" | "empty", Buffer>;
   for (const repos of [["/home/demo/workspace/my-app", "/home/demo/workspace/notes"], []]) {
     const page = await browser.newPage({
       viewport: { width: 1120, height: 820 },
@@ -43,11 +48,26 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
         await expect(dialog).toContainText('"repoRoots": ["~/workspace"]');
         await expect(submit).toBeDisabled();
       }
-      pictures.push((await dialog.screenshot({ animations: "disabled" })).toString("base64"));
+      pictures[repos.length ? "details" : "empty"] = await (
+        target === "dialog" ? dialog : page
+      ).screenshot({ animations: "disabled" });
     } finally {
       await page.close();
     }
   }
+  return pictures;
+}
+
+// Files for shots/project-create-details.png and project-create-empty.png, same composition
+// and size as node test/web-ui/project-create.ts writes. verify-shot.ts saves them by name.
+export async function extraShots(browser: Browser): Promise<Record<string, Buffer>> {
+  const { details, empty } = await captureScenes(browser, "page");
+  return { "project-create-details.png": details, "project-create-empty.png": empty };
+}
+
+export async function sceneSheet(browser: Browser): Promise<Buffer> {
+  const { details, empty } = await captureScenes(browser, "dialog");
+  const pictures = [details, empty].map((png) => png.toString("base64"));
   const sheet = await browser.newPage({ viewport: { width: 960, height: 820 } });
   try {
     await sheet.setContent(
