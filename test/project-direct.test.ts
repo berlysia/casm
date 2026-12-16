@@ -94,18 +94,28 @@ for (const mode of ["manual", "auto"] as const)
     },
   );
 
-test("direct conflict after approval preserves both tips, checkout and worktree", async (t) => {
+test("direct conflict after approval keeps both tips and asks the worker to resolve it", async (t) => {
   const w = await fixture(t);
   direct(w);
   const p = w.plan();
   w.approve(p.id);
+  const approval = w.events().findLast((e) => e.kind === "delivery.approved")!;
   const tip = w.advance("out.txt");
   w.run();
-  assert.match(w.view().delivery?.reason ?? "", /衝突/);
+  assert.equal(w.view().delivery?.stage, "conflict");
+  // Nothing reaches the default branch, and the approved branch is not rewritten.
   assert.equal(git(w.repo, "--git-dir=" + w.bare, "rev-parse", "trunk"), tip);
+  assert.equal(git(w.repo, "rev-parse", p.branch), p.head);
   assert.equal(git(w.tree.path, "rev-parse", "HEAD"), p.head);
-  assert.equal(git(w.tree.path, "status", "--porcelain"), "");
+  assert.equal(git(w.tree.path, "rev-parse", "MERGE_HEAD"), tip);
   assert.equal(w.remote(), "");
+  const conflict = w.events().findLast((e) => e.kind === "delivery.progress")!;
+  assert.equal(conflict.stage, "conflict");
+  assert.equal(conflict.approval, approval.seq);
+  const message = w.events().findLast((e) => e.kind === "message" && e.deliveryConflict)!;
+  assert.equal(message.thread, w.thread);
+  assert.match(String(message.text), /衝突を解消/);
+  assert.ok(String(message.text).includes(p.head));
 });
 
 test("direct push rejection leaves source intact for another approval", async (t) => {
