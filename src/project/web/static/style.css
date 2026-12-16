@@ -924,6 +924,11 @@
     gap: 0.2rem;
   }
 
+  .option-btn,
+  .option-static-label {
+    overflow-wrap: anywhere;
+  }
+
   .option-btn {
     display: inline-flex;
     align-items: center;
@@ -1747,11 +1752,14 @@
 
   .library-entry {
     display: flex;
+    flex-wrap: wrap;
     gap: 0.4rem;
   }
 
   .library-entry > * {
-    flex: 1;
+    flex: 1 0 auto;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
 
   /* Memory and shelf: a modal drawer from the right with a list and a reader. */
@@ -1782,11 +1790,31 @@
 
   .library-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
     padding: 0.7rem 1.1rem;
     border-bottom: 1px solid var(--border);
+  }
+
+  .library-head > button {
+    margin-inline-start: auto;
+  }
+
+  @media (max-width: 430px) {
+    .library-head {
+      gap: 0.35rem;
+      padding: 0.5rem;
+    }
+
+    .library-head .seg-btn {
+      padding-inline: 0.35rem;
+    }
+
+    .library-head .seg-btn svg {
+      display: none;
+    }
   }
 
   .library-body {
@@ -3210,7 +3238,7 @@
     color: var(--fg);
   }
 
-  @container (max-width: 22rem) {
+  @container (max-width: 27rem) {
     .plan-rows {
       grid-template-columns: minmax(0, 1fr);
       row-gap: 0;
@@ -4258,7 +4286,9 @@ button[aria-busy="true"]:disabled {
     padding: 0.25rem 0.45rem 0;
   }
   .sub-toolbar .seg-btn {
-    padding: 0.22rem 0.4rem;
+    padding: 0.22rem 0.3rem;
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
   .sub-toolbar .seg-btn svg {
     display: none;

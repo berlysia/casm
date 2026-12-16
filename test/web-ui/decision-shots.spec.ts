@@ -22,7 +22,9 @@ const credential = {
 
 for (const [width, height] of [
   [1440, 900],
+  [320, 740],
   [390, 844],
+  [430, 932],
 ] as const) {
   test(`the delivery card shows the shelf images and approves with a passkey at ${width}px`, async ({
     page,
@@ -58,8 +60,8 @@ for (const [width, height] of [
     ]);
     await expect(card.locator(".shot").first()).toContainText("最新");
     await expect(card.locator(".shot").nth(1)).not.toContainText("最新");
-    await expect(card).toContainText("棚の画像（5 件・新しい順）");
-    await expect(card).toContainText("ほか 1 件は拡大表示の中で送れます");
+    await expect(card).toContainText("保存済みの画像（5 件・新しい順）");
+    await expect(card).toContainText("拡大すると、残り 1 件も確認できます");
     const columns = await card
       .locator(".decision-shot-grid")
       .evaluate((grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length);
@@ -79,7 +81,7 @@ for (const [width, height] of [
 
     // Zoom stays on the queue: the slides have no conversation pane and step through all five.
     await card.getByRole("button", { name: "verify-5140.png を拡大" }).click();
-    const slides = page.getByRole("dialog", { name: "棚のファイル" });
+    const slides = page.getByRole("dialog", { name: "保存済みのファイル" });
     const view = slides.getByRole("region", { name: "スライドショー" });
     await expect(view).toContainText("2 / 5");
     await expect(slides.getByRole("region", { name: "スレッド" })).toHaveCount(0);
@@ -111,7 +113,10 @@ for (const [width, height] of [
     });
     await page.getByRole("button", { name: "納品案を確認", exact: true }).click();
     await expect(page.locator(".decision-plan")).toContainText(plan.head);
-    await page.getByRole("button", { name: "main に納品して枝を消す" }).last().click();
+    await expect(page.locator(".decision-plan")).toContainText("削除するリモートブランチ");
+    const approve = page.getByRole("button", { name: "main への取り込みを承認" }).last();
+    expect(await approve.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await approve.click();
     expect(await approved.promise).toEqual({ credential });
     expect(challenges).toEqual([
       { verdict: "adopted", merge: true },

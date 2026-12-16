@@ -1,3 +1,4 @@
+import { deliveryText } from "./model/delivery.ts";
 import {
   Maximize2,
   Minimize2,
@@ -101,7 +102,7 @@ function ProcessingGuide({ id }: { id: string }) {
         </p>
         {delivery && (
           <p className="guide-body small">
-            {hubDown ? "Hub 起動待ち" : delivery.label}
+            {hubDown ? "Hub 起動待ち" : deliveryText(delivery.label)}
             {delivery.reason && `（${delivery.reason}）`}
           </p>
         )}
@@ -298,7 +299,7 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
           : "差分",
     },
     ...(shelfCount || shelf.retired.length || section === "shelf"
-      ? [{ id: "shelf" as const, glyph: FolderOpen, label: `棚 ${shelfCount}` }]
+      ? [{ id: "shelf" as const, glyph: FolderOpen, label: `ファイル ${shelfCount}` }]
       : []),
     { id: "close", glyph: GitMerge, label: view.state === "done" ? "結果" : "採否・終了" },
   ];

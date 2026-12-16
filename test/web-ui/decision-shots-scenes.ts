@@ -151,7 +151,7 @@ export async function openDecisionShots(page: Page, shelf: Map<string, Buffer>) 
       : route.fulfill({ status: 404, body: "" });
   });
   await page.goto(secure + "/#/p/" + project + "/decisions");
-  const card = page.getByRole("region", { name: "棚の画像" });
+  const card = page.getByRole("region", { name: "保存済みの画像" });
   await expect(card.locator("img")).toHaveCount(4);
   await card
     .locator("img")
@@ -182,11 +182,11 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       await expect(button).toBeInViewport({ ratio: 1 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
       add(
-        `${width}px　納品の承認カードと棚の画像`,
+        `${width}px　納品の承認カードと保存済みの画像`,
         await page.screenshot({ animations: "disabled" }),
       );
       await page.getByRole("button", { name: "verify-5157.png を拡大" }).click();
-      const slides = page.getByRole("dialog", { name: "棚のファイル" });
+      const slides = page.getByRole("dialog", { name: "保存済みのファイル" });
       const view = slides.getByRole("region", { name: "スライドショー" });
       await expect(view).toContainText("1 / 5");
       await slides
@@ -201,7 +201,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       );
       await button.click();
       await expect(page.locator(".decision-plan")).toContainText(plan.head);
-      const approve = page.getByRole("button", { name: "main に納品して枝を消す" }).last();
+      const approve = page.getByRole("button", { name: "main への取り込みを承認" }).last();
       await approve.scrollIntoViewIfNeeded();
       await expect(approve).toBeEnabled();
       add(

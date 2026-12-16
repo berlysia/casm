@@ -116,6 +116,10 @@ html:has(.decision-list) {
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
 }
+.decision-option button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 .decision-option p,
 .policy-form fieldset p {
   margin: 0.3rem 0 0;

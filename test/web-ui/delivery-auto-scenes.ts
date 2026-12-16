@@ -102,7 +102,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
         width,
       );
-      await expect(card.getByText("確認 通過")).toBeVisible();
+      await expect(card.getByText("検査 通過")).toBeVisible();
       // Keep the collapsed card within two rows, including the verification badge.
       expect((await card.boundingBox())!.height).toBeLessThanOrEqual(84);
       const title = card.getByText(held.title, { exact: true });

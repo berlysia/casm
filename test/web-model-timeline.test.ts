@@ -351,7 +351,7 @@ test("the coordinator shows verification outcomes with a link target and shows s
       kind: "divider",
       seq: 3,
       at,
-      text: "調査 の確認 通過",
+      text: "調査 の検査 通過",
       tone: "ok",
       action: { kind: "thread", thread: "worker", label: "調査" },
     },
@@ -359,7 +359,7 @@ test("the coordinator shows verification outcomes with a link target and shows s
       kind: "divider",
       seq: 4,
       at,
-      text: "調査 の確認 失敗（exit 1）",
+      text: "調査 の検査 失敗（exit 1）",
       tone: "failed",
       action: { kind: "thread", thread: "worker", label: "調査" },
     },
@@ -367,7 +367,7 @@ test("the coordinator shows verification outcomes with a link target and shows s
       kind: "divider",
       seq: 5,
       at,
-      text: "other の確認は未実行",
+      text: "other の検査は未実行",
       tone: "failed",
       action: { kind: "thread", thread: "other", label: "other" },
     },
@@ -375,7 +375,7 @@ test("the coordinator shows verification outcomes with a link target and shows s
       kind: "divider",
       seq: 6,
       at,
-      text: "調査 の確認 失敗（exit 0）: 検査中に作業枝が進みました（開始 f922255 → 終了 71a59a9）",
+      text: "調査 の検査 失敗（exit 0）: 検査中に作業ブランチが更新されました（開始 f922255 → 終了 71a59a9）",
       tone: "failed",
       action: { kind: "thread", thread: "worker", label: "調査" },
     },
@@ -414,7 +414,7 @@ test("the coordinator sees a retried check after the failure it repeats, with th
       kind: "divider",
       seq: 3,
       at,
-      text: "調査 の確認 失敗: timed out after 900s",
+      text: "調査 の検査 失敗: timed out after 900s",
       tone: "failed",
       action,
     },
@@ -422,17 +422,17 @@ test("the coordinator sees a retried check after the failure it repeats, with th
       kind: "divider",
       seq: 4,
       at,
-      text: "調査 の確認を、調整役が同じコミット（418c2660）でやり直します（前回は失敗）: 時間切れで、落ちたテストは変更と無関係",
+      text: "調査 の検査を、調整役が同じコミット（418c2660）でやり直します（前回は失敗）: 時間切れで、落ちたテストは変更と無関係",
       tone: "pending",
       // A plain divider wraps; the linked one-line row would hide the name behind the reason.
       action: null,
     },
-    { kind: "divider", seq: 6, at, text: "調査 の確認（やり直し） 通過", tone: "ok", action },
+    { kind: "divider", seq: 6, at, text: "調査 の検査（やり直し） 通過", tone: "ok", action },
     {
       kind: "divider",
       seq: 7,
       at,
-      text: "調査 の確認（やり直し） 失敗（exit 1）",
+      text: "調査 の検査（やり直し） 失敗（exit 1）",
       tone: "failed",
       action,
     },
@@ -552,7 +552,7 @@ test("events that had no wording now say what happened", () => {
   assert.equal(text("delivery.approved", { auto: true }), "納品を自動で承認しました");
   assert.equal(
     text("delivery.deferred", { reason: "未配達の入力があるため、届いてから衝突を展開します" }),
-    "既定の枝との衝突の展開を見送っています: 未配達の入力があるため、届いてから衝突を展開します",
+    "デフォルトブランチとの衝突の展開を見送っています: 未配達の入力があるため、届いてから衝突を展開します",
   );
   assert.ok(KNOWN.has("delivery.deferred"));
 });
@@ -852,14 +852,27 @@ test("a passing retry names the flaky tests of its first failure with their coun
   // without tests keeps the link.
   assert.deepEqual(rows, [
     {
-      text: "調査 の確認（やり直し） 通過 — 揺れているテスト: test/a.test.ts › slow one（これまで 3 回）",
+      text: "調査 の検査（やり直し） 通過 — 揺れているテスト: test/a.test.ts › slow one（これまで 3 回）",
       linked: false,
     },
     {
-      text: "調査 の確認（やり直し） 通過 — 揺れているテスト: test/a.test.ts › a（これまで 1 回）、test/a.test.ts › b（これまで 2 回） ほか 1 件（記録の上限を超えて落ちたテストあり）",
+      text: "調査 の検査（やり直し） 通過 — 揺れているテスト: test/a.test.ts › a（これまで 1 回）、test/a.test.ts › b（これまで 2 回） ほか 1 件（記録の上限を超えて落ちたテストあり）",
       linked: false,
     },
-    { text: "調査 の確認 失敗（exit 1）", linked: true },
-    { text: "調査 の確認（やり直し） 通過", linked: true },
+    { text: "調査 の検査 失敗（exit 1）", linked: true },
+    { text: "調査 の検査（やり直し） 通過", linked: true },
   ]);
+});
+
+test("file notices show the linked destination even for a legacy relative path", () => {
+  for (const path of ["report.md", "worker/report.md"]) {
+    const { items } = threadTimeline({
+      view: view(),
+      events: [event(1, "file.put", { thread: "worker", path })],
+    });
+    const receipt = items[0];
+    assert.ok(receipt?.kind === "divider");
+    assert.equal(receipt.text, "ファイルを保存しました。保存先　worker/report.md");
+    assert.deepEqual(receipt.action, { kind: "file", path: "worker/report.md" });
+  }
 });

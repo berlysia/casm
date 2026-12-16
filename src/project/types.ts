@@ -305,7 +305,11 @@ export function planGroups(plan: DeliveryPlan): PlanGroup[] {
 }
 
 export function describePlan(plan: DeliveryPlan): string {
-  return planGroups(plan)
+  return formatPlanGroups(planGroups(plan));
+}
+
+export function formatPlanGroups(groups: PlanGroup[]): string {
+  return groups
     .flatMap((group) => group.rows)
     .map(
       (row) =>

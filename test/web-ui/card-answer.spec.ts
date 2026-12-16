@@ -23,6 +23,6 @@ test("a failed answer is reported after switching away from the card", async ({
     release.resolve();
   }
   await expect(page.getByRole("status").and(page.locator("#status"))).toContainText(
-    "答えられなかった　テスト用の回答エラー",
+    "回答を送信できませんでした。テスト用の回答エラー",
   );
 });

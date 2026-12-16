@@ -31,7 +31,7 @@ const endpoint = "**" + threadPath + "/close-challenge";
 const confirm = "納品案を確認";
 const checking = "納品案を確認中…";
 const refresh = "納品案を更新";
-const merge = "main に納品して枝を消す";
+const merge = "main への取り込みを承認";
 const review: DeliveryStatus = {
   stage: "review",
   review: {
@@ -357,7 +357,7 @@ test("one preview stays pending across the card, both diff buttons, and tab chan
 
     setState(updating);
     await changed(page);
-    await expect(pane.locator(".sub-guide")).toContainText(updating.label);
+    await expect(pane.locator(".sub-guide")).toContainText("未納品（デフォルトブランチを取り込み中）");
     await diffTab.click();
     await expectBusy(button(pane, checking), 2);
     await expectBusy(button(card, checking));

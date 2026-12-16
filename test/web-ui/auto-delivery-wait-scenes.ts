@@ -118,7 +118,7 @@ async function shoot(page: Page, list: ThreadView[], width: number, after: boole
       [queuedLine, "取り込みの順番待ち"],
     ] as const) {
       const label = line.locator(".delivery-auto-label");
-      await expect(label).toHaveText(autoDeliveryLabel(wait));
+      await expect(label).toHaveText(`自動取り込み待ち（${wait}）`);
       await expect(line).toHaveClass(/delivery-auto-wait/);
       await expect(line).not.toHaveClass(/sys-ok/);
       await expect(line.getByRole("button", { name: "納品案を確認" })).toHaveCount(0);
@@ -166,7 +166,7 @@ async function shoot(page: Page, list: ThreadView[], width: number, after: boole
     page.locator(".pane-list .thread-row", { hasText: view.title! });
   const row = rowOf(auto);
   const longRow = rowOf(long);
-  await expect(row).toContainText(after ? autoDeliveryLabel("検査待ち") : "未納品（承認待ち）");
+  await expect(row).toContainText(after ? "自動取り込み待ち（検査待ち）" : "未納品（承認待ち）");
   await expect(row).toHaveClass(after ? /^(?!.*needs-you)/ : /needs-you/);
   const groups = page.locator(".pane-list .group .group-head");
   await expect(groups).toHaveCount(2);
@@ -177,14 +177,14 @@ async function shoot(page: Page, list: ThreadView[], width: number, after: boole
       [longRow, "取り込みの順番待ち"],
     ] as const) {
       const badge = line.locator(".auto-wait-badge");
-      await expect(badge).toHaveText(autoDeliveryLabel(wait));
+      await expect(badge).toHaveText(`自動取り込み待ち（${wait}）`);
       await expect(badge).toContainClass("bg-[var(--bg-subtle)] text-[var(--muted)]");
       await expect(line.locator(".thread-processing")).toHaveCount(0);
       const box = (await badge.boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(width);
     }
     // 2: both sit apart from "確認待ち", which counts only the held one, as the tab does.
-    await expect(groups.filter({ hasText: /^自動で入る2 件$/ })).toHaveCount(1);
+    await expect(groups.filter({ hasText: /^自動取り込み待ち2 件$/ })).toHaveCount(1);
     const attention = page.locator(".pane-list .group-attention");
     await expect(attention.locator(".group-head")).toHaveText(/^確認待ち1 件$/);
     await expect(attention.locator(".thread-row")).toContainText(held.title!);
@@ -205,7 +205,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
   for (const [title, after] of [
     ["変更前: 自動で入る案件が承認待ちに見える（1440px、390px の会話、390px の一覧）", false],
     [
-      "変更後: 自動で入る案件は一覧でも灰色の「自動で入ります（何を待つか）」で別の組になる（同じ並び）",
+      "変更後: 一覧の「自動取り込み待ち」に待機理由を表示（同じ並び）",
       true,
     ],
   ] as const) {

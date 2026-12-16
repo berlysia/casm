@@ -9,6 +9,7 @@ import {
 } from "./ProjectManagement.tsx";
 import { Shell } from "./Shell.tsx";
 import { errorText, projectsQuery, type ProjectSummary } from "./data.ts";
+import { deliveryText } from "./model/delivery.ts";
 import { projectHash } from "./model/routes.ts";
 import { Badge, Notice, PendingContent } from "./ui/index.tsx";
 import { useId, type ReactNode } from "react";
@@ -49,7 +50,7 @@ function ProjectCard({
             <span className="marks" id={statusId}>
               {summary.outstanding?.map((label) => (
                 <Badge key={label} tone="amber">
-                  {label}
+                  {deliveryText(label)}
                 </Badge>
               ))}
               {summary.cards > 0 && (

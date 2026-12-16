@@ -72,9 +72,9 @@ export async function showRetriedCheck(page: Page) {
   await page.goto(workspace);
   const pane = page.locator(".pane-main");
   for (const text of [
-    title + " の確認 失敗: timed out after 1800s",
-    `${title} の確認を、調整役が同じコミット（418c2660）でやり直します（前回は失敗）: ${reason}`,
-    title + " の確認（やり直し） 通過",
+    title + " の検査 失敗: timed out after 1800s",
+    `${title} の検査を、調整役が同じコミット（418c2660）でやり直します（前回は失敗）: ${reason}`,
+    title + " の検査（やり直し） 通過",
   ])
     await expect(pane.getByText(text, { exact: true })).toBeVisible();
   // The retry row: all of its text inside the frame, and the text and the time apart.
@@ -102,7 +102,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       await showRetriedCheck(page);
       const png = await page.screenshot({ animations: "disabled" });
       figures.push(
-        `<figure><figcaption>調整役の会話　${width}px　枝と関係ない失敗と、同じコミットの検査のやり直し</figcaption><img src="data:image/png;base64,${png.toString("base64")}"></figure>`,
+        `<figure><figcaption>調整役の会話　${width}px　作業ブランチと関係ない失敗と、同じコミットの検査のやり直し</figcaption><img src="data:image/png;base64,${png.toString("base64")}"></figure>`,
       );
     } finally {
       await page.close();

@@ -1,3 +1,4 @@
+import { deliveryText } from "./model/delivery.ts";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowUpRight, ChevronDown, Clock3, Inbox, Layers, Zap } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -228,11 +229,13 @@ function DeliveryItem({ thread }: { thread: ThreadView }) {
       {label ? (
         <ThreadProcessingBadge id={thread.thread} />
       ) : (
-        <span className="delivery-label">{thread.delivery?.label}</span>
+        <span className="delivery-label">
+          {thread.delivery && deliveryText(thread.delivery.label)}
+        </span>
       )}
       {status && (
         <span className="muted small">
-          {delivery ? status.label : `${status.owner}が${status.next}`}
+          {delivery ? deliveryText(status.label) : `${status.owner}が${deliveryText(status.next)}`}
           {status.reason && `（${status.reason}）`}
         </span>
       )}
@@ -434,7 +437,7 @@ export function DeliveryStatusBanner({
       {capacity && hub && <Capacity hub={hub} />}
       {!!requests?.length && (
         <div className="delivery-group">
-          <strong>起票予定のスレッド {requests.length} 件</strong>
+          <strong>作成予定のスレッド {requests.length} 件</strong>
           <ul>
             {requests.map((r) => (
               <li key={r.seq}>
@@ -511,7 +514,7 @@ export function DeliveryStatusBanner({
         {undelivered.total > 0 && (
           <span className="queue-count">届け待ち {undelivered.total} 件</span>
         )}
-        {!!requests?.length && <span>起票待ち {requests.length} 件</span>}
+        {!!requests?.length && <span>作成待ち {requests.length} 件</span>}
         {!deliveryCount && !undelivered.total && !requests?.length && (
           <span>{shortReason(block)}</span>
         )}

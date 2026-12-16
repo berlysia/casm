@@ -8,7 +8,7 @@ import type { ThreadView } from "../../types.ts";
 import { AgentModel } from "./Models.tsx";
 import { useLibrary, useLibraryCounts } from "./Library.tsx";
 import { openCardsOf } from "./model/cards.ts";
-import { autoWaitOf } from "./model/delivery.ts";
+import { autoWaitOf, deliveryText } from "./model/delivery.ts";
 import { threadHash } from "./model/routes.ts";
 import { awaitsPersonOn, displayLabel, DISPLAY_LABELS } from "./model/status.ts";
 import { clip } from "./model/text.ts";
@@ -20,7 +20,7 @@ function LibraryEntry() {
   const { open } = useLibrary();
   return (
     <div className="list-extras">
-      <h3 className="list-extras-title">記憶と棚</h3>
+      <h3 className="list-extras-title">記憶とファイル</h3>
       <div className="library-entry">
         <AsyncButton variant="secondary" size="sm" onClick={() => open("memory")}>
           <BookOpen className="size-3.5" aria-hidden="true" />
@@ -29,7 +29,7 @@ function LibraryEntry() {
         </AsyncButton>
         <AsyncButton variant="secondary" size="sm" onClick={() => open("shelf")}>
           <FolderOpen className="size-3.5" aria-hidden="true" />
-          <span>棚</span>
+          <span>ファイル一覧</span>
           {shelf.data && <span className="muted">{shelf.data.files.length}</span>}
         </AsyncButton>
       </div>
@@ -124,9 +124,9 @@ function ThreadRow({ t }: { t: ThreadView }) {
             t.delivery && (
               <Badge
                 tone={othersHoldDelivery(t.delivery) ? "subtle" : "amber"}
-                className="whitespace-nowrap"
+                className="max-w-full whitespace-normal! [overflow-wrap:anywhere]"
               >
-                {t.delivery.label}
+                {deliveryText(t.delivery.label)}
               </Badge>
             )
           )}
@@ -154,7 +154,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
               undelivered.total > 0 && `届け待ち ${undelivered.total} 件`,
               waits || hint,
               t.undelivered[0] && pendingPreview(t.undelivered[0]),
-              verifyState === "running" && block?.kind !== "verify_running" && "verify 実行中",
+              verifyState === "running" && block?.kind !== "verify_running" && "検査中",
             ]
               .filter(Boolean)
               .map((part, i) => (
@@ -205,7 +205,7 @@ export function ThreadList({ threads }: { threads: ThreadView[] }) {
       <div className="pane-head">
         <h2 className="pane-title">
           <ListTree aria-hidden="true" className="size-4" />
-          スレッド
+          スレッド一覧
         </h2>
         <span className="muted small">{matches.length} 件</span>
       </div>
@@ -214,11 +214,17 @@ export function ThreadList({ threads }: { threads: ThreadView[] }) {
           className="thread-search"
           type="search"
           aria-label="スレッドを検索"
-          placeholder="スレッドを検索"
+          placeholder="名前・ID・ブランチで検索"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        {query && !matches.length && <p className="muted small">一致するスレッドがありません</p>}
+        {!matches.length && (
+          <p className="muted small">
+            {query
+              ? "一致するスレッドはありません。検索条件を変えてください。"
+              : "調整役に依頼すると、作成されたスレッドがここに表示されます。"}
+          </p>
+        )}
         <div className="thread-groups">
           {Array.from(groups, ([state, group]) => {
             const heading = (
@@ -226,7 +232,7 @@ export function ThreadList({ threads }: { threads: ThreadView[] }) {
                 {state === "processing" ? (
                   <Badge tone="teal">処理中</Badge>
                 ) : state === "auto" ? (
-                  <Badge tone="subtle">自動で入る</Badge>
+                  <Badge tone="subtle">自動取り込み待ち</Badge>
                 ) : state === "other" ? (
                   <span className="badge">その他</span>
                 ) : (

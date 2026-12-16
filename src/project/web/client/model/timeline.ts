@@ -1,3 +1,5 @@
+import { verifyReason } from "./verify.ts";
+import { deliveryText } from "./delivery.ts";
 import { externalSender, isNotice } from "../../../message-source.ts";
 import {
   holdSource,
@@ -341,7 +343,7 @@ function notice(event: Event): ConversationItem {
     case "thread.target":
       return divider(event, `取り込み先を変更しました${branchSuffix(event)}`);
     case "thread.sync":
-      return divider(event, "調整役が既定の枝を作業枝に取り込むよう依頼しました");
+      return divider(event, "調整役がデフォルトブランチを作業ブランチに取り込むよう依頼しました");
     case "thread.interrupt":
     case "coord.interrupt":
       return divider(event, "届いた投稿を渡すため、作業中のターンに割り込みました");
@@ -359,7 +361,7 @@ function notice(event: Event): ConversationItem {
     case "taint.cleared":
       return divider(event, `本人が外部参照の印を取り消しました${reason}`);
     case "delivery.publishing":
-      return divider(event, "既定の枝への取り込みを開始しました");
+      return divider(event, "デフォルトブランチへの取り込みを開始しました");
     case "delivery.approved":
       return divider(
         event,
@@ -378,12 +380,12 @@ function notice(event: Event): ConversationItem {
       const label = Object.hasOwn(DELIVERY_STAGES, stage)
         ? DELIVERY_STAGES[stage as keyof typeof DELIVERY_STAGES][0]
         : "状況を更新";
-      return divider(event, `納品の状況　${label}${reason}`);
+      return divider(event, `納品の状況　${deliveryText(label)}${reason}`);
     }
     case "delivery.gate":
       return divider(event, `自動納品を見送りました${reason}`, "pending");
     case "delivery.deferred":
-      return divider(event, `既定の枝との衝突の展開を見送っています${reason}`, "pending");
+      return divider(event, `デフォルトブランチとの衝突の展開を見送っています${reason}`, "pending");
     case "resolution.check":
       return divider(event, "点検役が承認時と衝突解消後の比較結果を報告しました");
     case "delivery.resolution":
@@ -404,7 +406,7 @@ function notice(event: Event): ConversationItem {
       const shelf = file.startsWith(`${event.thread}/`) ? file : `${event.thread}/${file}`;
       return divider(
         event,
-        `棚へ保存　${file}${event.bytes ? `（${event.bytes} bytes）` : ""}`,
+        `ファイルを保存しました。保存先　${shelf}${event.bytes ? `（${event.bytes} bytes）` : ""}`,
         null,
         file ? { kind: "file", path: shelf } : null,
       );
@@ -532,7 +534,7 @@ function coordinatorEvent(
       if (owners.get(String(event.thread))?.createdSeq === event.seq) return null;
       break;
     case "wake.failed":
-      return divider(event, `調整役を起こせませんでした${reasonSuffix(event)}`, "failed");
+      return divider(event, `調整役を起動できませんでした${reasonSuffix(event)}`, "failed");
     case "ask":
       // The inbox supplies cards together with the owner's current state.
       return null;
@@ -551,7 +553,7 @@ function coordinatorEvent(
       const name = owners.get(thread)?.title || thread;
       const action = { kind: "thread", thread, label: name } as const;
       if (event.kind === "verify.skipped")
-        return divider(event, `${name} の確認は未実行`, "failed", action);
+        return divider(event, `${name} の検査は未実行`, "failed", action);
       // A retried run says so, so a pass after a failure is never read as the first result.
       const again = typeof event.retry === "number" ? "（やり直し）" : "";
       // Test names make the row long. A linked divider is a one-line row that shrinks the name
@@ -559,9 +561,10 @@ function coordinatorEvent(
       const tests = testsSuffix(event);
       const link = tests ? null : action;
       if (event.ok === true)
-        return divider(event, `${name} の確認${again} 通過${tests}`, "ok", link);
+        return divider(event, `${name} の検査${again} 通過${tests}`, "ok", link);
       const exit = event.exitCode == null ? "" : `（exit ${event.exitCode}）`;
-      const text = `${name} の確認${again} 失敗${exit}${reasonSuffix(event)}${tests}`;
+      const reason = event.reason ? ": " + verifyReason(String(event.reason)) : "";
+      const text = `${name} の検査${again} 失敗${exit}${reason}${tests}`;
       return divider(event, text, "failed", link);
     }
     case "verify.retry": {
@@ -574,7 +577,7 @@ function coordinatorEvent(
       // reason run under the time. This plain one wraps, and the result rows still link.
       return divider(
         event,
-        `${name} の確認を、調整役が同じコミット${commit}でやり直します（前回は失敗）${reasonSuffix(event)}`,
+        `${name} の検査を、調整役が同じコミット${commit}でやり直します（前回は失敗）${reasonSuffix(event)}`,
         "pending",
       );
     }

@@ -1,3 +1,4 @@
+import { describeWebPlan, webPlanGroups } from "./model/delivery.ts";
 import { holdSource } from "../../thread-state.ts";
 import { seenLines } from "../../taint-basis.ts";
 import { ReviewNotice, DeliveryNotice, DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
@@ -12,7 +13,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { Fragment, useRef, useState } from "react";
-import { describePlan, planGroups, type DeliveryPlan, type PlanRow } from "../../types.ts";
+import type { DeliveryPlan, PlanRow } from "../../types.ts";
 import type { ThreadResponse } from "../types.ts";
 import { SanitizedDiff } from "./SanitizedContent.tsx";
 import { useStatus } from "./Shell.tsx";
@@ -113,7 +114,7 @@ function Patch({
       <div className="panel diff-summary">
         <div className="diff-branch">
           <GitBranch className="size-3.5 text-[var(--muted)] shrink-0" aria-hidden="true" />
-          <span className="muted small">ブランチ</span>
+          <span className="muted small">作業ブランチ</span>
           <code>{diff.branch}</code>
         </div>
         <div className="muted small font-medium">
@@ -239,7 +240,7 @@ function DeliveryHold({ data }: { data: ThreadResponse }) {
         <>
           <strong>納品前確認を指定中（{holdSource(held)}）</strong>
           {held.reason && <p className="[overflow-wrap:anywhere]">{held.reason}</p>}
-          <p>このまま納品案を承認できます。解除すると、auto の場合は自動納品が再開します。</p>
+          <p>納品前確認を解除せずに承認できます。自動納品が有効な場合、解除してほかの条件がそろうと自動納品が再開します。</p>
         </>
       ) : (
         // space-y spaces with margin-block-end, which an inline label drops; the focus ring needs it.
@@ -516,7 +517,7 @@ function PlanValue({ row }: { row: PlanRow }) {
 function PlanView({ plan }: { plan: DeliveryPlan }) {
   return (
     <section className="plan" aria-label="納品案">
-      {planGroups(plan).map((group) => (
+      {webPlanGroups(plan).map((group) => (
         <div className="plan-group" key={group.title}>
           <h4 className="plan-group-title">{group.title}</h4>
           <dl className="plan-rows">
@@ -531,7 +532,7 @@ function PlanView({ plan }: { plan: DeliveryPlan }) {
       ))}
       <details className="plan-raw">
         <summary>全文をテキストで見る</summary>
-        <pre>{describePlan(plan)}</pre>
+        <pre>{describeWebPlan(plan)}</pre>
       </details>
     </section>
   );

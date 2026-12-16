@@ -13,7 +13,7 @@ async function shoot(browser: Browser, width: number): Promise<Buffer> {
       tainted: true,
       question: "恒久記憶「migration」を削除しますか？（外部資料の参照あり）\n理由　移行が終わったため\n本文の冒頭　旧環境への接続手順",
       options: [
-        { label: "削除する", consequence: "本文と索引の項目を削除し、削除前の内容を帳簿に残します。" },
+        { label: "削除する", consequence: "本文と索引の項目を削除し、削除前の内容をイベントログに残します。" },
         { label: "残す", consequence: "記憶をそのまま残します。" },
       ],
     }),
@@ -42,6 +42,7 @@ async function shoot(browser: Browser, width: number): Promise<Buffer> {
     const main = page.locator(".pane-main");
     await expect(main.getByText(/記憶の削除依頼\s*migration/)).toBeVisible();
     const card = main.locator('[data-card="c-41"]');
+    await expect(card.getByText("確認カード", { exact: true })).toBeVisible();
     await expect(card).toContainText("外部資料の参照あり");
     await expect(card).toContainText("旧環境への接続手順");
     await expect(card).toContainText("削除する");

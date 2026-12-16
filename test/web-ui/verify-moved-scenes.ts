@@ -54,8 +54,8 @@ export async function showMovedCheck(page: Page) {
   });
   await page.goto(workspace);
   const pane = page.locator(".pane-main");
-  await expect(pane.getByText(title + " の確認 失敗（exit 0）: " + moved)).toBeVisible();
-  await expect(pane.getByText(title + " の確認 通過")).toBeVisible();
+  await expect(pane.getByText(title + " の検査 失敗（exit 0）: 検査中に作業ブランチが更新されました")).toBeVisible();
+  await expect(pane.getByText(title + " の検査 通過")).toBeVisible();
 }
 
 export async function sceneSheet(browser: Browser): Promise<Buffer> {
@@ -70,7 +70,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       await showMovedCheck(page);
       const png = await page.screenshot({ animations: "disabled" });
       figures.push(
-        `<figure><figcaption>調整役の会話　${width}px　検査中に作業枝が進んだ失敗とやり直し</figcaption><img src="data:image/png;base64,${png.toString("base64")}"></figure>`,
+        `<figure><figcaption>調整役の会話　${width}px　検査中に作業ブランチが更新された場合の失敗と再検査</figcaption><img src="data:image/png;base64,${png.toString("base64")}"></figure>`,
       );
     } finally {
       await page.close();

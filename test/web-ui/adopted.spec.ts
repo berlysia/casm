@@ -161,7 +161,7 @@ test("the memory and shelf drawer opens from the list, follows topic links and k
   await page.goto(workspace);
   const list = page.getByRole("region", { name: "スレッド一覧" });
   await list.getByRole("button", { name: /^記憶/ }).click();
-  const drawer = page.getByRole("dialog", { name: "記憶と棚" });
+  const drawer = page.getByRole("dialog", { name: "記憶とファイル" });
   await expect(drawer).toBeVisible();
   await expect(drawer.getByRole("tab", { name: /記憶/ })).toHaveAttribute("aria-selected", "true");
   await drawer.getByRole("button", { name: /colors\s*配色の決まり/ }).click();
@@ -170,11 +170,11 @@ test("the memory and shelf drawer opens from the list, follows topic links and k
   await drawer.locator(".library-markdown").getByRole("button", { name: "書体" }).click();
   await expect(drawer.locator(".library-markdown strong")).toHaveText("Inter を使う");
 
-  await drawer.getByRole("tab", { name: /棚/ }).click();
+  await drawer.getByRole("tab", { name: /ファイル一覧/ }).click();
   // Thread files stay folded under their thread and open as slides beside its conversation.
   await expect(drawer.locator(".library-item")).toHaveCount(0);
   await drawer.locator(".library-group-head").click();
-  const slides = page.getByRole("dialog", { name: "棚のファイル" });
+  const slides = page.getByRole("dialog", { name: "保存済みのファイル" });
   await drawer.getByRole("button", { name: /^notes\.txt/ }).click();
   await expect(slides).toContainText("確認メモ");
   await page.keyboard.press("Escape");

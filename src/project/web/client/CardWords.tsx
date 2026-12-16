@@ -50,7 +50,7 @@ export function CardWords({
       />
       <div className="card-words-actions">
         <p id={`${id}-hint`} className="card-words-hint">
-          書いてから番号を押すと補足として、下のボタンなら文だけで答えます
+          選択肢を押すと、入力した文も補足として送信します。
         </p>
         <Button
           size="sm"

@@ -171,7 +171,7 @@ for (const width of [360, 390]) {
     await expect(deliveries.getByText(/競合を解消する/).first()).toBeVisible();
     await expect(queue.getByText("あなたの発言 1")).toBeInViewport();
     await expect(queue.getByText("スレッド報告 1")).toBeInViewport();
-    await expect(status.getByText("起票予定のスレッド 2 件")).toBeVisible();
+    await expect(status.getByText("作成予定のスレッド 2 件")).toBeVisible();
     const expandedHeight = (await scroll.boundingBox())!.height;
     expect(expandedHeight).toBeGreaterThan(160);
     expect(expandedHeight).toBeLessThan(closedHeight);

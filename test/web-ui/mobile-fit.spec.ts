@@ -1,5 +1,6 @@
 // CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { autoDeliveryLabel } from "../../src/project/auto-delivery.ts";
 import { diagnoseProject } from "../../src/project/diagnostics.ts";
 import { cardsOf } from "../../src/project/derive.ts";
 import type { DeliveryPlan } from "../../src/project/types.ts";
@@ -158,7 +159,13 @@ async function fixture(page: Page) {
     error: worker.reason,
   };
   const service = { running: true, generation: "a", updateAvailable: true, gitHead: sha };
-  const projects = [{ name: project, cards: 1, threads: 2, open: 2, outstanding: ["未納品"] }];
+  const projects = [{
+    name: project,
+    cards: 1,
+    threads: 2,
+    open: 2,
+    outstanding: ["未納品", autoDeliveryLabel("取り込みの順番待ち")],
+  }];
   const responses = {
     "/api/projects": projects,
     "/api/projects/manage": {
@@ -319,6 +326,9 @@ for (const [width, height] of [
     const options = page.getByRole("button", { name: project + " のオプション" });
     const projectMenu = page.getByRole("dialog", { name: project + " のオプション" });
     await expect(link).toBeVisible();
+    await expect(link).toContainText("自動取り込み待ち（取り込みの順番待ち）");
+    await expect(link).not.toContainText("自動で入ります");
+    await expect(link).toContainText("未納品");
     await expect(options).toBeVisible();
     await fits(page, "プロジェクト一覧");
     if (width === 320) await capture(page, "overflow-projects-320");
@@ -388,9 +398,7 @@ for (const [width, height] of [
     await fits(page, "引用返信の入力欄");
     await main.getByRole("button", { name: "返信を解除" }).click();
     await main.getByRole("button", { name: "未回答の質問 1 件へ移動" }).click();
-    await expect(main.getByRole("button", { name: /こちらを確認する/ })).toContainText(
-      url.slice(0, 60),
-    );
+    await expect(main.getByRole("button", { name: /こちらを確認する/ })).toContainText(url);
     await main.locator(".delivery-notice > summary").click();
     await expect(main.locator(".delivery-list")).toBeVisible();
     await fits(page, "質問カードと未納品一覧");
@@ -408,20 +416,20 @@ for (const [width, height] of [
     await expect(list.getByText("統合処理中…（納品中）", { exact: true })).toBeVisible();
     await fits(page, "スレッド一覧");
     if (width === 360) await capture(page, "overflow-threads-360");
-    const library = page.getByRole("dialog", { name: "記憶と棚" });
-    for (const name of ["記憶", "棚"]) {
+    const library = page.getByRole("dialog", { name: "記憶とファイル" });
+    for (const name of ["記憶", "ファイル一覧"]) {
       await list.getByRole("button", { name: new RegExp(name) }).click();
       const group = library.locator(".library-group-head");
-      if (name === "棚") await group.click();
+      if (name === "ファイル一覧") await group.click();
       const item = library.locator(".library-item");
       await expect(item).toBeVisible();
       await fits(page, name + "の一覧");
       await item.click();
-      const slides = page.getByRole("dialog", { name: "棚のファイル" });
-      const body = name === "棚" ? slides : library.locator(".library-reader-body");
+      const slides = page.getByRole("dialog", { name: "保存済みのファイル" });
+      const body = name === "ファイル一覧" ? slides : library.locator(".library-reader-body");
       await expect(body).toContainText(path);
       await fits(page, name + "の本文");
-      if (name === "棚") await slides.getByRole("button", { name: "閉じる" }).click();
+      if (name === "ファイル一覧") await slides.getByRole("button", { name: "閉じる" }).click();
       await library.getByRole("button", { name: "閉じる" }).click();
     }
     await list.getByRole("link", { name: /長い題のスレッド/ }).click();

@@ -247,7 +247,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
           else {
             const panel = row.locator(".resolution");
             await expect(panel.locator("button")).toHaveCount(3);
-            const accept = panel.getByRole("button", { name: "このまま入れる", exact: true });
+            const accept = panel.getByRole("button", { name: "納品案を確認", exact: true });
             await expect(accept).toBeVisible();
             if (item.kind === "delivery" && item.resolution?.reason === "unknown") {
               const preview = { ...plan, head: item.resolution.head };
@@ -256,8 +256,8 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
                 (route) => route.fulfill({ json: { ...challenge, plan: preview } }),
               );
               await accept.click();
-              await expect(panel).toContainText("上の納品案を承認します");
-              await expect(accept).toBeVisible();
+              await expect(panel).toContainText("上の納品案に沿って取り込みを進めます");
+              await expect(panel.getByRole("button", { name: "この納品案を承認" })).toBeVisible();
               await page.mouse.move(0, 0);
             }
             await expect(panel.locator("details")).not.toHaveAttribute("open", "");

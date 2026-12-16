@@ -107,8 +107,8 @@ const initial: AutonomyPolicy = {
   coordinatorTurns: 10,
 };
 
-const spawnLimit = "連続で自動起票できる上限";
-const turnLimit = "人の発言なしに起こせる回数の上限";
+const spawnLimit = "連続で自動作成できるスレッド数の上限";
+const turnLimit = "人の発言なしに調整役を起動できる回数の上限";
 
 async function fixture(page: Page) {
   const coord = thread("coord", "調整役", "idle");
@@ -231,7 +231,7 @@ for (const width of [360, 390]) {
     );
     await expect(page.getByRole("button", { name: "納品案を確認", exact: true })).toHaveCount(0);
     await page.getByRole("link", { name: "自律ポリシー" }).click();
-    await expect(page.getByRole("combobox", { name: "起票時の承認" })).toHaveValue("gate-tainted");
+    await expect(page.getByRole("combobox", { name: "作成時の承認" })).toHaveValue("gate-tainted");
     await expect(page.getByRole("spinbutton", { name: spawnLimit })).toHaveValue("8");
     await expect(page.getByRole("spinbutton", { name: turnLimit })).toHaveValue("10");
     for (const control of await page.locator("form input, form select").all())
@@ -287,7 +287,7 @@ test("signed answers and deliveries advance focus, locks clear only after a proj
   await page.getByRole("button", { name: "納品案を確認", exact: true }).click();
   await expect(page.locator("pre")).toContainText(plan.head);
   await expect(page.locator("pre")).toContainText('ホスト検査  ["pnpm","test"]');
-  await page.getByRole("button", { name: "main に納品して枝を消す" }).last().click();
+  await page.getByRole("button", { name: "main への取り込みを承認" }).last().click();
   await expect(page.getByRole("button", { name: /要確認の停止/ })).toBeFocused();
   expect(plans).toEqual([
     { verdict: "adopted", merge: true },
@@ -323,7 +323,7 @@ test("hub delivery disables the decision button while the list still contains th
   await expect(page.getByText(delivery.reason)).toBeVisible();
   const confirm = page.getByRole("button", { name: "納品案を確認", exact: true });
   await confirm.click();
-  const approve = page.getByRole("button", { name: "main に納品して枝を消す" }).first();
+  const approve = page.getByRole("button", { name: "main への取り込みを承認" }).first();
   await expect(approve).toBeEnabled();
 
   const merging: DeliveryStatus = {
@@ -392,7 +392,7 @@ test("policy changes are bound to a passkey challenge and failure keeps the save
   await route.selectOption("direct");
   await expect(save).toBeEnabled();
   await expect(page.getByText(/verify が未設定/)).toBeVisible();
-  await page.getByRole("combobox", { name: "起票時の承認" }).selectOption("auto");
+  await page.getByRole("combobox", { name: "作成時の承認" }).selectOption("auto");
   await page.getByRole("spinbutton", { name: spawnLimit }).fill("6");
   const turns = page.getByRole("spinbutton", { name: turnLimit });
   for (const bad of ["0", "1.5", ""]) {
@@ -418,7 +418,7 @@ test("policy changes are bound to a passkey challenge and failure keeps the save
   await expect.poll(() => writes).toBe(2);
   await page.reload();
   await expect(page.getByRole("checkbox")).toBeChecked();
-  await expect(page.getByRole("combobox", { name: "起票時の承認" })).toHaveValue("auto");
+  await expect(page.getByRole("combobox", { name: "作成時の承認" })).toHaveValue("auto");
   await expect(route).toHaveValue("direct");
   await expect(turns).toHaveValue("25");
   await capture(page, "policy-1440");
@@ -428,13 +428,13 @@ test("policy changes are bound to a passkey challenge and failure keeps the save
       .screenshot({ path: new URL("delivery-policy-direct.png", shots).pathname });
   await route.selectOption("pr");
   await expect(page.getByText(/verify が未設定/)).toHaveCount(0);
-  await page.getByRole("combobox", { name: "起票時の承認" }).selectOption("manual");
+  await page.getByRole("combobox", { name: "作成時の承認" }).selectOption("manual");
   await page.getByRole("checkbox").uncheck();
   await save.click();
   await expect.poll(() => writes).toBe(3);
   await page.reload();
   await expect(page.getByRole("checkbox")).not.toBeChecked();
-  await expect(page.getByRole("combobox", { name: "起票時の承認" })).toHaveValue("manual");
+  await expect(page.getByRole("combobox", { name: "作成時の承認" })).toHaveValue("manual");
   // An untouched limit is left out, so the saved value stays.
   const { coordinatorTurns: _, ...untouched } = next;
   expect(challenges).toEqual([

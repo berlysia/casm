@@ -221,7 +221,7 @@ try {
   await expect(banner).toContainText("使用中の実行枠 2 / 2");
   await expect(banner).toContainText("モバイル表示の確認");
   await expect(side.getByRole("button", { name: /配達履歴の表示/ })).toBeVisible();
-  await expect(page.locator(".pane-list")).toContainText("verify 実行中");
+  await expect(page.locator(".pane-list")).toContainText("検査中");
   await page.locator("#status-close").click();
   await capture("concurrency-waiting");
   design.state = "blocked";
