@@ -407,10 +407,44 @@ test("a review return prepares a local conflict only for the checked snapshot", 
   assert.equal(finalize()[0]?.kind, "report");
   assert.equal(readFileSync(file, "utf8"), "local edit\n");
   writeFileSync(file, "worker\n");
+  const ordinary: Event = { ...receipt, kind: "message", thread: "t", reviewReturn: true };
+  const oldConflict: Event[] = [
+    { ...receipt, kind: "delivery.progress", thread: "t", stage: "conflict" },
+    { ...ordinary, seq: 2 },
+  ];
+  const both = [...oldConflict, { ...ordinary, seq: 3, reviewConflict: true }];
+  const stopped = String(finalize({}, both)[0]?.reviewIssue);
+  assert.match(stopped, /衝突の自動展開は2回.*停止理由と取り込み先との差分/);
+  assert.doesNotMatch(stopped, /git merge を頼まず/);
+  const verifyFailure = { kind: "return", reason: "verify 失敗" } as const;
+  const retry = (events: Event[]) =>
+    reviewEvents(verifyFailure, report, events, view, config, record, process.env)[0]!;
+  assert.equal(retry(both).kind, "message");
+  const failures = [ordinary, { ...ordinary, seq: 2 }];
+  assert.match(String(retry(failures).reviewIssue), /通常の自動差し戻しは2回/);
+  const verify = { command: ["false"] };
+  const checked = { ...config, verify };
+  const history: Event[] = [
+    ...failures,
+    { ...running, seq: 3, commit: head, commandKey: verifyKey(verify) },
+    { ...receipt, seq: 4, kind: "verify.finished", about: "t", started: 3, ok: false, exitCode: 1 },
+  ];
+  const review = (events: Event[], turns: number) => {
+    const current = { ...view, turns };
+    const result = reviewHook(root, "demo", checked, events, current, tree, process.env);
+    return reviewEvents(result, report, events, current, checked, record, process.env);
+  };
+  const [repeated] = review([...history, { ...ordinary, seq: 5, verifySeq: 4 }], 2);
+  assert.match(String(repeated?.reviewIssue), /同じ検査結果.*\n[\s\S]*衝突/);
+  assert.equal(repeated?.conflictDeferred, true);
+  assert.equal(repeated?.verifyOnly, undefined);
+  const expanded = review(history, 1);
   assert.deepEqual(
-    finalize().map((e) => e.stage ?? e.kind),
+    expanded.map((e) => e.stage ?? e.kind),
     ["conflict", "message"],
   );
+  assert.equal(expanded[1]?.reviewConflict, true);
+  assert.equal(expanded[1]?.verifySeq, 4);
   assert.equal(git(tree.path, "rev-parse", "HEAD"), head);
   assert.equal(git(tree.path, "rev-parse", "MERGE_HEAD"), base);
   assert.match(readFileSync(file, "utf8"), /<<<<<<< HEAD/);
@@ -482,6 +516,7 @@ for (const scenario of ["ui", "conflict", "rejected", "budget"] as const) {
       }
       if (scenario === "conflict") {
         assert.match(box.logs().at(-1)!.args.at(-1)!, /衝突を worktree に展開/);
+        assert.match(box.logs().at(-1)!.args.at(-1)!, /統合コミットは hub/);
         const events = readEvents(box.dir, "demo");
         assert.ok(events.some((e) => e.thread === thread && e.stage === "conflict"));
         assert.ok(!events.some((e) => e.kind === "delivery.approved"));
