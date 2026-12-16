@@ -573,6 +573,60 @@ function inheritHook(context: Context, events: Event[]) {
     context.taintSource = "inherited";
   }
 }
+// Resolve each receipt once, even if only a prefix of a ledger append survived.
+function deferredMemory(events: Event[]): Event[] {
+  const pending = new Map<number, Event>();
+  for (const event of events) {
+    if (event.v !== LEDGER_VERSION || event.thread !== COORD) continue;
+    if (event.kind === "memory.deferred") pending.set(event.seq, event);
+    if (typeof event.memoryReceipt === "number") pending.delete(event.memoryReceipt);
+  }
+  return [...pending.values()];
+}
+
+function resolveMemory(receipt: Event, context: Context, stopped?: string): NewEvent {
+  const proto = receipt.operation as Proto;
+  if (proto.kind !== "memory.delete" && proto.kind !== "memory.propose")
+    throw new Error("Invalid deferred memory operation");
+  const event =
+    stopped && proto.kind === "memory.delete"
+      ? rejectOperation(context, proto, `${stopped}で記憶「${proto.topic}」の削除を中止しました`)
+      : toEvent(proto, context, []);
+  if (!event || typeof event === "string") throw new Error("Invalid deferred memory operation");
+  return { ...event, memoryReceipt: receipt.seq };
+}
+
+// An orphaned turn need not have been added to record.turns before a resume.
+function sameTurn(receipt: Event, record: SessionRecord): boolean {
+  return (
+    receipt.casmId === record.casmId &&
+    receipt.turn === record.turns.length + 1 &&
+    receipt.started === record.turnStartedAt
+  );
+}
+
+export function recoverDeferredMemory(dir: string, project: string, events: Event[]): void {
+  const lookup = recordLookup(dir);
+  const stopped = new Map<number, SessionRecord>();
+  for (const receipt of deferredMemory(events)) {
+    const record = lookup(receipt.casmId as string);
+    if (!record || (record.status === "running" && sameTurn(receipt, record))) continue;
+    stopped.set(receipt.seq, record);
+  }
+  if (!stopped.size) return;
+  // The supervisor may have finished since the hub read the ledger. Recheck under lock.
+  appendEvents(dir, project, (latest) =>
+    deferredMemory(latest).flatMap((receipt) => {
+      const record = stopped.get(receipt.seq);
+      if (!record) return [];
+      // The final taint is unknown. Keep the mark even if the last live line was clean.
+      const context = contextOf(dir, record, true);
+      context.turn = receipt.turn as number;
+      return [resolveMemory(receipt, context, "管理プロセスの停止")];
+    }),
+  );
+}
+
 function eventsFor(
   context: Context,
   events: Event[],
@@ -584,7 +638,14 @@ function eventsFor(
       rejection(context, "stale session", Buffer.byteLength(line, "utf8")),
     );
   inheritHook(context, events);
-  const out: NewEvent[] = [];
+  const receipts =
+    context.record.project!.role === "coordinator"
+      ? deferredMemory(events).filter((receipt) => sameTurn(receipt, context.record))
+      : [];
+  let holding = receipts.length > 0;
+  const out: NewEvent[] = defer
+    ? []
+    : receipts.map((receipt) => resolveMemory(receipt, context, interrupted ? "割り込み" : undefined));
   // Hub notices follow the turn's own events, so the replay below sees only those.
   const notices: NewEvent[] = [];
   const firstSeq = (events.at(-1)?.seq ?? 0) + 1;
@@ -685,17 +746,18 @@ function eventsFor(
     }
     // A later external read can still taint a deletion. Only writes following
     // such a request need to wait with it to preserve memory operation order.
-    if (interrupted && proto.kind === "memory.delete") {
-      out.push(rejectOperation(context, proto, `割り込みで記憶「${proto.topic}」の削除を中止しました`));
+    if (defer && (proto.kind === "memory.delete" || (holding && proto.kind === "memory.propose"))) {
+      holding = true;
+      out.push({
+        kind: "memory.deferred",
+        origin: "hub",
+        ...base(context),
+        started: context.record.turnStartedAt,
+        operation: proto,
+      });
       continue;
     }
-    if (
-      defer &&
-      (proto.kind === "file.put" ||
-        proto.kind === "preview.request" ||
-        proto.kind === "memory.delete" ||
-        (proto.kind === "memory.propose" && defer.some((p) => p.kind === "memory.delete")))
-    ) {
+    if (defer && (proto.kind === "file.put" || proto.kind === "preview.request")) {
       defer.push(proto);
       continue;
     }
@@ -1014,9 +1076,7 @@ export function ingestTurn(
   // After snapshot, replay deferred operations with the final taint and session checks.
   // withoutLive removed any echoes, and read already charged the live budget.
   const interrupted = status === "interrupted";
-  const deferred = options.live?.deferred?.filter(
-    (proto) => !interrupted || proto.kind === "memory.propose" || proto.kind === "memory.delete",
-  );
+  const deferred = interrupted ? undefined : options.live?.deferred;
   if (deferred) {
     parsed.events.unshift(...deferred);
     parsed.seen.unshift(...deferred.map((proto) => PREFIX + JSON.stringify(proto)));
@@ -1025,6 +1085,11 @@ export function ingestTurn(
     const context = contextOf(dir, record, tainted, options.direct);
     appendTurn(context, (events) => {
       if (stale(events, record)) return eventsFor(context, events, parsed);
+      // Forced cancellation can call ingestTurn without the supervisor's live taint.
+      if (interrupted && !options.live && deferredMemory(events).some((e) => sameTurn(e, record))) {
+        context.tainted = true;
+        context.taintSource = "direct";
+      }
       const pending = eventsFor(context, events, parsed, { interrupted });
       return [
         ...pending,

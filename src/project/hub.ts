@@ -75,6 +75,7 @@ import {
 } from "./store.ts";
 import type { Event, NewEvent, ProjectConfig } from "./store.ts";
 import { memoryHead, processProposals } from "./memory.ts";
+import { recoverDeferredMemory } from "./ingest.ts";
 import { record as recordOutcome } from "./route.ts";
 import { failedTurnProblem, newThread, recordLookup, startWaiting } from "./thread.ts";
 import { sshWatcher } from "./ssh-watch.ts";
@@ -793,7 +794,9 @@ async function prepare(
     }
     reconcileLaunches(dir, project);
     const graceMs = milliseconds(env, "CASM_HUB_GRACE_MS", 60_000);
-    failOrphans(dir, project, views(dir, project).list, graceMs);
+    const beforeRecovery = views(dir, project);
+    failOrphans(dir, project, beforeRecovery.list, graceMs);
+    recoverDeferredMemory(dir, project, beforeRecovery.events);
     processProposals(dir, project);
     // Scan every gate before allocating capacity. Recheck policy and dependencies
     // when the candidate actually gets a turn, including the autonomous spawn limit.
