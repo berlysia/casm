@@ -5,8 +5,15 @@
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { approvedDelivery } from "./delivery-state.ts";
-import { hostCheckGate, hostCheckKey, hostCheckStarted, withHostCheckLock } from "./host-check.ts";
+import { destinationOf, worktreeCandidate } from "./delivery-order.ts";
+import { approvedDelivery, pendingApprovals } from "./delivery-state.ts";
+import {
+  hostCheckGate,
+  hostCheckKey,
+  hostCheckStarted,
+  withdrawHostCheck,
+  withHostCheckLock,
+} from "./host-check.ts";
 import { FILE_BYTES, putVerifyScreenshot, rasterMime } from "./files.ts";
 import { git } from "./git.ts";
 import { threadView } from "./thread.ts";
@@ -453,6 +460,7 @@ export function startVerifies(
   // Release reports waiting on a dead child even if checks were disabled meanwhile.
   if (verify === null) return;
   const command = verify.command.join(" ");
+  const candidate = worktreeCandidate(events, env);
   for (const view of list) {
     if (
       view.thread === COORD ||
@@ -522,6 +530,19 @@ export function startVerifies(
       ]);
       continue;
     }
+    if (!approval) {
+      const pending = pendingApprovals(latest);
+      const plan = pending.size > 0 && candidate(view, worktree);
+      if (
+        plan &&
+        [...pending.values()].some(
+          (other) => destinationOf(other.plan as DeliveryPlan) === destinationOf(plan),
+        )
+      ) {
+        withdrawHostCheck(hostCheckKey(dir, project, view.thread, "review"));
+        continue;
+      }
+    }
     startVerify(dir, env, project, view.thread, verify, worktree.path, commit, {
       holdForReview,
       ...(retry && { retry: retry.seq }),
@@ -587,13 +608,45 @@ export async function runVerify(dir: string, project: string, thread: string): P
       git(process.cwd(), ["clone", "--shared", "--no-checkout", "--", process.cwd(), checkout]);
       git(checkout, ["checkout", "--detach", String(started.commit)]);
     }
-    await checkCommit(dir, project, started, checkout ?? process.cwd());
+    const cwd = checkout ?? process.cwd();
+    await withSceneBase(started, process.cwd(), () => checkCommit(dir, project, started, cwd));
   } catch (error) {
     appendEvents(dir, project, () => [
       finishedEvent(started, { ok: false, exitCode: null, reason: errorMessage(error as Error) }),
     ]);
   } finally {
     if (checkout) rmSync(checkout, { recursive: true, force: true });
+  }
+}
+
+// The clone's own refs name the checked commit's branch as its default, so a picture of the
+// scenes the branch changed would find none. An approved check passes what to compare with: the
+// default branch's commit it was merged onto, if any, and the repository whose refs know the
+// default branch. A release check takes no picture and gets neither.
+export function sceneBaseEnv(started: Event, source: string): Record<string, string> {
+  if (started.approval === undefined) return {};
+  return {
+    CASM_VERIFY_REFS: source,
+    ...(typeof started.base === "string" && { CASM_VERIFY_BASE: started.base }),
+  };
+}
+
+// Set sceneBaseEnv for the command only while it runs, and put the earlier values back after,
+// even when the check throws, so nothing is left for a later check in the same process.
+export async function withSceneBase<T>(
+  started: Event,
+  source: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  const set = sceneBaseEnv(started, source);
+  const before = Object.keys(set).map((key) => [key, process.env[key]] as const);
+  Object.assign(process.env, set);
+  try {
+    return await run();
+  } finally {
+    for (const [key, value] of before)
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
   }
 }
 
