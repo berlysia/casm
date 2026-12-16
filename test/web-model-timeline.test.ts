@@ -403,9 +403,10 @@ test("the coordinator sees a retried check after the failure it repeats, with th
       kind: "divider",
       seq: 4,
       at,
-      text: "前回失敗した 調査 の確認を、調整役が同じコミット（418c2660）でやり直します: 時間切れで、落ちたテストは変更と無関係",
+      text: "調査 の確認を、調整役が同じコミット（418c2660）でやり直します（前回は失敗）: 時間切れで、落ちたテストは変更と無関係",
       tone: "pending",
-      action,
+      // A plain divider wraps; the linked one-line row would hide the name behind the reason.
+      action: null,
     },
     { kind: "divider", seq: 6, at, text: "調査 の確認（やり直し） 通過", tone: "ok", action },
     {

@@ -518,11 +518,12 @@ function coordinatorEvent(
       const id = event.commit;
       const commit = typeof id === "string" ? `（${id.slice(0, 8)}）` : "";
       // The failure it repeats is the result just above; the reason says why it may be a fluke.
+      // No thread link: a linked divider is a one-line row that shrinks the name and lets a long
+      // reason run under the time. This plain one wraps, and the result rows still link.
       return divider(
         event,
-        `前回失敗した ${name} の確認を、調整役が同じコミット${commit}でやり直します${reasonSuffix(event)}`,
+        `${name} の確認を、調整役が同じコミット${commit}でやり直します（前回は失敗）${reasonSuffix(event)}`,
         "pending",
-        { kind: "thread", thread, label: name },
       );
     }
     case "verify.started":
