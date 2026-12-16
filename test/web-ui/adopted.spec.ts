@@ -17,19 +17,23 @@ import { memoryDir } from "../../src/project/memory.ts";
 const workspace = "/#/p/demo/t/" + questions;
 const service = { running: true, generation: "first", updateAvailable: false };
 const state = { staticHash: webStaticHash(), web: service, hub: service };
-async function systemStream(page: Page, update = false) {
-  await page.route("**/api/events", (route) =>
-    route.fulfill({
+async function systemStream(page: Page, update?: Promise<void>) {
+  let first = true;
+  await page.route("**/api/events", async (route) => {
+    const changed = first && update;
+    first = false;
+    if (changed) await changed;
+    await route.fulfill({
       contentType: "text/event-stream",
       body:
         "retry: 600000\n\nevent: system\ndata: " +
         JSON.stringify(state) +
         "\n\n" +
-        (update
+        (changed
           ? "event: system\ndata: " + JSON.stringify({ ...state, staticHash: "new" }) + "\n\n"
           : ""),
-    }),
-  );
+    });
+  });
 }
 test("one system stream spans routes and static updates wait for a safe reload", async ({
   page,
@@ -38,16 +42,22 @@ test("one system stream spans routes and static updates wait for a safe reload",
   page.on("request", (r) => {
     if (new URL(r.url()).pathname === "/api/events") streams++;
   });
-  await systemStream(page, true);
+  const updateReady = Promise.withResolvers<void>();
+  await systemStream(page, updateReady.promise);
   await page.goto("/");
   await page.getByRole("link", { name: "demo", exact: true }).click();
   const box = page.getByRole("textbox", { name: "調整役への発言" });
   await box.dispatchEvent("compositionstart");
+  updateReady.resolve();
   const update = page.getByRole("button", { name: "新しい画面を読み込む（静的更新）" });
   await expect(update).toBeDisabled();
-  await box.dispatchEvent("compositionend");
-  await expect(update).toBeEnabled();
   expect(streams).toBe(1);
+  const loaded = page.waitForEvent("load");
+  await box.dispatchEvent("compositionend");
+  await loaded;
+  await expect(box).toBeVisible();
+  await expect.poll(() => streams).toBe(2);
+  await expect(update).toHaveCount(0);
 });
 test("reload drafts carry both composers and reply targets and are consumed on workspace entry", async ({
   page,
@@ -59,7 +69,8 @@ test("reload drafts carry both composers and reply targets and are consumed on w
     thread: questions,
     text: "配色を確認しました",
   });
-  await systemStream(page, true);
+  const updateReady = Promise.withResolvers<void>();
+  await systemStream(page, updateReady.promise);
   await page.goto(workspace);
   const main = page.locator(".pane-main"),
     sub = page.locator(".pane-sub");
@@ -70,10 +81,9 @@ test("reload drafts carry both composers and reply targets and are consumed on w
     await pane.getByRole("button", { name: "返信", exact: true }).first().click();
     await pane.locator(".composer textarea").fill(text);
   }
-  await Promise.all([
-    page.waitForEvent("load"),
-    page.getByRole("button", { name: "新しい画面を読み込む（静的更新）" }).click(),
-  ]);
+  const loaded = page.waitForEvent("load");
+  updateReady.resolve();
+  await loaded;
   await expect(main.locator(".composer textarea")).toHaveValue("調整役の下書き");
   await expect(sub.locator(".composer textarea")).toHaveValue("スレッドの下書き");
   await expect(page.getByRole("button", { name: "返信を解除" })).toHaveCount(2);

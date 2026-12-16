@@ -16,6 +16,7 @@ import {
   threadQuery,
   useProjectEvents,
 } from "./data.ts";
+import { clearReading, restoredReading, saveReading } from "./reload-reading.ts";
 import { ChatScroll, readingPosition, type ReadingPosition } from "./ChatScroll.tsx";
 import { decisionQuery, type PolicySettings } from "./decision-data.ts";
 import {
@@ -53,9 +54,10 @@ export function Workspace({
   const cache = useQueryClient();
   const { data: inbox } = useSuspenseQuery(inboxQuery(project));
   const hubDown = inbox.hub.running === false;
-  const [mainDetail, setMainDetail] = useState(false);
+  const [restored] = useState(() => restoredReading(project));
+  const [mainDetail, setMainDetail] = useState(restored?.mainDetail ?? false);
   const mainDetailShown = useDeferredValue(mainDetail);
-  const [detail, setDetail] = useState(false);
+  const [detail, setDetail] = useState(restored?.detail ?? false);
   const detailShown = useDeferredValue(detail);
   const { data: coord } = useSuspenseQuery({
     ...threadQuery(project, "coord", mainDetailShown),
@@ -76,7 +78,7 @@ export function Workspace({
   const { connection, refreshError } = useProjectEvents(project, !!inbox.archived);
   const [expanded, setExpanded] = useState(false);
   const [threadCollapsed, setThreadCollapsed] = useState(false);
-  const [tab, selectTab] = useState<Pane>(thread ? "thread" : "coord");
+  const [tab, selectTab] = useState<Pane>(restored?.tab ?? (thread ? "thread" : "coord"));
   function setTab(next: Pane) {
     if (next === "thread") setThreadCollapsed(false);
     else setExpanded(false);
@@ -156,7 +158,22 @@ export function Workspace({
       setInFlightByThread(new Map(activeActions.current));
     }
   }
-  const positions = useRef(new Map<string, ReadingPosition>()).current;
+  const [positions] = useState(() => new Map<string, ReadingPosition>(restored?.positions));
+  useLayoutEffect(() => {
+    clearReading();
+    const save = () =>
+      saveReading({
+        project,
+        tab,
+        mainDetail: mainDetailShown,
+        detail: detailShown,
+        positions: [...positions]
+          .filter(([id]) => id === "coord" || id === thread)
+          .map(([id, pos]) => [id, { ...pos, restored: true }]),
+      });
+    window.addEventListener("casm-save-reading", save);
+    return () => window.removeEventListener("casm-save-reading", save);
+  }, [project, thread, tab, mainDetailShown, detailShown, positions]);
   const follow = readingPosition(positions, "coord");
   const mainPane = useRef<HTMLElement>(null);
   const mainPending = mainDetail !== mainDetailShown;
