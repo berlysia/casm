@@ -1,4 +1,5 @@
 import type { SessionRecord } from "../state.ts";
+import { suspended } from "./resolution.ts";
 import { hasOrigin, repoGit } from "./git.ts";
 import { DELIVERY_STAGES as stages } from "./thread-state.ts";
 import type { DeliveryStatus, Event, ThreadState, ThreadView } from "./types.ts";
@@ -105,6 +106,8 @@ export function deliveryState(
   if (!delivery) return;
   const head = record?.worktree?.head ?? record?.cloud?.head;
   if (head) delivery.head = head;
+  if (delivery.stage === "review" && suspended(mine, mine[0]?.thread ?? ""))
+    delivery.resolutionPending = true;
   const last = mine.findLast((e) => e.kind === "thread.reviewed" && e.from === "coord");
   // A break only prevents carrying a review to another commit.
   if (head && last?.head === head && typeof last.checks === "string") {
