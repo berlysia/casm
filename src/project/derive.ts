@@ -110,6 +110,7 @@ export const KNOWN = new Set([
   "verify.finished",
   "verify.skipped",
   "verify.waiting",
+  "verify.retry",
   "report",
   "reply",
   "thread.requested",

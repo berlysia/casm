@@ -279,6 +279,30 @@ function reasonSuffix(event: Event): string {
   return event.reason ? `: ${event.reason}` : "";
 }
 
+function testNames(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((t) => typeof t?.file === "string" && typeof t?.name === "string")
+    .map((t: { file: string; name: string }) => `${t.file} › ${t.name}`);
+}
+
+// A passing retry counts the tests its first failure named; a flaky test is named, since it is
+// the one to fix apart from the branch.
+function testsSuffix(event: Event): string {
+  const parts: string[] = [];
+  const first = testNames(event.retriedTests);
+  if (event.ok === true && first.length) {
+    const more = event.retriedTestsMore === true ? "+" : "";
+    parts.push(`最初に落ちたテスト ${first.length}${more} 件`);
+  }
+  const flaky = testNames(event.flakyTests);
+  if (flaky.length) {
+    const rest = flaky.length > 2 ? ` ほか ${flaky.length - 2} 件` : "";
+    parts.push(`揺れているテスト: ${clip(flaky.slice(0, 2).join("、"), 160)}${rest}`);
+  }
+  return parts.length ? ` — ${parts.join("。")}` : "";
+}
+
 function stringOrNull(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
@@ -490,8 +514,7 @@ function coordinatorEvent(
       return null;
     case "card.withdrawn": {
       const owner = String(event.thread ?? "");
-      const name =
-        owner === "coord" ? "調整役" : owners.get(owner)?.title || owner || "スレッド";
+      const name = owner === "coord" ? "調整役" : owners.get(owner)?.title || owner || "スレッド";
       return divider(
         event,
         `${name}が質問 ${String(event.card)} を取り下げました${reasonSuffix(event)}`,
@@ -504,10 +527,26 @@ function coordinatorEvent(
       const action = { kind: "thread", thread, label: name } as const;
       if (event.kind === "verify.skipped")
         return divider(event, `${name} の確認は未実行`, "failed", action);
-      if (event.ok === true) return divider(event, `${name} の確認 通過`, "ok", action);
+      // A retried run says so, so a pass after a failure is never read as the first result.
+      const again = typeof event.retry === "number" ? "（やり直し）" : "";
+      if (event.ok === true)
+        return divider(event, `${name} の確認${again} 通過${testsSuffix(event)}`, "ok", action);
       const exit = event.exitCode == null ? "" : `（exit ${event.exitCode}）`;
-      const text = `${name} の確認 失敗${exit}${reasonSuffix(event)}`;
+      const text = `${name} の確認${again} 失敗${exit}${reasonSuffix(event)}${testsSuffix(event)}`;
       return divider(event, text, "failed", action);
+    }
+    case "verify.retry": {
+      const thread = String(event.about);
+      const name = owners.get(thread)?.title || thread;
+      const id = event.commit;
+      const commit = typeof id === "string" ? `（${id.slice(0, 8)}）` : "";
+      // The failure it repeats is the result just above; the reason says why it may be a fluke.
+      return divider(
+        event,
+        `前回失敗した ${name} の確認を、調整役が同じコミット${commit}でやり直します${reasonSuffix(event)}`,
+        "pending",
+        { kind: "thread", thread, label: name },
+      );
     }
     case "verify.started":
     case "verify.waiting":
@@ -665,9 +704,7 @@ function threadEvent(
       return items;
     }
     case "card.withdrawn":
-      return [
-        divider(event, `質問 ${String(event.card)} を取り下げました${reasonSuffix(event)}`),
-      ];
+      return [divider(event, `質問 ${String(event.card)} を取り下げました${reasonSuffix(event)}`)];
     case "report": {
       const state = String(event.state ?? "");
       if (!REPORT_DIVIDER_STATES.has(state)) return [logItem(event)];

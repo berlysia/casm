@@ -8,6 +8,14 @@ import { join } from "node:path";
 import { approvedDelivery } from "./delivery-state.ts";
 import { hostCheckGate, hostCheckKey, hostCheckStarted, withHostCheckLock } from "./host-check.ts";
 import { FILE_BYTES, putVerifyScreenshot, rasterMime } from "./files.ts";
+import {
+  FAILED_TESTS_MAX,
+  failedTestsOf,
+  flakyTests,
+  scanFailedTests,
+  testKey,
+  type FailedTest,
+} from "./failed-tests.ts";
 import { git } from "./git.ts";
 import { threadView } from "./thread.ts";
 import { cliPath } from "../proc.ts";
@@ -107,6 +115,95 @@ export function verifyOf(events: Event[], thread: string): VerifyView | null {
   };
 }
 
+// A coordinator's request to check the same commit again, not yet taken by a started check.
+export function pendingRetry(
+  events: Event[],
+  thread: string,
+  commit: string,
+  commandKey: string,
+): Event | null {
+  const retry = events.findLast((e) => e.kind === "verify.retry" && e.about === thread);
+  if (!retry || retry.commit !== commit || retry.commandKey !== commandKey) return null;
+  const taken = events.some(
+    (e) => e.kind === "verify.started" && e.about === thread && e.seq > retry.seq,
+  );
+  return taken ? null : retry;
+}
+
+// A retry is asked after the report, so the thread may already wait for the coordinator
+// (blocked) instead of sitting at review_ready. A running or finished thread is never checked.
+export function retryAsked(view: ThreadView, events: Event[]): boolean {
+  if (view.thread === COORD || ["working", "waiting", "done", "failed"].includes(view.state))
+    return false;
+  const retry = events.findLast((e) => e.kind === "verify.retry" && e.about === view.thread);
+  return (
+    retry !== undefined &&
+    !events.some((e) => e.kind === "verify.started" && e.about === view.thread && e.seq > retry.seq)
+  );
+}
+
+// A report whose only issue was the failed check it rests on (no rejected line, conflict or
+// missing image beside it), answered by a retry of that very failure, asked after the report,
+// that then passed on the current head. Delivery preparation need not wait for the thread to
+// report again: the branch is the same and the check now passes. Any other issue waits for
+// the coordinator.
+export function retryCleared(events: Event[], view: ThreadView, report: Event): boolean {
+  const check = verifyOf(events, view.thread);
+  if (check?.state !== "passed" || check.commit !== view.delivery?.head) return false;
+  const finished = events.find((e) => e.seq === check.seq);
+  const retry =
+    typeof finished?.retry === "number"
+      ? events.find((e) => e.seq === finished.retry && e.kind === "verify.retry")
+      : undefined;
+  return (
+    report.verifyOnly === true &&
+    retry !== undefined &&
+    retry.seq > report.seq &&
+    retry.failed === report.verifySeq
+  );
+}
+
+// Whether the coordinator may ask for one more check of head. Only a finished failure of the
+// latest review check, on the thread's current head and the current command, once per commit
+// and command. A check that needs the person's approval (external material) is never retried.
+export function retryProblem(
+  events: Event[],
+  view: ThreadView,
+  head: string,
+  worktreeHead: string | null,
+  config: ProjectConfig,
+): string | { failed: Event; commandKey: string } {
+  const verify = verifyConfig(config);
+  if (!verify) return "verify not configured";
+  if (["working", "waiting", "done", "failed"].includes(view.state)) return "thread busy";
+  if (worktreeHead === null || worktreeHead !== head) return "stale verify head";
+  if (needsVerifyApproval(view, config, events)) return "verify needs approval";
+  const check = verifyOf(events, view.thread);
+  if (check?.state === "running" || verifyWaitOf(events, view.thread)) return "verify running";
+  const started = events.findLast((e) => e.kind === "verify.started" && e.about === view.thread);
+  const commandKey = verifyKey(verify);
+  if (
+    check?.state !== "failed" ||
+    !started ||
+    check.commit !== head ||
+    started.commandKey !== commandKey ||
+    started.approval !== undefined
+  )
+    return "no failed verify for head";
+  if (
+    events.some(
+      (e) =>
+        e.kind === "verify.retry" &&
+        e.about === view.thread &&
+        e.commit === head &&
+        e.commandKey === commandKey,
+    )
+  )
+    return "verify retry used";
+  const failed = events.find((e) => e.kind === "verify.finished" && e.started === started.seq)!;
+  return { failed, commandKey };
+}
+
 function headOf(path: string): string | null {
   const result = spawnSync("git", ["-C", path, "rev-parse", "HEAD"], { encoding: "utf8" });
   const head = result.status === 0 ? result.stdout.trim() : "";
@@ -164,7 +261,9 @@ function startVerify(
   verify: VerifyConfig,
   cwd: string,
   commit: string | (() => string),
-  context: { approval: number; base?: string; tree?: string } | { holdForReview: boolean },
+  context:
+    | { approval: number; base?: string; tree?: string }
+    | { holdForReview: boolean; retry?: number },
 ): boolean {
   const approval = "approval" in context ? context.approval : undefined;
   const kind = approval === undefined ? "review" : "approved";
@@ -357,7 +456,7 @@ export function startVerifies(
     const updated =
       events.findLast((e) => e.thread === view.thread && e.kind === "delivery.progress")?.stage ===
       "review";
-    if (view.state !== "review_ready" && !updated) continue;
+    if (view.state !== "review_ready" && !updated && !retryAsked(view, events)) continue;
     if (view.delivery?.stage === "conflict") continue;
     let worktree;
     try {
@@ -382,14 +481,20 @@ export function startVerifies(
         (e.kind === "verify.started" || e.kind === "verify.skipped") && e.about === view.thread,
     );
     const commandKey = verifyKey(verify);
+    // Checked once per commit and command, unless the coordinator asked for one more run.
+    const retry = outside ? null : pendingRetry(latest, view.thread, commit, commandKey);
     if (
       last?.commit === commit &&
       last.commandKey === commandKey &&
-      (outside || last.kind !== "verify.skipped")
+      (outside || last.kind !== "verify.skipped") &&
+      !retry
     )
       continue;
     if (verifyOf(latest, view.thread)?.state === "running") continue;
+    if (!retry && view.state !== "review_ready" && !updated) continue;
+    // The report already reached the coordinator: hand the retried result to it directly.
     const holdForReview =
+      !retry &&
       view.state === "review_ready" &&
       !approval &&
       !view.delivery?.syncedHeads &&
@@ -410,7 +515,10 @@ export function startVerifies(
       ]);
       continue;
     }
-    startVerify(dir, env, project, view.thread, verify, worktree.path, commit, { holdForReview });
+    startVerify(dir, env, project, view.thread, verify, worktree.path, commit, {
+      holdForReview,
+      ...(retry && { retry: retry.seq }),
+    });
   }
 }
 
@@ -431,11 +539,44 @@ function finishedEvent(
     about: started.about as string,
     started: started.seq,
     ...(started.holdForReview === true && { holdForReview: true }),
+    ...(typeof started.retry === "number" && { retry: started.retry }),
     ok: result.ok,
     exitCode: result.exitCode,
     ...(result.reason === null ? {} : { reason: result.reason }),
     ...(result.tail === undefined ? {} : { tail: result.tail }),
     ...(result.movedTo === undefined ? {} : { movedTo: result.movedTo }),
+  };
+}
+
+// What the ledger keeps about tests: the ones a failure named, and for a retry that passed, the
+// ones its first failure named. Those that also failed in another check are marked flaky
+// (failed-tests.ts flakyTests). A pass that is no retry keeps nothing.
+export function testRecord(
+  events: Event[],
+  started: Event,
+  ok: boolean,
+  run: { failedTests: FailedTest[]; failedTestsMore: boolean },
+  at = new Date().toISOString(),
+): Record<string, unknown> {
+  if (!ok) {
+    if (!run.failedTests.length) return {};
+    const flaky = flakyTests(events, run.failedTests, { seq: -1, at });
+    return {
+      failedTests: run.failedTests,
+      ...(run.failedTestsMore && { failedTestsMore: true }),
+      ...(flaky.length > 0 && { flakyTests: flaky }),
+    };
+  }
+  if (typeof started.retry !== "number") return {};
+  const retry = events.find((e) => e.seq === started.retry && e.kind === "verify.retry");
+  const first = events.find((e) => e.seq === retry?.failed && e.kind === "verify.finished");
+  if (!first) return {};
+  const tests = failedTestsOf(first);
+  const flaky = flakyTests(events, tests, first, true);
+  return {
+    retriedTests: tests,
+    ...(first.failedTestsMore === true && { retriedTestsMore: true }),
+    ...(flaky.length > 0 && { flakyTests: flaky }),
   };
 }
 
@@ -520,6 +661,7 @@ async function checkCommit(dir: string, project: string, started: Event, cwd: st
       tail: result.out.slice(-TAIL),
       ...(moved && { movedTo: after }),
     });
+    Object.assign(finished, testRecord(events, started, finished.ok, result));
     if (!additions.length) return [finished];
     return [...additions, { ...finished, screenshot: additions[0]!.path }];
   });
@@ -529,6 +671,9 @@ export async function runVerifyCommand(verify: VerifyConfig, cwd: string) {
   const timeoutMs = Math.min(Math.max(verify.timeoutSec ?? DEFAULT_TIMEOUT_SEC, 1), 7200) * 1000;
   const chunks: Buffer[] = [];
   let bytes = 0;
+  // The whole log passes through here, so the failed tests are known beyond the kept tail.
+  // Each stream keeps its own lines.
+  const scans = { stdout: scanFailedTests(cwd), stderr: scanFailedTests(cwd) };
   const result = await new Promise<{ exitCode: number | null; reason: string | null; out: string }>(
     (resolve) => {
       let out = "";
@@ -541,16 +686,21 @@ export async function runVerifyCommand(verify: VerifyConfig, cwd: string) {
         env: { ...process.env, CI: process.env.CI ?? "1" },
       });
       closeSync(devNull);
-      const keep = (chunk: Buffer): void => {
-        out = (out + chunk.toString("utf8")).slice(-TAIL * 2);
+      const keep = (stream: "stdout" | "stderr") => {
+        const decoder = new TextDecoder();
+        return (chunk: Buffer): void => {
+          const text = decoder.decode(chunk, { stream: true });
+          scans[stream].push(text);
+          out = (out + text).slice(-TAIL * 2);
+        };
       };
       if (verify.screenshot) {
         child.stdout?.on("data", (chunk: Buffer) => {
           bytes += chunk.length;
           if (bytes <= FILE_BYTES) chunks.push(chunk);
         });
-      } else child.stdout?.on("data", keep);
-      child.stderr?.on("data", keep);
+      } else child.stdout?.on("data", keep("stdout"));
+      child.stderr?.on("data", keep("stderr"));
       const timer = setTimeout(() => {
         try {
           process.kill(-child.pid!, "SIGKILL");
@@ -578,7 +728,12 @@ export async function runVerifyCommand(verify: VerifyConfig, cwd: string) {
       else result.reason = "verify の標準出力に PNG が必要です";
     }
   }
-  return { ...result, image };
+  const out = scans.stdout.result();
+  const err = scans.stderr.result();
+  const all = [...new Map([...out.tests, ...err.tests].map((t) => [testKey(t), t])).values()];
+  const failedTests = all.slice(0, FAILED_TESTS_MAX);
+  const failedTestsMore = out.more || err.more || all.length > FAILED_TESTS_MAX;
+  return { ...result, image, failedTests, failedTestsMore };
 }
 
 // Check framing without decompressing untrusted pixels. Reject extra stdout after IEND.

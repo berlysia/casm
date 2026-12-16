@@ -16,6 +16,7 @@ import { basename, join } from "node:path";
 import { atomicWrite, ensurePrivateSubdir, failure, type SessionRecord } from "../state.ts";
 import { filesOf, rasterMime, shelfBytes } from "./files.ts";
 import { handoffs } from "./handoff-links.ts";
+import { testLabel, type FailedTest } from "./failed-tests.ts";
 import { pendingProposals } from "./memory.ts";
 import { coordinatorRejection } from "./thread-state.ts";
 import { splitLines } from "./protocol.ts";
@@ -270,6 +271,50 @@ function waiters(views: Map<string, ThreadView>, target: unknown): string {
     : "";
 }
 
+// A retried check names why it ran again and the failure it repeats, so a pass after a failure
+// stays traceable.
+export function retryLine(all: Event[], seq: number): string | null {
+  const retry = all.find((e) => e.seq === seq && e.kind === "verify.retry");
+  if (!retry) return null;
+  const failed = all.find((e) => e.seq === retry.failed && e.kind === "verify.finished");
+  const before = failed
+    ? `前回の検査（seq ${failed.seq}）は失敗（exit ${String(failed.exitCode)}${failed.reason ? `、${String(failed.reason)}` : ""}）`
+    : "前回の検査は失敗";
+  return `同じコミットのやり直し。理由: ${String(retry.reason)}。${before}`;
+}
+
+// The tests a retry's first failure named and the flaky ones among them; on a failure, the
+// tests already known to fail by chance. Test names come from the thread's code, so they are
+// quoted as data.
+function testList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? (value as FailedTest[]).filter((t) => typeof t?.file === "string").map(testLabel)
+    : [];
+}
+
+function testLines(event: Event): string[] {
+  const lines: string[] = [];
+  const flaky = testList(event.flakyTests);
+  if (event.ok === true && Array.isArray(event.retriedTests)) {
+    const first = testList(event.retriedTests);
+    const more = event.retriedTestsMore === true ? " ほか" : "";
+    lines.push(
+      first.length
+        ? quote(`最初の検査で落ちたテスト（帳簿に記録）: ${first.join("、")}${more}`)
+        : "[casm hub] 最初の検査で落ちたテストは出力から特定できなかった。",
+    );
+  }
+  if (flaky.length) {
+    lines.push(quote(`揺れているテスト（別の検査でも落ちた）: ${flaky.join("、")}`));
+    lines.push(
+      event.ok === true
+        ? "[casm hub] 自動取り込みは続く。人に渡すときは揺れているテストを伝え、直すなら別スレッドを起票する。"
+        : "[casm hub] 落ちたテストには、やり直しで通った検査でも落ちたものがある。変更と無関係と見るなら verify.retry を検討する。",
+    );
+  }
+  return lines;
+}
+
 const STALL_LABELS: Record<string, string> = {
   gate: "納品が同じ理由で止まり続けています",
   withdrawn: "承認待ちの版が取り込みで繰り返し引っ込んでいます",
@@ -290,8 +335,12 @@ export function eventBody(
   if (event.kind === "preview.finished") {
     const result = event.ok ? "成功。添付画像を確認してください" : "失敗または見送り";
     return {
-      text: head + " [casm hub] 作業途中の画面検査 " + result +
-        "\n" + quote(String(event.commit ?? "") + "\n" + String(event.reason ?? "")),
+      text:
+        head +
+        " [casm hub] 作業途中の画面検査 " +
+        result +
+        "\n" +
+        quote(String(event.commit ?? "") + "\n" + String(event.reason ?? "")),
       tainted: false,
     };
   }
@@ -541,11 +590,19 @@ export function eventBody(
     const lines = [
       `${head} [casm hub] ${name} の確認（${command}）: ${event.ok === true ? "通過" : `失敗（exit ${String(event.exitCode)}${event.reason ? `、${String(event.reason)}` : ""}）`}`,
     ];
+    const retry = typeof event.retry === "number" ? retryLine(all, event.retry) : null;
+    if (retry) lines.push(quote(retry));
+    if (retry && event.ok !== true)
+      lines.push(
+        "[casm hub] 同じコミットのやり直しは使い切った。出力の要点を添えて thread.send で担当に直しを頼む。",
+      );
+    lines.push(...testLines(event));
     if (typeof event.screenshot === "string") lines.push("棚の画像: " + event.screenshot);
     if (event.ok !== true && typeof event.tail === "string" && event.tail !== "")
       lines.push(quote(`出力の末尾:\n${clip(event.tail.slice(-1500), 1500)}`));
     // The output is the thread's code running, so it is data like the thread's own words.
-    return { text: lines.join("\n"), tainted: about?.tainted === true };
+    const retryTainted = all.some((e) => e.seq === event.retry && e.tainted === true);
+    return { text: lines.join("\n"), tainted: about?.tainted === true || retryTainted };
   }
   if (event.kind === "protocol.rejected" && event.action === "thread.close")
     return {
