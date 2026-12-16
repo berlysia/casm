@@ -200,7 +200,9 @@ test("the coordinator leaves Git operations to the hub for conflicts it expanded
 });
 
 test("project threads get the appendix on start and resume", async () => {
-  const box = projectBox();
+  // wait() returns once the worker saved its record, which is before it drops the session lock;
+  // projectBox turns the resume's wait for that lock off, so this test turns it back on.
+  const box = projectBox({ CASM_LOCK_SETTLE_MS: "2000" });
   try {
     box.setResult("ok");
     const created = await newThread(box.dir, box.env, {
