@@ -9,7 +9,7 @@ import { describePlan } from "./types.ts";
 
 import { AGENT_HINTS, localAgentName } from "../envelope.ts";
 import { failure } from "../state.ts";
-import { cardsOf, deriveThread, visible } from "./derive.ts";
+import { cardsOf, deriveThread, takesText, visible } from "./derive.ts";
 import type { Card } from "./derive.ts";
 import { textProblem } from "./protocol.ts";
 import { relayEvent } from "./relay.ts";
@@ -40,8 +40,8 @@ export function vouchedBySession(env: NodeJS.ProcessEnv): boolean {
 function agentFrom(env: NodeJS.ProcessEnv): string {
   return agentMarked(env) ? localAgentName(env) : "no-terminal";
 }
-function requireHuman(env: NodeJS.ProcessEnv, tty: Tty, what: string): void {
-  if (!isHuman(env, tty))
+function requireHuman(env: NodeJS.ProcessEnv, tty: Tty, what: string, bodyOnStdin = false): void {
+  if (!isHuman(env, tty, bodyOnStdin))
     throw failure(
       13,
       `${what} needs the person at a terminal (agent sessions cannot do this) — 自分の端末で casm を直接実行するか、Web の窓（casm web、passkey で本人確認）から操作する`,
@@ -64,56 +64,93 @@ export type Proof = { assurance: "tty" | "passkey" | "tailnet"; [key: string]: u
 // Runs inside the ledger lock, after the card checks and before the append; throws to refuse.
 export type CardCheck = (card: Card) => void;
 
+export type AnswerResult = {
+  card: string;
+  option: number | null;
+  label: string | null;
+  text?: string;
+};
+// `text`: the person's own words, alone (choice null) or beside an option.
 export function answer(
   dir: string,
   project: string,
   cardId: string,
-  choice: string,
+  choice: string | null,
   env: NodeJS.ProcessEnv,
   tty: Tty,
-): { card: string; option: number; label: string } {
+  text: string | null = null,
+  bodyOnStdin = false,
+): AnswerResult {
   requireActiveProject(dir, project);
-  parseAnswer(cardId, choice);
-  requireHuman(env, tty, "answer");
-  return recordAnswer(dir, project, cardId, choice, { assurance: "tty" });
+  parseAnswer(cardId, choice, text);
+  requireHuman(env, tty, "answer", bodyOnStdin);
+  return recordAnswer(dir, project, cardId, choice, { assurance: "tty" }, undefined, text);
 }
-function parseAnswer(cardId: string, choice: string): { seq: number; option: number } {
+export function parseAnswer(
+  cardId: string,
+  choice: string | null,
+  text: string | null = null,
+): { seq: number; option: number | null; text: string | null } {
   const seq = checkCard(cardId);
-  if (!/^[1-9]$/.test(choice))
+  if (choice === null && text === null)
+    throw failure(
+      2,
+      "Answer with an option number or your own words — 選択肢の番号か、-- の後ろに文を書いて答える",
+    );
+  if (choice !== null && !/^[1-9]$/.test(choice))
     throw failure(
       2,
       `Option must be a number from 1 (got ${JSON.stringify(choice)}) — 選択肢の番号（1〜9）で答える。選択肢は受信箱（casm inbox <project>）で確かめる`,
     );
-  return { seq, option: Number(choice) };
+  return {
+    seq,
+    option: choice === null ? null : Number(choice),
+    text: text === null ? null : checkAnswerText(text),
+  };
+}
+// The person's own words on a card are a message of theirs: the same length and characters.
+export function checkAnswerText(text: string): string {
+  if (text.trim() === "")
+    throw failure(2, "The answer text is blank — 答えの文を書くか、番号だけで答える");
+  return checkMessage(text);
 }
 export function recordAnswer(
   dir: string,
   project: string,
   cardId: string,
-  choice: string,
+  choice: string | null,
   proof: Proof,
   check?: CardCheck,
-): { card: string; option: number; label: string } {
-  const { seq, option } = parseAnswer(cardId, choice);
-  let label = "";
+  words: string | null = null,
+): AnswerResult {
+  const { seq, option, text } = parseAnswer(cardId, choice, words);
+  let label: string | null = null;
   appendEvents(dir, project, (events) => {
     const card = findCard(events, cardId, seq);
-    if (option > card.options.length)
+    if (option !== null && option > card.options.length)
       throw failure(
         2,
         `Option out of range: ${option} — ${cardId} の選択肢は 1〜${card.options.length}`,
       );
+    if (text !== null && !takesText(card))
+      throw failure(2, `${cardId} takes an option number only — hub の確認カードは番号で答える`);
     check?.(card);
-    label = card.options[option - 1]!.label;
+    label = option === null ? null : card.options[option - 1]!.label;
     const { state } = deriveThread(events, card.thread, recordLookup(dir));
-    return answerEvents(card, option, proof, state === "done" || state === "failed");
+    return answerEvents(card, option, proof, state === "done" || state === "failed", text);
   });
-  return { card: cardId, option, label };
+  return { card: cardId, option, label, ...(text !== null && { text }) };
 }
 // The answer, and for a thread's card the coordinator's own notice of it. `relay` on the answer
 // records which notice is due, so the hub can restore one that was cut off (missingRelays).
 // `ended`: the thread cannot take the answer.
-export function answerEvents(card: Card, option: number, proof: Proof, ended: boolean): NewEvent[] {
+export function answerEvents(
+  card: Card,
+  option: number | null,
+  proof: Proof,
+  ended: boolean,
+  text: string | null = null,
+): NewEvent[] {
   return [
     {
       ...proof,
@@ -121,8 +158,8 @@ export function answerEvents(card: Card, option: number, proof: Proof, ended: bo
       origin: "human",
       thread: card.thread,
       card: card.card,
-      option,
-      label: card.options[option - 1]!.label,
+      ...(option !== null && { option, label: card.options[option - 1]!.label }),
+      ...(text !== null && { text }),
       cardSha256: card.cardSha256,
       ...(card.thread !== COORD && { relay: ended ? "direct" : "along" }),
     },
@@ -146,7 +183,7 @@ export function findCard(events: Event[], cardId: string, seq = checkCard(cardId
   if (card.withdrawn !== null)
     throw failure(
       2,
-      `Card withdrawn: ${cardId} — ${card.thread === COORD ? "調整役" : "スレッド"}が答えを待たずに先へ進んだので答えなくてよい`,
+      `Card withdrawn: ${cardId} — ${card.thread === COORD ? "調整役" : "スレッド"}が答えを待たずに取り下げたので答えなくてよい`,
     );
   if (card.origin === "hub" && closedOrFailed(events, card.thread))
     throw failure(

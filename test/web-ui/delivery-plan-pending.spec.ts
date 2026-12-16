@@ -19,8 +19,6 @@ import {
 } from "./shot-fixture.ts";
 
 test.use({
-  browserName: "firefox",
-  launchOptions: process.env.FIREFOX_BIN ? { executablePath: process.env.FIREFOX_BIN } : {},
   colorScheme: "light",
 });
 
@@ -219,10 +217,13 @@ test("inbox automation controls the card and thread even before policy and decis
   setState({ ...review, automation: { state: "waiting" } });
   await page.goto(workspace);
   await closeTab.click();
-  for (const area of [card, pane]) {
-    await expect(area).toContainText("自動統合は有効・取り込み待ち");
-    await expectBusy(button(area, "自動取り込み待ち…"));
-  }
+  await expect(pane).toContainText("自動統合は有効・取り込み待ち");
+  await expectBusy(button(pane, "自動取り込み待ち…"));
+  // The hub takes it in by itself, so the coordinator's card shrinks to one line without buttons.
+  await expect(card).toContainText("自動統合は有効・取り込み待ち");
+  await expect(card).toHaveClass(/delivery-auto/);
+  await expect(card.getByRole("button", { name: /自動取り込み待ち|納品案/ })).toHaveCount(0);
+  expect((await card.boundingBox())!.height).toBeLessThanOrEqual(48);
   const reason = "保護パスに変更があります";
   for (const [state, label] of [
     ["running", "自動統合中"],
@@ -237,7 +238,9 @@ test("inbox automation controls the card and thread even before policy and decis
     await changed(page);
     for (const area of [card, pane]) {
       await expect(area).toContainText(label);
-      if (state === "running") await expectBusy(button(area, "統合中…"));
+      if (state === "running" && area === card)
+        await expect(card.getByRole("button", { name: /統合中…|納品案/ })).toHaveCount(0);
+      else if (state === "running") await expectBusy(button(area, "統合中…"));
       else await expect(button(area, confirm)).toBeEnabled();
       if (state === "excluded") await expect(area).toContainText(reason);
       else await expect(area).not.toContainText(reason);
@@ -416,7 +419,10 @@ test("verification survives polling and a failed preview can be retried and refr
     await expectBusy(button(pane, checking));
     setState(updating);
     failed.resolve();
-    await expect(page.getByText(/納品案を表示できません.*準備に失敗しました/)).toBeVisible();
+    // Beside the button, not a toast; the server's words stay behind 詳細.
+    const problem = pane.locator(".plan-problem");
+    await expect(problem).toContainText("納品案を表示できません");
+    await expect(problem.locator("details")).toContainText("納品案の準備に失敗しました");
     await expectBusy(button(pane, "統合中…"));
     await expectBusy(button(card, "統合中…"));
     setState(review);

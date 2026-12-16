@@ -21,6 +21,7 @@ test("a thread switch selects the new row while keeping the old conversation vis
   const release = await holdThread(page, review);
   await page.goto(`/#/p/demo/t/${questions}`);
   const pane = page.getByRole("region", { name: "スレッドの会話" });
+  const composer = pane.getByRole("textbox", { name: "スレッドへの発言", exact: true });
   const oldHeading = pane.getByRole("heading", { name: "配色の相談" });
   const nextRow = page.getByRole("link", { name: /配色の変更/ });
   try {
@@ -31,14 +32,14 @@ test("a thread switch selects the new row while keeping the old conversation vis
     await expect(pane).toHaveAttribute("aria-busy", "true");
     await expect(oldHeading).toBeVisible();
     await expect(pane.getByText("見出しの色は？", { exact: true })).toBeVisible();
-    await expect(pane.getByRole("textbox")).toBeDisabled();
+    await expect(composer).toBeDisabled();
     await expect(pane.getByRole("button", { name: "スレッドに送る" })).toBeDisabled();
     await expect(pane.getByRole("button", { name: "1. 青（推奨）" })).toBeDisabled();
   } finally {
     release();
   }
   await expect(pane.getByRole("heading", { name: "配色の変更" })).toBeVisible();
-  await expect(pane.getByRole("textbox")).toBeEnabled();
+  await expect(composer).toBeEnabled();
   await pane.getByRole("button", { name: "スレッドの選択を解除" }).click();
   await expect(page).toHaveURL(`${windowServer.origin}/#/p/demo`);
 });
@@ -49,7 +50,7 @@ test("following a thread hash disables the old thread's close actions until it l
   const release = await holdThread(page, questions);
   await page.goto(`/#/p/demo/t/${review}`);
   const pane = page.getByRole("region", { name: "スレッドの会話" });
-  const merge = pane.getByRole("button", { name: "納品案を確認" });
+  const merge = pane.getByRole("button", { name: "納品案を確認", exact: true });
   const close = pane.getByRole("button", { name: /^修正して採用（patched）/ });
   try {
     await pane.getByRole("tab", { name: "採否・終了", exact: true }).click();

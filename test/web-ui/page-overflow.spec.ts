@@ -1,3 +1,4 @@
+// CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { Event, ThreadView } from "../../src/project/types.ts";
 import {
@@ -13,14 +14,6 @@ import {
   thread,
   workspace,
 } from "./shot-fixture.ts";
-
-test.use({
-  browserName: process.env.CASM_TEST_CHROMIUM ? "chromium" : "firefox",
-  launchOptions:
-    !process.env.CASM_TEST_CHROMIUM && process.env.FIREFOX_BIN
-      ? { executablePath: process.env.FIREFOX_BIN }
-      : {},
-});
 
 const history = (id: string): Event[] =>
   Array.from({ length: 40 }, (_, i) =>

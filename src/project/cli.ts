@@ -64,6 +64,8 @@ import {
   setPolicy,
   setInstructions,
   setVerify,
+  setCi,
+  type CiConfig,
   readEvents,
 } from "./store.ts";
 import { checkSource, commonSources } from "./project-instructions.ts";
@@ -149,6 +151,8 @@ function positionals(parsed: Parsed, count: number, usage: string): string[] {
   return parsed.positionals;
 }
 
+const CI_USAGE =
+  "casm project ci <name> [--off | --default | [--branch <b>] [--workflow <w>] [--interval <min>]]";
 export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--coordinator-model <m>] [--coordinator-effort <e>] [--agents <a,b,...>]
   project list [--all|--archived] [--json]
   project archive|unarchive <name>
@@ -158,6 +162,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--delivery auto|manual] [--route pr|direct]
   project verify <name> [--off | [--timeout <sec>] [--screenshot [--preview]] -- <command> [args...]]   (person only; the hub runs it on each review_ready branch)
   project instructions <name> [--off | -- <https-url|absolute-path>...]   (person only; read again on every turn)
+  ${CI_USAGE.slice("casm ".length)}   (changes: person only; the hub tells the coordinator when GitHub CI turns red)
   thread hold <project> <thread> [--off] [--reason <t>]
   thread new <project> <agent> [--hold [--hold-reason <t>]] [--title <t>] [--after <thread>]... [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
   thread reroute <project> <thread> <seq[,seq...]> [--now]
@@ -179,7 +184,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   web status [--json] | web restart   (restart: person only)
   hub run [--project <p>] [--once] [--max-concurrent <n>] [--max-human <n>] [--max-coordinators <n>]
   hub status [--json] | hub restart   (restart: person only)
-  upgrade [--no-pull]   (person only; pull, install, build, then restart a running web and hub on the new code)
+  upgrade [--no-pull | --rollback]   (person only; pull, install, build, then restart a running web and hub on the new code)
   coordinator renew <project>   (person only)
   coordinator set <project> --agent claude|codex|agy [--model <m>] [--effort <e>]   (person only)
   memory read <project> [<topic>]
@@ -214,6 +219,7 @@ ${START}
   casm project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--delivery auto|manual] [--route pr|direct] （変更は本人のみ）
   casm project verify <name> [--off | [--timeout <sec>] [--screenshot [--preview]] -- <command> [args...]]   （本人のみ）
   casm project instructions <name> [--off | -- <https の URL|絶対パス>...]   （本人のみ）
+  ${CI_USAGE}   （変更は本人のみ）
 
   <name> は小文字英数字とハイフンで 1〜40 文字（先頭は英数字）。
   --coordinator は調整役のエージェント（既定 claude）、--agents はスレッドに使ってよい
@@ -235,6 +241,12 @@ ${START}
   instructions は、このプロジェクトの調整役とスレッドが毎ターン読み直す指示の読み元。
   ~/.config/casm/project-instructions.txt（1 行 1 つ）の共通の読み元の後に足す。
 
+  ci は、hub が GitHub の CI の結果を読み、赤になったとき・緑に戻ったとき・読めなくなったときに
+  調整役へ知らせる設定。origin が github.com なら既定で有効で、origin/HEAD の枝の各 workflow の
+  最新の完了した実行を 30 分ごとに見る。読むのは hub の gh（PR の納品と同じ資格情報）。
+  --branch で見る枝、--workflow で workflow（ファイル名か名前）、--interval で間隔（分、5 以上）を
+  変える。--off で止め、--default で既定に戻す。オプションなしなら現在の設定を表示する。
+
 例:
   casm project init my-app --cwd ~/src/my-app
   casm project policy my-app --turns 20
@@ -248,7 +260,7 @@ ${START}
   casm inbox <project>               受信箱（質問カードと各スレッドの様子）を一度表示
   casm watch <project>               受信箱を表示し続け、その場でカードに答える
   casm follow <project>              返信・カード・スレッドの報告が届くたびに JSON を 1 行出す（頼んだエージェント向け）
-  casm answer <project> <card> <n>   カードに番号で答える（本人のみ）
+  casm answer <project> <card> <n>   カードに番号で答える（-- の後ろに文を添えても、文だけで答えてもよい。本人のみ）
   casm thread list|read|send|new|close ...   スレッドを見る・話す・作る・閉じる
   casm hub run [--project <p>]       調整役とスレッドを動かす常駐プロセス
   casm coordinator renew <project>   調整役のセッションを新しくする（本人のみ）
@@ -305,18 +317,24 @@ ${START}
   casm say my-app -- "ログイン画面のバグを直して、テストも足して"
   cat request.md | casm say my-app -- -
 `,
-  answer: `casm answer — 質問カードに番号で答える（本人のみ）
+  answer: `casm answer — 質問カードに番号か文で答える（本人のみ）
 
 使い方:
   casm answer <project> <card> <number>
+  casm answer <project> <card> [<number>] -- <text|->
 
   <card> は c- と数字（例: c-12）、<number> は選択肢の番号（1 から）。
+  合う選択肢がなければ、番号を省いて -- の後ろに文を書く。番号と文を両方書くと、文は番号への補足になる。
+  文のある答えは、推奨どおりの番号でも必ず担当に届く。文は 1〜8000 字（-- - なら標準入力から読む）。
+  hub の確認カード（スレッドの起動の可否など）は番号だけで答える。
   開いているカードと選択肢は casm inbox <project> で確かめる。
   自分の端末から直接実行する。エージェントのセッションからは拒まれる（exit 13）。
 
 例:
   casm inbox my-app
   casm answer my-app c-12 1
+  casm answer my-app c-12 2 -- "ただしテストは後回しでよい"
+  casm answer my-app c-12 -- "どちらでもなく、まず原因を調べてほしい"
 `,
   feedback: `casm feedback — 手元に記録した casm 自体の問題を端末で確認する（人専用）
 
@@ -377,10 +395,10 @@ ${START}
   upgrade: `casm upgrade — casm を更新し、動いている web と hub を新しいコードで再起動する（本人のみ）
 
 使い方:
-  casm upgrade [--no-pull]
+  casm upgrade [--no-pull | --rollback]
 
   casm を動かしている clone で次を順に実行する。途中で失敗したらそこで止まり、再起動はしない。
-    1. git pull --ff-only（--no-pull で省く。chezmoi apply が clone を更新した後など）
+    1. 変更のない main で origin/main を取得し、早送りする（更新済みなら --no-pull で省く）
     2. pnpm install --frozen-lockfile
     3. pnpm run build:web
     4. 動いている web と hub のうち、古いコードで動いているものを再起動する
@@ -389,7 +407,9 @@ ${START}
   hub を再起動しても動いているターンは切れない（エージェントは hub と別に動き、hub は起こしかけの
   ターンを渡し終えてから止まる）。
   結果は標準出力に JSON で出す（web・hub それぞれ restarted / current / stopped / failed）。
-  再起動に失敗したものがあると終了コード 4。
+  再起動後に稼働とコードの一致を確認する。失敗したものがあると終了コード 4。
+  --rollback は保存した直前の版に戻し、同じビルドと再起動を行う。
+  作業中の変更がある場合や帳簿の互換性を確認できない場合は復旧を中止する。
 
 例:
   casm upgrade
@@ -646,6 +666,50 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       json({ project: name, verify: next.verify });
       return 0;
     }
+    if (sub === "ci") {
+      const parsed = parse(
+        rest,
+        ["--branch", "--workflow", "--interval"],
+        ["--off", "--default"],
+      );
+      const [name] = positionals(parsed, 1, CI_USAGE);
+      const dir = ensureState();
+      const branch = value(parsed, "--branch");
+      const workflow = value(parsed, "--workflow");
+      const interval = value(parsed, "--interval");
+      const off = parsed.flags.has("--off");
+      const reset = parsed.flags.has("--default");
+      const options = branch !== undefined || workflow !== undefined || interval !== undefined;
+      if ((off || reset) && (options || (off && reset)))
+        throw failure(2, "--off and --default take no other options");
+      if (!off && !reset && !options) {
+        json({ project: name, ci: readConfig(dir, name!).ci ?? null });
+        return 0;
+      }
+      requireHuman(process.env, tty(), "project ci");
+      const minutes = interval === undefined ? undefined : Number(interval);
+      if (minutes !== undefined && !(Number.isInteger(minutes) && minutes >= 5))
+        throw failure(2, "--interval takes whole minutes, 5 or more, e.g. --interval 30");
+      // Options given change only themselves; turning on again drops --off.
+      const kept: CiConfig = { ...readConfig(dir, name!).ci };
+      delete kept.off;
+      const next = setCi(
+        dir,
+        name!,
+        reset
+          ? undefined
+          : off
+            ? { off: true }
+            : {
+                ...kept,
+                ...(branch === undefined ? {} : { branch }),
+                ...(workflow === undefined ? {} : { workflow }),
+                ...(minutes === undefined ? {} : { intervalSec: minutes * 60 }),
+              },
+      );
+      json({ project: name, ci: next.ci ?? null });
+      return 0;
+    }
     if (sub === "archive" || sub === "unarchive" || sub === "delete") {
       const parsed = parse(rest, [], sub === "delete" ? ["--yes"] : []);
       const [name] = positionals(parsed, 1, `casm project ${sub} <name>`);
@@ -665,7 +729,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     if (sub !== "init" && sub !== "propose")
       throw failure(
         2,
-        `usage: casm project init|list|archive|unarchive|delete|propose|verify ... (unknown subcommand: ${sub})`,
+        `usage: casm project init|list|archive|unarchive|delete|propose|verify|ci ... (unknown subcommand: ${sub})`,
       );
     const parsed = parse(
       rest,
@@ -946,10 +1010,30 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
   },
   answer: async (args) => {
     if (wantsHelp(args)) return help("answer");
-    const parsed = parse(args, [], []);
-    const [project, card, option] = positionals(parsed, 3, "casm answer <project> <card> <number>");
+    const usage = "casm answer <project> <card> [<number>] [-- <text|->]";
+    const parsed = parse(
+      args,
+      [],
+      [],
+      args.includes("--"),
+      'casm answer my-app c-12 -- "A 案で、ただし B は残す"',
+    );
+    // The number may be left out only when the person answers in their own words.
+    const words = parsed.positionals.length === 2 && parsed.text !== null;
+    const [project, card, option] = positionals(parsed, words ? 2 : 3, usage);
     checkName(project!);
-    json(answer(ensureState(), project!, card!, option!, process.env, tty()));
+    json(
+      answer(
+        ensureState(),
+        project!,
+        card!,
+        option ?? null,
+        process.env,
+        tty(),
+        parsed.text,
+        parsed.stdinBody,
+      ),
+    );
     return 0;
   },
   feedback: async (args) => {
@@ -1110,10 +1194,16 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
   },
   upgrade: async (args) => {
     if (wantsHelp(args)) return help("upgrade");
-    const parsed = parse(args, [], ["--no-pull"]);
-    positionals(parsed, 0, "casm upgrade [--no-pull]");
+    const parsed = parse(args, [], ["--no-pull", "--rollback"]);
+    positionals(parsed, 0, "casm upgrade [--no-pull | --rollback]");
     requireHuman(process.env, tty(), "upgrade");
-    const result = await upgrade(ensureState(), { pull: !parsed.flags.has("--no-pull") });
+    const rollback = parsed.flags.has("--rollback");
+    if (rollback && parsed.flags.has("--no-pull"))
+      throw failure(2, "--rollback と --no-pull は併用できません");
+    const result = await upgrade(ensureState(), {
+      pull: !rollback && !parsed.flags.has("--no-pull"),
+      rollback,
+    });
     json(result);
     return result.web.state === "failed" || result.hub.state === "failed" ? 4 : 0;
   },

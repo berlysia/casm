@@ -6,14 +6,30 @@ import { spawn, spawnSync } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { approvedDelivery } from "./delivery-state.ts";
+import { destinationOf, worktreeCandidate } from "./delivery-order.ts";
+import { approvedDelivery, pendingApprovals } from "./delivery-state.ts";
+import {
+  hostCheckGate,
+  hostCheckKey,
+  hostCheckStarted,
+  withdrawHostCheck,
+  withHostCheckLock,
+} from "./host-check.ts";
 import { FILE_BYTES, putVerifyScreenshot, rasterMime } from "./files.ts";
 import { git } from "./git.ts";
 import { threadView } from "./thread.ts";
 import { cliPath } from "../proc.ts";
 import { errorMessage, processMatches, processStart, readRecord } from "../state.ts";
 import { reviewReport, type ThreadView } from "./derive.ts";
-import { autoAuthorized, appendEvents, COORD, readConfig, readEvents, validVerify } from "./store.ts";
+import { withSeen } from "./taint-basis.ts";
+import {
+  autoAuthorized,
+  appendEvents,
+  COORD,
+  readConfig,
+  readEvents,
+  validVerify,
+} from "./store.ts";
 import type { Event, NewEvent, ProjectConfig, VerifyConfig } from "./store.ts";
 import type { DeliveryPlan, VerifyView } from "./types.ts";
 
@@ -100,12 +116,144 @@ export function verifyOf(events: Event[], thread: string): VerifyView | null {
   };
 }
 
+// A coordinator's request to check the same commit again, not yet taken by a started check.
+export function pendingRetry(
+  events: Event[],
+  thread: string,
+  commit: string,
+  commandKey: string,
+): Event | null {
+  const retry = events.findLast((e) => e.kind === "verify.retry" && e.about === thread);
+  if (!retry || retry.commit !== commit || retry.commandKey !== commandKey) return null;
+  const taken = events.some(
+    (e) => e.kind === "verify.started" && e.about === thread && e.seq > retry.seq,
+  );
+  return taken ? null : retry;
+}
+
+// A retry is asked after the report, so the thread may already wait for the coordinator
+// (blocked) instead of sitting at review_ready. A running or finished thread is never checked.
+export function retryAsked(view: ThreadView, events: Event[]): boolean {
+  if (view.thread === COORD || ["working", "waiting", "done", "failed"].includes(view.state))
+    return false;
+  const retry = events.findLast((e) => e.kind === "verify.retry" && e.about === view.thread);
+  return (
+    retry !== undefined &&
+    !events.some((e) => e.kind === "verify.started" && e.about === view.thread && e.seq > retry.seq)
+  );
+}
+
+// A report whose only issue was the failed check it rests on (no rejected line, conflict or
+// missing image beside it), answered by a retry of that very failure, asked after the report,
+// that then passed on the current head. Delivery preparation need not wait for the thread to
+// report again: the branch is the same and the check now passes. Any other issue waits for
+// the coordinator.
+export function retryCleared(events: Event[], view: ThreadView, report: Event): boolean {
+  const check = verifyOf(events, view.thread);
+  if (check?.state !== "passed" || check.commit !== view.delivery?.head) return false;
+  const finished = events.find((e) => e.seq === check.seq);
+  const retry =
+    typeof finished?.retry === "number"
+      ? events.find((e) => e.seq === finished.retry && e.kind === "verify.retry")
+      : undefined;
+  return (
+    report.verifyOnly === true &&
+    retry !== undefined &&
+    retry.seq > report.seq &&
+    retry.failed === report.verifySeq
+  );
+}
+
+// Whether the coordinator may ask for one more check of head. Only a finished failure of the
+// latest review check, on the thread's current head and the current command, once per commit
+// and command. A check that needs the person's approval (external material) is never retried.
+export function retryProblem(
+  events: Event[],
+  view: ThreadView,
+  head: string,
+  worktreeHead: string | null,
+  config: ProjectConfig,
+): string | { failed: Event; commandKey: string } {
+  const verify = verifyConfig(config);
+  if (!verify) return "verify not configured";
+  if (["working", "waiting", "done", "failed"].includes(view.state)) return "thread busy";
+  if (worktreeHead === null || worktreeHead !== head) return "stale verify head";
+  if (needsVerifyApproval(view, config, events)) return "verify needs approval";
+  const check = verifyOf(events, view.thread);
+  if (check?.state === "running" || verifyWaitOf(events, view.thread)) return "verify running";
+  const started = events.findLast((e) => e.kind === "verify.started" && e.about === view.thread);
+  const commandKey = verifyKey(verify);
+  if (
+    check?.state !== "failed" ||
+    !started ||
+    check.commit !== head ||
+    started.commandKey !== commandKey ||
+    started.approval !== undefined
+  )
+    return "no failed verify for head";
+  if (
+    events.some(
+      (e) =>
+        e.kind === "verify.retry" &&
+        e.about === view.thread &&
+        e.commit === head &&
+        e.commandKey === commandKey,
+    )
+  )
+    return "verify retry used";
+  const failed = events.find((e) => e.kind === "verify.finished" && e.started === started.seq)!;
+  return { failed, commandKey };
+}
+
 function headOf(path: string): string | null {
   const result = spawnSync("git", ["-C", path, "rev-parse", "HEAD"], { encoding: "utf8" });
   const head = result.status === 0 ? result.stdout.trim() : "";
   return /^[0-9a-f]{40,64}$/.test(head) ? head : null;
 }
 
+// The thread's latest wait for the host check slot, until a check starts or is skipped.
+export function verifyWaitOf(events: Event[], thread: string): Event | null {
+  const waiting = events.findLast((e) => e.kind === "verify.waiting" && e.about === thread);
+  if (!waiting) return null;
+  const later = events.some(
+    (e) =>
+      e.seq > waiting.seq &&
+      e.about === thread &&
+      (e.kind === "verify.started" || e.kind === "verify.skipped"),
+  );
+  return later ? null : waiting;
+}
+
+// The review check the coordinator moved to the front of the host queue: the project's latest
+// verify.prioritize, until that thread's next check starts or is skipped, or the thread closes.
+// A later one replaces it, so a project has at most one.
+export function verifyPriorityOf(events: Event[]): Event | null {
+  const latest = events.findLast((e) => e.kind === "verify.prioritize");
+  if (!latest) return null;
+  const thread = latest.thread;
+  const ended = events.some(
+    (e) =>
+      e.seq > latest.seq &&
+      ((e.about === thread && (e.kind === "verify.started" || e.kind === "verify.skipped")) ||
+        (e.thread === thread && (e.kind === "thread.closed" || e.kind === "thread.failed"))),
+  );
+  return ended ? null : latest;
+}
+
+// Where a check stands in the host queue, from the ledger: when its open wait began and whether
+// the coordinator moved it to the front. A thread that went back to work, hit a conflict or
+// took in main keeps its wait open, so it takes its place back when it asks again.
+function verifyPlace(events: Event[], thread: string, approval: number | undefined) {
+  const prior = verifyWaitOf(events, thread);
+  const first = approval === undefined ? verifyPriorityOf(events) : null;
+  return {
+    ...(prior && prior.approval === approval && { since: Date.parse(prior.at) }),
+    ...(first?.thread === thread && { first: Date.parse(first.at) }),
+  };
+}
+
+// Start the check when the host slot is free. Otherwise record once why it waits and let the
+// next sweep ask again. A lazy commit (the merge to verify) is built only once the slot is granted.
 function startVerify(
   dir: string,
   env: NodeJS.ProcessEnv,
@@ -113,32 +261,79 @@ function startVerify(
   thread: string,
   verify: VerifyConfig,
   cwd: string,
-  commit: string,
-  context: { approval: number; base?: string; tree?: string } | { holdForReview: boolean },
-) {
-  const child = spawn(process.execPath, [cliPath, "__verify", dir, project, thread], {
-    shell: false,
-    detached: true,
-    cwd,
-    env,
-    stdio: "ignore",
+  commit: string | (() => string),
+  context:
+    | { approval: number; base?: string; tree?: string }
+    | { holdForReview: boolean; retry?: number },
+): boolean {
+  const approval = "approval" in context ? context.approval : undefined;
+  const kind = approval === undefined ? "review" : "approved";
+  const key = hostCheckKey(dir, project, thread, kind);
+  return withHostCheckLock(dir, () => {
+    const place = verifyPlace(readEvents(dir, project), thread, approval);
+    const reason = hostCheckGate(dir, key, kind, Date.now(), place);
+    if (reason !== null) {
+      appendEvents(dir, project, (events) => {
+        const prior = verifyWaitOf(events, thread);
+        return prior && prior.approval === approval
+          ? []
+          : [
+              {
+                kind: "verify.waiting",
+                origin: "hub",
+                thread: COORD,
+                about: thread,
+                ...(approval !== undefined && { approval }),
+                reason,
+              },
+            ];
+      });
+      return false;
+    }
+    const target = typeof commit === "string" ? commit : commit();
+    const child = spawn(process.execPath, [cliPath, "__verify", dir, project, thread], {
+      shell: false,
+      detached: true,
+      cwd,
+      env,
+      stdio: "ignore",
+    });
+    child.on("error", () => {
+      // A child that never ran is closed as interrupted on the next sweep.
+    });
+    const pid = child.pid ?? null;
+    child.unref();
+    hostCheckStarted(key);
+    appendEvents(dir, project, () => [
+      {
+        kind: "verify.started",
+        origin: "hub",
+        thread: COORD,
+        about: thread,
+        commit: target,
+        command: verify.command.join(" "),
+        commandKey: verifyKey(verify),
+        ...context,
+        pid,
+        pidStart: pid === null ? null : processStart(pid),
+      },
+    ]);
+    return true;
   });
-  const pid = child.pid ?? null;
-  child.unref();
-  appendEvents(dir, project, () => [
-    {
-      kind: "verify.started",
-      origin: "hub",
-      thread: COORD,
-      about: thread,
-      commit,
-      command: verify.command.join(" "),
-      commandKey: verifyKey(verify),
-      ...context,
-      pid,
-      pidStart: pid === null ? null : processStart(pid),
-    },
-  ]);
+}
+
+// Use the same host slot and interrupted-child recovery as delivery checks.
+// Only the publication decision should notify the coordinator.
+export function startReleaseVerify(
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  project: string,
+  about: string,
+  verify: VerifyConfig,
+  repo: string,
+  commit: string,
+) {
+  startVerify(dir, env, project, about, verify, repo, commit, { holdForReview: true });
 }
 
 export function needsVerifyApproval(view: ThreadView, config: ProjectConfig, events: Event[]) {
@@ -180,11 +375,12 @@ export function approvedHeadVerify(
     if (!finished) return "running";
     return finished.ok ? "passed" : "承認した作業枝のホスト検査に失敗しました";
   }
-  if (verifyOf(events, thread)?.state !== "running")
-    startVerify(dir, env, project, thread, verify, plan.repo, plan.head, {
-      approval: approval.seq,
-    });
-  return "running";
+  if (verifyOf(events, thread)?.state === "running") return "running";
+  return startVerify(dir, env, project, thread, verify, plan.repo, plan.head, {
+    approval: approval.seq,
+  })
+    ? "running"
+    : "waiting";
 }
 
 // Check the merge tree in an isolated checkout. The durable receipt binds the command
@@ -207,9 +403,7 @@ export function integrationVerify(
   const view = threadView(dir, project, thread);
   if (
     needsVerifyApproval(view, config, events) &&
-    (approval.origin !== "human" ||
-      approval.auto ||
-      approvedKey(plan) !== verifyKey(verify))
+    (approval.origin !== "human" || approval.auto || approvedKey(plan) !== verifyKey(verify))
   )
     return "外の内容を読んだスレッドのため、統合結果をホストで検査できません";
   const started = events.findLast(
@@ -226,19 +420,20 @@ export function integrationVerify(
     if (!finished) return "running";
     return finished.ok ? "passed" : "納品先との統合結果が verify に失敗しました";
   }
-  if (verifyOf(events, thread)?.state !== "running") {
-    const commit = git(
+  if (verifyOf(events, thread)?.state === "running") return "running";
+  const commit = () =>
+    git(
       plan.repo,
       ["commit-tree", tree, "-p", base, "-p", plan.head, "-m", "Verify delivery " + thread],
       env,
     );
-    startVerify(dir, env, project, thread, verify, plan.repo, commit, {
-      approval: approval.seq,
-      base,
-      tree,
-    });
-  }
-  return "running";
+  return startVerify(dir, env, project, thread, verify, plan.repo, commit, {
+    approval: approval.seq,
+    base,
+    tree,
+  })
+    ? "running"
+    : "waiting";
 }
 
 // Hub step: start the check for each review_ready worktree thread whose branch head has not been
@@ -266,6 +461,7 @@ export function startVerifies(
   // Release reports waiting on a dead child even if checks were disabled meanwhile.
   if (verify === null) return;
   const command = verify.command.join(" ");
+  const candidate = worktreeCandidate(events, env);
   for (const view of list) {
     if (
       view.thread === COORD ||
@@ -276,7 +472,7 @@ export function startVerifies(
     const updated =
       events.findLast((e) => e.thread === view.thread && e.kind === "delivery.progress")?.stage ===
       "review";
-    if (view.state !== "review_ready" && !updated) continue;
+    if (view.state !== "review_ready" && !updated && !retryAsked(view, events)) continue;
     if (view.delivery?.stage === "conflict") continue;
     let worktree;
     try {
@@ -301,14 +497,20 @@ export function startVerifies(
         (e.kind === "verify.started" || e.kind === "verify.skipped") && e.about === view.thread,
     );
     const commandKey = verifyKey(verify);
+    // Checked once per commit and command, unless the coordinator asked for one more run.
+    const retry = outside ? null : pendingRetry(latest, view.thread, commit, commandKey);
     if (
       last?.commit === commit &&
       last.commandKey === commandKey &&
-      (outside || last.kind !== "verify.skipped")
+      (outside || last.kind !== "verify.skipped") &&
+      !retry
     )
       continue;
     if (verifyOf(latest, view.thread)?.state === "running") continue;
+    if (!retry && view.state !== "review_ready" && !updated) continue;
+    // The report already reached the coordinator: hand the retried result to it directly.
     const holdForReview =
+      !retry &&
       view.state === "review_ready" &&
       !approval &&
       !view.delivery?.syncedHeads &&
@@ -324,18 +526,40 @@ export function startVerifies(
           commit,
           command,
           commandKey,
-          reason: "外部資料を参照したため、納品案の承認後にホストで検査します",
+          reason: withSeen("外部資料を参照したため、納品案の承認後にホストで検査します", view),
         },
       ]);
       continue;
     }
-    startVerify(dir, env, project, view.thread, verify, worktree.path, commit, { holdForReview });
+    if (!approval) {
+      const pending = pendingApprovals(latest);
+      const plan = pending.size > 0 && candidate(view, worktree);
+      if (
+        plan &&
+        [...pending.values()].some(
+          (other) => destinationOf(other.plan as DeliveryPlan) === destinationOf(plan),
+        )
+      ) {
+        withdrawHostCheck(hostCheckKey(dir, project, view.thread, "review"));
+        continue;
+      }
+    }
+    startVerify(dir, env, project, view.thread, verify, worktree.path, commit, {
+      holdForReview,
+      ...(retry && { retry: retry.seq }),
+    });
   }
 }
 
 function finishedEvent(
   started: Event,
-  result: { ok: boolean; exitCode: number | null; reason: string | null; tail?: string },
+  result: {
+    ok: boolean;
+    exitCode: number | null;
+    reason: string | null;
+    tail?: string;
+    movedTo?: string | null;
+  },
 ) {
   return {
     kind: "verify.finished",
@@ -344,11 +568,27 @@ function finishedEvent(
     about: started.about as string,
     started: started.seq,
     ...(started.holdForReview === true && { holdForReview: true }),
+    ...(typeof started.retry === "number" && { retry: started.retry }),
     ok: result.ok,
     exitCode: result.exitCode,
     ...(result.reason === null ? {} : { reason: result.reason }),
     ...(result.tail === undefined ? {} : { tail: result.tail }),
+    ...(result.movedTo === undefined ? {} : { movedTo: result.movedTo }),
   };
+}
+
+// The branch moved under the check, so the result says nothing about either commit.
+// The next sweep sees a head it has not checked and starts the check again.
+function movedReason(from: unknown, to: string | null): string {
+  const short = (commit: unknown) => (typeof commit === "string" ? commit.slice(0, 7) : "不明");
+  return `検査中に作業枝が進みました（開始 ${short(from)} → 終了 ${short(to)}）。最新の作業枝は改めて検査します`;
+}
+
+// A finished check whose branch moved while it ran: not a verdict on the commit.
+export function movedDuringCheck(events: Event[], started: number): boolean {
+  return events.some(
+    (e) => e.kind === "verify.finished" && e.started === started && e.movedTo !== undefined,
+  );
 }
 
 // The detached child: waits for its verify.started line, runs the command in the worktree (its
@@ -364,12 +604,13 @@ export async function runVerify(dir: string, project: string, thread: string): P
   if (started === undefined) return;
   let checkout: string | undefined;
   try {
-    if (started.approval !== undefined) {
+    if (started.approval !== undefined || releaseCheck(started)) {
       checkout = mkdtempSync(join(tmpdir(), "casm-verify-"));
       git(process.cwd(), ["clone", "--shared", "--no-checkout", "--", process.cwd(), checkout]);
       git(checkout, ["checkout", "--detach", String(started.commit)]);
     }
-    await checkCommit(dir, project, started, checkout ?? process.cwd());
+    const cwd = checkout ?? process.cwd();
+    await withSceneBase(started, process.cwd(), () => checkCommit(dir, project, started, cwd));
   } catch (error) {
     appendEvents(dir, project, () => [
       finishedEvent(started, { ok: false, exitCode: null, reason: errorMessage(error as Error) }),
@@ -379,28 +620,72 @@ export async function runVerify(dir: string, project: string, thread: string): P
   }
 }
 
+// The clone's own refs name the checked commit's branch as its default, so a picture of the
+// scenes the branch changed would find none. An approved check passes what to compare with: the
+// default branch's commit it was merged onto, if any, and the repository whose refs know the
+// default branch. A release check takes no picture and gets neither.
+export function sceneBaseEnv(started: Event, source: string): Record<string, string> {
+  if (started.approval === undefined) return {};
+  return {
+    CASM_VERIFY_REFS: source,
+    ...(typeof started.base === "string" && { CASM_VERIFY_BASE: started.base }),
+  };
+}
+
+// Set sceneBaseEnv for the command only while it runs, and put the earlier values back after,
+// even when the check throws, so nothing is left for a later check in the same process.
+export async function withSceneBase<T>(
+  started: Event,
+  source: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  const set = sceneBaseEnv(started, source);
+  const before = Object.keys(set).map((key) => [key, process.env[key]] as const);
+  Object.assign(process.env, set);
+  try {
+    return await run();
+  } finally {
+    for (const [key, value] of before)
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+  }
+}
+
+function releaseCheck(started: Event) {
+  return String(started.about).startsWith("release:");
+}
+
+function commandFor(config: ProjectConfig, started: Event) {
+  return releaseCheck(started) ? (config.release?.verify ?? null) : verifyConfig(config);
+}
+
 async function checkCommit(dir: string, project: string, started: Event, cwd: string) {
-  const verify = verifyConfig(readConfig(dir, project));
-  if (
-    verify === null ||
-    started.commandKey !== verifyKey(verify) ||
-    headOf(cwd) !== started.commit
-  ) {
+  const verify = commandFor(readConfig(dir, project), started);
+  const before = headOf(cwd);
+  if (verify === null || started.commandKey !== verifyKey(verify) || before !== started.commit) {
+    const moved = verify !== null && started.commandKey === verifyKey(verify);
     appendEvents(dir, project, () => [
       finishedEvent(started, {
         ok: false,
         exitCode: null,
-        reason: "verify の設定または対象コミットが変わりました",
+        reason: moved
+          ? movedReason(started.commit, before)
+          : "verify の設定または対象コミットが変わりました",
+        ...(moved && { movedTo: before }),
       }),
     ]);
     return;
   }
   const result = await runVerifyCommand(verify, cwd);
-  const passed = result.exitCode === 0 && !result.reason && headOf(cwd) === started.commit;
+  const after = headOf(cwd);
+  const moved = after !== started.commit;
+  const passed = result.exitCode === 0 && !result.reason && !moved;
   appendEvents(dir, project, (events) => {
     if (events.some((e) => e.kind === "verify.finished" && e.started === started.seq)) return [];
-    const current = verifyConfig(readConfig(dir, project));
-    let reason = result.reason;
+    const current = commandFor(readConfig(dir, project), started);
+    let reason = moved
+      ? movedReason(started.commit, after) + (result.reason ? `\n${result.reason}` : "")
+      : result.reason;
     const additions: NewEvent[] = [];
     if (passed && (!current || verifyKey(current) !== started.commandKey))
       reason = "verify の設定が変わりました";
@@ -411,6 +696,7 @@ async function checkCommit(dir: string, project: string, started: Event, cwd: st
       exitCode: result.exitCode,
       reason,
       tail: result.out.slice(-TAIL),
+      ...(moved && { movedTo: after }),
     });
     if (!additions.length) return [finished];
     return [...additions, { ...finished, screenshot: additions[0]!.path }];
@@ -487,7 +773,7 @@ export async function runVerifyCommand(verify: VerifyConfig, cwd: string, signal
 function singlePng(data: Buffer): boolean {
   if (data.length < 57 || !rasterMime("verify.png", data)) return false;
   let pixels = false;
-  for (let offset = 8; offset + 12 <= data.length; ) {
+  for (let offset = 8; offset + 12 <= data.length;) {
     const size = data.readUInt32BE(offset);
     const type = data.toString("latin1", offset + 4, offset + 8);
     if (offset === 8 && (type !== "IHDR" || size !== 13)) return false;

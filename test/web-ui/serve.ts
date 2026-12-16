@@ -40,6 +40,9 @@ execFileSync(
 );
 
 const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) });
+server.on("tlsClientError", (error) => {
+  console.error("Playwright localhost TLS handshake failed:", error.message);
+});
 server.listen(0, "127.0.0.1");
 await once(server, "listening");
 const { port } = server.address() as AddressInfo;

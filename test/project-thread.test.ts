@@ -6,6 +6,7 @@ import { allThreads, newThread } from "../src/project/thread.ts";
 import { wakeBody } from "../src/project/body.ts";
 import { cardsOf } from "../src/project/derive.ts";
 import { answer } from "../src/project/human.ts";
+import { projectAppendix } from "../src/project/instructions.ts";
 import { append, readEvents } from "../src/project/store.ts";
 import { start, wait } from "../src/run.ts";
 import { DEFAULT_INSTRUCTIONS } from "../src/profile.ts";
@@ -190,6 +191,14 @@ test("ingest failure keeps the lines", async () => {
   }
 });
 
+test("the coordinator leaves Git operations to the hub for conflicts it expanded", () => {
+  const role = projectAppendix({ name: "demo", thread: "coord", role: "coordinator" });
+  assert.match(
+    role,
+    /hub が展開した衝突については、担当に git merge・git add・コミットやその許可の ask を頼まない/,
+  );
+});
+
 test("project threads get the appendix on start and resume", async () => {
   const box = projectBox();
   try {
@@ -224,7 +233,17 @@ test("project threads get the appendix on start and resume", async () => {
     assert.match(agents, /review_ready に先立つ post と連携先への send.*インターフェース/);
     assert.match(agents, /完了や取り込みの連絡.*依頼文の範囲で追従/);
     assert.match(agents, /自分の変更を残したまま担当箇所を編集/);
+    assert.match(
+      agents,
+      /hub が既定の枝との衝突を展開したら.*統合コミットは hub に任せ.*ask で求めない/,
+    );
     assert.match(agents, /git rebase.*worker は実行しない.*ask/);
+    assert.match(
+      agents,
+      /hub が衝突を展開しておらず、調整役か人が既定の枝の取り込みを頼んだときに限り.*git merge --no-ff --no-commit で origin\/<既定の枝>（origin がなければ <既定の枝>）を取り込み.*ask なしで進めてよい/,
+    );
+    assert.match(agents, /共用の \.git への書き込みを含む.*fetch はせず、頼まれていないのに自分から取り込まない/);
+    assert.match(agents, /既定の枝やほかの枝への merge、push、PR、履歴の書き換え.*今までどおり確かめる/);
   } finally {
     box.cleanup();
   }

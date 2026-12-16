@@ -40,6 +40,7 @@ const reasons = {
   wake_retrying: "配達を再試行中",
   concurrency_full: "同時実行枠待ち",
   verify_running: "verify 実行中",
+  verify_waiting: "ほかの検査の終了待ち",
   pending_request: "スレッドの手配待ち",
   ready_soon: "次の巡回待ち",
 } satisfies Record<DiagnosticBlock["kind"], string>;
@@ -192,6 +193,7 @@ export function diagnosticFor(
     !!known?.display &&
     ((known.display.state === "awaiting_answer") !== (current.state === "awaiting_answer") ||
       known.display.answer !== current.answer ||
+      known.undelivered.total !== view.undelivered.length ||
       ((known.display.passiveWait || current.passiveWait || known.display.read || current.read) &&
         (known.display.state !== current.state || known.display.summary !== current.summary)) ||
       (known.display.state === "no_question") !== (current.state === "no_question") ||

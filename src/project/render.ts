@@ -3,7 +3,7 @@
 import { externalSender } from "./message-source.ts";
 import { FAILED_CLOSE_LABEL } from "./types.ts";
 import { sanitize } from "./protocol.ts";
-import { cardsOf, isOpen, visible } from "./derive.ts";
+import { cardsOf, isOpen, takesText, visible } from "./derive.ts";
 import type { Card, ThreadState, ThreadView } from "./derive.ts";
 import { overThreshold } from "./compact.ts";
 import { filesOf } from "./files.ts";
@@ -45,7 +45,11 @@ function openCardLines(view: ThreadView, project: string, closed = false): strin
     .filter(isOpen)
     .flatMap((card) => [
       ...cardBlock(card, closed),
-      ...(closed ? [] : [`      回答: casm answer ${project} ${card.card} <番号>`]),
+      ...(closed
+        ? []
+        : [
+            `      回答: casm answer ${project} ${card.card} <番号>${takesText(card) ? '（文で答えるなら -- "<文>"）' : ""}`,
+          ]),
     ]);
 }
 export function replies(events: Event[], count = 5): Event[] {
@@ -279,9 +283,17 @@ function eventSummary(event: Event): string {
     case "card.relayed":
       return `${field("about")} ${field("card")}`;
     case "card.answered":
-      return `${field("card")} ${field("option")}（${field("label")}）`;
+      return [
+        field("card"),
+        typeof event.option === "number" ? `${field("option")}（${field("label")}）` : "文で回答",
+        field("text") && `「${field("text")}」`,
+      ]
+        .filter(Boolean)
+        .join(" ");
     case "card.withdrawn":
       return `${field("card")} を取り下げ　${field("reason")}`;
+    case "card.reminded":
+      return `${field("card")} の状態を確認`;
     case "delivery.hold.refused":
       return "納品前確認の申請を拒否　" + field("reason");
     case "delivery.hold":
@@ -294,6 +306,8 @@ function eventSummary(event: Event): string {
       return "既定の枝への取り込みを開始";
     case "thread.reviewed":
       return ["調整役確認済み", field("head"), field("checks")].join("  ");
+    case "verify.prioritize":
+      return "調整役が検査を先頭に回した　" + field("reason");
     case "thread.handoff":
       return "引き継ぎ先　" + field("to");
     case "thread.closed":
@@ -308,6 +322,15 @@ function eventSummary(event: Event): string {
     }
     case "file.put":
       return field("path");
+    case "ledger.lookup":
+      return [
+        "帳簿を参照",
+        Array.isArray(event.lookupSeqs) ? event.lookupSeqs.map((n) => `#${n}`).join(" ") : "",
+        field("about"),
+        field("query"),
+      ]
+        .filter(Boolean)
+        .join("　");
     case "memory.proposed":
       return [field("topic"), field("op"), field("why"), field("text")].filter(Boolean).join("  ");
     case "memory.accepted":

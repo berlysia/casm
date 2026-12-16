@@ -1,5 +1,6 @@
-import type { Event, ThreadState, ThreadView } from "./types.ts";
+import type { DeliveryStatus, Event, ThreadState, ThreadView } from "./types.ts";
 import type { DiagnosticBlock, ThreadDisplay } from "./web/types.ts";
+import { pendingAnswerNotice, pendingPreview } from "./message-source.ts";
 
 export function holdSource(hold: { origin: Event["origin"]; from?: unknown }) {
   if (hold.origin === "human") return "本人が指定";
@@ -46,6 +47,12 @@ export const DELIVERY_STAGES = {
   legacy: ["要確認", "過去の採用結果と既定の枝への到達・後始末を確認する", "調整役"],
 } as const;
 
+// The coordinator has yet to check the plan, or the hub is moving it. The person may still
+// approve early from the thread, but nothing waits on them, so lists and notices stay quiet.
+export function othersHoldDelivery(delivery: Pick<DeliveryStatus, "owner"> | null | undefined) {
+  return delivery?.owner === "調整役" || delivery?.owner === "hub";
+}
+
 const askErrors = new Map([
   ["bad question", "質問文は1〜300文字で入力する必要があります。"],
   ["missing question", "質問文がありません。"],
@@ -89,7 +96,8 @@ export function explainRejection(reason: string): string | null {
     const [, name, rule] = m;
     const field = `"${name}"`;
     const oneOf = /^one of (.+)$/.exec(rule!);
-    if (oneOf) return `${field} には ${oneOf[1]!.split("|").join("・")} のいずれかを書いてください。`;
+    if (oneOf)
+      return `${field} には ${oneOf[1]!.split("|").join("・")} のいずれかを書いてください。`;
     const rules: Record<string, string> = {
       blank: `${field} が空白だけです。内容を書いてください。`,
       "not a string": `${field} は文字列で書いてください。`,
@@ -102,6 +110,8 @@ export function explainRejection(reason: string): string | null {
       "positive integers": `${field} には重複のない 1 以上の整数（seq 番号）を 1 件以上並べてください。`,
       "relative paths": `${field} にはリポジトリ相対のファイル名を 1〜100 件並べてください。各 500 文字までで、空の区切り・「.」「..」・改行は使えません。`,
       "full commit hash": `${field} には英小文字 16 進数で 40 桁か 64 桁の、省略しないコミットハッシュを書いてください。`,
+      "at most 20": `${field} は 20 件までにしてください。`,
+      "thread id or coord": `${field} にはスレッドの識別子（例 t-0123abcd）か、調整役の会話なら coord を書いてください。`,
     };
     if (rules[rule!]) return rules[rule!]!;
     const files = /^shelf paths \(max (\d+)\)$/.exec(rule!);
@@ -127,6 +137,8 @@ export function explainRejection(reason: string): string | null {
       ? `1 ターンに書ける @casm 行は ${m[1]} 行までです。超えた行は受理していません。必要な行だけを次のターンで出し直してください。`
       : `1 ターンの @casm 行は合計 ${m[1]} バイトまでです。超えた行は受理していません。次のターンで出し直してください。`;
   const fixed: Record<string, string> = {
+    "live ingest failed":
+      "途中の発言の記録に失敗し、最終回答にも同じ行がありませんでした。必要な行を最終回答に書き直してください。",
     "not JSON":
       "@casm の後ろを JSON として読み取れません。引用符やエスケープを確かめ、改行を入れずに 1 行に収めてください。",
     "not an object": "@casm の後ろには JSON のオブジェクト（{ … }）を 1 つだけ書いてください。",
@@ -142,13 +154,33 @@ export function explainRejection(reason: string): string | null {
       "このスレッドはまだ納品案を確認できる段階にありません。review_ready の報告と検査の結果が届き、納品の段階が承認待ちになってから出し直してください。",
     "unknown replyTo": '"replyTo" に一致する人の発言が見つかりません。seq 番号を確かめてください。',
     "send to self": "自分宛てには送れません。宛先を確かめてください。",
+    "unknown card":
+      "その番号のカードが見つかりません。スレッドが確かめられるのは自分のカードだけです。番号（c-N）を確かめてください。",
     "no link to that thread":
       "依存でつながっていないスレッドには送れません。必要なら調整役への報告（post）に書いてください。",
     "unknown proposal": "その seq 番号の記憶の提案が見つかりません。",
+    "missing seqs, query or thread":
+      'ledger.read には "seqs"（番号の並び）・"query"（語）・"thread"（対象の会話）のどれかを書いてください。',
     "not your open card":
-      "取り下げられるのは、調整役が自分で出した未回答のカードだけです。未納品の残作業にある「未回答の自分の問い」の番号を確かめてください。",
+      "取り下げられるのは、自分で出した未回答のカードだけです。ほかのスレッド・調整役・hub のカードは取り下げられません。届いた「未回答の自分の問い」の番号を確かめてください。",
+    "card already answered":
+      "そのカードには人が先に答えています。答えは取り消せないので取り下げず、届いた答えに従ってください。",
     "named agent needs routeReason":
       '担当を名指しするときは、名指しした理由を "routeReason" に 1 行（1〜200 文字）で書いてください。理由がなければ "agent":"auto" と "work"・"size" で頼んでください。',
+    "verify not configured":
+      "このプロジェクトにはホスト検査（verify）が設定されていないため、やり直せません。",
+    "thread busy":
+      "担当が動いているか、終わっているため、検査をやり直せません。担当が止まってから出し直してください。",
+    "stale verify head":
+      '"head" が担当の作業枝の最新のコミットと一致しません。未納品の残作業にある最新の head を省略せずに書いてください。枝が進んだなら、hub が新しいコミットを検査します。',
+    "verify needs approval":
+      "外部資料を参照した案件の検査は、納品案の承認の後に走ります。やり直しは頼めません。",
+    "verify running":
+      "検査が走っているか、ほかの検査の終了を待っています。結果が届いてから判断してください。",
+    "no failed verify for head":
+      "この head の最新の検査は失敗していません（未実行・通過・見送り・承認後の検査のいずれか）。やり直せるのは、作業枝の最新コミットで失敗した検査だけです。",
+    "verify retry used":
+      "同じコミットと同じ検査設定のやり直しは 1 回までで、すでに使っています。やり直しても落ちたので、出力の要点を添えて thread.send で担当に直しを頼んでください。",
   };
   return fixed[code] ?? null;
 }
@@ -505,6 +537,20 @@ function passiveWait(view: ThreadView): [keyof typeof WAIT_LABELS, string] {
   return ["thread_wait", name + "は" + status + "です。" + next];
 }
 
+export function pendingSummary(view: ThreadView, block?: DiagnosticBlock | null) {
+  const first = view.undelivered[0];
+  const others = view.undelivered.length - 1;
+  if (!first) return "";
+  const why = block?.kind === "ready_soon" ? block.resolution : block?.summary;
+  return (
+    "未配達　" +
+    pendingPreview(first) +
+    (others ? ` ほか${others}件` : "") +
+    " · " +
+    (why ?? "担当の再開待ちです。")
+  );
+}
+
 export function threadDisplay(
   view: ThreadView,
   block: DiagnosticBlock | null = null,
@@ -551,7 +597,7 @@ export function threadDisplay(
   }
   if (view.undelivered.some((e) => e.kind === "card.answered")) {
     base.answer = "pending";
-    base.summary = "回答を受け付けました。スレッドへの配達待ちです。再回答は不要です。";
+    base.summary = pendingAnswerNotice + pendingSummary(view, block);
   }
   if (view.undelivered.length && !["working", "waiting"].includes(view.state))
     return delivering
@@ -560,7 +606,7 @@ export function threadDisplay(
           ...base,
           state: "resume_pending",
           label: "再開待ち",
-          summary: base.answer ? base.summary : (block?.summary ?? "入力の配達待ちです。"),
+          summary: base.answer ? base.summary : pendingSummary(view, block),
         };
   if (view.state === "working" && view.receivedAnswer && !base.answer)
     return { ...base, answer: "working", summary: "回答が届き、作業中です。" };

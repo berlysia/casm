@@ -1,6 +1,7 @@
-import { holdSource } from "../../thread-state.ts";
+import { holdSource, othersHoldDelivery } from "../../thread-state.ts";
 import { Fragment, useState } from "react";
 import { needsAction, shortReason } from "./model/diagnostics.ts";
+import { pendingAnswerNotice, pendingPreview } from "../../message-source.ts";
 import { BookOpen, FolderOpen, ListTree } from "lucide-react";
 import { AsyncButton, Badge, IdText, Phrases, StateBadge } from "./ui/index.tsx";
 import type { ThreadView } from "../../types.ts";
@@ -8,7 +9,7 @@ import { AgentModel } from "./Models.tsx";
 import { useLibrary, useLibraryCounts } from "./Library.tsx";
 import { openCardsOf } from "./model/cards.ts";
 import { threadHash } from "./model/routes.ts";
-import { awaitsPerson, displayLabel, DISPLAY_LABELS } from "./model/status.ts";
+import { awaitsPersonOn, displayLabel, DISPLAY_LABELS } from "./model/status.ts";
 import { clip } from "./model/text.ts";
 import { ThreadProcessingBadge } from "./ThreadOperation.tsx";
 import { isThreadFinishing, useThreadOperation, useWorkspace } from "./workspace-context.ts";
@@ -63,11 +64,11 @@ function ThreadRow({ t }: { t: ThreadView }) {
     [
       block && shortReason(block),
       (display.passiveWait || display.state === "no_question" || display.read || display.answer) &&
-        display.summary,
+        (display.answer === "pending" ? pendingAnswerNotice : display.summary),
     ]
       .filter(Boolean)
       .join(" · ");
-  const attention = awaitsPerson(display) || !!needsAction(block, diagnostics);
+  const attention = awaitsPersonOn(t, display) || !!needsAction(block, diagnostics);
   const selected = requestedThread === t.thread;
   return (
     <li>
@@ -107,7 +108,10 @@ function ThreadRow({ t }: { t: ThreadView }) {
             <ThreadProcessingBadge id={t.thread} />
           ) : (
             t.delivery && (
-              <Badge tone="amber" className="whitespace-nowrap">
+              <Badge
+                tone={othersHoldDelivery(t.delivery) ? "subtle" : "amber"}
+                className="whitespace-nowrap"
+              >
                 {t.delivery.label}
               </Badge>
             )
@@ -120,6 +124,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
           <div
             className="thread-row-hint"
             data-guidance={
+              !!t.undelivered.length ||
               !!display.passiveWait ||
               display.state === "no_question" ||
               !!display.read ||
@@ -134,6 +139,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
             {[
               undelivered.total > 0 && `届け待ち ${undelivered.total} 件`,
               waits || hint,
+              t.undelivered[0] && pendingPreview(t.undelivered[0]),
               verifyState === "running" && block?.kind !== "verify_running" && "verify 実行中",
             ]
               .filter(Boolean)
@@ -170,7 +176,7 @@ export function ThreadList({ threads }: { threads: ThreadView[] }) {
         : Object.hasOwn(DISPLAY_LABELS, display.state)
           ? display.state
           : "other";
-    if (key !== "processing" && awaitsPerson(display)) needsYou.add(key);
+    if (key !== "processing" && awaitsPersonOn(t, display)) needsYou.add(key);
     const group = groups.get(key);
     if (group) group.push(t);
     else groups.set(key, [t]);

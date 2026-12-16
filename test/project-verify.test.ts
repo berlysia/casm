@@ -145,6 +145,102 @@ test("a failing check keeps the end of its output and only wakes the worker", as
   }
 });
 
+test("a branch that moves during the check is recorded with a reason and checked again once", async () => {
+  const box = projectBox(IDENTITY);
+  const scratch = mkdtempSync(join(tmpdir(), "casm-moved-"));
+  try {
+    const marker = join(scratch, "moved");
+    // The first run commits in its worktree and exits 0; later runs only pass.
+    configure(box, {
+      command: node(
+        `const fs = require('node:fs');
+        if (!fs.existsSync(${JSON.stringify(marker)})) {
+          fs.writeFileSync(${JSON.stringify(marker)}, '');
+          require('node:child_process').execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '--allow-empty', '-qm', 'moved']);
+        }`,
+      ),
+    });
+    const thread = await readyThread(box);
+    const nth = async (n: number): Promise<Event> => {
+      for (let i = 0; i < 300; i++) {
+        const done = readEvents(box.dir, "demo").filter(
+          (e) => e.kind === "verify.finished" && e.about === thread,
+        );
+        if (done.length >= n) return done[n - 1]!;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw new Error("verify did not finish");
+    };
+    await runHub(box.dir, box.env, hubOnce);
+    const first = await nth(1);
+    const all = readEvents(box.dir, "demo");
+    const started = all.find((e) => e.seq === first.started)!;
+    assert.equal(first.ok, false);
+    assert.equal(first.exitCode, 0);
+    assert.equal(typeof first.movedTo, "string");
+    assert.notEqual(first.movedTo, started.commit);
+    assert.equal(first.screenshot, undefined);
+    const from = String(started.commit).slice(0, 7);
+    const to = String(first.movedTo).slice(0, 7);
+    assert.match(String(first.reason), new RegExp(`開始 ${from} → 終了 ${to}`));
+    const list = deriveAll(all, recordLookup(box.dir));
+    const views = new Map(list.map((v) => [v.thread, v]));
+    const body = eventBody(first, cardsOf(visible(all)), views, all);
+    assert.match(
+      body.text,
+      new RegExp(`失敗（exit 0、検査中に作業枝が進みました（開始 ${from} → 終了 ${to}）`),
+    );
+    // The next sweep checks the new head through the usual start.
+    await runHub(box.dir, box.env, hubOnce);
+    const second = await nth(2);
+    assert.equal(second.ok, true);
+    const events = readEvents(box.dir, "demo");
+    assert.equal(events.find((e) => e.seq === second.started)!.commit, first.movedTo);
+    assert.equal(verifyOf(events, thread)!.state, "passed");
+    // No third run on the same head, and the moved result never spent an automatic return.
+    await runHub(box.dir, box.env, hubOnce);
+    await settle(box.dir);
+    const latest = readEvents(box.dir, "demo");
+    assert.equal(latest.filter((e) => e.kind === "verify.started").length, 2);
+    assert.ok(!latest.some((e) => e.reviewReturn === true));
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+    box.cleanup();
+  }
+});
+
+test("a moved check left as the latest result goes to the coordinator, not back to the worker", () => {
+  const head = "a".repeat(40);
+  const events = [
+    // verifyKey of a plain command is the JSON of its argument vector.
+    { seq: 1, kind: "verify.started", about: "w", commit: head, commandKey: '["k"]' },
+    {
+      seq: 2,
+      kind: "verify.finished",
+      about: "w",
+      started: 1,
+      ok: false,
+      exitCode: 0,
+      reason: "検査中に作業枝が進みました（開始 aaaaaaa → 終了 bbbbbbb）",
+      movedTo: "b".repeat(40),
+    },
+  ] as unknown as Event[];
+  const config = { verify: { command: ["k"] } } as unknown as ProjectConfig;
+  const decision = reviewHook(
+    "",
+    "demo",
+    config,
+    events,
+    { thread: "w", casmId: "c", turns: 1 } as unknown as ThreadView,
+    { head, removed: false, error: null } as never,
+    {},
+  );
+  assert.deepEqual(decision, {
+    kind: "escalate",
+    reason: "検査中に作業枝が進みました（開始 aaaaaaa → 終了 bbbbbbb）",
+  });
+});
+
 test("a thread that read outside content is not run on the host", async () => {
   const box = projectBox();
   try {
@@ -188,7 +284,10 @@ test("project verify is the person's to set; setVerify writes and clears it", as
     assert.throws(() =>
       setVerify(box.dir, "demo", { command: ["node"], screenshot: "yes" as unknown as boolean }),
     );
-    assert.equal(readEvents(box.dir, "demo").some((e) => e.kind === "verify.changed"), false);
+    assert.equal(
+      readEvents(box.dir, "demo").some((e) => e.kind === "verify.changed"),
+      false,
+    );
     setVerify(box.dir, "demo", { command: ["pnpm", "test"], timeoutSec: 60 });
     assert.deepEqual(readConfig(box.dir, "demo").verify, {
       command: ["pnpm", "test"],
@@ -308,10 +407,44 @@ test("a review return prepares a local conflict only for the checked snapshot", 
   assert.equal(finalize()[0]?.kind, "report");
   assert.equal(readFileSync(file, "utf8"), "local edit\n");
   writeFileSync(file, "worker\n");
+  const ordinary: Event = { ...receipt, kind: "message", thread: "t", reviewReturn: true };
+  const oldConflict: Event[] = [
+    { ...receipt, kind: "delivery.progress", thread: "t", stage: "conflict" },
+    { ...ordinary, seq: 2 },
+  ];
+  const both = [...oldConflict, { ...ordinary, seq: 3, reviewConflict: true }];
+  const stopped = String(finalize({}, both)[0]?.reviewIssue);
+  assert.match(stopped, /衝突の自動展開は2回.*停止理由と取り込み先との差分/);
+  assert.doesNotMatch(stopped, /git merge を頼まず/);
+  const verifyFailure = { kind: "return", reason: "verify 失敗" } as const;
+  const retry = (events: Event[]) =>
+    reviewEvents(verifyFailure, report, events, view, config, record, process.env)[0]!;
+  assert.equal(retry(both).kind, "message");
+  const failures = [ordinary, { ...ordinary, seq: 2 }];
+  assert.match(String(retry(failures).reviewIssue), /通常の自動差し戻しは2回/);
+  const verify = { command: ["false"] };
+  const checked = { ...config, verify };
+  const history: Event[] = [
+    ...failures,
+    { ...running, seq: 3, commit: head, commandKey: verifyKey(verify) },
+    { ...receipt, seq: 4, kind: "verify.finished", about: "t", started: 3, ok: false, exitCode: 1 },
+  ];
+  const review = (events: Event[], turns: number) => {
+    const current = { ...view, turns };
+    const result = reviewHook(root, "demo", checked, events, current, tree, process.env);
+    return reviewEvents(result, report, events, current, checked, record, process.env);
+  };
+  const [repeated] = review([...history, { ...ordinary, seq: 5, verifySeq: 4 }], 2);
+  assert.match(String(repeated?.reviewIssue), /同じ検査結果.*\n[\s\S]*衝突/);
+  assert.equal(repeated?.conflictDeferred, true);
+  assert.equal(repeated?.verifyOnly, undefined);
+  const expanded = review(history, 1);
   assert.deepEqual(
-    finalize().map((e) => e.stage ?? e.kind),
+    expanded.map((e) => e.stage ?? e.kind),
     ["conflict", "message"],
   );
+  assert.equal(expanded[1]?.reviewConflict, true);
+  assert.equal(expanded[1]?.verifySeq, 4);
   assert.equal(git(tree.path, "rev-parse", "HEAD"), head);
   assert.equal(git(tree.path, "rev-parse", "MERGE_HEAD"), base);
   assert.match(readFileSync(file, "utf8"), /<<<<<<< HEAD/);
@@ -383,6 +516,7 @@ for (const scenario of ["ui", "conflict", "rejected", "budget"] as const) {
       }
       if (scenario === "conflict") {
         assert.match(box.logs().at(-1)!.args.at(-1)!, /衝突を worktree に展開/);
+        assert.match(box.logs().at(-1)!.args.at(-1)!, /統合コミットは hub/);
         const events = readEvents(box.dir, "demo");
         assert.ok(events.some((e) => e.thread === thread && e.stage === "conflict"));
         assert.ok(!events.some((e) => e.kind === "delivery.approved"));
@@ -421,7 +555,9 @@ test("capture mode rejects invalid settings and agent sessions even on a termina
 
 test("capture mode keeps PNG separate from logs and preserves argv", async () => {
   const command = [
-    ...node(`console.error(process.argv[1]); process.stdout.write(Buffer.from('${png}', 'base64'))`),
+    ...node(
+      `console.error(process.argv[1]); process.stdout.write(Buffer.from('${png}', 'base64'))`,
+    ),
     "spaces and $literal",
   ];
   const result = await runVerifyCommand({ command, screenshot: true }, process.cwd());
@@ -520,7 +656,12 @@ test("capture mode reserves the screenshot before and after the hub writes it", 
     for (const path of ["summary.json", "verify-result.png", "archive/verify-42.png"]) {
       const result = put(path);
       assert.equal(typeof result, "object", String(result));
-      assert.equal(shelfBytes(dir, "demo", thread + "/" + path)?.toString().trim(), expected);
+      assert.equal(
+        shelfBytes(dir, "demo", thread + "/" + path)
+          ?.toString()
+          .trim(),
+        expected,
+      );
     }
     assert.deepEqual(shelfBytes(dir, "demo", thread + "/verify-42.png"), data);
   } finally {
@@ -532,7 +673,9 @@ test("verify can supply the UI image without adding it to the worker branch", as
   const box = projectBox(IDENTITY);
   try {
     const command = [
-      ...node(`console.error(process.argv[1]); process.stdout.write(Buffer.from('${png}', 'base64'))`),
+      ...node(
+        `console.error(process.argv[1]); process.stdout.write(Buffer.from('${png}', 'base64'))`,
+      ),
       "one argument",
     ];
     const config = setVerify(box.dir, "demo", { command, screenshot: true });
@@ -550,7 +693,9 @@ test("verify can supply the UI image without adding it to the worker branch", as
     assert.equal(image.origin, "hub");
     assert.ok(image.seq < done.seq);
     assert.ok(verifiedFor(events, thread, String(image.commit), config));
-    assert.ok(!verifiedFor(events, thread, String(image.commit), { ...config, verify: { command } }));
+    assert.ok(
+      !verifiedFor(events, thread, String(image.commit), { ...config, verify: { command } }),
+    );
     assert.ok(events.some((e) => e.kind === "report" && e.about === thread && !e.reviewIssue));
     assert.ok(!events.some((e) => e.reviewReturn));
   } finally {
@@ -1125,7 +1270,11 @@ test("hold prepares the new base before inherited checks and screenshot, includi
   );
   recordHold(w.dir, "demo", w.thread, true, "画面の確認", { assurance: "tty" });
   append(w.dir, "demo", {
-    kind: "post", thread: w.thread, origin: "agent", tainted: true, taintSource: "inherited",
+    kind: "post",
+    thread: w.thread,
+    origin: "agent",
+    tainted: true,
+    taintSource: "inherited",
   });
   const base = w.advance("updated");
   const current = setVerify(w.dir, "demo", {
@@ -1142,5 +1291,8 @@ test("hold prepares the new base before inherited checks and screenshot, includi
   await sweep();
   assert.equal(w.plan().head, head);
   assert.equal(w.events().filter((e) => e.kind === "verify.started").length, 1);
-  assert.equal(w.events().some((e) => e.kind === "delivery.approved"), false);
+  assert.equal(
+    w.events().some((e) => e.kind === "delivery.approved"),
+    false,
+  );
 });

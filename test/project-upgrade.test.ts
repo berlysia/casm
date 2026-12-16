@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { serviceRestart, unitOf, versions } from "../src/project/runtime.ts";
-import { upgrade } from "../src/project/upgrade.ts";
+import { confirmUpgrade, upgrade } from "../src/project/upgrade.ts";
 import { atomicWrite, ensurePrivateSubdir, processStart } from "../src/state.ts";
-import { sandbox } from "./helpers.ts";
+import { git, sandbox } from "./helpers.ts";
 
 const read = (text: string) => () => text;
 const never = () => assert.fail("must not restart");
@@ -199,7 +199,7 @@ test("upgrade pulls fast-forward, installs and builds, then leaves stopped runti
     };
     const origin = join(b.root, "origin");
     const clone = join(b.root, "clone");
-    git("init", "--quiet", origin);
+    git("init", "--initial-branch=main", "--quiet", origin);
     writeFileSync(join(origin, "a"), "1");
     git("-C", origin, "add", "a");
     git("-C", origin, "commit", "--quiet", "-m", "one");
@@ -228,4 +228,71 @@ test("upgrade pulls fast-forward, installs and builds, then leaves stopped runti
   } finally {
     b.cleanup();
   }
+});
+
+for (const compatible of [true, false]) {
+  test("upgrade rollback after build failure, compatible=" + compatible, async (t) => {
+    const b = sandbox();
+    t.after(b.cleanup);
+    const origin = join(b.root, "origin");
+    const root = join(b.root, "runtime");
+    git(b.root, "init", "--initial-branch=main", origin);
+    mkdirSync(join(origin, "src/project"), { recursive: true });
+    const contract = join(origin, "src/project/rollback-version");
+    writeFileSync(contract, "1");
+    git(origin, "add", ".");
+    git(origin, "commit", "-m", "old");
+    git(b.root, "clone", origin, root);
+    const old = git(root, "rev-parse", "HEAD");
+    writeFileSync(contract, compatible ? "1" : "2");
+    writeFileSync(join(origin, "new"), "update");
+    git(origin, "add", ".");
+    git(origin, "commit", "-m", "new");
+    const updated = git(origin, "rev-parse", "HEAD");
+    const pnpm = join(b.bin, "pnpm");
+    writeFileSync(pnpm, "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+    const options = { root, env: b.env };
+    await assert.rejects(upgrade(b.dir, { ...options, pull: true }), /pnpm install/);
+    assert.equal(git(root, "rev-parse", "HEAD"), updated);
+    const restore = () => upgrade(b.dir, { ...options, pull: false, rollback: true });
+    writeFileSync(pnpm, "#!/bin/sh\nexit 0\n");
+    if (compatible) {
+      writeFileSync(join(root, "new"), "local edit");
+      await assert.rejects(restore(), /未保存/);
+      assert.equal(readFileSync(join(root, "new"), "utf8"), "local edit");
+      writeFileSync(join(root, "new"), "update");
+      await restore();
+      assert.equal(git(root, "rev-parse", "HEAD"), old);
+      assert.equal(git(origin, "rev-parse", "HEAD"), updated);
+      await assert.rejects(restore(), /復旧先/);
+      git(root, "switch", "-c", "develop");
+      await assert.rejects(upgrade(b.dir, { ...options, pull: true }), /main/);
+    } else {
+      await assert.rejects(restore(), /互換性/);
+      assert.equal(git(root, "rev-parse", "HEAD"), updated);
+    }
+  });
+}
+
+test("upgrade checks the running generation and code even after restart returned", () => {
+  const restarted = {
+    target: "hub",
+    generation: "new",
+    state: "restarted",
+    via: "handoff",
+  } as const;
+  const ready = { generation: "new", running: true, restarting: false, updateAvailable: false };
+  assert.equal(confirmUpgrade(restarted, true, ready), restarted);
+  for (const change of [
+    { generation: "old" },
+    { running: false },
+    { restarting: true },
+    { updateAvailable: true },
+  ])
+    assert.equal(confirmUpgrade(restarted, true, { ...ready, ...change }).state, "failed");
+  const stopped = { target: "web", state: "stopped", generation: null } as const;
+  assert.equal(
+    confirmUpgrade(stopped, true, { ...ready, generation: null, running: false }).state,
+    "failed",
+  );
 });

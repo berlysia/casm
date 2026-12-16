@@ -17,11 +17,14 @@ export function errorText(error: unknown) {
 }
 
 export class HttpError extends Error {
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, wait?: string) {
     super(message);
     this.status = status;
+    if (wait) this.wait = wait;
   }
   readonly status: number;
+  // The server's mark for a refusal that clears without the person (see FailureWait).
+  readonly wait?: string;
 }
 
 export async function api<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
@@ -39,7 +42,12 @@ export async function api<T>(path: string, body?: unknown, signal?: AbortSignal)
     ...(signal && { signal }),
   });
   const value = await response.json().catch(() => null);
-  if (!response.ok) throw new HttpError(response.status, value?.error ?? `HTTP ${response.status}`);
+  if (!response.ok)
+    throw new HttpError(
+      response.status,
+      value?.error ?? `HTTP ${response.status}`,
+      typeof value?.wait === "string" ? value.wait : undefined,
+    );
   return value;
 }
 
@@ -157,10 +165,10 @@ export function threadQuery(p: string, id: string, detail = false) {
       const events = delta ? [...current.events, ...fresh.events] : fresh.events;
       // A reconnect can miss the cooldown ending without any new ledger event.
       const waiting =
-        fresh.view.undelivered?.filter(
+        (fresh.view.undelivered ?? []).concat(fresh.view.notices ?? []).filter(
           (event): event is QueueMessage =>
             event.kind === "message" && typeof event.canWithdraw === "boolean",
-        ) ?? [];
+        );
       return {
         ...fresh,
         events: mergeMessages(events, [...waiting, ...(fresh.queueUpdates ?? []), ...updates]),
@@ -319,20 +327,34 @@ export function actionError(prefix: string, error: unknown) {
 
 export const unsupportedPasskey = "このブラウザでは passkey（WebAuthn）を利用できません";
 // A card about a step that can be undone is answered without a passkey; an irreversible one
-// is signed against a challenge bound to the option.
+// is signed against a challenge bound to the option and the person's own words.
+export type CardReply = { option?: number; text?: string };
 export async function answerCard(
   base: string,
   card: { irreversible?: boolean; cardSha256: string },
-  option: number,
+  reply: CardReply,
   signal?: AbortSignal,
 ) {
   const body =
     card.irreversible === false
-      ? { option, cardSha256: card.cardSha256 }
-      : { credential: await sign(`${base}/challenge`, { option }, signal) };
+      ? { ...reply, cardSha256: card.cardSha256 }
+      : { credential: await sign(`${base}/challenge`, reply, signal) };
   // Navigation can cancel signing, but once submitted we need the result even off-screen.
   signal?.throwIfAborted();
-  return api<{ card: string; option: number; label: string }>(`${base}/answer`, body);
+  return api<{ card: string; option: number | null; label: string | null; text?: string }>(
+    `${base}/answer`,
+    body,
+  );
+}
+// The status line after an answer.
+export function answeredText(result: {
+  card: string;
+  option: number | null;
+  label: string | null;
+  text?: string;
+}): string {
+  if (result.option === null) return `${result.card} に文で答えました`;
+  return `${result.card} に ${result.option}（${result.label}）${result.text ? "と文で" : "と"}答えました`;
 }
 export async function sign(challengePath: string, body: unknown, signal?: AbortSignal) {
   const options = await api<ChallengeResponse>(challengePath, body, signal);

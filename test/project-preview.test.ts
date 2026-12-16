@@ -4,14 +4,22 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { readRecord } from "../src/state.ts";
+import { processStart, readRecord } from "../src/state.ts";
 import { eventBody } from "../src/project/body.ts";
 import { filesOf, putFromBranch, putPreview, reviewImages, shelfBytes } from "../src/project/files.ts";
 import { runHub } from "../src/project/hub.ts";
 import { ingestTurn } from "../src/project/ingest.ts";
 import { startPreviews } from "../src/project/preview.ts";
 import { read } from "../src/project/protocol.ts";
-import { append, readConfig, readEvents, setVerify, validVerify } from "../src/project/store.ts";
+import { HOST_CHECK_WAIT } from "../src/project/host-check.ts";
+import {
+  append,
+  initProject,
+  readConfig,
+  readEvents,
+  setVerify,
+  validVerify,
+} from "../src/project/store.ts";
 import { newThread, threadView } from "../src/project/thread.ts";
 import { verifiedFor, verifyKey, verifyOf } from "../src/project/verify.ts";
 import { hubOnce, projectBox, settle } from "./project-helpers.ts";
@@ -237,4 +245,28 @@ test("the preview option needs a screenshot and a human terminal", async (t) => 
     if (saved === undefined) delete process.env.XDG_STATE_HOME;
     else process.env.XDG_STATE_HOME = saved;
   }
+});
+
+test("a preview waits for a check in another project and says why once", async (t) => {
+  const box = await setup(t);
+  initProject(box.dir, { name: "other", repo: box.repo });
+  const busy = append(box.dir, "other", {
+    kind: "verify.started", origin: "hub", thread: "coord", about: "t-elsewhere",
+    commit: "0".repeat(40), command: "sleep", commandKey: '["sleep"]', holdForReview: false,
+    pid: process.pid, pidStart: processStart(process.pid),
+  });
+  box.run();
+  box.run();
+  assert.equal(box.events().some((e) => e.kind === "preview.started"), false);
+  const waits = box.events().filter((e) => e.kind === "preview.waiting");
+  assert.equal(waits.length, 1);
+  assert.equal(waits[0]!.reason, HOST_CHECK_WAIT);
+  assert.equal(waits[0]!.thread, box.thread);
+  append(box.dir, "other", {
+    kind: "verify.finished", origin: "hub", thread: "coord", about: "t-elsewhere",
+    started: busy.seq, ok: true, exitCode: 0,
+  });
+  box.run();
+  assert.equal(box.events().filter((e) => e.kind === "preview.started").length, 1);
+  assert.equal((await finished(box)).ok, true);
 });

@@ -91,9 +91,15 @@ html:has(.decision-list) {
 }
 .decision-meta {
   grid-column: 1;
+  flex-wrap: wrap;
+  min-width: 0;
   font-size: 0.78rem;
   font-weight: 500;
   color: var(--fg-secondary);
+}
+.decision-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .decision-question {
   grid-column: 1;
@@ -118,6 +124,8 @@ html:has(.decision-list) {
 }
 .decision-reason {
   margin: 0;
+  /* A reason may list what a thread read, one line per turn (src/project/taint-basis.ts). */
+  white-space: pre-line;
   border-inline-start: 3px solid var(--teal-border);
   padding-inline-start: 0.65rem;
 }
@@ -125,6 +133,39 @@ html:has(.decision-list) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-width: 100%;
+}
+/* The thread's shelf images, newest first, so the card alone is enough to judge the delivery. */
+.decision-shots {
+  display: grid;
+  gap: 0.4rem;
+  width: 100%;
+  min-width: 0;
+}
+.decision-shots-title,
+.decision-shots-more {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--fg-secondary);
+}
+.decision-shot-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+.decision-shot-grid .shot-name {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-width: 0;
+}
+.decision-shot-file {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .decision-page [role="alert"] {
   color: var(--red-fg);
@@ -192,6 +233,11 @@ html:has(.decision-list) {
   font-weight: 400;
   color: var(--fg-secondary);
 }
+@media (max-width: 640px) {
+  .decision-shot-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 @media (max-width: 440px) {
   .decision-entry svg {
     display: none;
@@ -206,4 +252,39 @@ html:has(.decision-list) {
   body:has(.decision-page) .where > :nth-child(n + 3) {
     display: none;
   }
+}
+/* Approvals the hub holds back until their checks are done: a count, and why for stalled ones. */
+.decision-preparing {
+  margin: 0.5rem 0 0.75rem;
+  font-size: 0.85rem;
+  color: var(--fg-secondary);
+}
+.decision-preparing p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+}
+.decision-preparing p span {
+  color: var(--muted);
+}
+.decision-preparing ul {
+  list-style: none;
+  margin: 0.4rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+.decision-preparing li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.decision-preparing-reason {
+  flex-basis: 100%;
+  border-inline-start: 3px solid var(--amber-border);
+  padding-inline-start: 0.6rem;
 }

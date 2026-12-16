@@ -211,18 +211,113 @@ function readsOutside(name: string): boolean {
 // Whether one output event taints the worker (claude, opencode, codex and agy; grok is always
 // tier 2).
 export function taints(event: OutputEvent): boolean {
-  if (event.tools?.some(readsOutside)) return true;
-  for (const use of event.toolUses) {
-    if (readsOutside(use.name)) return true;
-    const input = use.input as { command?: unknown } | null;
-    if (
-      use.name === "Bash" &&
-      typeof input?.command === "string" &&
-      commandHeads(input.command).some((head) => NETWORK_COMMANDS.has(head))
-    )
-      return true;
+  return event.tools?.some(readsOutside) === true || taintingCalls(event).length > 0;
+}
+
+// What a tainting tool call was, kept in the ledger so a person can judge the mark. Arguments,
+// URLs and queries may hold secrets, so only the tool, plain subcommand words and host names stay.
+// outcome: "error" when the CLI marked the call failed (a failure may still have printed a body),
+// "returned" when it returned without error, "unknown" when no result was seen.
+export type TaintBasis = {
+  at: string;
+  tool: string;
+  calls: string[];
+  targets: string[];
+  outcome: "error" | "returned" | "unknown";
+  id?: string;
+};
+const PLAIN_WORD = /^[a-z][a-z0-9-]{0,30}$/;
+const HOST = /^[a-z0-9]([a-z0-9-]{0,62}\.)*[a-z0-9-]{1,63}$/i;
+function clip(text: string, max = 80): string {
+  return text.length > max ? text.slice(0, max - 1) + "…" : text;
+}
+function hostOf(text: unknown): string | null {
+  if (typeof text !== "string" || !/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return null;
+  try {
+    const host = new URL(text).hostname.replace(/^\[|\]$/g, "");
+    return HOST.test(host) || /^[0-9a-f:]+$/i.test(host) ? clip(host, 100) : null;
+  } catch {
+    return null;
   }
-  return false;
+}
+// One network simple command, shown without its arguments: `gh run list …`, `curl …`.
+function networkCall(words: string[]): { call: string; targets: string[] } {
+  const head = basename(words[0]!.replace(/^["'(]+|["')]+$/g, ""));
+  const rest = words.slice(1).map((word) => word.replace(/^["'(]+|["')]+$/g, ""));
+  const shown = [head];
+  if (head === "gh")
+    for (const word of rest) {
+      if (shown.length > 2 || !PLAIN_WORD.test(word)) break;
+      shown.push(word);
+    }
+  if (rest.length > shown.length - 1) shown.push("…");
+  const hosts = rest.map(hostOf).filter((host): host is string => host !== null);
+  return { call: clip(shown.join(" ")), targets: head === "gh" ? ["GitHub（gh）"] : hosts };
+}
+function networkCalls(command: string): { calls: string[]; targets: string[] } {
+  const calls: string[] = [];
+  const targets: string[] = [];
+  for (const part of command.split(/\|\||&&|[;|&\n]/)) {
+    const words = part.trim().split(/\s+/).filter(Boolean);
+    const at = words.findIndex((word) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word) && word !== "env");
+    if (at < 0) continue;
+    const head = basename(words[at]!.replace(/^["'(]+|["')]+$/g, ""));
+    if (!NETWORK_COMMANDS.has(head)) continue;
+    const found = networkCall(words.slice(at));
+    calls.push(found.call);
+    targets.push(...found.targets);
+  }
+  return { calls, targets: [...new Set(targets)] };
+}
+function outsideTarget(name: string, input: unknown): string[] {
+  const value = (input ?? {}) as { url?: unknown };
+  if (name === "WebFetch") {
+    const host = hostOf(value.url);
+    return host === null ? [] : [host];
+  }
+  if (name === "WebSearch") return ["Web 検索（検索語は記録しない）"];
+  if (name.startsWith("mcp__")) return [clip("MCP サーバー " + (name.split("__")[1] ?? ""))];
+  return [];
+}
+// Collects a turn's tainting calls and joins each to its result. Kept bounded for long turns.
+export const TAINT_BASIS_KEEP = 20;
+export function collectTaint(
+  bases: TaintBasis[] & { more?: number },
+  event: OutputEvent,
+  at?: string,
+): void {
+  for (const basis of taintingCalls(event, at)) {
+    if (basis.id !== undefined && bases.some((seen) => seen.id === basis.id)) continue;
+    if (bases.length >= TAINT_BASIS_KEEP) bases.more = (bases.more ?? 0) + 1;
+    else bases.push(basis);
+  }
+  for (const result of event.toolResults ?? []) {
+    const basis = bases.find((seen) => seen.id === result.id);
+    if (basis) basis.outcome = result.error ? "error" : "returned";
+  }
+}
+// The tool calls that taint, in the order seen. Same rule as taints() (init tools aside).
+export function taintingCalls(event: OutputEvent, at = new Date().toISOString()): TaintBasis[] {
+  const found: TaintBasis[] = [];
+  for (const use of event.toolUses) {
+    const id = use.id === undefined ? {} : { id: use.id };
+    if (readsOutside(use.name)) {
+      found.push({
+        at,
+        tool: clip(use.name),
+        calls: [],
+        targets: outsideTarget(use.name, use.input),
+        outcome: "unknown",
+        ...id,
+      });
+      continue;
+    }
+    const input = use.input as { command?: unknown } | null;
+    if (use.name !== "Bash" || typeof input?.command !== "string") continue;
+    if (!commandHeads(input.command).some((head) => NETWORK_COMMANDS.has(head))) continue;
+    found.push({ at, tool: "Bash", ...networkCalls(input.command), outcome: "unknown", ...id });
+  }
+  return found;
 }
 
 export type Candidate = { kind: string; body: string; basis: string | null } | null;

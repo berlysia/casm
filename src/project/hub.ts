@@ -55,6 +55,7 @@ import {
 import {
   isThreadRequest,
   cardsOf,
+  confirmedAnswers,
   deriveAll,
   deriveThread,
   isBlocking,
@@ -81,9 +82,12 @@ import { isSshLocked, observeCheckout, resumeLocationProblem } from "./git.ts";
 import { observedDelivery, resumeDeliveries } from "./delivery.ts";
 import { reviewEvents, reviewHook, returned } from "./review-hook.ts";
 import { coordinationCheck } from "./coordination.ts";
+import { stallSignals } from "./stall.ts";
 import { missingRelays } from "./relay.ts";
+import { advanceRelease } from "./release.ts";
 import { startPreviews } from "./preview.ts";
-import { startVerifies, verifyConfig, verifyOf } from "./verify.ts";
+import { watchCi } from "./ci.ts";
+import { retryAsked, retryCleared, startVerifies, verifyConfig, verifyOf } from "./verify.ts";
 import { collectClaims, retractStale, steerRunning } from "./steer.ts";
 
 export type HubOptions = Limits & {
@@ -267,6 +271,22 @@ function unchangedThreads(
   return found;
 }
 
+// A speculative preview can expand a conflict and wake both recipients, so manual delivery
+// prepares only once the review passed. A report flagged by the review is released by a retry
+// that passed for the failure it rests on. Never delay an approved or ongoing delivery.
+export function deliveryCandidate(view: ThreadView, events: Event[], config: ProjectConfig) {
+  if (
+    view.state !== "review_ready" ||
+    view.delivery?.stage !== "review" ||
+    config.delivery?.mode === "auto" ||
+    approvedDelivery(events, view.thread) ||
+    preparationWait(events, view.thread)
+  )
+    return true;
+  const report = reviewReport(events, view);
+  return report !== undefined && (!report.reviewIssue || retryCleared(events, view, report));
+}
+
 function reportAndClose(
   list: ThreadView[],
   dir: string,
@@ -310,7 +330,7 @@ function reportAndClose(
               unchanged: true,
               head: snapshot.worktree.head,
             }
-          : observedDelivery(snapshot, config.defaultBranch, env, ssh)
+          : observedDelivery(snapshot, config.release ?? config.defaultBranch, env, ssh)
         : null;
     const decision =
       candidate.state === "review_ready" && !observed && !reviewReport(initialEvents, candidate)
@@ -506,7 +526,8 @@ function queueWakes(
       priority: priorityOf(view.thread, pending),
       at: pending[0]!.at,
       interrupt: pending.some((e) => e.interrupt === true),
-      run: (slot) => wake(dir, env, project, config, view, pending, slot),
+      // Notices ride along without changing the priority, age or attachment budget of a wake.
+      run: (slot) => wake(dir, env, project, config, view, pending.concat(view.notices ?? []), slot),
     });
   }
 }
@@ -528,7 +549,10 @@ async function wake(
       "ready"
   )
     return null;
-  const cards = cardsOf(visible(events));
+  const known = visible(events);
+  const cards = cardsOf(known);
+  // Answers that confirm the recommendation ride along; they never wake a thread by themselves.
+  const batch = [...pending, ...confirmedAnswers(known, view.thread, cards)];
   const byThread = new Map(list.map((v) => [v.thread, v]));
   const head = memoryHead(dir, project);
   const recovering = view.thread === COORD && view.state === "failed";
@@ -566,7 +590,7 @@ async function wake(
     view.thread,
     // Where an answer stands can change while the turn was stopped, under the same notice or a newer
     // one, so the replayed prompt leaves its notices to this body or, past its limit, a later one.
-    replayed ? pending.filter((e) => e.kind === "card.relayed" || !replayed.has(e.seq)) : pending,
+    replayed ? batch.filter((e) => e.kind === "card.relayed" || !replayed.has(e.seq)) : batch,
     cards,
     byThread,
     events,
@@ -595,7 +619,7 @@ async function wake(
     : switching
       ? bodyAfter(summary!.text, body)
       : body;
-  const claim = claimDelivery(dir, project, view, pending, {
+  const claim = claimDelivery(dir, project, view, batch, {
     casmId,
     turn: fresh ? 1 : (previous?.turns.length ?? view.turns) + 1,
     prompt,
@@ -810,21 +834,10 @@ async function prepare(
     collectClaims(dir, project);
     retractStale(dir, project, recordLookup(dir));
     limitSends(dir, project, config);
-    // A speculative preview can expand a conflict and wake both recipients.
-    // Defer it until the review passes. Never delay an approved or ongoing delivery.
     const delivery = views(dir, project);
-    const candidates = delivery.list.filter((view) => {
-      if (
-        view.state !== "review_ready" ||
-        view.delivery?.stage !== "review" ||
-        config.delivery?.mode === "auto" ||
-        approvedDelivery(delivery.events, view.thread) ||
-        preparationWait(delivery.events, view.thread)
-      )
-        return true;
-      const report = reviewReport(delivery.events, view);
-      return report !== undefined && !report.reviewIssue;
-    });
+    const candidates = delivery.list.filter((view) =>
+      deliveryCandidate(view, delivery.events, config),
+    );
     resumeDeliveries(dir, project, candidates, env, ssh);
     const review = views(dir, project);
     const unchanged = unchangedThreads(dir, review.events, review.list, ssh);
@@ -834,9 +847,19 @@ async function prepare(
       project,
       config,
       review.list.filter(
-        (view) => !unchanged.has(view.thread) && verifyCandidate(view, review.events),
+        (view) =>
+          !unchanged.has(view.thread) &&
+          (verifyCandidate(view, review.events) || retryAsked(view, review.events)),
       ),
     );
+    if (config.release && !ssh?.blocked("release")) {
+      try {
+        advanceRelease(dir, project, env);
+      } catch (error) {
+        if (isSshLocked(error)) ssh?.wait("release", error);
+        else options.report?.(project + " 公開検査: " + errorMessage(error as Error));
+      }
+    }
     try {
       startPreviews(dir, env, project, review.events);
     } catch (error) {
@@ -857,6 +880,13 @@ async function prepare(
       // If anything advanced while acquiring the lock, reconsider on the next sweep.
       appendEvents(dir, project, (events) =>
         events.at(-1)?.seq === latest.events.at(-1)?.seq ? [check] : [],
+      );
+      latest = views(dir, project);
+    }
+    const stalls = stallSignals(latest.events, latest.list);
+    if (stalls.length) {
+      appendEvents(dir, project, (events) =>
+        events.at(-1)?.seq === latest.events.at(-1)?.seq ? stalls : [],
       );
       latest = views(dir, project);
     }
@@ -884,10 +914,16 @@ async function prepare(
     // wait is registered against the operation that needs the key first.
     return () => {
       try {
-        if (!ssh?.blocked("checkout")) observeCheckout(config.repo, config.defaultBranch, env);
+        if (!ssh?.blocked("checkout"))
+          observeCheckout(config.repo, config.release ?? config.defaultBranch, env);
       } catch (error) {
         if (isSshLocked(error)) ssh?.wait("checkout", error);
         options.report?.(project + " の既定の枝を確認できません: " + errorMessage(error as Error));
+      }
+      try {
+        watchCi(dir, env, project, requireActiveProject(dir, project), options.report);
+      } catch (error) {
+        options.report?.(project + " の CI の確認に失敗: " + errorMessage(error as Error));
       }
     };
   } finally {

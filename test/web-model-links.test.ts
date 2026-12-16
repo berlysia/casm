@@ -49,6 +49,7 @@ test("an id in a post names a thread or a card this project knows", () => {
     kind: "thread",
     id: "t-0be1d0c3",
     label: "スレッド「判定の手直し」を開く",
+    badge: { text: "完了", tone: "settled" },
   });
   const open = idTarget("c-40", owners);
   assert.equal(open?.kind === "card" && open.open, true);
@@ -62,6 +63,45 @@ test("an id in a post names a thread or a card this project knows", () => {
   assert.match(ended!.label, /^「判定の手直し」の質問へ移動/);
   for (const unknown of ["t-ffffffff", "c-99", "coord"])
     assert.equal(idTarget(unknown, owners), null);
+});
+
+test("an id carries where its card or thread stands now", () => {
+  const chosen = { option: 2, label: "全部", seq: 33, at };
+  const withdrawn = { ...card(60, "coord"), withdrawn: 61 };
+  const owners = [
+    owner("coord", "調整役", [card(40, "coord"), card(30, "coord", chosen), withdrawn]),
+    owner("t-00000001", "作業", [], "working"),
+    owner("t-00000002", "確認", [], "review_ready"),
+    owner("t-00000003", "済み", [], "done"),
+  ];
+  const badge = (id: string, displayOf?: (t: string) => string | undefined) =>
+    idTarget(id, owners, displayOf)!.badge;
+  assert.deepEqual(badge("c-40"), { text: "未回答", tone: "open" });
+  assert.deepEqual(badge("c-30"), { text: "回答済み 2", detail: "全部", tone: "settled" });
+  assert.deepEqual(badge("c-60"), { text: "取り下げ", tone: "settled" });
+  assert.deepEqual(badge("t-00000001"), { text: "作業中", tone: "plain" });
+  assert.deepEqual(badge("t-00000002"), { text: "確認待ち", tone: "open" });
+  assert.deepEqual(badge("t-00000003"), { text: "完了", tone: "settled" });
+  // Lists show the diagnosed state (a blocked thread with an open card waits for an answer).
+  assert.deepEqual(badge("t-00000001", () => "awaiting_answer"), {
+    text: "回答待ち",
+    tone: "open",
+  });
+});
+
+test("an answer in the person's own words reads as on the card's note", () => {
+  const owners = [
+    owner("coord", "調整役", [
+      card(70, "coord", { option: null, label: null, text: "どちらでもない", seq: 71, at }),
+      card(72, "coord", { option: 1, label: "絞る", text: "ただし急がない", seq: 73, at }),
+    ]),
+  ];
+  assert.deepEqual(idTarget("c-70", owners)!.badge, { text: "回答済み 自由記述", tone: "settled" });
+  assert.deepEqual(idTarget("c-72", owners)!.badge, {
+    text: "回答済み 1",
+    detail: "絞る＋自由記述",
+    tone: "settled",
+  });
 });
 
 test("the known ids stay the same text until a link would show something else", () => {

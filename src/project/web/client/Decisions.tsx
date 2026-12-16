@@ -1,15 +1,16 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, ChevronDown, Settings2 } from "lucide-react";
+import { CheckCircle2, ChevronDown, FolderOpen, Loader2, Settings2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
   describePlan,
+  type Card,
   type Decision,
   type DecisionsResponse,
   type DeliveryPlan,
   type DeliveryStatus,
+  type Preparing,
   type ThreadView,
 } from "../../types.ts";
-import type { ChallengeResponse } from "../types.ts";
 import {
   api,
   errorText,
@@ -23,12 +24,19 @@ import {
 import { decisionHash, decisionQuery, useDecisionAction } from "./decision-data.ts";
 import { ReviewNotice, DeliveryNotice, DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
 import { DecisionPolicy } from "./DecisionPolicy.tsx";
-import { cardOptions } from "./model/cards.ts";
+import { cardOptions, takesText } from "./model/cards.ts";
+import { CardWords, cardWords } from "./CardWords.tsx";
 import { projectBase, projectHash, threadHash } from "./model/routes.ts";
+import { shelfName } from "./model/shelf.ts";
+import { ShelfSlides, Thumbnail } from "./ShelfSlides.tsx";
+import { fetchPlan, planProblem, PlanProblemNote, type PlanProblem } from "./PlanProblem.tsx";
 import { Shell } from "./Shell.tsx";
 import { Badge, Button } from "./ui/index.tsx";
 
 const labels = { ask: "質問", delivery: "納品の承認", stop: "要確認の停止" } as const;
+// Only until the list refreshes; the server says the same in its own words (recheckReason).
+const recheckNote =
+  "作業枝が更新されたため、調整役が確認中です。調整役の確認が終わると、承認できるかが決まります";
 
 export function DecisionsScreen({
   project,
@@ -92,7 +100,7 @@ function DecisionList({
   project,
   readOnly,
   threads,
-  data: { items, counts },
+  data: { items, counts, preparing },
 }: {
   project: string;
   readOnly: boolean;
@@ -127,19 +135,24 @@ function DecisionList({
 
   if (!items.length)
     return (
-      <section className="decision-sheet decision-empty">
-        <CheckCircle2 aria-hidden="true" />
-        <h2 ref={empty} tabIndex={-1}>
-          すべて判断済み
-        </h2>
-        <a href={projectHash(project)}>調整役に戻る</a>
-      </section>
+      <>
+        <section className="decision-sheet decision-empty">
+          <CheckCircle2 aria-hidden="true" />
+          <h2 ref={empty} tabIndex={-1}>
+            すべて判断済み
+          </h2>
+          <a href={projectHash(project)}>調整役に戻る</a>
+        </section>
+        <Preparation project={project} preparing={preparing} />
+      </>
     );
   return (
     <>
       <p className="decision-total" aria-live="polite">
         未判断 <strong>{counts.total}</strong> 件
+        {!!counts.rechecking && `　ほかに調整役の確認待ち ${counts.rechecking} 件`}
       </p>
+      <Preparation project={project} preparing={preparing} />
       <ul className="decision-sheet decision-list">
         {items.map((item, i) => {
           const expanded = item.id === current?.id;
@@ -170,23 +183,42 @@ function DecisionList({
                     >
                       {labels[item.kind]}
                     </Badge>
-                    <span>{item.title}</span>
+                    <span className="decision-title">{item.title}</span>
+                    {/* The same id badges as the cards in the conversation. */}
+                    {item.thread &&
+                      item.thread !== "coord" &&
+                      item.title &&
+                      item.title !== item.thread && (
+                        <Badge tone="subtle" className="id-text">
+                          {item.thread}
+                        </Badge>
+                      )}
+                    {item.kind === "ask" && (
+                      <Badge tone="subtle" className="id-text">
+                        {item.card.card}
+                      </Badge>
+                    )}
+                    {item.kind === "delivery" && item.recheck && (
+                      <Badge tone="amber">確認待ち</Badge>
+                    )}
                   </span>
                   <span className="decision-question">
-                    {busy
-                      ? automation?.state === "waiting"
-                        ? "自動取り込み待ち"
-                        : status?.label
-                      : item.kind === "delivery"
-                        ? item.stage === "conflict"
-                          ? "取り込み時の衝突を確認"
-                          : "この作業を取り込みますか？"
-                        : item.reason}
+                    {item.kind === "delivery" && item.recheck
+                      ? "調整役の確認が終わるまで承認できません"
+                      : busy
+                        ? automation?.state === "waiting"
+                          ? "自動取り込み待ち"
+                          : status?.label
+                        : item.kind === "delivery"
+                          ? item.stage === "conflict"
+                            ? "取り込み時の衝突を確認"
+                            : "この作業を取り込みますか？"
+                          : item.reason}
                   </span>
                   {item.kind === "delivery" && (
                     <span className="decision-reason">
                       <ReviewNotice review={item.review} />
-                      {automation && item.stage !== "conflict" ? (
+                      {automation && item.stage !== "conflict" && !item.recheck ? (
                         <DeliveryNotice automation={automation} />
                       ) : busy ? (
                         (status?.reason ?? status?.next)
@@ -225,6 +257,44 @@ function DecisionList({
   );
 }
 
+// Approvals the hub holds back until their checks are done. Only the ones that have sat still
+// for a while say why; the rest are a count, since nothing is asked of the person yet.
+function Preparation({
+  project,
+  preparing,
+}: {
+  project: string;
+  preparing: Preparing[] | undefined;
+}) {
+  if (!preparing?.length) return null;
+  const stalled = preparing.filter((entry) => entry.stalled);
+  return (
+    <section className="decision-preparing" aria-label="casm が準備中の承認">
+      <p>
+        <Loader2 size={14} aria-hidden="true" />
+        casm が準備中 <strong>{preparing.length}</strong> 件
+        <span>点検と検査がそろうと、ここに出ます</span>
+      </p>
+      {!!stalled.length && (
+        <ul>
+          {stalled.map((entry) => (
+            <li key={entry.thread}>
+              <Badge tone="amber">長く止まっています</Badge>
+              <a href={threadHash(project, entry.thread)}>{entry.title}</a>
+              {entry.title !== entry.thread && (
+                <Badge tone="subtle" className="id-text">
+                  {entry.thread}
+                </Badge>
+              )}
+              <span className="decision-preparing-reason">{entry.reason}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function DecisionDetail({
   project,
   item,
@@ -244,40 +314,34 @@ function DecisionDetail({
   return (
     <div className="decision-detail">
       {item.kind === "ask" && (
-        <>
-          {cardOptions(item.card).map((option) => (
-            <div className="decision-option" key={option.number}>
-              <Button
-                size="sm"
-                variant={option.recommended ? "primary" : "secondary"}
-                disabled={disabled}
-                pending={pending === String(option.number) ? "回答中…" : undefined}
-                onClick={() =>
-                  run(String(option.number), async (signal) => {
-                    const base =
-                      projectBase(project) + "/cards/" + encodeURIComponent(item.card.card);
-                    await answerCard(base, item.card, option.number, signal);
-                  })
-                }
-              >
-                {option.label}
-                {option.recommended && "（推奨）"}
-              </Button>
-              <p>{option.consequence}</p>
-            </div>
-          ))}
-        </>
+        <DecisionAnswer
+          project={project}
+          card={item.card}
+          disabled={disabled}
+          pending={pending}
+          run={run}
+        />
+      )}
+      {item.kind === "delivery" && thread && !!item.images?.length && (
+        <DecisionShots project={project} thread={thread} images={item.images} />
       )}
       {item.kind === "delivery" && thread && item.stage !== "conflict" && (
         <DecisionDelivery
-          key={hubDelivery ? "hub" : thread}
+          // A new review or a recheck starts over: no plan or note from the earlier head stays. A
+          // plain sync carries the review (originalHead), and the plan with it.
+          key={[
+            hubDelivery ? "hub" : thread,
+            item.review?.originalHead ?? item.review?.head,
+            !!item.recheck,
+          ].join(":")}
           project={project}
           thread={thread}
-          disabled={disabled || !!hubDelivery}
+          disabled={disabled || !!hubDelivery || !!item.recheck}
           pending={pending}
           run={run}
           reviewedHead={item.review?.head}
           delivering={hubDelivery}
+          recheck={item.recheck}
         />
       )}
       {item.kind !== "ask" && (
@@ -285,6 +349,118 @@ function DecisionDetail({
       )}
       {error && <p role="alert">{error}</p>}
     </div>
+  );
+}
+
+// A question in the queue: its options, and the person's own words for a thread's or the
+// coordinator's question (beside an option, or alone).
+function DecisionAnswer({
+  project,
+  card,
+  disabled,
+  pending,
+  run,
+}: Pick<ReturnType<typeof useDecisionAction>, "pending" | "run"> & {
+  project: string;
+  card: Card;
+  disabled: boolean;
+}) {
+  const [words, setWords] = useState("");
+  const writable = takesText(card);
+  const send = (key: string, option?: number) => {
+    const text = writable ? cardWords(words) : undefined;
+    if (option === undefined && text === undefined) return;
+    void run(key, async (signal) => {
+      const base = projectBase(project) + "/cards/" + encodeURIComponent(card.card);
+      await answerCard(
+        base,
+        card,
+        { ...(option !== undefined && { option }), ...(text !== undefined && { text }) },
+        signal,
+      );
+      setWords("");
+    });
+  };
+  return (
+    <>
+      {cardOptions(card).map((option) => (
+        <div className="decision-option" key={option.number}>
+          <Button
+            size="sm"
+            variant={option.recommended ? "primary" : "secondary"}
+            disabled={disabled}
+            pending={pending === String(option.number) ? "回答中…" : undefined}
+            onClick={() => send(String(option.number), option.number)}
+          >
+            {option.label}
+            {option.recommended && "（推奨）"}
+          </Button>
+          <p>{option.consequence}</p>
+        </div>
+      ))}
+      {writable && (
+        <CardWords
+          card={card.card}
+          value={words}
+          onChange={setWords}
+          onSubmit={() => send("words")}
+          disabled={disabled}
+          pending={pending === "words"}
+        />
+      )}
+    </>
+  );
+}
+
+// The card shows the newest few; the slides step through every image of the thread.
+const SHOWN = 4;
+
+function DecisionShots({
+  project,
+  thread,
+  images,
+}: {
+  project: string;
+  thread: string;
+  images: string[];
+}) {
+  const [selected, select] = useState<string | null>(null);
+  const rest = images.length - SHOWN;
+  return (
+    <section className="decision-shots" aria-label="棚の画像">
+      <p className="decision-shots-title">
+        <FolderOpen size={14} aria-hidden="true" />
+        棚の画像（{images.length} 件・新しい順）
+      </p>
+      <div className="decision-shot-grid">
+        {images.slice(0, SHOWN).map((path, i) => (
+          <button
+            type="button"
+            className="shot"
+            key={path}
+            aria-haspopup="dialog"
+            aria-label={`${shelfName(path)} を拡大`}
+            onClick={() => select(path)}
+          >
+            <Thumbnail project={project} path={path} />
+            <span className="shot-name small">
+              {i === 0 && <Badge tone="teal">最新</Badge>}
+              <span className="decision-shot-file">{shelfName(path)}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+      {rest > 0 && <p className="decision-shots-more">ほか {rest} 件は拡大表示の中で送れます</p>}
+      {selected && images.includes(selected) && (
+        <ShelfSlides
+          project={project}
+          thread={thread}
+          paths={images}
+          initialPath={selected}
+          onClose={() => select(null)}
+        />
+      )}
+    </section>
   );
 }
 
@@ -296,29 +472,48 @@ function DecisionDelivery({
   run,
   reviewedHead,
   delivering,
+  recheck,
 }: Pick<ReturnType<typeof useDecisionAction>, "pending" | "run"> & {
   project: string;
   thread: string;
   disabled: boolean;
   reviewedHead: string | undefined;
   delivering: DeliveryStatus | undefined;
+  // Why the item cannot be approved now; the button stays, disabled, with this beside it.
+  recheck: string | undefined;
 }) {
   const [plan, setPlan] = useState<DeliveryPlan>();
+  const [problem, setProblem] = useState<PlanProblem | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const base = threadBase(project, thread);
   const body = { verdict: "adopted", merge: true };
   async function onClick() {
     if (disabled) return;
     if (!plan) {
+      setProblem(null);
       await run("preview", async (signal) => {
-        const result = await api<ChallengeResponse>(base + "/close-challenge", body, signal);
-        if (!result.plan) throw new Error("納品案を取得できません");
-        if (
-          reviewedHead &&
-          reviewedHead !== result.plan.head &&
-          !result.syncedHeads?.includes(reviewedHead)
-        )
-          throw new Error("作業枝が更新されました。調整役の再確認を待っています。");
-        setPlan(result.plan);
+        try {
+          const result = await fetchPlan(
+            base + "/close-challenge",
+            () => setRetrying(true),
+            signal,
+          );
+          if (!result.plan) throw new Error("納品案を取得できません");
+          if (
+            reviewedHead &&
+            reviewedHead !== result.plan.head &&
+            !result.syncedHeads?.includes(reviewedHead)
+          ) {
+            // The refreshed list keeps this item in place with the coordinator's recheck.
+            setProblem({ text: result.recheck ?? recheckNote, waiting: true });
+            return;
+          }
+          setPlan(result.plan);
+        } catch (error) {
+          if (!signal.aborted) setProblem(planProblem(error));
+        } finally {
+          setRetrying(false);
+        }
       });
       return;
     }
@@ -346,7 +541,9 @@ function DecisionDelivery({
           : pending === "approve"
             ? "承認中…"
             : pending === "preview"
-              ? "納品案を確認中…"
+              ? retrying
+                ? "準備中…"
+                : "納品案を確認中…"
               : undefined
       }
       onClick={onClick}
@@ -355,6 +552,7 @@ function DecisionDelivery({
   return (
     <>
       {button}
+      <PlanProblemNote problem={recheck ? { text: recheck, waiting: true } : problem} />
       {plan && pending !== "preview" && (
         <>
           <pre className="decision-plan">{describePlan(plan)}</pre>

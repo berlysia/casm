@@ -6,19 +6,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { cliPath } from "../proc.ts";
-import { acquireKeyedLock, errorMessage, processMatches, processStart } from "../state.ts";
+import { errorMessage, processMatches, processStart } from "../state.ts";
 import { approvedDelivery } from "./delivery-state.ts";
 import { deriveThread } from "./derive.ts";
 import { putPreview, snapshotAttachments } from "./files.ts";
 import { git } from "./git.ts";
 import { holdEvents } from "./hold.ts";
+import { hostCheckGate, hostCheckKey, hostCheckStarted, withHostCheckLock } from "./host-check.ts";
 import { sanitize } from "./protocol.ts";
 import {
   appendEvents,
-  listProjects,
   readConfig,
   readEvents,
-  runningHostCheck,
   validVerify,
   type Event,
   type NewEvent,
@@ -111,12 +110,16 @@ function pending(events: Event[]) {
   return events.filter((e) => e.kind === "preview.requested" && !done.has(e.seq));
 }
 
-function busy(dir: string) {
-  return listProjects(dir).some((name) => runningHostCheck(readEvents(dir, name)));
+// Record once per request why it still waits for the host check slot.
+function waiting(events: Event[], request: Event, reason: string): NewEvent[] {
+  if (events.some((e) => e.kind === "preview.waiting" && e.request === request.seq)) return [];
+  return [
+    { kind: "preview.waiting", origin: "hub", thread: request.thread!, request: request.seq, reason },
+  ];
 }
 
-// The hub calls this after starting delivery checks. Serialize allocation across
-// projects, but leave the slow command to a detached child.
+// The hub calls this after starting delivery checks. Previews share the host check slot with
+// delivery checks (host-check.ts), and leave the slow command to a detached child.
 export function startPreviews(
   dir: string,
   env: NodeJS.ProcessEnv,
@@ -125,9 +128,7 @@ export function startPreviews(
 ) {
   const requests = pending(snapshot);
   if (!requests.length) return;
-  const release = acquireKeyedLock(dir, "preview");
-  try {
-    let occupied: boolean | undefined;
+  withHostCheckLock(dir, () => {
     for (const request of requests) {
       const thread = request.thread!;
       appendEvents(dir, project, (events) => {
@@ -150,8 +151,12 @@ export function startPreviews(
         }).filter((e) => e.kind === "delivery.hold");
         const last = runs.at(-1);
         if (last && Date.now() - Date.parse(last.at) < 60_000) return hold;
-        occupied ??= busy(dir);
-        if (occupied) return hold;
+        const slot = hostCheckKey(dir, project, thread, "preview");
+        const wait = events.find((e) => e.kind === "preview.waiting" && e.request === request.seq);
+        const busy = hostCheckGate(dir, slot, "preview", Date.now(), {
+          ...(wait && { since: Date.parse(wait.at) }),
+        });
+        if (busy !== null) return [...hold, ...waiting(events, request, busy)];
         const args = [cliPath, "__verify", dir, project, thread, "preview", String(request.seq)];
         const child = spawn(process.execPath, args, {
           shell: false, detached: true, cwd: target.tree.repo, env, stdio: "ignore",
@@ -160,17 +165,15 @@ export function startPreviews(
           // Missing children are reconciled on the next sweep.
         });
         child.unref();
+        hostCheckStarted(slot);
         if (!child.pid) return [...hold, result(request, "途中検査を起動できません")];
-        occupied = true;
         return [...hold, {
           kind: "preview.started", origin: "hub", thread, request: request.seq,
           commit: request.commit, commandKey: key, pid: child.pid, pidStart: processStart(child.pid),
         }];
       });
     }
-  } finally {
-    release();
-  }
+  });
 }
 
 export async function runPreview(

@@ -1,3 +1,4 @@
+// CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 import { diagnoseProject } from "../../src/project/diagnostics.ts";
 import { test, expect } from "@playwright/test";
 import {
@@ -12,14 +13,6 @@ import {
   staticHash,
   thread,
 } from "./shot-fixture.ts";
-test.use({
-  browserName: process.env.CASM_TEST_CHROMIUM ? "chromium" : "firefox",
-  launchOptions:
-    !process.env.CASM_TEST_CHROMIUM && process.env.FIREFOX_BIN
-      ? { executablePath: process.env.FIREFOX_BIN }
-      : {},
-});
-
 for (const width of [1440, 390])
   test("dispatch failure in the conversation at " + width, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });

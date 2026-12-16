@@ -221,6 +221,44 @@ test("both conversations identify human, vouched proxy and relayed messages", ()
   }
 });
 
+test("reference notices explain deferred delivery and unread closure outside the pending count", () => {
+  const notice = event(2, "message", {
+    origin: "agent",
+    from: "coord",
+    notice: true,
+    text: "参考",
+    deliveryState: "queued",
+    canWithdraw: true,
+  });
+  for (const state of ["review_ready", "done"] as const) {
+    const conversation = threadTimeline({ view: view({ state }), events: [notice] });
+    const item = conversation.items[0];
+    assert.ok(item?.kind === "message");
+    assert.match(item.who, state === "done" ? /未読のまま終了/ : /次の再開時に配達/);
+    assert.equal(item.undelivered, false);
+    assert.equal(conversation.undeliveredCount, 0);
+  }
+});
+
+test("an answer in the person's own words shows the words, alone or after the option", () => {
+  const words = card(3, { answered: { option: null, label: null, text: "別の形で", seq: 9, at } });
+  const supplement = card(4, {
+    answered: { option: 1, label: "続ける", text: "補足", seq: 11, at },
+  });
+  const events = [
+    event(3, "ask"),
+    event(4, "ask"),
+    event(9, "card.answered", { card: "c-3", text: "別の形で" }),
+    event(11, "card.answered", { card: "c-4", option: 1, label: "続ける", text: "補足" }),
+  ];
+  const result = threadTimeline({ events, view: view({ cards: [words, supplement] }) });
+  const answers = result.items.filter((item) => item.kind === "answer");
+  assert.deepEqual(
+    answers.map((item) => item.kind === "answer" && item.text),
+    ["別の形で", "1. 続ける\n補足"],
+  );
+});
+
 test("the thread keeps event order and shows a pending answer after its bubble", () => {
   const answer = event(9, "card.answered", { card: "c-3", option: 1, label: "続ける" });
   const answered = card(3, { answered: { option: 1, label: "続ける", seq: 9, at } });
@@ -298,6 +336,12 @@ test("the coordinator shows verification outcomes with a link target and shows s
     event(3, "verify.finished", { about: "worker", ok: true }),
     event(4, "verify.finished", { about: "worker", ok: false, exitCode: 1 }),
     event(5, "verify.skipped", { about: "other" }),
+    event(6, "verify.finished", {
+      about: "worker",
+      ok: false,
+      exitCode: 0,
+      reason: "検査中に作業枝が進みました（開始 f922255 → 終了 71a59a9）",
+    }),
   ];
   const coord = view({ thread: "coord", role: "coordinator" });
   const inbox = { threads: [view({ createdSeq: null })] };
@@ -327,8 +371,72 @@ test("the coordinator shows verification outcomes with a link target and shows s
       tone: "failed",
       action: { kind: "thread", thread: "other", label: "other" },
     },
+    {
+      kind: "divider",
+      seq: 6,
+      at,
+      text: "調査 の確認 失敗（exit 0）: 検査中に作業枝が進みました（開始 f922255 → 終了 71a59a9）",
+      tone: "failed",
+      action: { kind: "thread", thread: "worker", label: "調査" },
+    },
   ]);
   assert.equal(coordinatorTimeline(inbox, data, true).items[0]?.kind, "log");
+});
+
+test("the coordinator sees a retried check after the failure it repeats, with the reason", () => {
+  const commit = "418c2660".padEnd(40, "0");
+  const events = [
+    event(2, "verify.started", { about: "worker", commit }),
+    event(3, "verify.finished", {
+      about: "worker",
+      started: 2,
+      ok: false,
+      exitCode: null,
+      reason: "timed out after 900s",
+    }),
+    event(4, "verify.retry", {
+      origin: "agent",
+      thread: "coord",
+      about: "worker",
+      commit,
+      failed: 3,
+      reason: "時間切れで、落ちたテストは変更と無関係",
+    }),
+    event(5, "verify.started", { about: "worker", commit, retry: 4 }),
+    event(6, "verify.finished", { about: "worker", started: 5, retry: 4, ok: true, exitCode: 0 }),
+    event(7, "verify.finished", { about: "worker", started: 5, retry: 4, ok: false, exitCode: 1 }),
+  ];
+  const coord = view({ thread: "coord", role: "coordinator" });
+  const inbox = { threads: [view({ createdSeq: null })] };
+  const action = { kind: "thread", thread: "worker", label: "調査" };
+  assert.deepEqual(coordinatorTimeline(inbox, { view: coord, events }).items, [
+    {
+      kind: "divider",
+      seq: 3,
+      at,
+      text: "調査 の確認 失敗: timed out after 900s",
+      tone: "failed",
+      action,
+    },
+    {
+      kind: "divider",
+      seq: 4,
+      at,
+      text: "調査 の確認を、調整役が同じコミット（418c2660）でやり直します（前回は失敗）: 時間切れで、落ちたテストは変更と無関係",
+      tone: "pending",
+      // A plain divider wraps; the linked one-line row would hide the name behind the reason.
+      action: null,
+    },
+    { kind: "divider", seq: 6, at, text: "調査 の確認（やり直し） 通過", tone: "ok", action },
+    {
+      kind: "divider",
+      seq: 7,
+      at,
+      text: "調査 の確認（やり直し） 失敗（exit 1）",
+      tone: "failed",
+      action,
+    },
+  ]);
 });
 
 test("coordinator-pane posts carry the threads they name by id or whole title", () => {
@@ -396,8 +504,9 @@ test("no conversation shows a ledger event by its internal name", () => {
   const coord = view({ thread: "coord", role: "coordinator" });
   // The ledger records these for one side only: a worker's lifecycle, and the coordinator's
   // own lifecycle, requests and checks of branches.
-  const workerOnly = /^thread\.(reviewed|failed|closed|paused)$/;
-  const coordinatorOnly = /^(coordinator\.|verify\.|thread\.(requested|refused)$|review\.images\.skipped$)/;
+  const workerOnly = /^(thread\.(reviewed|failed|closed|paused)|verify\.prioritize)$/;
+  const coordinatorOnly =
+    /^(coordinator\.|verify\.(?!prioritize$)|ci\.status$|thread\.(requested|refused)$|review\.images\.skipped$)/;
   for (const kind of new Set([...KNOWN, "verify.changed"]))
     for (const result of [
       !coordinatorOnly.test(kind) &&
@@ -441,6 +550,11 @@ test("events that had no wording now say what happened", () => {
   );
   assert.equal(text("delivery.progress", { stage: "later" }), "納品の状況　状況を更新");
   assert.equal(text("delivery.approved", { auto: true }), "納品を自動で承認しました");
+  assert.equal(
+    text("delivery.deferred", { reason: "未配達の入力があるため、届いてから衝突を展開します" }),
+    "既定の枝との衝突の展開を見送っています: 未配達の入力があるため、届いてから衝突を展開します",
+  );
+  assert.ok(KNOWN.has("delivery.deferred"));
 });
 
 test("a thread's birth appears once in the coordinator pane, as its own row", () => {
@@ -604,17 +718,92 @@ test("only the requester sees the preview and its image, without a second shelf 
   assert.equal(result.replyable, false);
   const coord = view({ thread: "coord", role: "coordinator" });
   for (const detail of [false, true])
-    assert.deepEqual(coordinatorTimeline({ threads: [] }, { view: coord, events }, detail).items, []);
+    assert.deepEqual(
+      coordinatorTimeline({ threads: [] }, { view: coord, events }, detail).items,
+      [],
+    );
 });
 
 test("the requester sees a bounded explanation when a preview fails or is skipped", () => {
   const events = [
     event(1, "preview.finished", { ok: false, reason: "幅が超過しました\n" + "x".repeat(4000) }),
-    event(2, "preview.finished", { ok: false, reason: "外部資料を参照した案件は途中撮影できません" }),
+    event(2, "preview.finished", {
+      ok: false,
+      reason: "外部資料を参照した案件は途中撮影できません",
+    }),
   ];
   const [failure, skipped] = threadTimeline({ view: view(), events }).items;
   assert.ok(failure?.kind === "divider" && failure.text.includes("幅が超過しました"));
   assert.equal(failure.tone, "failed");
   assert.ok(failure.text.length < 300);
   assert.ok(skipped?.kind === "divider" && skipped.text.includes("外部資料"));
+});
+
+test("a withdrawn card is named in its asker's conversation, the thread's or the coordinator's", () => {
+  const withdrawn = event(12, "card.withdrawn", {
+    origin: "agent",
+    thread: "worker",
+    card: "c-6",
+    reason: "方針が変わった",
+  });
+  const own = threadTimeline({ view: view(), events: [withdrawn] });
+  assert.deepEqual(
+    own.items.map((item) => (item.kind === "divider" ? item.text : item.kind)),
+    ["質問 c-6 を取り下げました: 方針が変わった"],
+  );
+  const coord = view({ thread: "coord", role: "coordinator" });
+  const relayed = coordinatorTimeline({ threads: [view()] }, { view: coord, events: [withdrawn] });
+  assert.match(
+    relayed.items.map((item) => (item.kind === "divider" ? item.text : "")).join("\n"),
+    /調査が質問 c-6 を取り下げました/,
+  );
+});
+
+test("the coordinator's conversation names a red GitHub CI run and its return to green", () => {
+  const coord = view({ thread: "coord", role: "coordinator" });
+  const texts = coordinatorTimeline(
+    { threads: [] },
+    {
+      view: coord,
+      events: [
+        event(5, "ci.status", { thread: "coord", status: "failed", branch: "main", workflow: "CI" }),
+        event(6, "ci.status", { thread: "coord", status: "recovered", branch: "main", workflow: "CI" }),
+        event(7, "ci.status", { thread: "coord", status: "unreadable", branch: "main", reason: "HTTP 403" }),
+      ],
+    },
+  ).items.flatMap((item) => (item.kind === "divider" ? [item.text] : []));
+  assert.deepEqual(texts, [
+    "GitHub CI（main・CI）が失敗",
+    "GitHub CI（main・CI）が緑に戻りました",
+    "GitHub CI（main）の結果を読めません: HTTP 403",
+  ]);
+});
+
+test("a handoff note folds to one line naming its writer and keeps the whole text", () => {
+  const note = "続きに要る事柄。\n".repeat(120);
+  const coord = view({ thread: "coord", role: "coordinator" });
+  const coordinator = coordinatorTimeline(
+    { threads: [] },
+    {
+      view: coord,
+      events: [event(6521, "handoff", { origin: "agent", thread: "coord", text: note })],
+    },
+  );
+  assert.deepEqual(coordinator.items, [
+    {
+      kind: "handoff",
+      seq: 6521,
+      at,
+      summary: "調整役の引き継ぎの文",
+      text: note,
+    },
+  ]);
+  const thread = threadTimeline({
+    view: view(),
+    events: [event(40, "handoff", { origin: "agent", thread: "worker", text: note })],
+  });
+  assert.deepEqual(
+    thread.items.map((item) => item.kind === "handoff" && [item.summary, item.text]),
+    [["スレッド（codex）の引き継ぎの文", note]],
+  );
 });

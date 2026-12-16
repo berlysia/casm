@@ -13,7 +13,9 @@ import {
 } from "../src/project/store.ts";
 import { fixture } from "./project-delivery-fixture.ts";
 import { decisionsOf, deliveryAutomation } from "../src/project/derive.ts";
-import { resumeDeliveries } from "../src/project/delivery.ts";
+import { hostCheckGate, hostCheckKey, withdrawHostCheck } from "../src/project/host-check.ts";
+import { recordTarget } from "../src/project/human.ts";
+import { prepareDelivery, resumeDeliveries } from "../src/project/delivery.ts";
 import { startVerifies, verifyOf } from "../src/project/verify.ts";
 import { snapshot } from "../src/worktree.ts";
 import { readRecord, saveRecord } from "../src/state.ts";
@@ -174,14 +176,22 @@ test("automatic delivery rechecks an integrated head and serializes approvals th
   const config = setVerify(w.dir, "demo", { command: ["node", "-e", "process.exit(0)"] });
   const run = (over = {}) =>
     resumeDeliveries(w.dir, "demo", allThreads(w.dir, "demo"), { ...w.env, ...over });
-  run();
+  const secondHead = () => readRecord(w.dir, second.casmId).worktree!.head;
+  const original = secondHead();
+  // Reverse the input order. A dependent waiting for delivery puts the first thread back ahead.
+  const waiter = {
+    ...w.view(),
+    thread: "t-aaaaaaaa",
+    state: "waiting" as const,
+    after: [w.thread],
+    waitDelivery: true,
+  };
+  resumeDeliveries(w.dir, "demo", [...allThreads(w.dir, "demo").reverse(), waiter], w.env);
   assert.notEqual(readRecord(w.dir, w.casmId).worktree?.head, w.tree.head);
+  assert.equal(secondHead(), original);
   assert.equal(w.events().filter((e) => e.kind === "delivery.approved").length, 0);
-  startVerifies(w.dir, w.env, "demo", config, allThreads(w.dir, "demo"));
-  await until(
-    () => [w.thread, second.thread].every((id) => verifyOf(w.events(), id)?.state === "passed"),
-    10000,
-  );
+  startVerifies(w.dir, w.env, "demo", config, [w.view()]);
+  await until(() => verifyOf(w.events(), w.thread)?.state === "passed", 10000);
   run({ WAIT_CHECKS: "1" });
   run({ WAIT_CHECKS: "1" });
   const approvals = w.events().filter((e) => e.kind === "delivery.approved");
@@ -191,12 +201,158 @@ test("automatic delivery rechecks an integrated head and serializes approvals th
   assert.deepEqual(deliveryAutomation(w.events(), w.view(), "auto", true, false), {
     state: "running",
   });
+  startVerifies(w.dir, w.env, "demo", config, allThreads(w.dir, "demo"));
+  assert.equal(verifyOf(w.events(), second.thread), null);
+  assert.equal(secondHead(), original);
   run();
   assert.equal(w.view().state, "done");
   assert.equal(existsSync(w.tree.path), false);
   assert.equal(w.remote(), "");
   assert.equal(git(w.repo, "branch", "--list", w.tree.branch), "");
   assert.equal(w.events().filter((e) => e.kind === "delivery.approved").length, 1);
+  run();
+  assert.notEqual(secondHead(), original);
+  startVerifies(w.dir, w.env, "demo", config, allThreads(w.dir, "demo"));
+  await until(() => verifyOf(w.events(), second.thread)?.state === "passed", 10000);
+  assert.equal(verifyOf(w.events(), second.thread)?.commit, secondHead());
+});
+
+test("review checks wait only for approvals to the same destination", async (t) => {
+  const w = await fixture(t);
+  const second = await newThread(
+    w.dir,
+    { ...w.env, FAKE_WRITE: "second.txt" },
+    { project: "demo", origin: "human", agent: "codex", brief: "second", mode: "worktree" },
+  );
+  await settle(w.dir);
+  const config = setVerify(w.dir, "demo", { command: ["node", "--version"] });
+  startVerifies(w.dir, w.env, "demo", config, [w.view()]);
+  await until(() => verifyOf(w.events(), w.thread)?.state === "passed", 10000);
+  w.approve(w.plan().id);
+  const check = () => startVerifies(w.dir, w.env, "demo", config, allThreads(w.dir, "demo"));
+  // A review already queued before approval must yield its place to other destinations.
+  const queued = hostCheckKey(w.dir, "demo", second.thread, "review");
+  const other = hostCheckKey(w.dir, "demo", "t-bbbbbbbb", "review");
+  hostCheckGate(w.dir, queued, "review", Date.now() - 1000);
+  check();
+  assert.equal(verifyOf(w.events(), second.thread), null);
+  assert.equal(hostCheckGate(w.dir, other, "review"), null);
+  withdrawHostCheck(other);
+  recordTarget(w.dir, "demo", second.thread, "old", { assurance: "tty" });
+  check();
+  await until(() => verifyOf(w.events(), second.thread)?.state === "passed", 10000);
+});
+
+for (const mode of ["auto", "manual", "awaiting approval", "exhausted"] as const) {
+  test("a conflict after the review report returns once without publishing: " + mode, async (t) => {
+    const w = await fixture(t);
+    if (mode === "auto" || mode === "exhausted") enableAuto(w);
+    if (mode === "exhausted") {
+      for (let i = 0; i < 2; i++) {
+        const message = append(w.dir, "demo", {
+          kind: "message",
+          origin: "hub",
+          thread: w.thread,
+          reviewReturn: true,
+          reviewConflict: true,
+          text: "earlier return",
+        });
+        append(w.dir, "demo", {
+          kind: "delivered",
+          origin: "hub",
+          thread: w.thread,
+          seqs: [message.seq],
+        });
+      }
+    }
+    append(w.dir, "demo", {
+      kind: "report",
+      origin: "hub",
+      thread: "coord",
+      about: w.thread,
+      state: "review_ready",
+      casmId: w.casmId,
+      turn: w.view().turns,
+    });
+    if (mode === "awaiting approval") {
+      append(w.dir, "demo", {
+        kind: "thread.reviewed",
+        origin: "agent",
+        from: "coord",
+        thread: w.thread,
+        head: w.tree.head,
+        checks: "ready",
+      });
+      assert.equal(w.view().delivery?.review?.head, w.tree.head);
+      const policy = policyOf(readConfig(w.dir, "demo"));
+      assert.equal(decisionsOf(w.events(), [w.view()], policy).counts.delivery, 1);
+    }
+    const base = w.advance("out.txt");
+    w.run();
+    w.run();
+    assert.ok(!w.events().some((e) => e.kind === "delivery.approved"));
+    if (mode === "exhausted") {
+      const stopped = w.events().filter((e) => e.stage === "stopped");
+      assert.equal(stopped.length, 1);
+      assert.match(String(stopped[0]?.reason), /衝突の自動展開は2回/);
+      assert.equal(git(w.tree.path, "ls-files", "-u"), "");
+      assert.equal(w.remote(), "");
+      return;
+    }
+    assert.equal(w.view().delivery?.stage, "conflict");
+    assert.equal(w.events().filter((e) => e.reviewConflict === true).length, 1);
+    assert.equal(git(w.tree.path, "rev-parse", "MERGE_HEAD"), base);
+    assert.equal(git(w.tree.path, "rev-parse", "HEAD"), w.tree.head);
+    assert.equal(w.remote(), "");
+  });
+}
+
+test("a conflict held back by pending input records its reason once and expands once delivered", async (t) => {
+  const w = await fixture(t);
+  append(w.dir, "demo", {
+    kind: "report",
+    origin: "hub",
+    thread: "coord",
+    about: w.thread,
+    state: "review_ready",
+    casmId: w.casmId,
+    turn: w.view().turns,
+  });
+  const message = append(w.dir, "demo", {
+    kind: "message",
+    origin: "human",
+    thread: w.thread,
+    text: "あとで読む",
+  });
+  const base = w.advance("out.txt");
+  const prepare = () =>
+    assert.throws(() => prepareDelivery(w.dir, "demo", w.thread, w.env, true), /衝突の確認/);
+  prepare();
+  prepare();
+  const deferred = w.events().filter((e) => e.kind === "delivery.deferred");
+  assert.equal(deferred.length, 1);
+  assert.match(String(deferred[0]?.reason), /未配達の入力/);
+  assert.equal(w.view().delivery?.stage, "review");
+  assert.equal(w.events().filter((e) => e.reviewConflict === true).length, 0);
+  append(w.dir, "demo", { kind: "delivered", origin: "hub", thread: w.thread, seqs: [message.seq] });
+  prepare();
+  assert.equal(w.events().filter((e) => e.kind === "delivery.deferred").length, 1);
+  assert.equal(w.view().delivery?.stage, "conflict");
+  assert.equal(git(w.tree.path, "rev-parse", "MERGE_HEAD"), base);
+});
+
+test("an unread coordinator notice does not block automatic delivery or survive closure", async (t) => {
+  const w = await fixture(t);
+  enableAuto(w);
+  append(w.dir, "demo", {
+    kind: "message", origin: "agent", thread: w.thread, from: "coord", notice: true, text: "参考",
+  });
+  assert.equal(w.view().notices?.length, 1);
+  w.run();
+  w.run();
+  assert.equal(w.view().state, "done");
+  assert.equal(w.view().notices, undefined);
+  assert.equal(w.events().some((e) => e.kind === "delivery.gate"), false);
 });
 
 for (const [gate, expected] of [
@@ -254,6 +410,7 @@ for (const [gate, expected] of [
     });
     const reason = decisionsOf(w.events(), [w.view()], policy).items[0]!.reason;
     assert.match(reason, expected);
+    if (gate === "mail") assert.match(reason, /未配達.*本人.*「wait」/);
     assert.deepEqual(deliveryAutomation(w.events(), w.view(), "auto", true, false), {
       state: "excluded",
       reason,

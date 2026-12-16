@@ -32,8 +32,12 @@ export type Capabilities = {
 export type OutputEvent = {
   nativeId: string | null;
   tools: string[] | null;
-  toolUses: { name: string; input: unknown }[];
+  // id joins a call to its result in toolResults, when the CLI reports both (claude, codex).
+  toolUses: { name: string; input: unknown; id?: string }[];
   texts: string[];
+  // error: the CLI marked the call failed (claude is_error, codex failed status or non-zero exit).
+  // A failure does not prove nothing was read: a failed command may still print a body.
+  toolResults?: { id: string; error: boolean }[];
 };
 export type Adapter = {
   command: string;
