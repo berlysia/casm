@@ -53,11 +53,9 @@ import type { ThreadView } from "../types.ts";
 import { projectDiagnostics } from "../diagnostics.ts";
 import { recordRenew } from "../coordinator.ts";
 import {
-  awaitsRecheck,
   decisionsOf,
   deliveryAutomation,
   decisionPolicy,
-  deliveryGate,
   isOpen,
   takesText,
 } from "../derive.ts";
