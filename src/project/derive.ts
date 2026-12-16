@@ -76,6 +76,7 @@ export const KNOWN = new Set([
   "delivery.hold.refused",
   "delivery.publishing",
   "delivery.gate",
+  "delivery.deferred",
   "project.archived",
   "project.unarchived",
   "thread.reviewed",

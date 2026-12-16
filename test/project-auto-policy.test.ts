@@ -15,7 +15,7 @@ import { fixture } from "./project-delivery-fixture.ts";
 import { decisionsOf, deliveryAutomation } from "../src/project/derive.ts";
 import { hostCheckGate, hostCheckKey, withdrawHostCheck } from "../src/project/host-check.ts";
 import { recordTarget } from "../src/project/human.ts";
-import { resumeDeliveries } from "../src/project/delivery.ts";
+import { prepareDelivery, resumeDeliveries } from "../src/project/delivery.ts";
 import { startVerifies, verifyOf } from "../src/project/verify.ts";
 import { snapshot } from "../src/worktree.ts";
 import { readRecord, saveRecord } from "../src/state.ts";
@@ -306,6 +306,40 @@ for (const mode of ["auto", "manual", "awaiting approval", "exhausted"] as const
     assert.equal(w.remote(), "");
   });
 }
+
+test("a conflict held back by pending input records its reason once and expands once delivered", async (t) => {
+  const w = await fixture(t);
+  append(w.dir, "demo", {
+    kind: "report",
+    origin: "hub",
+    thread: "coord",
+    about: w.thread,
+    state: "review_ready",
+    casmId: w.casmId,
+    turn: w.view().turns,
+  });
+  const message = append(w.dir, "demo", {
+    kind: "message",
+    origin: "human",
+    thread: w.thread,
+    text: "あとで読む",
+  });
+  const base = w.advance("out.txt");
+  const prepare = () =>
+    assert.throws(() => prepareDelivery(w.dir, "demo", w.thread, w.env, true), /衝突の確認/);
+  prepare();
+  prepare();
+  const deferred = w.events().filter((e) => e.kind === "delivery.deferred");
+  assert.equal(deferred.length, 1);
+  assert.match(String(deferred[0]?.reason), /未配達の入力/);
+  assert.equal(w.view().delivery?.stage, "review");
+  assert.equal(w.events().filter((e) => e.reviewConflict === true).length, 0);
+  append(w.dir, "demo", { kind: "delivered", origin: "hub", thread: w.thread, seqs: [message.seq] });
+  prepare();
+  assert.equal(w.events().filter((e) => e.kind === "delivery.deferred").length, 1);
+  assert.equal(w.view().delivery?.stage, "conflict");
+  assert.equal(git(w.tree.path, "rev-parse", "MERGE_HEAD"), base);
+});
 
 test("an unread coordinator notice does not block automatic delivery or survive closure", async (t) => {
   const w = await fixture(t);
