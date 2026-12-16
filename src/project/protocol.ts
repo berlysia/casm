@@ -173,6 +173,21 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       checks: { type: "text", min: 1, max: 300 },
     },
   },
+  // Ask the hub to run the host check once more on the same commit after a failure that the
+  // coordinator judged unrelated to the branch (a timeout, a flaky test).
+  "verify.retry": {
+    roles: ["coordinator"],
+    fields: {
+      thread: { type: "thread" },
+      head: { type: "text", min: 40, max: 64 },
+      reason: { type: "text", min: 1, max: 300 },
+    },
+  },
+  // Move one review check to the front of the host check queue, behind approved deliveries.
+  "verify.prioritize": {
+    roles: ["coordinator"],
+    fields: { thread: { type: "thread" }, reason: { type: "text", min: 1, max: 300 } },
+  },
   "message.reroute": {
     roles: ["coordinator"],
     fields: {
@@ -188,6 +203,7 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
   "thread.send": {
     roles: ["coordinator"],
     fields: {
+      notice: { type: "boolean", optional: true },
       thread: { type: "thread" },
       files: { type: "files", optional: true },
       text: { type: "text", min: 1, max: 8000, newline: true },
@@ -205,6 +221,16 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
     },
   },
   "memory.accept": { roles: ["coordinator"], fields: { proposal: { type: "seq" } } },
+  // The coordinator looks back at the ledger; the hub answers on its next wake (ledger-lookup.ts).
+  "ledger.read": {
+    roles: ["coordinator"],
+    fields: {
+      seqs: { type: "seqs", optional: true },
+      query: { type: "text", min: 1, max: 100, optional: true },
+      // A thread id or "coord"; checked below so the rejection names both forms.
+      thread: { type: "text", min: 1, max: 10, optional: true },
+    },
+  },
   "file.put": {
     roles: ["thread"],
     fields: { path: { type: "text", min: 1, max: 200 }, from: { type: "text", min: 1, max: 400 } },
@@ -232,9 +258,27 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
     return String(checks).trim() ? null : "bad checks: blank";
   },
   "hold.request": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),
+  "ledger.read": ({ seqs, query, thread }) => {
+    if (seqs === undefined && query === undefined && thread === undefined)
+      return "missing seqs, query or thread";
+    if (Array.isArray(seqs) && seqs.length > 20) return "bad seqs: at most 20";
+    if (query !== undefined && !String(query).trim()) return "bad query: blank";
+    if (thread !== undefined && !/^(?:t-[0-9a-f]{8}|coord)$/.test(String(thread)))
+      return "bad thread: thread id or coord";
+    return null;
+  },
   "thread.new": ({ routeReason }) =>
     routeReason === undefined || String(routeReason).trim() ? null : "bad routeReason: blank",
+  "thread.send": ({ notice, files }) =>
+    notice === true && files !== undefined
+      ? "参考連絡に files は付けられません。通常の依頼で送ってください"
+      : null,
   "thread.close": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),
+  "verify.retry": ({ head, reason }) => {
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(head))) return "bad head: full commit hash";
+    return String(reason).trim() ? null : "bad reason: blank";
+  },
+  "verify.prioritize": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),
   progress: (value) => {
     const items = value.items;
     if (!Array.isArray(items) || items.length < 1 || items.length > 30) return "bad items";

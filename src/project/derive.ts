@@ -1,6 +1,15 @@
 // casm project: thread and card state, derived from the ledger and each thread's casm record.
 // Nothing here writes; the hub and the CLI act on what this returns.
-import { holdLabel, resolveWait, readNotice, threadDisplay, turnRejection } from "./thread-state.ts";
+import {
+  holdLabel,
+  pendingSummary,
+  resolveWait,
+  readNotice,
+  threadDisplay,
+  turnRejection,
+} from "./thread-state.ts";
+import { isNotice } from "./message-source.ts";
+import { independentReview, independentReviewLabel } from "./independent-review.ts";
 import { queueIndex } from "./queue-state.ts";
 import {
   approvedDelivery,
@@ -11,6 +20,7 @@ import {
 } from "./delivery-state.ts";
 import { createHash } from "node:crypto";
 import { filesOf } from "./files.ts";
+import { directTaintReason, directTaints } from "./taint-basis.ts";
 import type { SessionRecord } from "../state.ts";
 import { COORD, LEDGER_VERSION } from "./store.ts";
 import type { AutonomyPolicy } from "./store.ts";
@@ -37,8 +47,22 @@ export function isBlocking(card: Card): boolean {
   return isOpen(card) && !card.proceeding;
 }
 // An answer that only confirms what the thread already went on with has nothing to tell it.
-export function confirmsProceeding(card: Card | undefined, option: unknown): boolean {
-  return card?.proceeding === true && option === (card.recommended ?? -1) + 1;
+// Words the person wrote always have something to tell, even beside the recommended option.
+export function confirmsProceeding(
+  card: Card | undefined,
+  option: unknown,
+  text?: unknown,
+): boolean {
+  return (
+    card?.proceeding === true &&
+    option === (card.recommended ?? -1) + 1 &&
+    (typeof text !== "string" || text === "")
+  );
+}
+// Only a question a thread or the coordinator asked takes the person's own words; the hub's gates
+// (start a thread, send to the cloud) are a plain yes or no.
+export function takesText(card: Pick<Card, "origin">): boolean {
+  return card.origin === "agent";
 }
 export type RecordLookup = (casmId: string) => SessionRecord | null;
 
@@ -52,6 +76,7 @@ export const KNOWN = new Set([
   "project.archived",
   "project.unarchived",
   "thread.reviewed",
+  "verify.prioritize",
   "thread.created",
   "thread.deferred",
   "thread.started",
@@ -89,9 +114,12 @@ export const KNOWN = new Set([
   "preview.requested",
   "preview.started",
   "preview.finished",
+  "preview.waiting",
   "verify.started",
   "verify.finished",
   "verify.skipped",
+  "verify.waiting",
+  "verify.retry",
   "report",
   "reply",
   "thread.requested",
@@ -103,6 +131,8 @@ export const KNOWN = new Set([
   "coordinator.configured",
   "coordination.check",
   "ci.status",
+  "stall.signal",
+  "ledger.lookup",
   "wake.failed",
   // Stage 2.
   "thread.linked",
@@ -118,6 +148,8 @@ export const KNOWN = new Set([
   "handoff",
   "compact.started",
 ]);
+// Wakes that only answer the coordinator's ledger.read, not counted per input from the person.
+export const FREE_LOOKUP_WAKES = 3;
 export function visible(events: Event[]): Event[] {
   return events.filter((event) => event.v <= LEDGER_VERSION && KNOWN.has(event.kind));
 }
@@ -202,8 +234,9 @@ export function cardsOf(events: Event[]): Map<string, Card> {
       const card = cards.get(event.card as string);
       if (card !== undefined && card.answered === null)
         card.answered = {
-          option: event.option as number,
-          label: event.label as string,
+          option: typeof event.option === "number" ? event.option : null,
+          label: typeof event.label === "string" ? event.label : null,
+          ...(typeof event.text === "string" && event.text !== "" && { text: event.text }),
           seq: event.seq,
           at: event.at,
         };
@@ -238,7 +271,7 @@ export function cardsOf(events: Event[]): Map<string, Card> {
     if (
       card.answered &&
       delivered.has(card.answered.seq) &&
-      confirmsProceeding(card, card.answered.option)
+      confirmsProceeding(card, card.answered.option, card.answered.text)
     ) {
       card.proceeding = false;
       continue;
@@ -296,6 +329,15 @@ export function isHumanInput(event: Event): boolean {
     (event.kind === "card.relayed" && event.direct === true)
   );
 }
+// The hub's stall signals for the coordinator (stall.ts). A start wakes it without counting
+// toward the autonomy limit; an end only rides along with its next wake.
+export const STALL_KIND = "stall.signal";
+export function isStallSignal(event: Event): boolean {
+  return event.kind === STALL_KIND && event.origin === "hub" && event.thread === COORD;
+}
+export function isStallEnd(event: Event): boolean {
+  return isStallSignal(event) && event.phase === "end";
+}
 export function reviewReport(events: Event[], view: ThreadView) {
   return events.findLast(
     (e) =>
@@ -319,6 +361,10 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
     return thread === COORD && event.thread === COORD;
   if (event.kind === "coordination.check" || event.kind === "ci.status")
     return thread === COORD && event.thread === COORD && event.origin === "hub";
+  if (event.kind === STALL_KIND) return thread === COORD && isStallSignal(event);
+  // The coordinator's own look back at the ledger; the answer rides on its next wake.
+  if (event.kind === "ledger.lookup")
+    return thread === COORD && event.thread === COORD && event.origin === "agent";
   if (event.kind === "preview.finished") return event.origin === "hub" && event.thread === thread;
   if (event.kind === "message" || event.kind === "report") return event.thread === thread;
   // A refused request is news for the coordinator (daily limit, router wait, the person's no).
@@ -336,7 +382,7 @@ function deliverable(event: Event, thread: string, cards: Map<string, Card>): bo
     );
   if (event.kind === "card.answered") {
     const card = cards.get(event.card as string);
-    return card?.thread === thread && !confirmsProceeding(card, event.option);
+    return card?.thread === thread && !confirmsProceeding(card, event.option, event.text);
   }
   if (event.kind === "card.relayed") return event.thread === thread;
   return false;
@@ -349,14 +395,17 @@ export function relaysOf(events: Event[]): Map<unknown, Event> {
 }
 
 // An answer its thread can act on only rides along with the coordinator's next wake. Once the
-// thread has ended, nobody else can act on it, so it wakes the coordinator.
+// thread has ended, nobody else can act on it, so it wakes the coordinator. A stall signal's end
+// rides along the same way.
 function withoutIdleRelays(pending: Event[], events: Event[]): Event[] {
   const idle = (relay: Event) =>
-    relay.kind === "card.relayed" &&
-    relay.direct !== true &&
-    !events.some(
-      (e) => e.thread === relay.about && (e.kind === "thread.closed" || e.kind === "thread.failed"),
-    );
+    isStallEnd(relay) ||
+    (relay.kind === "card.relayed" &&
+      relay.direct !== true &&
+      !events.some(
+        (e) =>
+          e.thread === relay.about && (e.kind === "thread.closed" || e.kind === "thread.failed"),
+      ));
   return pending.every(idle) ? [] : pending;
 }
 
@@ -398,6 +447,15 @@ function baseView(
   const humanSeqs = new Set(
     events.filter((e) => isHumanInput(e) && deliverable(e, thread, cards)).map((e) => e.seq),
   );
+  // A wake that carried only stall signals does not count toward the limit.
+  const stallSeqs = new Set(events.filter(isStallSignal).map((e) => e.seq));
+  // A wake that only carried the coordinator's own ledger lookups is free a few times per input
+  // from the person, so checking the facts does not use up the limit; past that it counts, so
+  // repeated lookups still stop.
+  const lookups = new Set(
+    thread === COORD ? events.filter((e) => e.kind === "ledger.lookup").map((e) => e.seq) : [],
+  );
+  let freeLookups = FREE_LOOKUP_WAKES;
   for (const event of mine)
     if (
       event.kind === "delivered" &&
@@ -405,8 +463,13 @@ function baseView(
       event.steered !== true &&
       event.seq > lastHumanSeq &&
       !(event.seqs as number[]).some((seq) => humanSeqs.has(seq))
-    )
-      autonomousWakes += 1;
+    ) {
+      const seqs = event.seqs as number[];
+      if (seqs.length > 0 && seqs.every((seq) => stallSeqs.has(seq))) continue;
+      if (freeLookups > 0 && seqs.length > 0 && seqs.every((seq) => lookups.has(seq)))
+        freeLookups -= 1;
+      else autonomousWakes += 1;
+    }
   const closed = mine.find((e) => e.kind === "thread.closed");
   const failedEvent = mine.findLast((e) => e.kind === "thread.failed") ?? null;
   const coordFailed =
@@ -451,7 +514,10 @@ function baseView(
             !(e.kind === "message" && refused.has(e.seq)),
         )
         .map((e) => (queue.promoted.has(e.seq) ? { ...e, interrupt: true } : e));
-  const undelivered = thread === COORD ? withoutIdleRelays(pending, events) : pending;
+  const notices = thread === COORD ? [] : pending.filter(isNotice);
+  const undelivered = thread === COORD
+    ? withoutIdleRelays(pending, events)
+    : notices.length ? pending.filter((e) => !isNotice(e)) : pending;
   let waitFor: string | undefined;
   let state: ThreadState;
   let reason: string | null = null;
@@ -564,6 +630,7 @@ function baseView(
     progress: (progress?.items as { text: string; status: string }[]) ?? null,
     cards: myCards,
     undelivered,
+    ...(notices.length && { notices }),
     ...(waitFor && { waitFor }),
     ...(notice && { readNotice: notice }),
     ...(receivedAnswer && { receivedAnswer }),
@@ -589,6 +656,7 @@ function baseView(
         e.taintSource === "direct" ||
         (e.kind === "turn.finished" && e.tainted === true && e.taintSource !== "inherited"),
     ),
+    directTaints: directTaints(provenance),
     tainted: provenance.some((e) => e.tainted === true),
     turns: turnsFinished.length,
     lastHumanSeq,
@@ -640,7 +708,13 @@ export function automaticBlock(view: ThreadView) {
   // Any rejected line in the thread's history, even one corrected later, keeps it out.
   if (view.rejected)
     return "受理されなかった @casm 行（プロトコル拒否）があるため、自動では取り込みません。本人の承認で納品できます";
-  if (view.directTainted) return "スレッドが直接外部を参照しました";
+  if (view.directTainted) return directTaintReason(view.directTaints ?? []);
+}
+
+// Keep the stored reason stable for replay. Describe the current queue only when rendering.
+type PendingReason = (view: ThreadView) => string;
+function describeReason(view: ThreadView, reason: string, pending: PendingReason) {
+  return reason === pendingInputReason && view.undelivered.length ? pending(view) : reason;
 }
 
 function excluded(reason: string): DeliveryAutomation {
@@ -654,6 +728,7 @@ export function deliveryAutomation(
   mode: AutonomyPolicy["delivery"]["mode"],
   authorized: boolean,
   verifying: boolean,
+  pending: PendingReason = pendingSummary,
 ): DeliveryAutomation {
   const { delivery, thread } = view;
   if (delivery?.owner === "hub") {
@@ -663,18 +738,30 @@ export function deliveryAutomation(
     return { state: mode === "auto" ? "waiting" : "manual" };
   }
   if (mode === "manual") return { state: "manual" };
-  if (delivery?.reason) return excluded(delivery.reason);
+  if (delivery?.reason) return excluded(describeReason(view, delivery.reason, pending));
   if (delivery?.stage === "integrated") return excluded("中間統合後の納品には承認が必要です");
   if (delivery?.stage !== "review") return excluded(delivery?.next ?? "作業が完了していません");
   if (!view.casmId || !view.handle || !view.branch)
     return excluded("作業セッションまたは作業枝を確認できません");
   if (!authorized) return excluded("端末または passkey による自動取り込みの設定承認が必要です");
   const block = automaticBlock(view);
-  if (block) return excluded(block);
+  if (block) return excluded(describeReason(view, block, pending));
   if (view.state !== "review_ready") return excluded("スレッドがレビュー待ちの状態ではありません");
   const gate = deliveryGate(events, thread, view.undelivered.length > 0);
-  if (gate && !verifying) return excluded(String(gate.reason));
+  if (gate && !verifying) return excluded(describeReason(view, String(gate.reason), pending));
   return { state: "waiting" };
+}
+
+// A recheck is shown only where the approval itself would be: a ready thread the person
+// approves (manual policy, a hold, or a gate). The hub takes the rest in by itself.
+export function awaitsRecheck(view: ThreadView, policy: AutonomyPolicy, gate: unknown) {
+  const { delivery } = view;
+  return (
+    !!delivery?.recheck &&
+    delivery.stage === "review" &&
+    view.state === "review_ready" &&
+    (policy.delivery.mode === "manual" || !!view.deliveryHold || !!gate)
+  );
 }
 
 const IMAGE = /\.(?:png|jpe?g|webp|gif)$/i;
@@ -683,6 +770,7 @@ export function decisionsOf(
   views: ThreadView[],
   policy: AutonomyPolicy,
   ssh: { operations: string[]; command: string } | null = null,
+  pending: PendingReason = pendingSummary,
 ): DecisionsResponse {
   const items: Decision[] = [];
   for (const view of views) {
@@ -706,7 +794,7 @@ export function decisionsOf(
         id: "stop:" + thread,
         thread,
         title,
-        reason: delivery.reason ?? delivery.next,
+        reason: describeReason(view, delivery.reason ?? delivery.next, pending),
         stage: delivery.stage,
       });
     } else if (
@@ -718,10 +806,19 @@ export function decisionsOf(
               view.state === "review_ready" &&
               (policy.delivery.mode === "manual" || view.deliveryHold || gate)))))
     ) {
-      const reason =
+      // Shown, not enforced: the person may still approve held work nobody else has checked.
+      const review = independentReview(events, view);
+      const base = describeReason(
+        view,
         delivery.reason ??
-        (view.deliveryHold && automaticBlock(view)) ??
-        (policy.delivery.mode === "auto" && gate ? String(gate.reason) : delivery.next);
+          (view.deliveryHold && automaticBlock(view)) ??
+          (policy.delivery.mode === "auto" && gate ? String(gate.reason) : delivery.next),
+        pending,
+      );
+      const reason =
+        review && (review.state === "missing" || review.state === "requested")
+          ? base + "　" + independentReviewLabel(review)
+          : base;
       // filesOf leaves out what must not stand as delivery evidence, like in-progress previews.
       const images = filesOf(events, thread)
         .filter((path) => IMAGE.test(path))
@@ -735,6 +832,18 @@ export function decisionsOf(
         title,
         reason,
         stage: delivery.stage,
+      });
+    } else if (awaitsRecheck(view, policy, gate)) {
+      // An approval that went back to the coordinator keeps its place, so pressing its button
+      // never makes it vanish; it says why it cannot be approved and stays out of the counts.
+      items.push({
+        kind: "delivery",
+        id: "delivery:" + thread,
+        thread,
+        title,
+        reason: delivery!.recheck!,
+        stage: delivery!.stage,
+        recheck: delivery!.recheck!,
       });
     } else if (
       view.state === "failed" ||
@@ -764,7 +873,14 @@ export function decisionsOf(
       reason: "SSH 鍵の解除を待っています: " + ssh!.command,
     });
   }
-  const counts = { ask: 0, delivery: 0, stop: 0, total: items.length };
-  for (const item of items) counts[item.kind]++;
+  const counts = { ask: 0, delivery: 0, stop: 0, total: 0, rechecking: 0 };
+  for (const item of items) {
+    if (item.kind === "delivery" && item.recheck) {
+      counts.rechecking++;
+      continue;
+    }
+    counts[item.kind]++;
+    counts.total++;
+  }
   return { items, counts, cursor: events.at(-1)?.seq ?? 0 };
 }

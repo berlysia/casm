@@ -1,13 +1,9 @@
+// CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 import { writeFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { openCoordinator, positions, sceneSheet } from "./working-slot-scenes.ts";
 
 test.use({
-  browserName: process.env.CASM_TEST_CHROMIUM ? "chromium" : "firefox",
-  launchOptions:
-    !process.env.CASM_TEST_CHROMIUM && process.env.FIREFOX_BIN
-      ? { executablePath: process.env.FIREFOX_BIN }
-      : {},
   locale: "ja-JP",
 });
 

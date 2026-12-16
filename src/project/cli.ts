@@ -184,7 +184,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   web status [--json] | web restart   (restart: person only)
   hub run [--project <p>] [--once] [--max-concurrent <n>] [--max-human <n>] [--max-coordinators <n>]
   hub status [--json] | hub restart   (restart: person only)
-  upgrade [--no-pull]   (person only; pull, install, build, then restart a running web and hub on the new code)
+  upgrade [--no-pull | --rollback]   (person only; pull, install, build, then restart a running web and hub on the new code)
   coordinator renew <project>   (person only)
   coordinator set <project> --agent claude|codex|agy [--model <m>] [--effort <e>]   (person only)
   memory read <project> [<topic>]
@@ -260,7 +260,7 @@ ${START}
   casm inbox <project>               受信箱（質問カードと各スレッドの様子）を一度表示
   casm watch <project>               受信箱を表示し続け、その場でカードに答える
   casm follow <project>              返信・カード・スレッドの報告が届くたびに JSON を 1 行出す（頼んだエージェント向け）
-  casm answer <project> <card> <n>   カードに番号で答える（本人のみ）
+  casm answer <project> <card> <n>   カードに番号で答える（-- の後ろに文を添えても、文だけで答えてもよい。本人のみ）
   casm thread list|read|send|new|close ...   スレッドを見る・話す・作る・閉じる
   casm hub run [--project <p>]       調整役とスレッドを動かす常駐プロセス
   casm coordinator renew <project>   調整役のセッションを新しくする（本人のみ）
@@ -317,18 +317,24 @@ ${START}
   casm say my-app -- "ログイン画面のバグを直して、テストも足して"
   cat request.md | casm say my-app -- -
 `,
-  answer: `casm answer — 質問カードに番号で答える（本人のみ）
+  answer: `casm answer — 質問カードに番号か文で答える（本人のみ）
 
 使い方:
   casm answer <project> <card> <number>
+  casm answer <project> <card> [<number>] -- <text|->
 
   <card> は c- と数字（例: c-12）、<number> は選択肢の番号（1 から）。
+  合う選択肢がなければ、番号を省いて -- の後ろに文を書く。番号と文を両方書くと、文は番号への補足になる。
+  文のある答えは、推奨どおりの番号でも必ず担当に届く。文は 1〜8000 字（-- - なら標準入力から読む）。
+  hub の確認カード（スレッドの起動の可否など）は番号だけで答える。
   開いているカードと選択肢は casm inbox <project> で確かめる。
   自分の端末から直接実行する。エージェントのセッションからは拒まれる（exit 13）。
 
 例:
   casm inbox my-app
   casm answer my-app c-12 1
+  casm answer my-app c-12 2 -- "ただしテストは後回しでよい"
+  casm answer my-app c-12 -- "どちらでもなく、まず原因を調べてほしい"
 `,
   feedback: `casm feedback — 手元に記録した casm 自体の問題を端末で確認する（人専用）
 
@@ -389,10 +395,10 @@ ${START}
   upgrade: `casm upgrade — casm を更新し、動いている web と hub を新しいコードで再起動する（本人のみ）
 
 使い方:
-  casm upgrade [--no-pull]
+  casm upgrade [--no-pull | --rollback]
 
   casm を動かしている clone で次を順に実行する。途中で失敗したらそこで止まり、再起動はしない。
-    1. git pull --ff-only（--no-pull で省く。chezmoi apply が clone を更新した後など）
+    1. 変更のない main で origin/main を取得し、早送りする（更新済みなら --no-pull で省く）
     2. pnpm install --frozen-lockfile
     3. pnpm run build:web
     4. 動いている web と hub のうち、古いコードで動いているものを再起動する
@@ -401,7 +407,9 @@ ${START}
   hub を再起動しても動いているターンは切れない（エージェントは hub と別に動き、hub は起こしかけの
   ターンを渡し終えてから止まる）。
   結果は標準出力に JSON で出す（web・hub それぞれ restarted / current / stopped / failed）。
-  再起動に失敗したものがあると終了コード 4。
+  再起動後に稼働とコードの一致を確認する。失敗したものがあると終了コード 4。
+  --rollback は保存した直前の版に戻し、同じビルドと再起動を行う。
+  作業中の変更がある場合や帳簿の互換性を確認できない場合は復旧を中止する。
 
 例:
   casm upgrade
@@ -1002,10 +1010,30 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
   },
   answer: async (args) => {
     if (wantsHelp(args)) return help("answer");
-    const parsed = parse(args, [], []);
-    const [project, card, option] = positionals(parsed, 3, "casm answer <project> <card> <number>");
+    const usage = "casm answer <project> <card> [<number>] [-- <text|->]";
+    const parsed = parse(
+      args,
+      [],
+      [],
+      args.includes("--"),
+      'casm answer my-app c-12 -- "A 案で、ただし B は残す"',
+    );
+    // The number may be left out only when the person answers in their own words.
+    const words = parsed.positionals.length === 2 && parsed.text !== null;
+    const [project, card, option] = positionals(parsed, words ? 2 : 3, usage);
     checkName(project!);
-    json(answer(ensureState(), project!, card!, option!, process.env, tty()));
+    json(
+      answer(
+        ensureState(),
+        project!,
+        card!,
+        option ?? null,
+        process.env,
+        tty(),
+        parsed.text,
+        parsed.stdinBody,
+      ),
+    );
     return 0;
   },
   feedback: async (args) => {
@@ -1166,10 +1194,16 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
   },
   upgrade: async (args) => {
     if (wantsHelp(args)) return help("upgrade");
-    const parsed = parse(args, [], ["--no-pull"]);
-    positionals(parsed, 0, "casm upgrade [--no-pull]");
+    const parsed = parse(args, [], ["--no-pull", "--rollback"]);
+    positionals(parsed, 0, "casm upgrade [--no-pull | --rollback]");
     requireHuman(process.env, tty(), "upgrade");
-    const result = await upgrade(ensureState(), { pull: !parsed.flags.has("--no-pull") });
+    const rollback = parsed.flags.has("--rollback");
+    if (rollback && parsed.flags.has("--no-pull"))
+      throw failure(2, "--rollback と --no-pull は併用できません");
+    const result = await upgrade(ensureState(), {
+      pull: !rollback && !parsed.flags.has("--no-pull"),
+      rollback,
+    });
     json(result);
     return result.web.state === "failed" || result.hub.state === "failed" ? 4 : 0;
   },

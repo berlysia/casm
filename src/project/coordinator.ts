@@ -39,8 +39,10 @@ import { route } from "./route.ts";
 import { handoffSummary } from "./handoff.ts";
 import { projectDiagnostics, unhandledRequests } from "./diagnostics.ts";
 import { holdLabel, requestLabels } from "./thread-state.ts";
+import { independentReview, independentReviewLabel } from "./independent-review.ts";
 import { outstandingLines } from "./delivery-state.ts";
 import { allThreads, newThread, recordLookup } from "./thread.ts";
+import { verifyPriorityOf, verifyWaitOf } from "./verify.ts";
 
 export function deliverySummary(dir: string, project: string): string {
   const events = readEvents(dir, project);
@@ -78,14 +80,21 @@ export function deliverySummary(dir: string, project: string): string {
     "[casm hub] 未納品の残作業（案件・次の一手・担当）",
     `[casm hub] 現在の納品方針は ${automatic ? "auto" : "manual"}。ホスト検査は${!config.verify ? "未設定" : config.verify.screenshot ? "撮影あり" : "撮影なし"}。この Hub は verify --screenshot に対応しています。`,
     ...handoffSummary(dir, project, events).map((line) => quote(line)),
-    ...views.flatMap((v) =>
-      v.deliveryHold && v.state !== "done"
-        ? [quote(v.thread + " " + holdLabel(v.deliveryHold))]
-        : [],
-    ),
+    ...views.flatMap((v) => {
+      if (!v.deliveryHold || v.state === "done") return [];
+      const review = independentReview(events, v);
+      const label = review ? "　" + independentReviewLabel(review) : "";
+      return [quote(v.thread + " " + holdLabel(v.deliveryHold) + label)];
+    }),
+    ...(views.some((v) => independentReview(events, v)?.state === "missing")
+      ? [
+          '[casm hub] 「独立した点検が未手配」の案件は、このターンのうちに、書いた担当とは別の担当へ点検を起票する（thread.new に "work":"review" と "after":["対象"]）。点検の報告を確かめてから thread.reviewed を出す。',
+        ]
+      : []),
     ...views
       .filter((v) => v.role === "thread" && v.state === "blocked")
       .map((v) => quote(v.thread + " 待ち先 " + (v.waitFor ?? "unknown"))),
+    ...hostCheckLines(events, views),
     ...(automatic
       ? [
           "このプロジェクトでは条件を満たした納品を hub が進める。人の判断が必要な案件は判断集中キューに載る。",
@@ -127,6 +136,31 @@ export function deliverySummary(dir: string, project: string): string {
     ...outstandingLines(outstanding).map((line) => quote(clip(line, 700))),
   ].join("\n");
 }
+// Review checks of this project waiting for the host check slot, oldest first, and the one the
+// coordinator moved to the front (verify.prioritize), so it can pick one with a reason.
+function hostCheckLines(events: Event[], views: ThreadView[]): string[] {
+  const first = verifyPriorityOf(events);
+  const waits = views
+    .filter((v) => v.role === "thread" && v.state !== "done" && v.state !== "failed")
+    .flatMap((v) => {
+      const wait = verifyWaitOf(events, v.thread);
+      return wait && wait.approval === undefined ? [{ thread: v.thread, at: wait.at }] : [];
+    })
+    .sort((a, b) => a.at.localeCompare(b.at));
+  const lines = waits.map(({ thread, at }) =>
+    quote(
+      thread +
+        " ホスト検査の順番待ち（" +
+        at +
+        " から）" +
+        (first?.thread === thread ? " 先頭に回し中" : ""),
+    ),
+  );
+  if (first && !waits.some(({ thread }) => thread === first.thread))
+    lines.push(quote(first.thread + " 次のホスト検査を先頭に回す指定あり"));
+  return lines;
+}
+
 // The coordinator's own questions still waiting for the person, by number, so a later reply can
 // point at the card instead of asking again in prose.
 export function openQuestionLines(views: ThreadView[]): string[] {

@@ -1,3 +1,4 @@
+// CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { diagnoseProject } from "../../src/project/diagnostics.ts";
 import { cardsOf } from "../../src/project/derive.ts";
@@ -16,11 +17,6 @@ import {
 } from "./shot-fixture.ts";
 
 test.use({
-  browserName: process.env.CASM_TEST_CHROMIUM ? "chromium" : "firefox",
-  launchOptions:
-    !process.env.CASM_TEST_CHROMIUM && process.env.FIREFOX_BIN
-      ? { executablePath: process.env.FIREFOX_BIN }
-      : {},
   colorScheme: "light",
   hasTouch: true,
 });
@@ -312,7 +308,7 @@ for (const [width, height] of [
   [375, 812],
   [390, 844],
 ] as const) {
-  test(`mobile screens fit within ${width}×${height}`, async ({ page }) => {
+  test(`mobile screens fit within ${width}×${height}`, async ({ page, isMobile }) => {
     await page.setViewportSize({ width, height });
     const { errors, copied } = await fixture(page);
     await page.goto(secure + "/enroll#fixture");
@@ -327,17 +323,26 @@ for (const [width, height] of [
     await fits(page, "プロジェクト一覧");
     if (width === 320) await capture(page, "overflow-projects-320");
     await expect(page.getByText("プロジェクト管理", { exact: true })).toHaveCount(0);
-    await link.focus();
-    await page.keyboard.press("Tab");
-    await expect(options).toBeFocused();
-    await page.keyboard.press("Enter");
+    if (isMobile) await options.tap();
+    else {
+      await link.focus();
+      await page.keyboard.press("Tab");
+      await expect(options).toBeFocused();
+      await page.keyboard.press("Enter");
+    }
     await expect(options).toHaveAttribute("aria-expanded", "true");
     await fits(page, "プロジェクトのオプション");
-    await page.keyboard.press("Tab");
-    await expect(projectMenu.getByRole("button", { name: "アーカイブ" })).toBeFocused();
-    await page.keyboard.press("Escape");
+    const archive = projectMenu.getByRole("button", { name: "アーカイブ" });
+    if (isMobile) {
+      await expect(archive).toBeVisible();
+      await options.tap();
+    } else {
+      await page.keyboard.press("Tab");
+      await expect(archive).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(options).toBeFocused();
+    }
     await expect(options).toHaveAttribute("aria-expanded", "false");
-    await expect(options).toBeFocused();
     await options.tap();
     await page.getByRole("heading", { name: "プロジェクト", exact: true }).tap();
     await expect(projectMenu).toBeHidden();
@@ -379,7 +384,7 @@ for (const [width, height] of [
     await main.locator(".quote-link").click();
     await main.locator(".reply-action").last().click();
     await expect(main.locator(".reply-preview")).toBeVisible();
-    await main.getByRole("textbox").fill(path);
+    await main.locator(".composer textarea").fill(path);
     await fits(page, "引用返信の入力欄");
     await main.getByRole("button", { name: "返信を解除" }).click();
     await main.getByRole("button", { name: "未回答の質問 1 件へ移動" }).click();
@@ -423,12 +428,12 @@ for (const [width, height] of [
     const sub = page.locator(".pane-sub");
     await expect(sub.locator(".thread-processing")).toContainText("統合処理中…（納品中）");
     await expect(sub.locator(".delivery-banner")).toContainText(waiting);
-    await expect(sub.getByRole("textbox")).toBeDisabled();
+    await expect(sub.locator(".composer textarea")).toBeDisabled();
     await fits(page, "納品中のスレッド詳細");
 
     await tabs.getByRole("tab", { name: /スレッド一覧/ }).click();
     await list.getByRole("link", { name: /モバイル表示の修正/ }).click();
-    await expect(sub.getByRole("textbox")).toBeEnabled();
+    await expect(sub.locator(".composer textarea")).toBeEnabled();
     await fits(page, "失敗スレッドの会話");
     await sub.getByRole("tab", { name: /^差分/ }).click();
     await expect(sub.locator(".diff-file-name")).toHaveText(path);
@@ -444,7 +449,7 @@ for (const [width, height] of [
       await preview.promise;
       await route.fulfill({ json: { plan } });
     });
-    await sub.getByRole("button", { name: "納品案を確認" }).click();
+    await sub.getByRole("button", { name: "納品案を確認", exact: true }).click();
     try {
       const pending = sub.getByRole("button", { name: "確認中…" });
       await expect(pending).toHaveAttribute("aria-busy", "true");
@@ -547,8 +552,8 @@ for (const width of [760, 900, 1099, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await fixture(page);
     await page.goto(workspace + "/t/" + workerId);
-    await expect(page.locator(".pane-sub textarea")).toBeVisible();
-    await expect(page.locator(".pane-main textarea")).toBeVisible();
+    await expect(page.locator(".pane-sub .composer textarea")).toBeVisible();
+    await expect(page.locator(".pane-main .composer textarea")).toBeVisible();
     const left = page.locator(".pane-list");
     if (width === 1440) await expect(left).toBeVisible();
     else await expect(left).toBeHidden();
@@ -623,7 +628,7 @@ test("a newer first system event offers the new page and preserves a draft on re
     }),
   );
   await page.goto(workspace);
-  const input = page.locator(".pane-main textarea");
+  const input = page.locator(".pane-main .composer textarea");
   await input.fill(path);
   const update = page.getByRole("button", { name: "新しい画面を読み込む（静的更新）" });
   await expect(update).toBeEnabled();

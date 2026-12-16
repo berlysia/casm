@@ -82,7 +82,12 @@ export type DiagnosticBlock = {
   | { kind: "paused" | "coord_unstarted"; action: "send_to_resume" }
   | { kind: "wake_retrying"; action: "wait"; error: string | null }
   | {
-      kind: "concurrency_full" | "verify_running" | "pending_request" | "ready_soon";
+      kind:
+        | "concurrency_full"
+        | "verify_running"
+        | "verify_waiting"
+        | "pending_request"
+        | "ready_soon";
       action: "wait";
     }
 );
@@ -192,6 +197,8 @@ export type ThreadResponse = HistoryPage & {
   closedVerdict?: string;
   diff: ThreadDiff;
   verify: VerifyView | null;
+  // Why the next check has not started yet, such as another host check running.
+  verifyWaiting?: string | null;
   verifyCommand: string | null;
   images: string[];
 };
@@ -199,6 +206,8 @@ export type ThreadResponse = HistoryPage & {
 export type CredentialDescriptor = { type: "public-key"; id: string };
 export type ChallengeResponse = {
   syncedHeads?: string[];
+  // The coordinator checks the branch again: why, in the words of the decision list.
+  recheck?: string;
   plan?: DeliveryPlan;
   challenge: string;
   rpId: string;

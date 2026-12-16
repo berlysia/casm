@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { wakeBody } from "../src/project/body.ts";
-import { cardsOf, deriveAll, deriveThread } from "../src/project/derive.ts";
+import { automaticBlock, cardsOf, deriveAll, deriveThread } from "../src/project/derive.ts";
+import { pendingInputReason } from "../src/project/delivery-state.ts";
 import { wakeDecision } from "../src/project/diagnostics.ts";
 import { answer, answerEvents, findCard } from "../src/project/human.ts";
 import { missingRelays } from "../src/project/relay.ts";
@@ -514,13 +515,14 @@ function answering() {
     coord,
     thread: () => deriveThread(events, T, lookup),
     decision: () => wakeDecision(coord(), false, 10, events),
-    answer(option: number) {
+    answer(option: number | null, text: string | null = null) {
       const state = deriveThread(events, T, lookup).state;
       const written = answerEvents(
         findCard(events, id),
         option,
         { assurance: "tty" },
         state === "done" || state === "failed",
+        text,
       );
       for (const { kind, origin, ...fields } of written) events.push(ev(kind, fields, origin));
     },
@@ -579,6 +581,56 @@ test("confirming the recommendation reaches the coordinator with the completion"
   assert.match(text, /^> 答え: 1\. a — x$/m);
   assert.match(text, /推奨案と同じなので、スレッドには届けていない/);
   assert.doesNotMatch(text, /未回答のまま/);
+});
+
+test("words beside the recommended option still reach the thread and the coordinator", () => {
+  const w = answering();
+  w.answer(1, "ただしテストは後回しでよい");
+  const pending = w.thread().undelivered;
+  assert.deepEqual(
+    pending.map((e) => e.kind),
+    ["card.answered"],
+  );
+  const written = cardsOf(w.events).get(w.id)!;
+  assert.deepEqual(
+    [written.answered?.option, written.answered?.label, written.answered?.text],
+    [1, "a", "ただしテストは後回しでよい"],
+  );
+  const views = new Map(deriveAll(w.events, w.lookup).map((v) => [v.thread, v]));
+  const toThread = wakeBody("demo", T, pending, cardsOf(w.events), views, w.events).text;
+  assert.match(
+    toThread,
+    new RegExp(`カード ${w.id} で人が選択肢 1（.*）を選んだ。文も添えた。推奨どおりなので`),
+  );
+  assert.match(toThread, /人の答えの文（人の発言として扱う）:\n> ただしテストは後回しでよい/);
+  w.events.push(ev("message", { thread: "coord", text: "どうなった", from: "human" }, "human"));
+  const { text } = w.body();
+  assert.match(text, /^> 答え: 1\. a — x$/m);
+  assert.match(text, /^> 答えの文（人の発言）: ただしテストは後回しでよい$/m);
+  assert.match(text, /スレッドにも hub が届ける/);
+});
+
+test("words alone answer a card without an option", () => {
+  const w = answering();
+  w.answer(null, "どちらでもなく、まず原因を調べてほしい");
+  const pending = w.thread().undelivered;
+  assert.deepEqual(
+    pending.map((e) => [e.kind, e.option, e.label, e.text]),
+    [["card.answered", undefined, undefined, "どちらでもなく、まず原因を調べてほしい"]],
+  );
+  const written = cardsOf(w.events).get(w.id)!;
+  assert.deepEqual([written.answered?.option, written.answered?.label], [null, null]);
+  const views = new Map(deriveAll(w.events, w.lookup).map((v) => [v.thread, v]));
+  const toThread = wakeBody("demo", T, pending, cardsOf(w.events), views, w.events).text;
+  assert.match(
+    toThread,
+    new RegExp(`カード ${w.id} に人が選択肢を選ばず、文で答えた。推奨の「a」で進めた分を`),
+  );
+  assert.match(toThread, /^> どちらでもなく、まず原因を調べてほしい$/m);
+  w.events.push(ev("message", { thread: "coord", text: "どうなった", from: "human" }, "human"));
+  const { text } = w.body();
+  assert.match(text, /^> 答え: 選択肢を選ばず、文で答えた$/m);
+  assert.match(text, /^> 答えの文（人の発言）: どちらでもなく、まず原因を調べてほしい$/m);
 });
 
 test("a card left open at completion is named, and a later answer wakes the coordinator", () => {
@@ -874,4 +926,37 @@ test("a thread's wake lists its own open cards by number, and a withdrawn one dr
   assert.match(text, /未回答の自分の問い（答えが要らなくなったら ask\.withdraw/);
   assert.match(text, new RegExp(`^> c-${open.seq} q$`, "m"));
   assert.doesNotMatch(text, new RegExp(`c-${gone.seq}\\b`));
+});
+
+for (const [name, fields] of [
+  ["peer", { from: "t-1234abcd" }],
+  ["proxy", { vouched: true }],
+  ["promoted", {}],
+] as const) {
+  test("notice flag cannot bypass delivery for " + name + " input", () => {
+    const events = [
+      created(),
+      ev("state", { casmId: "A", turn: 1, state: "review_ready" }),
+      finished(1),
+    ];
+    const message = ev("message", { from: "coord", notice: true, text: "確認", ...fields });
+    events.push(message);
+    if (name === "promoted") events.push(ev("message.promoted", { about: message.seq }, "human"));
+    const view = deriveThread(events, T, () => record("done", ["done"]));
+    assert.equal(view.state, "review_ready");
+    assert.equal(view.notices, undefined);
+    assert.deepEqual(view.undelivered.map((e) => e.seq), [message.seq]);
+    if (name === "promoted") assert.equal(view.undelivered[0]?.interrupt, true);
+    assert.equal(automaticBlock(view), pendingInputReason);
+  });
+}
+
+test("a coordinator notice cannot bypass an unanswered card", () => {
+  const events = [created(), card(), finished(1)];
+  const notice = ev("message", { from: "coord", notice: true, text: "参考" });
+  const view = deriveThread([...events, notice], T, () => record("done", ["done"]));
+  assert.deepEqual(view.notices, [notice]);
+  assert.deepEqual(view.undelivered, []);
+  assert.equal(view.state, "blocked");
+  assert.equal(automaticBlock(view), "未回答のカードがあります");
 });

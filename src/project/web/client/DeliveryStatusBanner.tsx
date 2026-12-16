@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowUpRight, ChevronDown, Clock3, Inbox, Layers, Zap } from "lucide-react";
 import { flushSync } from "react-dom";
 import { useState } from "react";
+import { pendingAnswerNotice, pendingPreview } from "../../message-source.ts";
 import { requestLabels, requestNext } from "../../thread-state.ts";
 import type { ThreadView } from "../../types.ts";
 import type { DiagnosticBlock, DiagnosticsResponse } from "../types.ts";
@@ -365,8 +366,23 @@ export function DeliveryStatusBanner({
         display.answer === "pending") && (
         <div className="delivery-reason">
           <p>
-            <IdText text={display.summary ?? ""} />
+            <IdText
+              text={display.answer === "pending" ? pendingAnswerNotice : (display.summary ?? "")}
+            />
           </p>
+        </div>
+      )}
+      {!coordinator && view.undelivered.length > 0 && (
+        <div className="delivery-reason">
+          <p>{pendingPreview(view.undelivered[0]!)}</p>
+          {view.undelivered.length > 1 && (
+            <details>
+              <summary>ほか {view.undelivered.length - 1} 件の届け待ち</summary>
+              {view.undelivered.slice(1).map((item) => (
+                <p key={item.seq}>{pendingPreview(item)}</p>
+              ))}
+            </details>
+          )}
         </div>
       )}
       {blockReason}
@@ -498,6 +514,13 @@ export function DeliveryStatusBanner({
           </summary>
           <div className="coordinator-status-details" tabIndex={0}>
             {queueCounts}
+            {view.undelivered.length > 0 && (
+              <div className="delivery-reason">
+                {view.undelivered.map((item) => (
+                  <p key={item.seq}>{pendingPreview(item)}</p>
+                ))}
+              </div>
+            )}
             {deliveryCount > 0 && (
               <ul className="delivery-list" aria-label="未納品">
                 {clone && <li className="delivery-item">{clone}</li>}

@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Check,
   ChevronDown,
+  ChevronRight,
   CornerDownRight,
   CornerUpLeft,
   FileDiff,
@@ -37,9 +38,17 @@ import {
   loadOlder,
   projectKey,
   answerCard,
+  answeredText,
   threadQuery,
 } from "./data.ts";
-import { cardNote, cardOptions, isCardAnswerable, isCoordinator } from "./model/cards.ts";
+import { CardWords, cardWords } from "./CardWords.tsx";
+import {
+  cardNote,
+  cardOptions,
+  isCardAnswerable,
+  isCoordinator,
+  takesText,
+} from "./model/cards.ts";
 import { needsAction, shortReason, type DeliveryDiagnostic } from "./model/diagnostics.ts";
 import { postHash, postSeq, projectBase } from "./model/routes.ts";
 import { chatTime, clip, formatTime } from "./model/text.ts";
@@ -313,7 +322,9 @@ function Question({
 }) {
   const { archived, project, signing, setSigning, passkey, threadSwitching } = useWorkspace();
   const linkId = useIdLinks(main);
+  // 0: the answer is the person's words alone.
   const [answering, setAnswering] = useState<number>();
+  const [words, setWords] = useState("");
   const { locked } = useThreadOperation(owner.thread);
   const say = useStatus();
   const cache = useQueryClient();
@@ -323,8 +334,11 @@ function Question({
     archived || locked || signing || answering !== undefined || (!main && threadSwitching);
   // A ledger update can withdraw this question during the challenge or the native prompt.
   useLayoutEffect(() => () => active.current?.abort(), [answerable]);
+  const writable = answerable && takesText(card);
   const answer = async (option: number) => {
     if (!answerable || disabled || passkey.current) return;
+    const text = writable ? cardWords(words) : undefined;
+    if (option === 0 && text === undefined) return;
     const controller = new AbortController();
     passkey.current = active.current = controller;
     setAnswering(option);
@@ -332,9 +346,15 @@ function Question({
     if (card.irreversible !== false) say("passkey で確かめています…", "progress");
     const base = `${projectBase(project)}/cards/${encodeURIComponent(card.card)}`;
     try {
-      const result = await answerCard(base, card, option, controller.signal);
+      const result = await answerCard(
+        base,
+        card,
+        { ...(option > 0 && { option }), ...(text !== undefined && { text }) },
+        controller.signal,
+      );
       active.current = null;
-      say(`${result.card} に ${result.option}（${result.label}）と答えました`, "ok");
+      setWords("");
+      say(answeredText(result), "ok");
     } catch (error) {
       if (
         controller.signal.aborted &&
@@ -388,6 +408,11 @@ function Question({
         {note && (
           <p className={card.answered ? "card-note card-note-answered" : "card-note"}>{note}</p>
         )}
+        {card.answered?.text && (
+          <blockquote className="card-answer-text" aria-label="あなたの自由記述">
+            {card.answered.text}
+          </blockquote>
+        )}
         <div className="option-list">
           {cardOptions(card).map((option) => {
             const label = `${option.number}. ${option.label}${option.recommended ? "（推奨）" : ""}`;
@@ -426,6 +451,16 @@ function Question({
             );
           })}
         </div>
+        {writable && (
+          <CardWords
+            card={card.card}
+            value={words}
+            onChange={setWords}
+            onSubmit={() => void answer(0)}
+            disabled={disabled}
+            pending={answering === 0}
+          />
+        )}
       </Card>
     </div>
   );
@@ -526,6 +561,35 @@ function MessageBubble({
   );
 }
 
+// One folded line, like the hub's notices; the summary opens the whole note. The link to the post
+// sits in the line too, so it must not toggle the note when it copies the address.
+function HandoffNote({
+  item,
+  main,
+  permalink,
+}: {
+  item: Extract<ConversationItem, { kind: "handoff" }>;
+  main: boolean;
+  permalink?: ReactNode;
+}) {
+  const linkId = useIdLinks(main);
+  return (
+    <details className="handoff-note">
+      <summary className="sys-divider">
+        <span className="sys-body">
+          <ChevronRight className="handoff-chevron size-3" aria-hidden="true" />
+          <span className="sys-text" title={item.summary}>
+            {item.summary}
+          </span>
+          <Time at={item.at} />
+          {permalink && <span onClick={(e) => e.preventDefault()}>{permalink}</span>}
+        </span>
+      </summary>
+      {item.text && <SanitizedContent className="handoff-text" text={item.text} linkId={linkId} />}
+    </details>
+  );
+}
+
 function Row({
   diagnostic,
   item,
@@ -585,6 +649,8 @@ function Row({
           <div className="brief-text">{item.text}</div>
         </details>
       );
+    case "handoff":
+      return <HandoffNote item={item} main={main} permalink={permalink} />;
     case "log":
       return (
         <div className="log-line">
@@ -752,6 +818,9 @@ export function Chat({
       say(`${what} #${seq} はこの会話に見つかりませんでした`, "error");
       return;
     }
+    // A folded handoff note is what the link points at, so it arrives open.
+    const note = row.querySelector<HTMLDetailsElement>("details.handoff-note");
+    if (note) note.open = true;
     row.focus({ preventScroll: true });
     row.scrollIntoView({ block: "center" });
     // Stop following the newest post and keep this row in place. The scroll frame ignores its
@@ -778,7 +847,8 @@ export function Chat({
   });
   // Posts and the hub's notices; cards carry their c- number instead.
   const permalinkOf = (item: ConversationItem) =>
-    (item.kind === "message" || item.kind === "divider") && Number.isSafeInteger(item.seq) ? (
+    (item.kind === "message" || item.kind === "divider" || item.kind === "handoff") &&
+    Number.isSafeInteger(item.seq) ? (
       <PostLink owner={id} seq={item.seq} />
     ) : undefined;
   const quote = (seq: number, side: "left" | "right") => {

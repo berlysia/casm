@@ -8,10 +8,12 @@ import type {
   ThreadDisplay,
 } from "../src/project/web/types.ts";
 import {
+  answerLabel,
   cardNote,
   cardOptions,
   isCardAnswerable,
   openCardsOf,
+  takesText,
 } from "../src/project/web/client/model/cards.ts";
 import { canQueueAutomaticDelivery } from "../src/project/web/client/model/delivery.ts";
 import { diagnosticFor } from "../src/project/web/client/model/diagnostics.ts";
@@ -171,6 +173,24 @@ test("a card's note names whoever asked the question", () => {
   }
 });
 
+test("an answer in the person's own words reads 自由記述, alone or beside the option", () => {
+  const idle = { thread: "t-0123abcd", role: "thread", state: "idle" } as const;
+  const words = { ...answer, option: null, label: null, text: "別の形で" };
+  assert.equal(answerLabel(words), "自由記述");
+  assert.equal(cardNote({ ...question, answered: words }, idle), "回答済み　自由記述");
+  assert.equal(
+    answerLabel({ ...answer, text: "補足" }),
+    `${answer.option}. ${answer.label}＋自由記述`,
+  );
+  // Only a thread's or the coordinator's question takes words; the hub's gates do not.
+  assert.equal(takesText({ origin: "agent" }), true);
+  assert.equal(takesText({ origin: "hub" }), false);
+  assert.deepEqual(
+    cardOptions({ ...question, answered: words }).map((o) => o.chosen),
+    question.options.map(() => false),
+  );
+});
+
 test("the verification line uses the current result, short commit and optional output", () => {
   const verify: VerifyView = {
     state: "running",
@@ -281,6 +301,22 @@ test("the server's display state wins unless the view contradicts its card", () 
   assert.equal(shown({ cards: answered, undelivered: [queued] }, stale).state, "resume_pending");
   assert.equal(shown({ state: "failed", cards: [question] }, stale).state, "failed");
   assert.equal(shown({ cards: [question] }, rejected).state, "awaiting_answer");
+});
+
+test("a newly pending message replaces stale review guidance until diagnostics refresh", () => {
+  const message = {
+    ...queued,
+    kind: "message",
+    origin: "agent",
+    from: "coord",
+    text: "確認依頼",
+  } as const;
+  const display = shown(
+    { state: "review_ready", undelivered: [message] },
+    { state: "review_ready" },
+  );
+  assert.equal(display.state, "resume_pending");
+  assert.match(display.summary!, /調整役.*確認依頼.*次の巡回/);
 });
 
 test("automatic delivery is never announced while input or a question is outstanding", () => {

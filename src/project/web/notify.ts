@@ -1,14 +1,18 @@
-// Notifications for the person (stage 5): read each project's ledger tail, pick the events that
-// want the person and the items newly added to the decision queue, and send a short line to each
-// channel: the ntfy topic when web.json names one, and every device subscribed to Web Push. The
-// body carries only the project, the kind and the thread's title (never a post, a brief or a
-// card's options); tapping it opens the window on that thread. The read position is kept in web/notify.json so a restart does
-// not send the same event twice, and a failed send does not hold the ledger up.
+// Notifications for the person (stage 5): only what waits until the person acts. A card goes out
+// at once; an approval, a stop or a failure goes out once it has lasted GRACE_MS, and never for a
+// delivery the hub is expected to take on its own. Reports and the coordinator's replies are read
+// in the window. Each line goes to the ntfy topic when web.json names one, and to every device
+// subscribed to Web Push. The body names what to do, the thread's title and the project (never a
+// post, a brief or a card's options); tapping it opens the window on that thread, and a newer
+// notice for the same thread replaces the older one. The read position is kept in
+// web/notify.json so a restart does not send the same event twice, and a failed send does not
+// hold the ledger up.
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { acquireKeyedLock, atomicWrite, isMissing, privateRead } from "../../state.ts";
 import { hubRuntime } from "../runtime.ts";
-import { automaticBlock, decisionsOf, deliveryAutomation, visible } from "../derive.ts";
+import { automaticBlock, decisionsOf, visible } from "../derive.ts";
+import { pendingInputReason } from "../delivery-state.ts";
 import {
   COORD,
   autoAuthorized,
@@ -20,9 +24,8 @@ import {
 } from "../store.ts";
 import type { Event } from "../store.ts";
 import { allThreads } from "../thread.ts";
-import { othersHoldDelivery, threadDisplay } from "../thread-state.ts";
-import { verifyOf } from "../verify.ts";
-import type { Decision } from "../types.ts";
+import { threadDisplay } from "../thread-state.ts";
+import type { Decision, ThreadView } from "../types.ts";
 import {
   listSubscriptions,
   pushDiagnostic,
@@ -37,18 +40,28 @@ import { publicOrigin, webDir } from "./config.ts";
 import type { WebConfig } from "./config.ts";
 
 export const RATE_MS = 60 * 1000;
+// How long an approval, stop or failure must last before it is sent. The hub clears many of
+// them on its own within seconds (a stale gate, an input on its way), and those never reach the
+// person.
+export const GRACE_MS = 2 * 60 * 1000;
 const TITLE_CHARS = 40;
 const RETRIES = 3;
 
+// A notice held back until it has lasted GRACE_MS. id is the decision queue's key when the
+// notice came from the queue; the thread's title is read again when it is sent.
+type Held = { kind: string; since: number; id?: string };
 // decisions: the decision queue's item ids at seq; absent until the first pass that reads them.
+// held: by thread, at most one each.
 type Position = {
   seq: number;
   last: Record<string, number>;
   decisions?: string[];
   causes?: Record<string, { hash: string; stop: boolean }>;
+  held?: Record<string, Held>;
 };
 type NotifyState = { ssh?: { since: string; at: number }; projects: Record<string, Position> };
-export type Notice = { project: string; thread: string; kind: string; title: string };
+// id: the decision queue's key, for a notice that came from the queue.
+export type Notice = { project: string; thread: string; kind: string; title: string; id?: string };
 export type Sender = (body: string, click: string, tag: string) => Promise<void>;
 // A fixed sender, or the senders of this pass (one per subscribed device).
 export type Channels = Sender | { senders: () => Sender[] };
@@ -69,18 +82,20 @@ function writeState(dir: string, state: NotifyState): void {
   atomicWrite(statePath(dir), `${JSON.stringify(state)}\n`);
 }
 
-const LABELS: Record<string, string> = {
-  ssh_locked: "SSH 鍵の解錠を待っています",
-  card: "カード",
-  no_question: "連絡待ち",
-  review_ready: "確認待ち",
-  failed: "失敗",
-  reply: "調整役の返信",
-  delivery: "納品の承認待ち",
-  stop: "停止",
+// What the person is asked to do, at the head of the body.
+const ACTIONS: Record<string, string> = {
+  ssh_locked: "端末で SSH 鍵を解錠してください",
+  card: "カードに答えてください",
+  no_question: "止まった担当に返事をしてください",
+  failed: "失敗した案件を確かめてください",
+  delivery: "納品を承認してください",
+  stop: "止まった案件を確かめてください",
 };
 
-// Which events after `after` want the person, one notice per thread and kind.
+// Which events after `after` want the person, one notice per thread and kind: cards, a worker's
+// stop without a question, and failures. A finished turn goes to the coordinator first, and its
+// approval reaches the person through the decision queue; the coordinator's replies are read in
+// the window, and a question for the person comes as a card.
 export function pick(project: string, events: Event[], after: number): Notice[] {
   const titles = new Map<string, string>();
   for (const e of events)
@@ -94,10 +109,6 @@ export function pick(project: string, events: Event[], after: number): Notice[] 
     if (!notices.has(key)) notices.set(key, { project, thread, kind, title: titleOf(thread) });
   };
   const fresh = visible(events).filter((e) => e.seq > after);
-  const questions = new Set<string>();
-  for (const e of fresh)
-    if (e.kind === "ask" && e.thread === COORD && typeof e.question === "string")
-      questions.add(e.question.trim());
   for (const e of fresh) {
     if (e.kind === "ask" && typeof e.thread === "string") add(e.thread, "card");
     else if (
@@ -108,16 +119,8 @@ export function pick(project: string, events: Event[], after: number): Notice[] 
       typeof e.about === "string"
     )
       add(e.about, "no_question");
-    else if (
-      e.kind === "report" &&
-      typeof e.about === "string" &&
-      (e.state === "review_ready" || e.state === "failed")
-    )
-      add(e.about, e.state);
-    else if (e.kind === "reply" && e.thread === COORD && e.origin !== "human") {
-      if (typeof e.text === "string" && e.text.trim() && questions.has(e.text.trim())) continue;
-      add(COORD, "reply");
-    }
+    else if (e.kind === "report" && typeof e.about === "string" && e.state === "failed")
+      add(e.about, "failed");
   }
   return [...notices.values()];
 }
@@ -144,7 +147,13 @@ export function newDecisions(
     if (seen.has(item.id) || seen.has(decisionKey(item))) continue;
     if (item.kind === "stop" && item.stage === "ssh_locked") continue;
     if (noticed.has(item.thread)) continue;
-    notices.push({ project, thread: item.thread, kind: item.kind, title: item.title });
+    notices.push({
+      project,
+      thread: item.thread,
+      kind: item.kind,
+      title: item.title,
+      id: decisionKey(item),
+    });
   }
   return notices;
 }
@@ -161,33 +170,21 @@ function decisionContext(dir: string, project: string, events: Event[], after: n
     wait?.state.locked
       ? { operations: wait.operations[project] ?? [], command: wait.state.command }
       : null,
-  ).items;
+    // Nothing waits on the person while the coordinator checks again: no notice, no seen mark.
+  ).items.filter((item) => !(item.kind === "delivery" && item.recheck));
   const authorized = autoAuthorized(config, events);
   const byThread = new Map(views.map((view) => [view.thread, view]));
+  // An approval in the queue that the hub is expected to take on its own: automatic delivery is
+  // authorized, nothing the person set or must decide keeps the thread out, and only a gate the
+  // hub clears itself (a check of the newest commit, an input on its way) stands in between.
   function automatic(thread: string): boolean {
     const view = byThread.get(thread);
-    if (!view?.delivery || policy.delivery.mode !== "auto") return false;
-    const { state } = deliveryAutomation(
-      events,
-      view,
-      policy.delivery.mode,
-      authorized,
-      verifyOf(events, thread)?.state === "running",
-    );
-    if (state === "running") return true;
-    // While the hub prepares a delivery before approval, "waiting" does not look at the
-    // thread. Keep the notice for anything that would keep it out of automatic delivery.
-    return state === "waiting" && authorized && !view.deliveryHold && !automaticBlock(view);
-  }
-  // A worktree goes to the coordinator before the person. Until it checks the plan, or while the
-  // hub moves it, nothing waits on the person; once checked, the queue names the approval.
-  function viaQueue(thread: string): boolean {
-    const delivery = byThread.get(thread)?.delivery;
-    return (
-      othersHoldDelivery(delivery) ||
-      (!!delivery?.review &&
-        items.some((item) => item.thread === thread && item.kind === "delivery"))
-    );
+    const delivery = view?.delivery;
+    if (!view || !delivery || policy.delivery.mode !== "auto" || !authorized) return false;
+    if (view.deliveryHold || delivery.reason) return false;
+    const block = automaticBlock(view);
+    if (block && block !== pendingInputReason) return false;
+    return delivery.stage === "review" && view.state === "review_ready";
   }
 
   // Reports omit the reason. Use the same live thread as the queue, and forget
@@ -229,12 +226,22 @@ function decisionContext(dir: string, project: string, events: Event[], after: n
     }
     return causes.get(thread);
   }
-  return { items, automatic, viaQueue, causes, causeOf, byThread };
+  return { items, automatic, causes, causeOf, byThread };
+}
+
+// Whether a held notice still asks something of the person. ids are this pass's queue keys.
+function stillHolds(held: Held, view: ThreadView | undefined, ids: readonly string[]): boolean {
+  if (held.id !== undefined) return ids.includes(held.id);
+  if (held.kind === "failed") return view?.state === "failed";
+  if (held.kind === "no_question")
+    return view?.state === "blocked" && threadDisplay(view).state === "no_question";
+  return false;
 }
 
 export function noticeBody(notice: Notice): string {
   const title = [...notice.title.replace(/\s+/g, " ").trim()].slice(0, TITLE_CHARS).join("");
-  return `${notice.project}: ${LABELS[notice.kind] ?? notice.kind} — ${title}`;
+  const action = ACTIONS[notice.kind] ?? notice.kind;
+  return `${title ? `${action} — ${title}` : action}（${notice.project}）`;
 }
 export function noticeClick(config: WebConfig, notice: Notice): string {
   const p = encodeURIComponent(notice.project);
@@ -243,8 +250,12 @@ export function noticeClick(config: WebConfig, notice: Notice): string {
     : `${publicOrigin(config)}/#/p/${p}/t/${encodeURIComponent(notice.thread)}`;
 }
 
+// One tag per thread, so a device replaces the thread's earlier notice instead of adding a row.
+// The SSH wait is not about a thread and keeps its own.
 export function noticeTag(notice: Notice): string {
-  return `${notice.project}/${notice.thread}/${notice.kind}`;
+  return notice.kind === "ssh_locked"
+    ? `${notice.project}/ssh`
+    : `${notice.project}/${notice.thread}`;
 }
 
 export function ntfySender(url: string): Sender {
@@ -400,7 +411,7 @@ function takeNotices(dir: string, project: string, now: number): Notice[] {
             project,
             thread: COORD,
             kind: "ssh_locked",
-            title: "端末で鍵を解錠してください",
+            title: "",
           });
           state.ssh = { since: ssh.state.since, at: now };
         }
@@ -414,19 +425,19 @@ function takeNotices(dir: string, project: string, now: number): Notice[] {
         writeState(dir, state);
         return notices;
       }
-      if (tail <= position.seq && position.decisions) {
+      // With no ledger movement, read the threads again only when a held notice is due.
+      const due = Object.values(position.held ?? {}).some((h) => now - h.since >= GRACE_MS);
+      if (tail <= position.seq && position.decisions && !due) {
         if (notices.length) writeState(dir, state);
         return notices;
       }
-      const { items, automatic, viaQueue, causes, causeOf, byThread } = decisionContext(
+      const { items, automatic, causes, causeOf, byThread } = decisionContext(
         dir,
         project,
         events,
         position.seq,
       );
-      const picked = pick(project, events, position.seq).filter(
-        (n) => n.kind !== "review_ready" || !(automatic(n.thread) || viaQueue(n.thread)),
-      );
+      const picked = pick(project, events, position.seq);
       // A state file from before the decision queue was read starts from the current queue.
       const added = position.decisions
         ? newDecisions(project, items, position.decisions, new Set(picked.map((n) => n.thread)))
@@ -456,21 +467,45 @@ function takeNotices(dir: string, project: string, now: number): Notice[] {
       const sent = position.causes;
       for (const [thread, previous] of Object.entries(sent))
         if (causes.get(thread) !== previous.hash) delete sent[thread];
-      notices.push(
-        ...[...picked, ...added].filter((notice) => {
-          const key = `${notice.thread}\n${notice.kind}`;
-          if (now - (position.last[key] ?? -Infinity) < RATE_MS) return false;
-          const hash = causeOf(notice);
-          if (hash) {
-            const stop = notice.kind === "stop";
-            const previous = sent[notice.thread];
-            if (previous && previous.stop !== stop) return false;
-            sent[notice.thread] = { hash, stop };
-          }
-          position.last[key] = now;
-          return true;
-        }),
-      );
+      const fresh = [...picked, ...added].filter((notice) => {
+        const key = `${notice.thread}\n${notice.kind}`;
+        if (now - (position.last[key] ?? -Infinity) < RATE_MS) return false;
+        const hash = causeOf(notice);
+        if (hash) {
+          const stop = notice.kind === "stop";
+          const previous = sent[notice.thread];
+          if (previous && previous.stop !== stop) return false;
+          sent[notice.thread] = { hash, stop };
+        }
+        position.last[key] = now;
+        return true;
+      });
+      // A card goes out at once. Anything else waits GRACE_MS and goes out only if it still asks
+      // something of the person then; a newer notice for the thread takes the older one's place.
+      const held = (position.held ??= {});
+      for (const notice of fresh) {
+        if (notice.kind === "card") {
+          notices.push(notice);
+          continue;
+        }
+        const before = held[notice.thread];
+        held[notice.thread] = {
+          kind: notice.kind,
+          since: before?.kind === notice.kind ? before.since : now,
+          ...(notice.id !== undefined && { id: notice.id }),
+        };
+      }
+      for (const [thread, entry] of Object.entries(held)) {
+        const view = byThread.get(thread);
+        if (!stillHolds(entry, view, ids)) delete held[thread];
+        // The hub is expected to take this one; count from when that stops being so.
+        else if (entry.kind === "delivery" && automatic(thread)) entry.since = now;
+        else if (now - entry.since >= GRACE_MS) {
+          notices.push({ project, thread, kind: entry.kind, title: view?.title ?? thread });
+          delete held[thread];
+        }
+      }
+      if (!Object.keys(held).length) delete position.held;
       for (const [key, at] of Object.entries(position.last))
         if (now - at >= RATE_MS) delete position.last[key];
       position.seq = tail;

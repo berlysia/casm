@@ -68,6 +68,7 @@ export type ProjectConfig = {
   recorder?: { command: string[] };
   defaultAgent?: string;
   defaultBranch?: string;
+  release?: { integration: string; verified: string; verify: VerifyConfig };
   compact?: { contextTokens?: number; turns?: number };
   // The person's check command, run by the hub in a review_ready thread's worktree (verify.ts).
   verify?: VerifyConfig;
@@ -494,6 +495,19 @@ export function readConfig(dir: string, name: string): CurrentConfig {
   const path = projectPath(dir, name);
   const config = JSON.parse(privateRead(join(path, "project.json"))) as ProjectConfig;
   if (config.name !== name) throw failure(3, `project.json name mismatch: ${name}`);
+  if (config.release !== undefined) {
+    const { integration, verified, verify } = config.release ?? {};
+    if (
+      integration === verified ||
+      !validVerify(verify) ||
+      verify.screenshot ||
+      ![integration, verified].every(
+        (name) =>
+          typeof name === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name) && name !== "HEAD",
+      )
+    )
+      throw failure(3, "release には異なる枝名と撮影なしの検査コマンドが必要です");
+  }
   // Reading a legacy project is side-effect free; its first transition persists this identity.
   const projectId =
     config.projectId ??

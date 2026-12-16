@@ -19,8 +19,6 @@ import {
 } from "./shot-fixture.ts";
 
 test.use({
-  browserName: "firefox",
-  launchOptions: process.env.FIREFOX_BIN ? { executablePath: process.env.FIREFOX_BIN } : {},
   colorScheme: "light",
 });
 
@@ -421,7 +419,10 @@ test("verification survives polling and a failed preview can be retried and refr
     await expectBusy(button(pane, checking));
     setState(updating);
     failed.resolve();
-    await expect(page.getByText(/納品案を表示できません.*準備に失敗しました/)).toBeVisible();
+    // Beside the button, not a toast; the server's words stay behind 詳細.
+    const problem = pane.locator(".plan-problem");
+    await expect(problem).toContainText("納品案を表示できません");
+    await expect(problem.locator("details")).toContainText("納品案の準備に失敗しました");
     await expectBusy(button(pane, "統合中…"));
     await expectBusy(button(card, "統合中…"));
     setState(review);

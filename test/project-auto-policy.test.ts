@@ -177,11 +177,11 @@ test("automatic delivery rechecks an integrated head and serializes approvals th
   run();
   assert.notEqual(readRecord(w.dir, w.casmId).worktree?.head, w.tree.head);
   assert.equal(w.events().filter((e) => e.kind === "delivery.approved").length, 0);
-  startVerifies(w.dir, w.env, "demo", config, allThreads(w.dir, "demo"));
-  await until(
-    () => [w.thread, second.thread].every((id) => verifyOf(w.events(), id)?.state === "passed"),
-    10000,
-  );
+  // One host check at a time: each sweep starts the next waiting thread.
+  await until(() => {
+    startVerifies(w.dir, w.env, "demo", config, allThreads(w.dir, "demo"));
+    return [w.thread, second.thread].every((id) => verifyOf(w.events(), id)?.state === "passed");
+  }, 10000);
   run({ WAIT_CHECKS: "1" });
   run({ WAIT_CHECKS: "1" });
   const approvals = w.events().filter((e) => e.kind === "delivery.approved");
@@ -197,6 +197,20 @@ test("automatic delivery rechecks an integrated head and serializes approvals th
   assert.equal(w.remote(), "");
   assert.equal(git(w.repo, "branch", "--list", w.tree.branch), "");
   assert.equal(w.events().filter((e) => e.kind === "delivery.approved").length, 1);
+});
+
+test("an unread coordinator notice does not block automatic delivery or survive closure", async (t) => {
+  const w = await fixture(t);
+  enableAuto(w);
+  append(w.dir, "demo", {
+    kind: "message", origin: "agent", thread: w.thread, from: "coord", notice: true, text: "参考",
+  });
+  assert.equal(w.view().notices?.length, 1);
+  w.run();
+  w.run();
+  assert.equal(w.view().state, "done");
+  assert.equal(w.view().notices, undefined);
+  assert.equal(w.events().some((e) => e.kind === "delivery.gate"), false);
 });
 
 for (const [gate, expected] of [
@@ -254,6 +268,7 @@ for (const [gate, expected] of [
     });
     const reason = decisionsOf(w.events(), [w.view()], policy).items[0]!.reason;
     assert.match(reason, expected);
+    if (gate === "mail") assert.match(reason, /未配達.*本人.*「wait」/);
     assert.deepEqual(deliveryAutomation(w.events(), w.view(), "auto", true, false), {
       state: "excluded",
       reason,

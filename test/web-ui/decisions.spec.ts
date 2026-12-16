@@ -1,3 +1,4 @@
+// CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 import { expect, test, type Page } from "@playwright/test";
 import type { AutonomyPolicy, PolicyInput } from "../../src/project/store.ts";
 import type {
@@ -22,11 +23,6 @@ import {
 } from "./shot-fixture.ts";
 
 test.use({
-  browserName: process.env.CASM_TEST_CHROMIUM ? "chromium" : "firefox",
-  launchOptions:
-    !process.env.CASM_TEST_CHROMIUM && process.env.FIREFOX_BIN
-      ? { executablePath: process.env.FIREFOX_BIN }
-      : {},
   colorScheme: "light",
   hasTouch: true,
 });
@@ -233,7 +229,7 @@ for (const width of [360, 390]) {
       "href",
       "#/p/" + project + "/t/" + worker,
     );
-    await expect(page.getByRole("button", { name: "納品案を確認" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "納品案を確認", exact: true })).toHaveCount(0);
     await page.getByRole("link", { name: "自律ポリシー" }).click();
     await expect(page.getByRole("combobox", { name: "起票時の承認" })).toHaveValue("gate-tainted");
     await expect(page.getByRole("spinbutton", { name: spawnLimit })).toHaveValue("8");
@@ -288,7 +284,7 @@ test("signed answers and deliveries advance focus, locks clear only after a proj
   }
   await expect(page.getByRole("button", { name: /納品の承認/ })).toBeFocused();
   await expect(page.getByText(delivery.reason)).toBeVisible();
-  await page.getByRole("button", { name: "納品案を確認" }).click();
+  await page.getByRole("button", { name: "納品案を確認", exact: true }).click();
   await expect(page.locator("pre")).toContainText(plan.head);
   await expect(page.locator("pre")).toContainText('ホスト検査  ["pnpm","test"]');
   await page.getByRole("button", { name: "main に納品して枝を消す" }).last().click();
@@ -325,7 +321,7 @@ test("hub delivery disables the decision button while the list still contains th
   await page.goto(home + "/decisions");
   await expect(page.getByText("自動統合は有効・この案件は対象外")).toBeVisible();
   await expect(page.getByText(delivery.reason)).toBeVisible();
-  const confirm = page.getByRole("button", { name: "納品案を確認" });
+  const confirm = page.getByRole("button", { name: "納品案を確認", exact: true });
   await confirm.click();
   const approve = page.getByRole("button", { name: "main に納品して枝を消す" }).first();
   await expect(approve).toBeEnabled();
