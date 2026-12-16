@@ -6,6 +6,7 @@ import { test, type TestContext } from "node:test";
 import { deriveThread } from "../src/project/derive.ts";
 import { unprepared } from "../src/project/decision-ready.ts";
 import { missingUiImage } from "../src/project/adopt.ts";
+import { eventBody } from "../src/project/body.ts";
 import { capturePlan, cleanCaptures } from "../src/project/capture-retention.ts";
 import {
   filesOf, putPreview, putVerifyScreenshot, retiredShots, reviewImages, shelfBytes, shelfRoot,
@@ -87,6 +88,26 @@ test("opt in, keep the newest across both kinds, retain proof and immutable atta
   shot();
   run();
   assert.deepEqual(read(latest), png);
+});
+
+test("a retry report keeps the flaky test and the retired screenshot's commit together", (t) => {
+  const { events, shot, enable, run } = fixture(t);
+  const path = shot();
+  shot();
+  enable();
+  run();
+  const all = events();
+  const finished = all.find((e) => e.kind === "verify.finished" && e.screenshot === path)!;
+  const failed = { file: "test/ui.test.ts", name: "layout" };
+  const report = eventBody(
+    { ...finished, retriedTests: [failed], flakyTests: [{ ...failed, count: 2 }] },
+    new Map(),
+    new Map(),
+    all,
+  );
+  assert.match(report.text, /layout（これまで 2 回）/);
+  assert.ok(report.text.includes("撮影画像は片付け済み（版 " + commit + "）"));
+  assert.ok(!report.text.includes(path));
 });
 
 for (const adopted of [true, false]) {

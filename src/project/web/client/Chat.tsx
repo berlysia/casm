@@ -255,8 +255,7 @@ function useIdLinks(main: boolean): LinkId {
     actions.current = { openThread, jumpCard };
   });
   const key = useMemo(
-    () =>
-      idTargets(inbox.threads, (thread) => diagnosticByThread.get(thread)?.display.state),
+    () => idTargets(inbox.threads, (thread) => diagnosticByThread.get(thread)?.display.state),
     [inbox.threads, diagnosticByThread],
   );
   const targets = useMemo(() => JSON.parse(key) as Record<string, IdTarget>, [key]);
@@ -847,9 +846,11 @@ export function Chat({
   // A permanent address (?seq=) opens its post once, in the conversation it names.
   const search = useSearch({ strict: false }) as Record<string, unknown>;
   const linked = postSeq(search);
-  const arrived = useRef<string | null>(null);
   const addressed = main ? !selected : selected === id;
+  // An upgrade keeps the URL, but the reader may have scrolled away from its linked post.
+  const arrived = useRef(position.restored && addressed && linked ? `${id}:${linked}` : null);
   useEffect(() => {
+    delete position.restored;
     if (!linked || !addressed || arrived.current === `${id}:${linked}`) return;
     arrived.current = `${id}:${linked}`;
     void reveal(id, linked, true, "投稿");

@@ -616,32 +616,69 @@ for (const width of [320, 390, 900]) {
   });
 }
 
-test("a newer first system event offers the new page and preserves a draft on reload", async ({
+async function delayedUpdate(page: Page) {
+  const updateReady = Promise.withResolvers<void>();
+  await page.route(
+    "**/api/events",
+    async (route) => {
+      await updateReady.promise;
+      await route.fulfill({
+        contentType: "text/event-stream",
+        body: 'retry: 600000\n\nevent: system\ndata: {"staticHash":"new-version","hub":{},"web":{}}\n\n',
+      });
+    },
+    { times: 1 },
+  );
+  return updateReady.resolve;
+}
+
+test("a newer first system event waits for form edits and restores a mobile draft", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 740 });
   await fixture(page);
-  await page.route("**/api/events", (route) =>
-    route.fulfill({
-      contentType: "text/event-stream",
-      body: 'retry: 600000\n\nevent: system\ndata: {"staticHash":"new-version","hub":{},"web":{}}\n\n',
-    }),
-  );
+  const update = await delayedUpdate(page);
   await page.goto(workspace);
   const input = page.locator(".pane-main .composer textarea");
   await input.fill(path);
-  const update = page.getByRole("button", { name: "新しい画面を読み込む（静的更新）" });
-  await expect(update).toBeEnabled();
   await page.locator(".coord-model > summary").click();
   const agent = page.locator(".coord-model-form select").first();
   await agent.selectOption("claude");
-  await expect(update).toBeDisabled();
-  await agent.selectOption("codex");
-  await expect(update).toBeEnabled();
-  await page.locator(".coord-model > summary").click();
+  update();
+  const button = page.getByRole("button", { name: "新しい画面を読み込む（静的更新）" });
+  await expect(button).toBeDisabled();
   await fits(page, "静的更新を検知したヘッダー");
-  await page.unroute("**/api/events");
-  await Promise.all([page.waitForEvent("load"), update.click()]);
+  const loaded = page.waitForEvent("load");
+  await agent.selectOption("codex");
+  await loaded;
   await expect(input).toHaveValue(path);
-  await expect(update).toHaveCount(0);
+  await expect(button).toHaveCount(0);
+});
+
+test("a failed draft save leaves the visible conversation open for a manual retry", async ({
+  page,
+}) => {
+  await fixture(page);
+  const update = await delayedUpdate(page);
+  await page.goto(workspace);
+  const input = page.locator(".pane-main .composer textarea");
+  await input.fill("未送信の下書き");
+  await page.evaluate(() => {
+    const save = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key.startsWith("casm.reloadDraft.")) {
+        Storage.prototype.setItem = save;
+        throw new DOMException("full", "QuotaExceededError");
+      }
+      save.call(this, key, value);
+    };
+  });
+  update();
+  await expect(page.getByText("下書きを退避できませんでした")).toBeVisible();
+  await page.waitForTimeout(650);
+  await expect(input).toHaveValue("未送信の下書き");
+  const loaded = page.waitForEvent("load");
+  await page.getByRole("button", { name: "新しい画面を読み込む（静的更新）" }).click();
+  await loaded;
+  await expect(input).toHaveValue("未送信の下書き");
 });
