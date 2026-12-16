@@ -63,9 +63,13 @@ export const claude: Adapter = {
   parse: (output, exitCode, knownNativeId = null) => {
     let value: ResultLine | null = null;
     let usage: { contextTokens: number } | null = null;
+    let model: string | null = null;
     for (const line of output.split("\n").filter((text) => text.trim() !== "")) {
       const event = JSON.parse(line) as ResultLine & StreamLine;
       if (event.type === "result") value = event;
+      // The init line names the model the session runs, resolved from an alias or the default.
+      if (event.type === "system" && event.subtype === "init" && typeof event.model === "string")
+        model = event.model || model;
       // The context the next call starts from is the last assistant call's whole input.
       const used = event.type === "assistant" ? event.message?.usage : undefined;
       if (used !== undefined && typeof used.input_tokens === "number")
@@ -95,6 +99,7 @@ export const claude: Adapter = {
       status: failed ? "failed" : "done",
       reason: failed ? result || "Claude CLI failed or session_id missing" : null,
       ...(usage === null ? {} : { usage }),
+      ...(model === null ? {} : { model }),
     };
   },
   events: (line) => {
@@ -131,6 +136,7 @@ type StreamLine = {
   type?: string;
   subtype?: string;
   session_id?: string;
+  model?: unknown;
   tools?: unknown[];
   message?: {
     content?: {

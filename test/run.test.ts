@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { cancel, start, resume, sessions, status, wait } from "../src/run.ts";
@@ -241,3 +241,28 @@ test(
     }
   },
 );
+
+test("a finished turn records the model the CLI reports running", { timeout: 20000 }, async () => {
+  const box = sandbox({ FAKE_MODEL: "claude-opus-5-5" });
+  try {
+    const ran = await start({ agent: "claude", prompt: "hello" }, box.env, box.dir);
+    assert.equal(ran.status, "done");
+    assert.equal(readRecord(box.dir, ran.casmId).ranModel, "claude-opus-5-5");
+
+    // codex prints no model; its rollout under the worker CODEX_HOME names it.
+    const first = await start({ agent: "codex", prompt: "one", cwd: box.root }, box.env, box.dir);
+    const record = readRecord(box.dir, first.casmId);
+    assert.equal(record.ranModel, undefined);
+    assert.ok(record.workerHome);
+    const day = join(record.workerHome, "sessions", "2026", "12", "16");
+    mkdirSync(day, { recursive: true });
+    writeFileSync(
+      join(day, `rollout-2026-12-16T10-37-00-${first.nativeId}.jsonl`),
+      JSON.stringify({ type: "turn_context", payload: { model: "gpt-6.3-astra" } }) + "\n",
+    );
+    const second = await resume(first.aliases[0]!, "two", 1, box.env, box.dir);
+    assert.equal(second.ranModel, "gpt-6.3-astra");
+  } finally {
+    box.cleanup();
+  }
+});

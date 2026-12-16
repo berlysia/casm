@@ -48,9 +48,11 @@ import {
   prepareAgyStateDir,
   prepareCodexHome,
   prepareOpencodeConfig,
+  userCodexHome,
   withoutSecrets,
   workerInstructions,
 } from "./profile.ts";
+import { codexRolloutModel } from "./models.ts";
 import { agySandboxPlan, hiddenStateDir, homeOf, opencodeStateDirs, sandboxed } from "./sandbox.ts";
 import type { Launch } from "./sandbox.ts";
 import { snapshot } from "./worktree.ts";
@@ -597,6 +599,14 @@ export async function worker(dir: string, id: string): Promise<void> {
       };
     }
     rememberId(parsed.nativeId);
+    // What the CLI ran, for the window to name a default model (models.ts). Kept from an earlier
+    // turn when this one does not say.
+    const ranModel =
+      parsed.model ??
+      (record.agent === "codex" && record.nativeId !== null
+        ? codexRolloutModel(env.CODEX_HOME || userCodexHome(process.env), record.nativeId)
+        : null);
+    if (ranModel) record.ranModel = ranModel;
     const interrupted = existsSync(marker);
     if (interrupted) forcedReason = "interrupted";
     record.status = interrupted ? "done" : forcedReason === null ? parsed.status : "failed";
