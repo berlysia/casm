@@ -519,7 +519,10 @@ test("a flaky failure is returned once, then retried on the coordinator's word a
     assert.deepEqual(second.retriedTests, [slow]);
     // It failed and then passed on the same commit: flaky, the first time so far.
     assert.deepEqual(second.flakyTests, [{ ...slow, count: 1, checks: [first.seq] }]);
-    assert.match(body.text, /揺れているテスト（.*）: test\/slow\.test\.ts › slow test（これまで 1 回）/);
+    assert.match(
+      body.text,
+      /揺れているテスト（.*）: test\/slow\.test\.ts › slow test（これまで 1 回）/,
+    );
     // Manual delivery: the review report still carries the repeated-result issue, yet the
     // passing retry of that very failure lets the hub prepare the delivery without a new report.
     const ready = list.find((v) => v.thread === thread)!;

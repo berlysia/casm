@@ -367,13 +367,7 @@ casm project instructions demo                                                  
 1. 状態のディレクトリ（`$XDG_STATE_HOME/casm/`、未設定なら `~/.local/state/casm/`）に `web.json` を 0600 で置きます。
 
    ```json
-   {
-     "owner": "you@example.com",
-     "host": "machine.tailnet.ts.net",
-     "httpsPort": 8444,
-     "port": 7417,
-     "repoRoots": ["~/workspace"]
-   }
+   { "owner": "you@example.com", "host": "machine.tailnet.ts.net", "httpsPort": 8444, "port": 7417, "repoRoots": ["~/workspace"] }
    ```
 
    `owner` は Tailscale のログイン名、`host` はこのマシンの ts.net 名（`tailscale status --json` の `Self.DNSName` から末尾の `.` を除いたもの）です。`httpsPort` は Tailscale Serve で空いている HTTPS のポートにします（既定 443）。

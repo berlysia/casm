@@ -283,9 +283,6 @@ export function retryLine(all: Event[], seq: number): string | null {
   return `同じコミットのやり直し。理由: ${String(retry.reason)}。${before}`;
 }
 
-// The tests a retry's first failure named and the flaky ones among them; on a failure, the
-// tests already known to fail by chance. Test names come from the thread's code, so they are
-// quoted as data.
 // A flaky test says how many times a retry of the same commit has overturned its failure.
 function testList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
@@ -329,12 +326,8 @@ export function eventBody(
   if (event.kind === "preview.finished") {
     const result = event.ok ? "成功。添付画像を確認してください" : "失敗または見送り";
     return {
-      text:
-        head +
-        " [casm hub] 作業途中の画面検査 " +
-        result +
-        "\n" +
-        quote(String(event.commit ?? "") + "\n" + String(event.reason ?? "")),
+      text: head + " [casm hub] 作業途中の画面検査 " + result +
+        "\n" + quote(String(event.commit ?? "") + "\n" + String(event.reason ?? "")),
       tainted: false,
     };
   }

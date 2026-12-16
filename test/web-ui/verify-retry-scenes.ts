@@ -16,7 +16,8 @@ import {
 const id = "t-7c31d0a2";
 const title = "一覧の絞り込みを保存する";
 const commit = "418c2660".padEnd(40, "0");
-const reason = "時間切れで、落ちたテストは変更と無関係";
+// Long enough to wrap at 390px, so the scene shows a reason that does not fit on one line.
+const reason = "時間切れで、落ちたテストは一覧の絞り込みと関係のない通知の画面のテストだった";
 export const widths = [1440, 390] as const;
 
 export async function showRetriedCheck(page: Page) {
@@ -72,10 +73,21 @@ export async function showRetriedCheck(page: Page) {
   const pane = page.locator(".pane-main");
   for (const text of [
     title + " の確認 失敗: timed out after 1800s",
-    `前回失敗した ${title} の確認を、調整役が同じコミット（418c2660）でやり直します: ${reason}`,
+    `${title} の確認を、調整役が同じコミット（418c2660）でやり直します（前回は失敗）: ${reason}`,
     title + " の確認（やり直し） 通過",
   ])
     await expect(pane.getByText(text, { exact: true })).toBeVisible();
+  // The retry row: all of its text inside the frame, and the text and the time apart.
+  const row = pane.locator(".sys-divider").filter({ hasText: "やり直します" });
+  const body = row.locator(".sys-body");
+  const words = body.locator(".sys-text");
+  const time = body.locator("time");
+  await expect(words).toBeInViewport({ ratio: 0.98 });
+  expect(await body.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const [a, b] = [(await words.boundingBox())!, (await time.boundingBox())!];
+  const apart =
+    a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+  expect(apart).toBe(true);
 }
 
 export async function sceneSheet(browser: Browser): Promise<Buffer> {

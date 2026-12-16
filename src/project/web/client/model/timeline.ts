@@ -512,7 +512,8 @@ function coordinatorEvent(
       return null;
     case "card.withdrawn": {
       const owner = String(event.thread ?? "");
-      const name = owner === "coord" ? "調整役" : owners.get(owner)?.title || owner || "スレッド";
+      const name =
+        owner === "coord" ? "調整役" : owners.get(owner)?.title || owner || "スレッド";
       return divider(
         event,
         `${name}が質問 ${String(event.card)} を取り下げました${reasonSuffix(event)}`,
@@ -543,11 +544,12 @@ function coordinatorEvent(
       const id = event.commit;
       const commit = typeof id === "string" ? `（${id.slice(0, 8)}）` : "";
       // The failure it repeats is the result just above; the reason says why it may be a fluke.
+      // No thread link: a linked divider is a one-line row that shrinks the name and lets a long
+      // reason run under the time. This plain one wraps, and the result rows still link.
       return divider(
         event,
-        `前回失敗した ${name} の確認を、調整役が同じコミット${commit}でやり直します${reasonSuffix(event)}`,
+        `${name} の確認を、調整役が同じコミット${commit}でやり直します（前回は失敗）${reasonSuffix(event)}`,
         "pending",
-        { kind: "thread", thread, label: name },
       );
     }
     case "verify.started":
@@ -709,7 +711,9 @@ function threadEvent(
       return items;
     }
     case "card.withdrawn":
-      return [divider(event, `質問 ${String(event.card)} を取り下げました${reasonSuffix(event)}`)];
+      return [
+        divider(event, `質問 ${String(event.card)} を取り下げました${reasonSuffix(event)}`),
+      ];
     case "report": {
       const state = String(event.state ?? "");
       if (!REPORT_DIVIDER_STATES.has(state)) return [logItem(event)];

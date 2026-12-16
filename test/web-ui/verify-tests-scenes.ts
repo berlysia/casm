@@ -101,7 +101,8 @@ export async function showFailedTests(page: Page) {
       about: id,
       commit: commit,
       failed: 8,
-      reason: "落ちたテストは変更と無関係",
+      reason:
+        "落ちたテストは一覧の絞り込みと関係のない通知の画面のテストで、前にも同じ落ち方をした",
     }),
     event(10, "verify.started", { origin: "hub", about: id, commit: commit, retry: 9 }),
     event(11, "verify.finished", {
@@ -142,6 +143,13 @@ export async function showFailedTests(page: Page) {
   for (const text of [first, second]) {
     const row = pane.locator(".sys-divider").filter({ hasText: text });
     await expect(row).toHaveCount(1);
+    await row.scrollIntoViewIfNeeded();
+    await fits(row);
+  }
+  // The retry requests are plain rows too (one wraps at 390px): the same room and corners.
+  const asks = pane.locator(".sys-divider").filter({ hasText: "やり直します" });
+  await expect(asks).toHaveCount(2);
+  for (const row of await asks.all()) {
     await row.scrollIntoViewIfNeeded();
     await fits(row);
   }
