@@ -173,6 +173,16 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       checks: { type: "text", min: 1, max: 300 },
     },
   },
+  // Ask the hub to run the host check once more on the same commit after a failure that the
+  // coordinator judged unrelated to the branch (a timeout, a flaky test).
+  "verify.retry": {
+    roles: ["coordinator"],
+    fields: {
+      thread: { type: "thread" },
+      head: { type: "text", min: 40, max: 64 },
+      reason: { type: "text", min: 1, max: 300 },
+    },
+  },
   // Move one review check to the front of the host check queue, behind approved deliveries.
   "verify.prioritize": {
     roles: ["coordinator"],
@@ -193,6 +203,7 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
   "thread.send": {
     roles: ["coordinator"],
     fields: {
+      notice: { type: "boolean", optional: true },
       thread: { type: "thread" },
       files: { type: "files", optional: true },
       text: { type: "text", min: 1, max: 8000, newline: true },
@@ -258,7 +269,15 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
   },
   "thread.new": ({ routeReason }) =>
     routeReason === undefined || String(routeReason).trim() ? null : "bad routeReason: blank",
+  "thread.send": ({ notice, files }) =>
+    notice === true && files !== undefined
+      ? "参考連絡に files は付けられません。通常の依頼で送ってください"
+      : null,
   "thread.close": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),
+  "verify.retry": ({ head, reason }) => {
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(head))) return "bad head: full commit hash";
+    return String(reason).trim() ? null : "bad reason: blank";
+  },
   "verify.prioritize": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),
   progress: (value) => {
     const items = value.items;

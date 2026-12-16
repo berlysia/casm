@@ -36,14 +36,21 @@ casm project verify casm-ui -- /bin/sh -ec 'pnpm install --frozen-lockfile && no
 
 ## ブラウザと対象の画面テスト
 
-- 指定がなければ Firefox を使います。`CASM_TEST_CHROMIUM=1` を付けると、切り替えに対応した画面テストと撮影が Chromium で動きます。上のコマンドは Chromium を使います。
-- コマンドは、`CASM_TEST_CHROMIUM` を参照する `test/web-ui/*.spec.ts` をすべて実行します。切り替えがなくても Chromium で動く `layout.spec.ts` と `rendering.spec.ts` も加えます。切り替えに対応したテストが 1 つもなければ失敗します。
-- 画面テストを検査に加えるときは、`test/web-ui/decisions.spec.ts` の `test.use` にある `browserName` と `launchOptions` の書き方に合わせます。設定の変更は要りません。
+作業枝のホスト検査は Chromium を使います。上のコマンドは `layout.spec.ts`、`rendering.spec.ts` と、先頭に `// CASM_TEST_CHROMIUM` の印があるテストを選びます。印は対象ファイルの選択用です。撮影用の `verify-shot.ts` には環境変数 `CASM_TEST_CHROMIUM=1` を渡します。
+
+### develop の公開検査
+
+[公開検査の設定](project.md#取り込み先と検査済みの枝を分ける)にある `test/verify-release.sh` は `CASM_RELEASE_UI=1` を指定します。ブラウザと対象の組み合わせは `playwright.config.ts` にまとめています。両方の検査が通ったコミットだけを公開します。
+
+- Chromium で全ファイルを実行します。localhost の HTTPS サーバーは IPv4 で待ち受けるため、Chromium からも同じアドレスに接続します。パスキー登録と署名を伴う操作には Chromium の仮想認証器を使います。
+- WebKit では `mobile-fit`、`page-overflow`、`thread-layout` のうち幅 320、375、390 px のケースを追加で実行します。端末登録画面の表示、プロジェクト一覧、会話、入力、棚、スクロールなどをテスト用データで確かめます。実際の登録と署名、ホイール操作が必要な `mobile-zoom` は Chromium だけで検査します。実機の Safari での操作は含みません。
 
 ## 撮る画面を足す
 
-- 入口は `test/web-ui/verify-shot.ts` です。同じフォルダーの `*-scenes.ts` を名前順にすべて撮り、複数あれば縮小せず縦に並べて、それぞれの上にファイル名を書きます。
-- hub が受け取る画像は 1 枚 8 MiB までです。場面がすべて収まらないときは、既定の枝（`origin/main` など）から変わった `*-scenes.ts` を先頭に置き、残りは名前順に収まる分だけ載せます。載せなかった場面の名前は画像の末尾と検査ログに出ます。載せなかった場面もテストは実行します。並べ方は `test/web-ui/verify-sheet.ts` にあります。
+- 入口は `test/web-ui/verify-shot.ts` です。同じフォルダーの `*-scenes.ts` を名前順にすべて撮り、テストもすべて実行します。
+- 画像には、既定の枝（`origin/main` など）から変わった `*-scenes.ts` の場面だけを載せます。縮小せず縦に並べ、それぞれの上にファイル名を書きます。人と点検の担当が一目で見られるよう、縦は約 4000px で止めます。1 つ目の場面だけは、それより高くても載せます。hub が受け取る画像の上限は 1 枚 8 MiB で、これも超えないようにします。
+- 画像の先頭には、変えた場面の数と載せた数を書きます。末尾には、上限に収まらず載せなかった変更場面と、変えていない場面の名前を書きます。変えた場面がなければ、名前だけの小さな画像になります。並べ方は `test/web-ui/verify-sheet.ts` にあります。
+- 画面の見た目を変える枝では、その画面を撮る `*-scenes.ts` も変えると、検査の画像に載ります。
 - 画面を足すときは、`sceneSheet(browser)` を公開する `*-scenes.ts` を追加します。Playwright の Browser を受け取り、PNG の Buffer を返す関数です。試験用のデータだけを使います。
 - 並行する枝の衝突を避けるため、入口はどの枝でも同じ内容に保ちます。
 - 場面が 1 つもなければ失敗します。`--screenshot` は画像がないと検査に通らないためです。
@@ -61,5 +68,5 @@ casm project verify casm-ui -- /bin/sh -ec 'pnpm install --frozen-lockfile && no
 ## 最初の実行で確かめること
 
 - 1800 秒に収まるか。全体の所要時間は測っていません。`node --test` の対象のうち `project-hub`・`project-review-thread`・`web-push`・`project-web-notify` の 4 本は、手元でまとめて約 11 秒でした（`project-hub` が約 10 秒で、ほかは並行して終わります）。
-- 文字を読めるか。PNG は上限の 8 MiB に収まるよう、載せる場面を選びます。
+- 文字を読めるか。画像には枝で変えた場面だけを、縦約 4000px・8 MiB までの範囲で載せます。
 - 対象の画面テストが Chromium で通るか。

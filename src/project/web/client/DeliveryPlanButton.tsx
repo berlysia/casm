@@ -30,7 +30,9 @@ export function DeliveryNotice({ automation }: { automation: DeliveryAutomation 
       <strong className={state === "excluded" ? "text-[var(--amber-fg)]" : "text-[var(--fg)]"}>
         {label}
       </strong>
-      {state === "excluded" && <span className="block">{automation.reason}</span>}
+      {state === "excluded" && (
+        <span className="block whitespace-pre-line">{automation.reason}</span>
+      )}
       <span className="block text-[var(--fg-secondary)]">{detail}</span>
     </span>
   );

@@ -131,7 +131,7 @@ for (const viewport of [
     const tabs = page.getByRole("tablist", { name: "表示する欄" });
     await expectAtEnd(scroll);
     await expect(main.getByText(latestCoord)).toBeInViewport();
-    await expect(main.getByRole("textbox")).toBeInViewport();
+    await expect(main.getByRole("textbox", { name: "調整役への発言", exact: true })).toBeInViewport();
     await expect(page.locator("header.topbar")).toBeInViewport();
     await expect(page.locator("style,[style]")).toHaveCount(0);
     if (viewport.width === 390) {
@@ -142,7 +142,7 @@ for (const viewport of [
       }
       await page.setViewportSize({ width: 390, height: 520 });
       await expectAtEnd(scroll);
-      await expect(main.getByRole("textbox")).toBeInViewport();
+      await expect(main.getByRole("textbox", { name: "調整役への発言", exact: true })).toBeInViewport();
       await expect(tabs).toBeInViewport();
       await page.setViewportSize(viewport);
       await expectAtEnd(scroll);
@@ -237,7 +237,7 @@ test("dismisses info and success after the unpaused time, and keeps progress and
     await expect(toast).toBeHidden();
 
     const main = page.locator(".pane-main");
-    await main.getByRole("textbox").fill("変更を確認しました。");
+    await main.getByRole("textbox", { name: "調整役への発言", exact: true }).fill("変更を確認しました。");
     await main.getByRole("button", { name: "調整役に送る" }).click();
     await expect(toast).toHaveClass(/status-ok/);
     await page.clock.fastForward(4000);

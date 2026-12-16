@@ -1,4 +1,5 @@
 // Project data shared by the CLI, server, and browser.
+import type { DirectTaint } from "./taint-basis.ts";
 
 export type Origin = "human" | "agent" | "hub";
 export type Attachment = { id: string; name: string; bytes: number; mime: string; sha256: string };
@@ -132,11 +133,15 @@ export type ThreadView = {
   lastPost: string | null;
   progress: { text: string; status: string }[] | null;
   cards: Card[];
+  // Only actionable input can wake a worker or hold a delivery.
   undelivered: Event[];
+  notices?: Event[];
   rejected: number;
   tainted: boolean;
   deliveryHold?: { seq: number; at: string; origin: Origin; from?: string; reason: string | null } | null;
   directTainted?: boolean;
+  // Each own turn that read outside and what it called (src/project/taint-basis.ts).
+  directTaints?: DirectTaint[];
   inheritedTainted?: boolean;
   turns: number;
   lastHumanSeq: number;
