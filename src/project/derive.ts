@@ -11,7 +11,15 @@ import {
 import { isNotice } from "./message-source.ts";
 import { suspended } from "./resolution.ts";
 import { independentReview, independentReviewLabel } from "./independent-review.ts";
-import { pendingRetry, verifyConfig, verifyKey, verifyOf, verifyWaitOf } from "./verify.ts";
+import {
+  pendingRetry,
+  verifyConfig,
+  verifyConfigInvalid,
+  VERIFY_CONFIG_INVALID,
+  verifyKey,
+  verifyOf,
+  verifyWaitOf,
+} from "./verify.ts";
 import { queueIndex } from "./queue-state.ts";
 import {
   approvedDelivery,
@@ -877,13 +885,19 @@ export function deliveryAutomation(
   return { state: "waiting" };
 }
 
-export type DecisionPolicy = AutonomyPolicy & { authorized?: boolean; verify?: VerifyConfig | null };
+export type DecisionPolicy = AutonomyPolicy & {
+  authorized?: boolean;
+  verify?: VerifyConfig | null;
+  // project.json has a verify the hub cannot read (verifyConfigInvalid).
+  verifyInvalid?: boolean;
+};
 
 export function decisionPolicy(config: ProjectConfig, events: Event[]) {
   return {
     ...policyOf(config),
     authorized: autoAuthorized(config, events),
     verify: verifyConfig(config),
+    verifyInvalid: verifyConfigInvalid(config),
   };
 }
 
@@ -915,6 +929,19 @@ export function approvalReason(
   if (policy.verify?.screenshot && reason === "UI 変更のラスタ画像がスレッドの棚にありません")
     return;
   return reason;
+}
+
+// A check the hub cannot read never passes, in either policy. Say so as a stop instead of
+// letting the gate's wait wording hide the work from the list and the notices.
+function verifyConfigFailure(view: ThreadView, policy: DecisionPolicy) {
+  const { delivery } = view;
+  if (
+    policy.verifyInvalid &&
+    view.state === "review_ready" &&
+    delivery?.stage === "review" &&
+    delivery.head
+  )
+    return VERIFY_CONFIG_INVALID;
 }
 
 // A failed check cannot be approved. Show a stop so holdUnprepared doesn't
@@ -989,7 +1016,8 @@ export function decisionsOf(
       : undefined;
     if (prior && delivery?.review && !resolution && !delivery.reason) continue;
     const gate = deliveryGate(events, thread, view.undelivered.length > 0);
-    const failure = automaticCheckFailure(events, view, policy);
+    const failure =
+      verifyConfigFailure(view, policy) ?? automaticCheckFailure(events, view, policy);
     const approval = delivery?.stage === "review" ? approvalReason(view, policy, gate) : undefined;
     if (
       delivery &&

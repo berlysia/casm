@@ -6,17 +6,18 @@ import { processRequests } from "../src/project/coordinator.ts";
 import {
   append,
   policyOf,
+  projectPath,
   readConfig,
   readEvents,
   setVerify,
   setPolicy,
 } from "../src/project/store.ts";
 import { fixture } from "./project-delivery-fixture.ts";
-import { decisionsOf, deliveryAutomation } from "../src/project/derive.ts";
+import { decisionPolicy, decisionsOf, deliveryAutomation } from "../src/project/derive.ts";
 import { hostCheckGate, hostCheckKey, withdrawHostCheck } from "../src/project/host-check.ts";
 import { recordTarget } from "../src/project/human.ts";
 import { prepareDelivery, resumeDeliveries } from "../src/project/delivery.ts";
-import { startVerifies, verifyOf } from "../src/project/verify.ts";
+import { startVerifies, VERIFY_CONFIG_INVALID, verifyOf } from "../src/project/verify.ts";
 import { snapshot } from "../src/worktree.ts";
 import { readRecord, saveRecord } from "../src/state.ts";
 import { cli, git, parentRecord, until } from "./helpers.ts";
@@ -433,6 +434,26 @@ for (const [gate, expected] of [
     assert.equal(existsSync(join(w.bare, "calls")), false);
   });
 }
+
+test("an unreadable verify in project.json stops automatic delivery and says so", async (t) => {
+  const w = await fixture(t);
+  enableAuto(w);
+  // setVerify refuses it; only a hand edit of project.json leaves a check the hub cannot read.
+  const file = join(projectPath(w.dir, "demo"), "project.json");
+  const raw = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...raw, verify: { command: [] } }, null, 2) + "\n");
+  w.run();
+  w.run();
+  const gates = w.events().filter((e) => e.kind === "delivery.gate");
+  assert.equal(gates.length, 1);
+  assert.equal(gates[0]!.reason, VERIFY_CONFIG_INVALID);
+  assert.equal(w.events().some((e) => e.kind === "delivery.approved"), false);
+  const policy = decisionPolicy(readConfig(w.dir, "demo"), w.events());
+  const queue = decisionsOf(w.events(), [w.view()], policy);
+  assert.equal(queue.counts.stop, 1);
+  assert.equal(queue.items[0]?.reason, VERIFY_CONFIG_INVALID);
+  assert.equal(w.remote(), "");
+});
 
 test("inherited input and verified UI evidence can be automatically delivered", async (t) => {
   const w = await fixture(t);
