@@ -142,10 +142,10 @@ const nameList = (sheets: Sheet[]) => escape(sheets.map((sheet) => sheet.name).j
 export function heading({ shown, left, unchanged }: Plan): string {
   const all = shown.length + left.length + unchanged.length;
   const changed = shown.length + left.length;
-  if (changed === 0) return `この枝で変えた場面はありません（全 ${all} 場面のテストは実行済み）`;
+  if (changed === 0) return `この作業ブランチで変えた場面はありません（全 ${all} 場面のテストは実行済み）`;
   if ([...shown, ...left].every((sheet) => sheet.standIn))
-    return `この枝は場面を変えずに画面のファイルを変えたため、代表の場面を載せています（全 ${all} 場面のテストは実行済み）`;
-  return `この枝で変えた場面 ${changed} 個のうち ${shown.length} 個を等倍で載せています（全 ${all} 場面のテストは実行済み）`;
+    return `この作業ブランチは場面を変えずに画面のファイルを変えたため、代表の場面を載せています（全 ${all} 場面のテストは実行済み）`;
+  return `この作業ブランチで変えた場面 ${changed} 個のうち ${shown.length} 個を等倍で載せています（全 ${all} 場面のテストは実行済み）`;
 }
 
 async function stack(browser: Browser, plan: Plan): Promise<Buffer> {
@@ -160,9 +160,9 @@ async function stack(browser: Browser, plan: Plan): Promise<Buffer> {
           `<img src="data:image/png;base64,${sheet.png.toString("base64")}">`,
       );
     if (left.length > 0)
-      parts.push(`<p>画像の上限に収まらず載せなかった、この枝で変えた場面: ${nameList(left)}</p>`);
+      parts.push(`<p>画像の上限に収まらず載せなかった、この作業ブランチで変えた場面: ${nameList(left)}</p>`);
     if (unchanged.length > 0)
-      parts.push(`<p>この枝で変えていない場面（画像は省略）: ${nameList(unchanged)}</p>`);
+      parts.push(`<p>この作業ブランチで変えていない場面（画像は省略）: ${nameList(unchanged)}</p>`);
     await page.setContent(
       "<!doctype html><style>body { margin: 0; font: 16px sans-serif; } img { display: block; }" +
         " h1, h2, p { margin: 0; padding: 8px 12px; font-size: 16px; overflow-wrap: anywhere; }" +

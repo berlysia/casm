@@ -371,7 +371,7 @@ for (const [gate, expected] of [
   ["direct", /直接外部/],
   ["conflict", /衝突/],
   ["protected", /保護パス/],
-  ["ui", /ラスタ画像/],
+  ["ui", /画面の画像が保存されていません/],
   ["rejected", /プロトコル拒否/],
   ["mail", /未配達/],
   ["verify", /verify/],

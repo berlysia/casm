@@ -45,6 +45,7 @@ import type {
   ThreadState,
   ThreadView,
 } from "./types.ts";
+import { MISSING_UI_IMAGE_REASONS } from "./types.ts";
 
 export type { Card, Option, ThreadState, ThreadView } from "./types.ts";
 
@@ -882,7 +883,7 @@ export function deliveryAutomation(
   if (delivery?.stage === "integrated") return excluded("中間統合後の納品には承認が必要です");
   if (delivery?.stage !== "review") return excluded(delivery?.next ?? "作業が完了していません");
   if (!view.casmId || !view.handle || !view.branch)
-    return excluded("作業セッションまたは作業枝を確認できません");
+    return excluded("作業セッションまたは作業ブランチを確認できません");
   if (!authorized) return excluded("端末または passkey による自動取り込みの設定承認が必要です");
   const block = automaticBlock(view);
   if (block) return excluded(describeReason(view, block, pending));
@@ -933,7 +934,7 @@ export function approvalReason(
   if (!gate) return;
   const reason = String(gate.reason);
   if (automaticWaits.has(reason)) return;
-  if (policy.verify?.screenshot && reason === "UI 変更のラスタ画像がスレッドの棚にありません")
+  if (policy.verify?.screenshot && MISSING_UI_IMAGE_REASONS.includes(reason))
     return;
   return reason;
 }

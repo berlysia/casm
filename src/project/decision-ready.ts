@@ -36,13 +36,13 @@ export function unprepared(events: Event[], view: ThreadView, config: ProjectCon
     const shot = events.some(
       (e) => e.kind === "file.put" && e.thread === view.thread && e.started === started?.seq,
     );
-    return shot ? null : "検査の画像が棚にありません";
+    return shot ? null : "検査で撮影した画像が保存されていません";
   }
   if (verifyWaitOf(events, view.thread)) return "ホスト検査の順番待ちです";
   if (check?.commit === head && check.state === "running") return "ホスト検査を実行中です";
   if (check?.commit === head && check.state === "failed")
     return "ホスト検査に失敗しました" + (check.reason ? "（" + check.reason + "）" : "");
-  return "最新の作業枝のホスト検査を待っています";
+  return "最新の作業ブランチのホスト検査を待っています";
 }
 
 function lastActivity(events: Event[], thread: string) {

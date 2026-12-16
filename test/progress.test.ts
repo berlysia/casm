@@ -78,7 +78,7 @@ test("hub run says it started, each project's state, each change, and that it st
     }
     assert.equal(code, 0, stderr);
     assert.match(stderr, /casm hub: \[[\d:]+\] 止める/);
-    assert.match(stderr, /casm hub: \[[\d:]+\] 止まった（起こしたエージェント 1 回）\n$/);
+    assert.match(stderr, /casm hub: \[[\d:]+\] 止まった（起動・再開したエージェント 1 回）\n$/);
     assert.deepEqual(JSON.parse(stdout), { woke: 1 });
   } finally {
     box.cleanup();
@@ -98,7 +98,7 @@ test("hub run --once reports through the given callback", async () => {
     assert.deepEqual(lines, [
       "一巡する（対象: demo）",
       "demo: 調整役 未起動、スレッド 0 件",
-      "一巡した（起こしたエージェント 0 回）",
+      "一巡した（起動・再開したエージェント 0 回）",
     ]);
   } finally {
     box.cleanup();

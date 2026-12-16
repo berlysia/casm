@@ -506,7 +506,7 @@ export function readConfig(dir: string, name: string): CurrentConfig {
           typeof name === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name) && name !== "HEAD",
       )
     )
-      throw failure(3, "release には異なる枝名と撮影なしの検査コマンドが必要です");
+      throw failure(3, "release には異なるブランチ名と撮影なしの検査コマンドが必要です");
   }
   // Reading a legacy project is side-effect free; its first transition persists this identity.
   const projectId =

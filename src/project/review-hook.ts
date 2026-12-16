@@ -93,11 +93,11 @@ export function reviewHook(
       run?.commandKey !== verifyKey(verify) ||
       run.approval !== undefined
     )
-      return { kind: "escalate", reason: "最新の作業枝に対応する検証結果を確認できません" };
+      return { kind: "escalate", reason: "最新の作業ブランチに対応する検証結果を確認できません" };
     captureDeferred = verify.screenshot === true && check.state === "skipped";
     // Not the worker's fault: report it instead of spending an automatic return.
     if (check.state === "failed" && movedDuringCheck(events, run.seq))
-      return { kind: "escalate", reason: check.reason ?? "検査中に作業枝が進みました" };
+      return { kind: "escalate", reason: check.reason ?? "検査中に作業ブランチが更新されました" };
     // The branch is unchanged and so is the result: another return would repeat the same words.
     // The coordinator decides whether to retry the check or what to ask the thread; the turn's
     // other problems still go with it.
@@ -166,7 +166,7 @@ export function reviewHook(
         ssh.wait(thread, error);
         return { kind: "wait" };
       }
-      return { kind: "escalate", reason: "取り込み先との差分または棚画像を確認できません" };
+      return { kind: "escalate", reason: "取り込み先との差分またはファイル一覧の画像を確認できません" };
     }
   }
   const verifyOnly = verifyFailed && problems.length === 1;
@@ -369,7 +369,7 @@ export function returnWork(
       // The check this return rests on, so the same result never returns the thread twice.
       ...(verifySeq !== undefined && { verifySeq }),
       text: conflict
-        ? "既定の枝との衝突を worktree に展開しました。\n" + decision.reason
+        ? "デフォルトブランチとの衝突を worktree に展開しました。\n" + decision.reason
         : decision.reason,
       tainted: view.tainted,
     },

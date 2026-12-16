@@ -171,7 +171,7 @@ export function inboxText(
       const hint = threadHint(view, project);
       if (hint) out.push("    " + hint);
       if (view.lastPost !== null) out.push(`    最後の post: ${line(view.lastPost).slice(0, 300)}`);
-      for (const path of filesOf(events, view.thread)) out.push(`    棚: ${line(path)}`);
+      for (const path of filesOf(events, view.thread)) out.push(`    ファイル: ${line(path)}`);
       out.push(...openCardLines(view, project, state === "done" || state === "failed"));
       const thread = line(view.thread);
       if (state === "review_ready") {
@@ -308,7 +308,7 @@ function eventSummary(event: Event, deletions: Set<number>): string {
     case "taint.cleared":
       return "本人が外部参照の印を取り消し（#" + field("through") + " まで）　" + field("reason");
     case "delivery.publishing":
-      return "既定の枝への取り込みを開始";
+      return "デフォルトブランチへの取り込みを開始";
     case "thread.reviewed":
       return ["調整役確認済み", field("head"), field("checks")].join("  ");
     case "verify.prioritize":
@@ -317,7 +317,7 @@ function eventSummary(event: Event, deletions: Set<number>): string {
       return "引き継ぎ先　" + field("to");
     case "thread.closed":
       if (event.handedTo) return "引き継ぎ済み → " + field("handedTo") + "　" + field("reason");
-      if (event.unchanged === true) return "作業枝に変更がないため報告の受領で終了";
+      if (event.unchanged === true) return "作業ブランチに変更がないため報告の受領で終了";
       return event.from === COORD ? "調整役が失敗後に終了　" + field("reason") : field("verdict");
     case "state": {
       const state = field("state") as ThreadState;
@@ -331,7 +331,7 @@ function eventSummary(event: Event, deletions: Set<number>): string {
       return field("path");
     case "ledger.lookup":
       return [
-        "帳簿を参照",
+        "イベントログを参照",
         Array.isArray(event.lookupSeqs) ? event.lookupSeqs.map((n) => `#${n}`).join(" ") : "",
         field("about"),
         field("query"),

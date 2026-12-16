@@ -927,7 +927,7 @@ async function prepare(
           observeCheckout(config.repo, config.release ?? config.defaultBranch, env);
       } catch (error) {
         if (isSshLocked(error)) ssh?.wait("checkout", error);
-        options.report?.(project + " の既定の枝を確認できません: " + errorMessage(error as Error));
+        options.report?.(project + " のデフォルトブランチを確認できません: " + errorMessage(error as Error));
       }
       try {
         watchCi(dir, env, project, requireActiveProject(dir, project), options.report);
@@ -1120,7 +1120,7 @@ export async function runHub(
       for (const observe of observations) if (!stop) observe();
       for (const project of projects) tell(project);
       if (options.once || stop) {
-        report(`${stop ? "止まった" : "一巡した"}（起こしたエージェント ${result.woke} 回）`);
+        report(`${stop ? "止まった" : "一巡した"}（起動・再開したエージェント ${result.woke} 回）`);
         return result;
       }
       try {
@@ -1130,7 +1130,7 @@ export async function runHub(
       }
       sleeper = new AbortController();
       if (stop) {
-        report(`止まった（起こしたエージェント ${result.woke} 回）`);
+        report(`止まった（起動・再開したエージェント ${result.woke} 回）`);
         return result;
       }
     }
@@ -1143,7 +1143,7 @@ export async function runHub(
       release();
       if (stopped?.()) {
         result.relaunch = true;
-        report("新しいコードで起き直すために終わる（サービス管理が起こし直す）");
+        report("新しいコードで起動し直すために終わる（サービス管理が再起動する）");
       }
     }
   }

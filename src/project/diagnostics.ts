@@ -416,7 +416,7 @@ function blockFor(
           : attention.length
             ? `先行スレッド（${attention.map((d) => d.thread).join("、")}）を開いて対応状況を確認してください。`
             : view.waitDelivery
-              ? "元の枝が取り込まれると自動で起動します。"
+              ? "元のブランチが取り込まれると自動で起動します。"
               : "先行スレッドがレビュー待ちか完了になると自動で起動します。",
       };
     }

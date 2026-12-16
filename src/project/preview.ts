@@ -65,7 +65,7 @@ function permitted(dir: string, project: string, events: Event[], request: Event
     view.waitFor !== "hub" ||
     approvedDelivery(events, thread)
   )
-    return "対象が変わったか、撮影待ちの作業枝を確認できません";
+    return "対象が変わったか、撮影待ちの作業ブランチを確認できません";
   return { verify: configured, tree: record.worktree };
 }
 
@@ -213,7 +213,7 @@ export async function runPreview(
       if (verifyKey(target.verify) !== started.commandKey ||
           git(target.tree.path, ["rev-parse", "HEAD"], env) !== started.commit ||
           git(checkout, ["rev-parse", "HEAD"], env) !== started.commit)
-        throw new Error("検査設定または作業枝が変わりました");
+        throw new Error("検査設定または作業ブランチが変わりました");
       const watcher = watch(dir, project, request);
       const checked = await runVerifyCommand(target.verify, checkout, watcher.signal).finally(
         watcher.close,

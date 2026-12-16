@@ -275,7 +275,7 @@ test("a review that changed nothing closes on its report; the hand-started work 
     ),
   );
   assert.ok(!events.some((e) => e.kind === "verify.started" && e.about === created.thread));
-  assert.match(threadText([closed[0]!]), /作業枝に変更がないため報告の受領で終了/);
+  assert.match(threadText([closed[0]!]), /作業ブランチに変更がないため報告の受領で終了/);
   // Nothing waits on the reviewed thread any more, but it was started by hand with no kind of
   // work recorded, so its empty branch still waits for a delivery approval.
   assert.deepEqual(

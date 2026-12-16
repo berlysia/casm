@@ -390,7 +390,7 @@ export function approvedHeadVerify(
   if (started) {
     const finished = events.find((e) => e.kind === "verify.finished" && e.started === started.seq);
     if (!finished) return "running";
-    return finished.ok ? "passed" : "承認した作業枝のホスト検査に失敗しました";
+    return finished.ok ? "passed" : "承認した作業ブランチのホスト検査に失敗しました";
   }
   if (verifyOf(events, thread)?.state === "running") return "running";
   return startVerify(dir, env, project, thread, verify, plan.repo, plan.head, {
@@ -630,7 +630,7 @@ export function testRecord(
 // The next sweep sees a head it has not checked and starts the check again.
 function movedReason(from: unknown, to: string | null): string {
   const short = (commit: unknown) => (typeof commit === "string" ? commit.slice(0, 7) : "不明");
-  return `検査中に作業枝が進みました（開始 ${short(from)} → 終了 ${short(to)}）。最新の作業枝は改めて検査します`;
+  return `検査中に作業ブランチが更新されました（開始 ${short(from)} → 終了 ${short(to)}）。最新の作業ブランチは改めて検査します`;
 }
 
 // A finished check whose branch moved while it ran: not a verdict on the commit.

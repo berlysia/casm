@@ -64,7 +64,7 @@ function cleanSource(record: SessionRecord, deadline: number) {
     tree.cloudConflict
   )
     return "作業ツリーを確認できません";
-  const timeout = "作業枝の確認が時間切れになりました";
+  const timeout = "作業ブランチの確認が時間切れになりました";
   if (performance.now() >= deadline) return timeout;
   const reason = checkWorktree(record, tree, deadline);
   return performance.now() >= deadline ? timeout : reason;
@@ -82,9 +82,9 @@ function checkWorktree(
 ) {
   const run = (repo: string, args: string[]) =>
     repoGit(repo, args, process.env, Math.max(1, Math.ceil(deadline - performance.now())));
-  if (resumeLocationProblem(record, run)) return "作業枝と作業場所の対応を確認できません";
+  if (resumeLocationProblem(record, run)) return "作業ブランチと作業場所の対応を確認できません";
   if (!tree.base || tree.head !== tree.base || tree.commits !== 0)
-    return "作業枝に変更が残っています";
+    return "作業ブランチに変更が残っています";
   const status = run(tree.path, [
     "--no-optional-locks",
     "status",
@@ -99,7 +99,7 @@ function checkWorktree(
     !tree.branch ||
     !status.stdout.startsWith("# branch.oid " + tree.base + "\n# branch.head " + tree.branch + "\n")
   )
-    return "作業枝と起点の一致を確認できません";
+    return "作業ブランチと起点の一致を確認できません";
   if (status.stdout.split("\n").some((line) => line && !line.startsWith("# ")))
     return "作業ツリーに変更が残っています";
   const branch = run(tree.repo, ["rev-parse", "--verify", "refs/heads/" + tree.branch]);
@@ -108,7 +108,7 @@ function checkWorktree(
     branch.stdout.trim() !== tree.base ||
     run(tree.path, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]).status !== 1
   )
-    return "作業枝の状態を確認できません";
+    return "作業ブランチの状態を確認できません";
 }
 
 function completedResult(record: SessionRecord, closed: Event) {
@@ -258,7 +258,7 @@ export function handoffProblem(
   const unread = unreadable(pair);
   if (unread.length)
     return (
-      "未対応の帳簿記録があります（" +
+      "未対応のイベントログの記録があります（" +
       unread
         .slice(0, 3)
         .map((e) => `#${e.seq} ${e.kind} v${e.v}`)
@@ -367,7 +367,7 @@ const HANDOFF_NEXT: [RegExp, string][] = [
     "引き継ぎ先が人の承認で採用されて既定の枝に取り込まれた後でなければ閉じられない。破棄された・調整役が閉じた先なら、別の引き継ぎ先を立てる",
   ],
   [
-    /(作業枝|作業ツリー)に変更が残っています$/,
+    /(作業ブランチ|作業枝|作業ツリー)に変更が残っています$/,
     "変更が残る元は引き継ぎ済みでは閉じられない。元に review_ready で納品させるか、変更の扱いを人に判断してもらう",
   ],
   [/元を after で待つ依頼があります$/, "after で元を待つ依頼の扱いが決まるまで閉じない"],
@@ -411,7 +411,7 @@ export function checkHandoff(
       neverLaunched(dir, session),
     );
   } catch {
-    return "実行中またはセッション・作業枝を確認できません";
+    return "実行中またはセッション・作業ブランチを確認できません";
   }
 }
 

@@ -47,7 +47,7 @@ test("only the changed sheets are shown, in name order; the others are only name
   assert.deepEqual(names(plan.unchanged), ["a", "c"]);
   assert.equal(
     heading(plan),
-    "この枝で変えた場面 2 個のうち 2 個を等倍で載せています（全 4 場面のテストは実行済み）",
+    "この作業ブランチで変えた場面 2 個のうち 2 個を等倍で載せています（全 4 場面のテストは実行済み）",
   );
 });
 
@@ -55,7 +55,7 @@ test("without changed scenes nothing is shown and the heading says so", () => {
   const plan = planSheets([sheet("a", 30), sheet("b", 30)]);
   assert.deepEqual(plan.shown, []);
   assert.deepEqual(names(plan.unchanged), ["a", "b"]);
-  assert.equal(heading(plan), "この枝で変えた場面はありません（全 2 場面のテストは実行済み）");
+  assert.equal(heading(plan), "この作業ブランチで変えた場面はありません（全 2 場面のテストは実行済み）");
 });
 
 test("changed sheets stop at the height limit and a shorter later one still fits", () => {
@@ -256,6 +256,6 @@ test("a branch that changes only screen files shows the stand-in scene", () => {
   assert.deepEqual(names(plan.shown), [STAND_IN_SCENE]);
   assert.equal(
     heading(plan),
-    "この枝は場面を変えずに画面のファイルを変えたため、代表の場面を載せています（全 2 場面のテストは実行済み）",
+    "この作業ブランチは場面を変えずに画面のファイルを変えたため、代表の場面を載せています（全 2 場面のテストは実行済み）",
   );
 });

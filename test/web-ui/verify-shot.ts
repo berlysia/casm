@@ -43,7 +43,7 @@ try {
   const joined = await joinSheets(browser, sheets);
   if (joined.left.length > 0)
     console.error(
-      "画像の上限に収まらず載せなかった、この枝で変えた場面: " + joined.left.join("、"),
+      "画像の上限に収まらず載せなかった、この作業ブランチで変えた場面: " + joined.left.join("、"),
     );
   console.error(
     `画像: ${joined.png.length} バイト、${joined.png.readUInt32BE(16)}×${joined.png.readUInt32BE(20)} px、` +

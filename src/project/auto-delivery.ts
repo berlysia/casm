@@ -15,13 +15,10 @@ import type { DecisionPolicy } from "./derive.ts";
 import { pendingInputReason } from "./delivery-state.ts";
 import { hubRuntime } from "./runtime.ts";
 import type { Event, ProjectConfig } from "./store.ts";
-import type { DecisionsResponse, ThreadView } from "./types.ts";
+import { MISSING_UI_IMAGE_REASONS, type DecisionsResponse, type ThreadView } from "./types.ts";
 import { verifyOf, verifyWaitOf } from "./verify.ts";
 
-const CHECKS = new Set([
-  "最新コミットの verify が通過していません",
-  "UI 変更のラスタ画像がスレッドの棚にありません",
-]);
+const CHECKS = new Set(["最新コミットの verify が通過していません", ...MISSING_UI_IMAGE_REASONS]);
 // Why the hub left a conflict unexpanded (delivery.ts, delivery.deferred).
 const CONFLICT_WAIT = "衝突の自動展開が上限に達したため、調整役の判断を待っています";
 const WAITS: Record<string, string> = {
@@ -35,11 +32,11 @@ const WAITS: Record<string, string> = {
   納品案が変わりました: "納品案の更新待ち",
   "verify を実行中です": "検査中",
   "最新コミットの verify が通過していません": "検査待ち",
-  "UI 変更のラスタ画像がスレッドの棚にありません": "撮影待ち",
+  ...Object.fromEntries(MISSING_UI_IMAGE_REASONS.map((reason) => [reason, "撮影待ち"])),
 };
 
 export function autoDeliveryLabel(wait: string) {
-  return "自動で入ります（" + wait + "）";
+  return "自動取り込み待ち（" + wait + "）";
 }
 
 // The reason of a deferral still standing: one the thread's next turn or delivery step replaces.

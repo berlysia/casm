@@ -215,6 +215,14 @@ export type PlanRow = {
 };
 export type PlanGroup = { title: string; rows: PlanRow[] };
 
+// Why a UI change cannot be adopted yet. Delivery gates already in the event log keep the
+// earlier wording, so readers that match the reason accept both.
+export const MISSING_UI_IMAGE = "このスレッドに画面の画像が保存されていません";
+export const MISSING_UI_IMAGE_REASONS: readonly string[] = [
+  MISSING_UI_IMAGE,
+  "UI 変更のラスタ画像がスレッドの棚にありません",
+];
+
 export function planGroups(plan: DeliveryPlan): PlanGroup[] {
   const subject: PlanRow[] = [
     { label: "計画 ID", value: plan.id, kind: "id" },
@@ -234,9 +242,9 @@ export function planGroups(plan: DeliveryPlan): PlanGroup[] {
     subject.push({
       label: "ホスト検査",
       value:
-        JSON.stringify(plan.hostVerify) + (plan.hostScreenshot ? "（標準出力の PNG を棚に保存）" : ""),
+        JSON.stringify(plan.hostVerify) + (plan.hostScreenshot ? "（撮影した PNG を保存し、ファイル一覧に表示）" : ""),
       kind: "text",
-      note: "外部資料を参照したため、承認後に作業枝と必要な統合結果をホストで検査します。失敗時は納品しません",
+      note: "外部資料を参照したため、承認後に作業ブランチと必要な統合結果をホストで検査します。失敗時は納品しません",
     });
   const delivery: PlanRow[] = [
     { label: "納品先", value: plan.defaultBranch, kind: "ref" },
@@ -264,12 +272,12 @@ export function planGroups(plan: DeliveryPlan): PlanGroup[] {
   const cleanup: PlanRow[] = plan.intermediate
     ? []
     : [
-        { label: "削除するリモート枝", short: "リモート枝", value: plan.remoteBranch, kind: "ref" },
+        { label: "削除するリモートブランチ", short: "リモートブランチ", value: plan.remoteBranch, kind: "ref" },
         ...(plan.cloudSource
           ? [
               {
-                label: "削除する cloud 枝",
-                short: "cloud 枝",
+                label: "削除するクラウドブランチ",
+                short: "クラウドブランチ",
                 value: plan.cloudSource.branch,
                 kind: "ref",
                 hash: plan.cloudSource.head,
@@ -279,8 +287,8 @@ export function planGroups(plan: DeliveryPlan): PlanGroup[] {
         ...(plan.localBranch
           ? [
               {
-                label: "削除するローカル枝",
-                short: "ローカル枝",
+                label: "削除するローカルブランチ",
+                short: "ローカルブランチ",
                 value: plan.localBranch,
                 kind: "ref",
               } as const,

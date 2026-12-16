@@ -1,4 +1,10 @@
-import { formatPlanGroups, planGroups, type DeliveryPlan } from "../../../types.ts";
+import {
+  formatPlanGroups,
+  MISSING_UI_IMAGE,
+  MISSING_UI_IMAGE_REASONS,
+  planGroups,
+  type DeliveryPlan,
+} from "../../../types.ts";
 import { openCardsOf } from "./cards.ts";
 import type {
   DecisionsResponse,
@@ -112,14 +118,13 @@ export const recheckNote =
   "作業ブランチが更新されました。調整役が最新の変更を確認するまで、納品を承認できません。";
 
 // Only casm's labels and instructions use the Web UI vocabulary. Keep the actual refs,
-// commands, PR text and other user-supplied values intact.
+// commands, PR text and other user-supplied values intact. The hub now writes these words
+// itself; the mapping stays for reasons the event log recorded in the earlier wording.
 export function deliveryText(text: string): string {
   if (text.startsWith("自動で入ります（")) return text.replace("自動で入ります", "自動取り込み待ち");
-  if (text === "UI 変更のラスタ画像がスレッドの棚にありません")
-    return "このスレッドに画面の画像が保存されていません";
+  if (MISSING_UI_IMAGE_REASONS.includes(text)) return MISSING_UI_IMAGE;
   if (text === "検査の画像が棚にありません") return "検査で撮影した画像が保存されていません";
-  if (text.startsWith("作業枝が更新されたため、調整役が確認中です。"))
-    return recheckNote;
+  if (/^作業(枝|ブランチ)が更新されたため、調整役が確認中です。/.test(text)) return recheckNote;
   return text
     .replaceAll("既定の枝", "デフォルトブランチ")
     .replaceAll("作業枝", "作業ブランチ")
@@ -138,8 +143,6 @@ export function webPlanGroups(plan: DeliveryPlan) {
       row.label = deliveryText(row.label);
       if (row.short) row.short = deliveryText(row.short);
       if (row.note) row.note = deliveryText(row.note);
-      if (row.label === "ホスト検査" && plan.hostScreenshot)
-        row.value = JSON.stringify(plan.hostVerify) + "（撮影した PNG を保存し、ファイル一覧に表示）";
     }
   }
   return groups;

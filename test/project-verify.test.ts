@@ -188,7 +188,7 @@ test("a branch that moves during the check is recorded with a reason and checked
     const body = eventBody(first, cardsOf(visible(all)), views, all);
     assert.match(
       body.text,
-      new RegExp(`失敗（exit 0、検査中に作業枝が進みました（開始 ${from} → 終了 ${to}）`),
+      new RegExp(`失敗（exit 0、検査中に作業ブランチが更新されました（開始 ${from} → 終了 ${to}）`),
     );
     // The next sweep checks the new head through the usual start.
     await runHub(box.dir, box.env, hubOnce);

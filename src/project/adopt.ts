@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { devNull } from "node:os";
 import { join } from "node:path";
 import { filesOf, readShelfFile, retiredShots, shelfRoot } from "./files.ts";
-import type { DeliveryPlan, Event } from "./types.ts";
+import { MISSING_UI_IMAGE, type DeliveryPlan, type Event } from "./types.ts";
 import { failure } from "../state.ts";
 import { git, repoGit } from "./git.ts";
 
@@ -51,7 +51,7 @@ export function inspectCandidate(
 ) {
   const { repo, head } = plan;
   if (!Number(git(repo, ["rev-list", "--count", start + ".." + head], env)))
-    throw failure(4, "作業枝にコミットがありません");
+    throw failure(4, "作業ブランチにコミットがありません");
   const { paths, fork } = candidateDiff(repo, start, base, head, env);
   const protectedPath = paths.find((p) =>
     /^(?:\.github\/|\.circleci\/|\.gitlab\/|\.buildkite\/|\.gitlab-ci\.yml$|Jenkinsfile$|azure-pipelines\.yml$|\.travis\.yml$|\.gitmodules$)|(?:^|\/)CODEOWNERS$/.test(
@@ -60,7 +60,7 @@ export function inspectCandidate(
   );
   if (protectedPath) throw failure(4, "保護パスを変更しています: " + protectedPath);
   if (missingUiImage(dir, project, thread, events, paths))
-    throw failure(4, "UI 変更のラスタ画像がスレッドの棚にありません");
+    throw failure(4, MISSING_UI_IMAGE);
   return mergeConflicts(repo, fork, base, head, env);
 }
 
