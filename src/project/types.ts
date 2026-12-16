@@ -80,6 +80,7 @@ export type DeliveryAutomation =
 
 export type CoordinatorReview = { originalHead?: string; head: string; at: string; checks: string };
 export type DeliveryStatus = {
+  resolutionPending?: boolean;
   syncedHeads?: string[];
   head?: string;
   review?: CoordinatorReview;
@@ -316,6 +317,21 @@ export type SshState = {
 };
 
 type DecisionBase = { id: string; thread: string | null; title: string; reason: string };
+export type Resolution = {
+  reason: "same" | "behavior" | "appearance" | "authority" | "external" | "unknown";
+  title: string;
+  before: string;
+  after: string;
+  unchanged: string;
+  opinion: string;
+  focus: string;
+  diff: string;
+  from: string;
+  head: string;
+  beforeImage?: string;
+  afterImage?: string;
+};
+
 export type Decision =
   | (DecisionBase & { kind: "ask"; card: Card })
   | (DecisionBase & {
@@ -324,6 +340,7 @@ export type Decision =
       review?: CoordinatorReview;
       // The thread's shelf images, newest first, so the card shows the latest check on top.
       images?: string[];
+      resolution?: Resolution;
       // Present while the coordinator checks the branch again: the item stays, not approvable.
       recheck?: string;
     })
