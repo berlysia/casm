@@ -23,7 +23,15 @@ import { repoGit } from "./git.ts";
 import { acquireLock, errorMessage, keyedLockHeld } from "../state.ts";
 import type { SessionRecord } from "../state.ts";
 import { failedTurnProblem, recordLookup } from "./thread.ts";
-import { cardsOf, currentSession, deriveThread, isBlocking, isOpen, visible } from "./derive.ts";
+import {
+  cardsOf,
+  currentSession,
+  deriveThread,
+  isBlocking,
+  isOpen,
+  visible,
+  waitingForSync,
+} from "./derive.ts";
 import { putFromBranch, reviewImages, snapshotAttachments } from "./files.ts";
 import { MAX_ATTACHMENTS } from "./types.ts";
 import { PREFIX, read, splitLines } from "./protocol.ts";
@@ -319,6 +327,33 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         };
       }
       return closeFailed(context, events, String(fields.thread), String(fields.reason));
+    case "thread.sync": {
+      if (self !== COORD || context.record.project!.role !== "coordinator") return "調整役専用です";
+      const thread = String(fields.thread);
+      const problem = threadProblem(events, thread);
+      if (problem) return problem;
+      const lookup = recordLookup(context.dir);
+      const view = deriveThread(events, thread, lookup);
+      const record = view.casmId && lookup(view.casmId);
+      if (!record || record.cloud || !record.worktree?.head || record.worktree.removed)
+        return "ローカルの作業枝が必要です";
+      if (
+        !waitingForSync(view) ||
+        approvedDelivery(events, thread) ||
+        view.delivery?.stage === "conflict" ||
+        view.delivery?.stage === "updating"
+      )
+        return "hub か調整役を待って停止した作業枝だけ同期できます";
+      return {
+        kind,
+        ...common,
+        thread,
+        from: COORD,
+        worker: view.casmId,
+        workerTurn: view.turns,
+        head: record.worktree.head,
+      };
+    }
     case "thread.reviewed": {
       const thread = String(fields.thread);
       const problem = threadProblem(events, thread);

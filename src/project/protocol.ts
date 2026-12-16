@@ -146,6 +146,7 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
     },
   },
   "hold.request": { roles: ["thread"], fields: { reason: { type: "text", min: 1, max: 500 } } },
+  "thread.sync": { roles: ["coordinator"], fields: { thread: { type: "thread" } } },
   "thread.hold": {
     roles: ["coordinator"],
     fields: {

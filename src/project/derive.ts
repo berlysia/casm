@@ -76,6 +76,7 @@ export const KNOWN = new Set([
   "project.archived",
   "project.unarchived",
   "thread.reviewed",
+  "thread.sync",
   "verify.prioritize",
   "thread.created",
   "thread.deferred",
@@ -339,6 +340,15 @@ export function isStallSignal(event: Event): boolean {
 export function isStallEnd(event: Event): boolean {
   return isStallSignal(event) && event.phase === "end";
 }
+export function waitingForSync(view: ThreadView) {
+  return (
+    view.state === "blocked" &&
+    (view.waitFor === "hub" || view.waitFor === "coordinator") &&
+    !view.undelivered.length &&
+    !view.cards.some(isOpen)
+  );
+}
+
 export function reviewReport(events: Event[], view: ThreadView) {
   return events.findLast(
     (e) =>

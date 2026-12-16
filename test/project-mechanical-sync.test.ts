@@ -147,6 +147,38 @@ function hubSync(w: Box, base: string) {
   w.run();
   return w.plan();
 }
+test("a hold cancels an unstarted update and verifies the newer base only after approval", async (t) => {
+  const w = await fixture(t);
+  const plan = deliveryPlan(w.dir, "demo", w.thread, w.env);
+  recordSync(w.dir, w.thread, plan, w.advance("first"));
+  recordHold(w.dir, "demo", w.thread, true, "確認", { assurance: "tty" });
+  w.run();
+  assert.equal(w.view().delivery?.stage, "review");
+  assert.equal(git(w.tree.path, "rev-parse", "HEAD"), plan.head);
+  const config = setVerify(w.dir, "demo", { command: ["node", "-v"] });
+  const verify = () => startVerifies(w.dir, w.env, "demo", config, [w.view()]);
+  verify();
+  await until(() => verifyOf(w.events(), w.thread)?.state === "passed", 10000);
+  const base = w.advance("second");
+  w.run();
+  verify();
+  assert.equal(w.events().filter((e) => e.kind === "verify.started").length, 1);
+  assert.equal(w.plan().head, plan.head);
+  reviewed(w, plan.head);
+  assert.equal(w.view().delivery?.review?.head, plan.head);
+  const approval = w.approve(w.plan().id);
+  w.run();
+  const integration = w
+    .events()
+    .find((e) => e.kind === "verify.started" && e.approval === approval.seq && e.base === base);
+  assert.ok(integration);
+  assert.ok(integration.seq > approval.seq);
+  assert.equal(git(w.tree.path, "rev-parse", "HEAD"), plan.head);
+  await until(() => w.events().some((e) => e.started === integration.seq && e.ok === true), 10000);
+  w.run();
+  assert.equal(w.view().state, "done");
+});
+
 function noCopy(w: Box) {
   const record = readRecord(w.dir, w.casmId);
   delete record.copy;
