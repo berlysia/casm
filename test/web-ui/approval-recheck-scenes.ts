@@ -158,6 +158,23 @@ const items: Decision[] = [
     "衝突の両側を残しました。",
     "承認・権限・削除・外部送信に関わる可能性があります",
   ),
+  // Direct reference overrides the authority verdict. The reviewer only asked a question.
+  card(
+    "t-92a3b4c5",
+    "共有先の追加",
+    "external",
+    "編集者も共有先を追加できます",
+    "管理者だけが追加できます。",
+    "編集者も追加できます。",
+    "共有先を削除できるのは管理者だけです。",
+    "編集者の判断で共有先が増えます。",
+    "管理者の確認なしで共有先を追加してよいですか？",
+    {
+      gained: "編集者が共有先を追加できます。",
+      lost: "なし",
+      reviewerFocus: true,
+    },
+  ),
   // A check recorded before the separate fields: the reviewer's account is in the focus.
   card(
     "t-8192a3b4",
@@ -192,7 +209,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       try {
         const coord = thread("coord", "調整役", "idle");
         const service = { running: true, generation: "a", gitHead: null, updateAvailable: false };
-        const counts = { ask: 1, delivery: 7, stop: 0, total: 8, rechecking: 0 };
+        const counts = { ask: 1, delivery: 8, stop: 0, total: 9, rechecking: 0 };
         await serveWorkspace(
           page,
           {
@@ -246,29 +263,35 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
             }
             await expect(panel.locator("details")).not.toHaveAttribute("open", "");
             const resolution = item.kind === "delivery" ? item.resolution : undefined;
-            const scope =
-              resolution?.reason === "authority"
-                ? ([
-                    "権限や操作の変化",
-                    "新しくできること",
-                    "gained",
-                    "できなくなること",
-                    "lost",
-                  ] as const)
-                : resolution?.reason === "external"
-                  ? (["外部参照の内容", "読んだ資料", "sources", "使った箇所", "used"] as const)
-                  : undefined;
-            await expect(panel.locator(".resolution-scope")).toHaveCount(scope ? 1 : 0);
-            if (scope && resolution) {
-              const [name, firstLabel, firstKey, secondLabel, secondKey] = scope;
+            const focus = panel.locator(".resolution-focus");
+            if (resolution?.focus) {
+              await expect(focus.locator("strong")).toHaveText("注意点");
+              await expect(focus).toHaveText("注意点" + resolution.focus);
+            } else await expect(focus).toHaveCount(0);
+            const scopes = [];
+            if (resolution?.reason === "authority" || resolution?.gained)
+              scopes.push([
+                "権限や操作の変化",
+                "新しくできること",
+                resolution.gained,
+                "できなくなること",
+                resolution.lost,
+              ] as const);
+            if (resolution?.reason === "external")
+              scopes.push([
+                "外部参照の内容",
+                "読んだ資料",
+                resolution.sources,
+                "使った箇所",
+                resolution.used,
+              ] as const);
+            await expect(panel.locator(".resolution-scope")).toHaveCount(scopes.length);
+            for (const [name, firstLabel, first, secondLabel, second] of scopes) {
               const group = panel.getByRole("group", { name });
-              const missing = resolution.reviewerFocus
-                ? "欄を分けた記載なし。上の注意点に点検役の説明があります"
-                : "点検役の記載なし";
-              // Each box holds its own field, so swapped or dropped text fails here.
+              const missing = resolution?.reviewerFocus ? "この欄への記載なし" : "点検役の記載なし";
               await expect(group.locator(":scope > div")).toHaveText([
-                firstLabel + (resolution[firstKey] ?? missing),
-                secondLabel + (resolution[secondKey] ?? missing),
+                firstLabel + (first ?? missing),
+                secondLabel + (second ?? missing),
               ]);
             }
             if (i >= 3) {

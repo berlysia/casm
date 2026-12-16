@@ -322,6 +322,8 @@ html:has(.decision-list) {
 .resolution-pair > div + div {
   background: var(--accent-bg);
 }
+.resolution-focus strong,
+.resolution-scope strong,
 .resolution-pair strong {
   display: block;
   margin-bottom: 0.25rem;
@@ -338,11 +340,6 @@ html:has(.decision-list) {
   border: 1px solid var(--border-strong);
   border-radius: 0.5rem;
   overflow-wrap: anywhere;
-}
-.resolution-scope strong {
-  display: block;
-  margin-bottom: 0.25rem;
-  color: var(--fg-secondary);
 }
 .resolution-missing {
   color: var(--fg-secondary);

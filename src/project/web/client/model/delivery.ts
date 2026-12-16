@@ -1,5 +1,38 @@
 import { openCardsOf } from "./cards.ts";
-import type { DecisionsResponse, DeliveryStatus, ThreadView, VerifyView } from "../../../types.ts";
+import type {
+  DecisionsResponse,
+  DeliveryStatus,
+  Resolution,
+  ThreadView,
+  VerifyView,
+} from "../../../types.ts";
+
+// The reviewer's words stay plain text in their own box; a reason the hub decided on its own
+// still shows its boxes, marked as not written, so a missing account is visible.
+export function resolutionScopes(
+  resolution: Pick<Resolution, "reason" | "gained" | "lost" | "sources" | "used" | "reviewerFocus">,
+) {
+  const groups: { name: string; boxes: [string, string | undefined][] }[] = [];
+  if (resolution.reason === "authority" || resolution.gained || resolution.lost)
+    groups.push({
+      name: "権限や操作の変化",
+      boxes: [
+        ["新しくできること", resolution.gained],
+        ["できなくなること", resolution.lost],
+      ],
+    });
+  if (resolution.reason === "external" || resolution.sources || resolution.used)
+    groups.push({
+      name: "外部参照の内容",
+      boxes: [
+        ["読んだ資料", resolution.sources],
+        ["使った箇所", resolution.used],
+      ],
+    });
+  // A focus can contain only a question, even when the hub adds a second group.
+  const missing = resolution.reviewerFocus ? "この欄への記載なし" : "点検役の記載なし";
+  return { groups, missing };
+}
 
 export type HubDelivery = DeliveryStatus & { pending?: string };
 
