@@ -234,7 +234,7 @@ export function digest(
       text: `- ${card.card}（${card.thread}）\n${answerLines(card, visibleEvents, 300)}`,
       tainted: card.tainted || outside.has(card.thread),
     }));
-  const memory = memoryHead(dir, project);
+  const memory = memoryHead(dir, project, "coordinator");
   const extras = memory === null ? [] : [memory];
   const build = (kept: string[]): string =>
     [
