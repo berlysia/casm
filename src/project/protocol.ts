@@ -92,6 +92,23 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
   "read.grant": { roles: ["coordinator"], fields: decisionFields },
   "read.deny": { roles: ["coordinator"], fields: decisionFields },
   "read.revoke": { roles: ["coordinator"], fields: { ...readFields, thread: { type: "thread" } } },
+  "resolution.check": {
+    roles: ["thread"],
+    fields: {
+      about: { type: "thread" },
+      head: { type: "text", min: 40, max: 64 },
+      result: {
+        type: "enum",
+        values: ["same", "behavior", "appearance", "authority", "external", "unknown"],
+      },
+      summary: { type: "text", min: 1, max: 300 },
+      before: { type: "text", min: 1, max: 300 },
+      after: { type: "text", min: 1, max: 300 },
+      unchanged: { type: "text", min: 1, max: 300 },
+      opinion: { type: "text", min: 1, max: 300 },
+      focus: { type: "text", min: 1, max: 400, optional: true },
+    },
+  },
   post: { roles: ["thread"], fields: { text: { type: "text", min: 1, max: 8000, newline: true } } },
   "preview.request": { roles: ["thread"], fields: {} },
   progress: { roles: ["thread"], fields: {} },
@@ -256,6 +273,12 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
       /^(?:human|coordinator|hub|external|unknown|t-[0-9a-f]{8})$/.test(waitFor)
       ? null
       : "bad waitFor";
+  },
+  "resolution.check": (value) => {
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(value.head))) return "bad head";
+    if (["authority", "external", "unknown"].includes(String(value.result)) && !value.focus)
+      return "missing focus";
+    return null;
   },
   "thread.reviewed": ({ head, checks }) => {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(head))) return "bad head: full commit hash";

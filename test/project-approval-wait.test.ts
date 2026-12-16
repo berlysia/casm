@@ -90,7 +90,7 @@ test("a reviewed head stays approvable while the default branch advances on the 
   assert.equal(w.events().filter((e) => e.kind === "delivery.approved").length, 1);
 });
 
-test("a conflict found after approval returns with a reason and the next preview expands it", async (t) => {
+test("a conflict after approval immediately returns to its worker without another preview", async (t) => {
   const w = await fixture(t);
   const seen = await reviewedWithVerify(w);
   advanceSameFile(w, false);
@@ -98,13 +98,13 @@ test("a conflict found after approval returns with a reason and the next preview
   w.approve(seen.id);
   w.run();
   assert.equal(approvedDelivery(w.events(), w.thread), undefined);
-  const delivery = w.view().delivery;
-  assert.equal(delivery?.stage, "review");
-  assert.equal(delivery?.reason, "納品先との統合で衝突しました");
   assert.equal(approvalItem(w), undefined);
   assert.equal(w.remote(), "");
-  // The stop carries a reason, so the hold on integration is released.
-  assert.throws(() => w.plan(), /衝突解消中/);
+  assert.equal(w.events().filter((e) => e.deliveryConflict === true).length, 1);
+  assert.equal(
+    w.events().findLast((e) => e.stage === "conflict")?.approval,
+    w.events().findLast((e) => e.kind === "delivery.approved")?.seq,
+  );
   assert.equal(w.view().delivery?.stage, "conflict");
   assert.match(git(w.tree.path, "ls-files", "-u"), /out.txt/);
 });

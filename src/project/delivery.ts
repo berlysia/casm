@@ -31,6 +31,7 @@ import {
   pendingApprovals,
   preparationWait,
 } from "./delivery-state.ts";
+import { assessment, suspended } from "./resolution.ts";
 import { returnWork, returned } from "./review-hook.ts";
 import { deliveryGate, isOpen, reviewReport, waitingForSync } from "./derive.ts";
 import { contentMerged } from "./content-merged.ts";
@@ -519,24 +520,34 @@ function updateWorktree(
         plan.defaultBranch +
         " を取り込み、衝突を解消してテストし、通常のターンの成果として返してください。"
       : "既定の枝との衝突を worktree に展開しました。ファイルを編集して衝突を解消し、テストして review_ready を報告してください。git add と統合コミットは hub が行います。";
-    progress("conflict", { head: plan.head }, [
-      {
-        kind: "message",
-        thread,
-        origin: "hub",
-        from: "coord",
-        deliveryConflict: true,
-        text: message,
-      },
-      {
-        kind: "report",
-        thread: "coord",
-        origin: "hub",
-        about: thread,
-        state: "blocked",
-        reason: message,
-      },
-    ]);
+    progress(
+      "conflict",
+      { head: plan.head, base, ...(approval && !approval.auto && { approval: approval.seq }) },
+      [
+        {
+          kind: "message",
+          thread,
+          origin: "hub",
+          from: "coord",
+          deliveryConflict: true,
+          text:
+            message +
+            (approval && !approval.auto
+              ? " 承認時の版は " +
+                plan.head +
+                " です。両立しない変更は解消前に二択で本人に確認してください。"
+              : ""),
+        },
+        {
+          kind: "report",
+          thread: "coord",
+          origin: "hub",
+          about: thread,
+          state: "blocked",
+          reason: message,
+        },
+      ],
+    );
   } else {
     git(
       path,
@@ -912,7 +923,18 @@ function manualMergeReady(
     ["-c", "merge.renormalize=false", "merge-tree", "--write-tree", base, head],
     env,
   );
-  if (merge.status === 1) return review("納品先との統合で衝突しました");
+  if (merge.status === 1) {
+    if (!approval.auto && plan.localBranch && typeof approval.base === "string") {
+      const view = threadView(dir, project, thread);
+      if (view.casmId) {
+        const record = readRecord(dir, view.casmId);
+        const history = current.filter((e) => e.thread === thread && e.seq > approval.seq);
+        updateWorktree(dir, thread, plan, record, env, base, history, progress, approval);
+        return false;
+      }
+    }
+    return review("納品先との統合で衝突しました");
+  }
   if (merge.status !== 0) throw failure(4, merge.stderr || "統合結果を確認できません");
   // The approved head goes in unchanged. A clean merge that touches the same files
   // as the default branch is guarded by the integration check, not by a new approval.
@@ -1831,6 +1853,144 @@ function syncBlocked(
   return true;
 }
 
+// The worker no longer owns the tree. Record the inspection and any carried
+// approval together, so a restart cannot publish an uninspected replacement.
+function reconsider(dir: string, project: string, view: ThreadView, env: NodeJS.ProcessEnv) {
+  const { thread, delivery } = view;
+  const head = delivery?.head;
+  if (
+    !head ||
+    !delivery?.review ||
+    view.state !== "review_ready" ||
+    view.undelivered.length ||
+    view.cards.some(isOpen)
+  )
+    return;
+  const events = readEvents(dir, project);
+  const pending = suspended(events, thread);
+  if (!pending) return;
+  const { approval, conflict } = pending;
+  if (
+    events.some(
+      (e) =>
+        e.thread === thread &&
+        e.kind === "delivery.resolution" &&
+        e.head === head &&
+        e.seq > conflict.seq,
+    )
+  )
+    return;
+  const config = readConfig(dir, project);
+  const verify = verifyConfig(config);
+  const verification = verifyOf(events, thread);
+  if (
+    verify &&
+    !needsVerifyApproval(view, config, events) &&
+    (verification?.commit !== head || verification.state === "running")
+  )
+    return;
+  const comparison = assessment(events, thread, head, env);
+  if (!comparison) return;
+  const old = approval.plan as DeliveryPlan;
+  const base = String(conflict.base);
+  let plan: DeliveryPlan | undefined;
+  if (comparison.reason === "same") {
+    try {
+      const next = deliveryPlan(dir, project, thread, env);
+      checkTree(next, env);
+      const stable = (p: DeliveryPlan) => {
+        const {
+          id: _id,
+          head: _head,
+          previousRemoteHead: _previous,
+          message: _message,
+          ...rest
+        } = p;
+        return rest;
+      };
+      if (
+        verify &&
+        approval.verifyKey === verifyKey(verify) &&
+        verifiedFor(events, thread, head, config) &&
+        (!verify.screenshot || (comparison.beforeImage && comparison.afterImage)) &&
+        old.message &&
+        old.localBranch &&
+        !old.cloudSource &&
+        !old.intermediate &&
+        !next.hostVerify &&
+        old.head === conflict.head &&
+        next.head === head &&
+        isDeepStrictEqual(stable(old), stable(next)) &&
+        (next.previousRemoteHead === old.previousRemoteHead ||
+          next.previousRemoteHead === old.head) &&
+        typeof approval.base === "string" &&
+        ancestor(old.repo, approval.base, base, env) &&
+        !events.some(
+          (e) =>
+            e.thread === thread &&
+            e.seq > approval.seq &&
+            ([
+              "thread.base",
+              "thread.target",
+              "delivery.hold",
+              "protocol.rejected",
+              "card.answered",
+              "ask",
+            ].includes(e.kind) ||
+              (e.kind === "message" && (e.origin !== "hub" || e.deliveryConflict !== true)) ||
+              (e.kind === "delivery.progress" && e.seq > conflict.seq)),
+        )
+      ) {
+        // Keep the approved publication text even if the worker supplied a new PR summary.
+        const { id: _id, ...body } = next;
+        body.message = old.message;
+        plan = { ...body, id: sha(JSON.stringify([project, thread, view.casmId, body])) };
+      }
+    } catch (error) {
+      if (isSshLocked(error)) throw error;
+    }
+    if (!plan) {
+      comparison.reason = "unknown";
+      comparison.focus = "承認時の納品条件をすべて確認できません。今の納品案で進めますか？";
+    }
+  }
+  appendEvents(dir, project, (latest) => {
+    if (latest.at(-1)?.seq !== events.at(-1)?.seq) return [];
+    const receipt: NewEvent = {
+      kind: "delivery.resolution",
+      origin: "hub",
+      thread,
+      head,
+      approval: approval.seq,
+      resolution: comparison,
+    };
+    if (!plan) return [receipt];
+    const current = readConfig(dir, project);
+    const check = verifyConfig(current);
+    if (
+      !check ||
+      verifyKey(check) !== approval.verifyKey ||
+      !verifiedFor(latest, thread, head, current)
+    )
+      return [];
+    return [
+      receipt,
+      {
+        kind: "delivery.approved",
+        origin: "hub",
+        thread,
+        plan,
+        base,
+        verifyKey: approval.verifyKey,
+        inheritedFrom: approval.seq,
+        signedPlan: approval.signedPlan ?? old,
+        verdict: "adopted",
+        reason: comparison.opinion,
+      },
+    ];
+  });
+}
+
 export function resumeDeliveries(
   dir: string,
   project: string,
@@ -1906,7 +2066,12 @@ export function resumeDeliveries(
     const sync =
       request && !events.some((e) => e.syncRequest === request.seq) ? request : undefined;
     const evaluate = !busy && candidates.has(view);
-    if (!approval && !unfinishedUpdate && !evaluate && !sync) {
+    const resolved =
+      !approval &&
+      !unfinishedUpdate &&
+      view.delivery?.stage === "review" &&
+      suspended(events, view.thread);
+    if (!resolved && !approval && !unfinishedUpdate && !evaluate && !sync) {
       if (automatic && !view.deliveryHold) continue;
       // Leave a rejected snapshot clean until someone requests another preview or
       // the worker returns a new turn. An explicit preview waiting for SSH may retry.
@@ -1968,6 +2133,10 @@ export function resumeDeliveries(
     try {
       const record = readRecord(dir, view.casmId);
       if (record.status !== "done") continue;
+      if (resolved) {
+        reconsider(dir, project, view, env);
+        continue;
+      }
       if (evaluate) {
         const result = autoDelivery(dir, project, view, env, ssh);
         if (!result) continue;
