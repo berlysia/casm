@@ -115,6 +115,24 @@ test("a verified independent comparison carries only the exact resolution", asyn
     w.env,
   );
   assert.equal(external?.reason, "external");
+  // A read the person lifted afterwards no longer stops the comparison; a later read does.
+  const read = { ...message, seq: events.at(-1)!.seq + 1, taintSource: "direct" };
+  const lifted = {
+    kind: "taint.cleared",
+    origin: "human" as const,
+    assurance: "tty",
+    thread,
+    seq: read.seq + 1,
+    at: read.at,
+    v: read.v,
+    through: read.seq,
+    reason: "確認した",
+  };
+  assert.equal(assessment([...events, read, lifted], thread, head, w.env)?.reason, "same");
+  const again = { ...message, seq: lifted.seq + 1, taintSource: "direct" };
+  const back = assessment([...events, read, lifted, again], thread, head, w.env);
+  assert.equal(back?.reason, "external");
+  assert.match(back?.focus ?? "", /直接外部を参照しました/);
   append(w.dir, "demo", {
     kind: "thread.reviewed",
     origin: "agent",

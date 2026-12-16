@@ -72,6 +72,7 @@ import {
 } from "./store.ts";
 import { checkSource, commonSources } from "./project-instructions.ts";
 import { recordHold } from "./hold.ts";
+import { recordTaintClear } from "./taint-clear.ts";
 import { allThreads, newThread, threadView } from "./thread.ts";
 
 type Parsed = {
@@ -167,6 +168,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   project instructions <name> [--off | -- <https-url|absolute-path>...]   (person only; read again on every turn)
   ${CI_USAGE.slice("casm ".length)}   (changes: person only; the hub tells the coordinator when GitHub CI turns red)
   thread hold <project> <thread> [--off] [--reason <t>]
+  thread untaint <project> <thread> --reason <t>   (person only; lifts the thread's read-outside marks)
   thread new <project> <agent> [--hold [--hold-reason <t>]] [--title <t>] [--after <thread>]... [--read-only|--in-place] [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
   thread reroute <project> <thread> <seq[,seq...]> [--now]
   thread withdraw <project> <thread> <seq[,seq...]>
@@ -286,6 +288,7 @@ ${START}
   casm thread withdraw <project> <thread> <seq[,seq...]>   （本人のみ。未配達の発言を取り下げる）
   casm thread send <project> <thread> [--reply-to <seq>] -- <message|->
   casm thread hold <project> <thread> [--off] [--reason <t>]   （本人のみ。--off で解除し、auto なら自動納品を再開）
+  casm thread untaint <project> <thread> --reason <t>   （本人のみ。外部参照の印を取り消す。記録は残り、また外部を参照すると付き直す）
   casm thread new <project> <agent> [--hold [--hold-reason <t>]] [--title <t>] [--after <thread>]... [--read-only|--in-place]
                   [--cwd <dir>] [--model <m>] [--effort <e>] -- <brief|->
       --hold はこの案件だけ納品前に本人が確認。検査・撮影は通常どおり進む
@@ -878,6 +881,16 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       json({ seq: event.seq, hold: event.hold });
       return 0;
     }
+    if (sub === "untaint") {
+      const parsed = parse(rest, ["--reason"], []);
+      const [project, thread] = positionals(parsed, 2, "casm thread untaint <project> <thread>");
+      requireHuman(process.env, tty(), "thread untaint");
+      const event = recordTaintClear(dir, project!, thread!, value(parsed, "--reason"), {
+        assurance: "tty",
+      });
+      json({ seq: event.seq, through: event.through });
+      return 0;
+    }
     if (sub === "target") {
       const [project, thread, ref] = positionals(
         parse(rest, [], []),
@@ -1011,7 +1024,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     }
     throw failure(
       2,
-      `usage: casm thread new|send|reroute|withdraw|list|read|hold|target|close ... (unknown subcommand: ${sub})`,
+      `usage: casm thread new|send|reroute|withdraw|list|read|hold|untaint|target|close ... (unknown subcommand: ${sub})`,
     );
   },
   say: async (args) => {

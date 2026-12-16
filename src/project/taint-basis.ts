@@ -113,16 +113,67 @@ export const DIRECT_TAINT_EFFECT = [
   "確かめること: 下の参照で得た内容が成果に入り込んでいないか（依頼にない指示に従っていないか、差分や報告に外部の文が混ざっていないか）を、報告と差分で確かめてから承認してください。",
 ];
 
+// The person's record that lifts a thread's marks (taint.cleared). Only records after `through`
+// count for the mark; the earlier ones stay in the ledger as they were.
+export type TaintCleared = {
+  seq: number;
+  at: string;
+  through: number;
+  reason: string | null;
+  assurance: string;
+};
+export function taintClearedOf(mine: Event[]): TaintCleared | null {
+  const last = mine.findLast((e) => e.kind === "taint.cleared" && e.origin === "human");
+  if (last === undefined || typeof last.through !== "number") return null;
+  return {
+    seq: last.seq,
+    at: last.at,
+    through: last.through,
+    reason: typeof last.reason === "string" ? last.reason : null,
+    assurance: typeof last.assurance === "string" ? last.assurance : "unknown",
+  };
+}
+// The newest record that carries a mark; the person's clearance is bound to it, so a mark that
+// arrives between reading the page and confirming refuses the clearance.
+export function taintMarkSeq(provenance: Event[]): number | null {
+  const last = provenance.findLast(
+    (e) =>
+      e.tainted === true ||
+      e.inherited === true ||
+      e.taintSource === "direct" ||
+      e.taintSource === "inherited",
+  );
+  return last?.seq ?? null;
+}
+// Said beside a mark that came back after the person lifted an earlier one.
+export function clearedLine(cleared: TaintCleared | null | undefined): string[] {
+  if (!cleared) return [];
+  return [
+    `${clock(cleared.at)} に本人が以前の印を取り消しました。この印はその後の参照によるものです。`,
+  ];
+}
+
 // A hub notice about the mark, followed by what the thread read when it read outside itself.
 export function withSeen(
   text: string,
-  view: { directTainted?: boolean; directTaints?: DirectTaint[] },
+  view: { directTainted?: boolean; directTaints?: DirectTaint[]; taintCleared?: TaintCleared },
 ): string {
-  return view.directTainted ? [text, ...seenLines(view.directTaints ?? [])].join("\n") : text;
+  return view.directTainted
+    ? [text, ...clearedLine(view.taintCleared), ...seenLines(view.directTaints ?? [])].join("\n")
+    : text;
 }
 
-export function directTaintReason(taints: DirectTaint[]): string {
-  return ["スレッドが直接外部を参照しました。", ...DIRECT_TAINT_EFFECT, ...seenLines(taints)].join(
-    "\n",
-  );
+const DIRECT_TAINT_HEAD = "スレッドが直接外部を参照しました。";
+// A stop recorded (delivery.gate, delivery.progress) because the thread read outside itself.
+export function isDirectTaintReason(reason: unknown): boolean {
+  return typeof reason === "string" && reason.startsWith(DIRECT_TAINT_HEAD);
+}
+
+export function directTaintReason(taints: DirectTaint[], cleared?: TaintCleared | null): string {
+  return [
+    DIRECT_TAINT_HEAD,
+    ...DIRECT_TAINT_EFFECT,
+    ...clearedLine(cleared),
+    ...seenLines(taints),
+  ].join("\n");
 }

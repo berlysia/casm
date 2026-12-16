@@ -9,7 +9,7 @@ import {
   turnRejection,
 } from "./thread-state.ts";
 import { isNotice } from "./message-source.ts";
-import { suspended } from "./resolution.ts";
+import { staleResolution, suspended } from "./resolution.ts";
 import { independentReview, independentReviewLabel } from "./independent-review.ts";
 import {
   pendingRetry,
@@ -30,7 +30,7 @@ import {
 } from "./delivery-state.ts";
 import { createHash } from "node:crypto";
 import { filesOf } from "./files.ts";
-import { directTaintReason, directTaints } from "./taint-basis.ts";
+import { directTaintReason, directTaints, taintClearedOf, taintMarkSeq } from "./taint-basis.ts";
 import type { SessionRecord } from "../state.ts";
 import { autoAuthorized, COORD, LEDGER_VERSION, policyOf } from "./store.ts";
 import type { AutonomyPolicy, ProjectConfig, VerifyConfig } from "./store.ts";
@@ -82,6 +82,7 @@ export const KNOWN = new Set([
   "verify.changed",
   "delivery.hold",
   "delivery.hold.refused",
+  "taint.cleared",
   "delivery.publishing",
   "delivery.gate",
   "delivery.deferred",
@@ -712,7 +713,7 @@ function baseView(
   const rejection = state === "blocked" && lastTurn && turnRejection(mine, thread, casmId, turn);
   // Coordinator provenance belongs to individual inputs and outputs, never to the session.
   // Older handoff notices carried the coordinator's context on the source thread.
-  const provenance =
+  const traced =
     thread === COORD
       ? []
       : mine.filter(
@@ -721,6 +722,10 @@ function baseView(
             e.kind !== "thread.handoff" &&
             !(e.kind === "thread.closed" && e.from === COORD && e.handedTo),
         );
+  // The person's latest taint.cleared lifts the marks it covered. The records stay in the ledger,
+  // and anything marked after it (a later read outside, or tainted input) marks the thread again.
+  const taintCleared = taintClearedOf(mine);
+  const provenance = taintCleared ? traced.filter((e) => e.seq > taintCleared.through) : traced;
   const posts = mine.filter((e) => e.kind === "post");
   const progress = mine.findLast((e) => e.kind === "progress");
   const selection = mine.findLast(
@@ -785,6 +790,8 @@ function baseView(
     ),
     directTaints: directTaints(provenance),
     tainted: provenance.some((e) => e.tainted === true),
+    ...(taintCleared && { taintCleared }),
+    taintMark: taintMarkSeq(provenance),
     turns: turnsFinished.length,
     lastHumanSeq,
     autonomousWakes,
@@ -840,7 +847,7 @@ export function automaticBlock(view: ThreadView) {
   // Any rejected line in the thread's history, even one corrected later, keeps it out.
   if (view.rejected)
     return "受理されなかった @casm 行（プロトコル拒否）があるため、自動では取り込みません。本人の承認で納品できます";
-  if (view.directTainted) return directTaintReason(view.directTaints ?? []);
+  if (view.directTainted) return directTaintReason(view.directTaints ?? [], view.taintCleared);
   if (view.delivery?.resolutionPending) return "承認後に衝突を解消したため、変更内容を確認します";
 }
 
@@ -1011,7 +1018,8 @@ export function decisionsOf(
             e.kind === "delivery.resolution" &&
             e.thread === thread &&
             e.seq > prior.conflict.seq &&
-            e.head === delivery?.head,
+            e.head === delivery?.head &&
+            !staleResolution(events, e),
         )?.resolution as Resolution | undefined)
       : undefined;
     if (prior && delivery?.review && !resolution && !delivery.reason) continue;

@@ -2,6 +2,7 @@ import type { SessionRecord } from "../state.ts";
 import { suspended } from "./resolution.ts";
 import { hasOrigin, repoGit } from "./git.ts";
 import { DELIVERY_STAGES as stages } from "./thread-state.ts";
+import { isDirectTaintReason } from "./taint-basis.ts";
 import type { DeliveryStatus, Event, ThreadState, ThreadView } from "./types.ts";
 
 function status(stage: keyof typeof stages, reason?: unknown): DeliveryStatus {
@@ -32,6 +33,19 @@ export function clearedDeliveryBlock(
   ready = true,
 ) {
   if (block.reason === pendingInputReason && !pending) return true;
+  // A stop for reading outside ends when the person lifts the marks afterwards. A mark that comes
+  // back is caught again by automaticBlock, which reads only the records after the clearance.
+  if (
+    isDirectTaintReason(block.reason) &&
+    events.some(
+      (e) =>
+        e.kind === "taint.cleared" &&
+        e.origin === "human" &&
+        e.thread === block.thread &&
+        e.seq > block.seq,
+    )
+  )
+    return true;
   const turn = events.findLast((e) => e.thread === block.thread && e.kind === "turn.finished");
   return ready && !!turn && turn.seq > block.seq && turn.status === "done";
 }

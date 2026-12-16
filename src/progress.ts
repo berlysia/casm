@@ -40,6 +40,7 @@ export const LIVENESS: Record<string, Liveness> = {
   "thread list": "instant",
   "thread read": "instant",
   "thread hold": "instant",
+  "thread untaint": "instant",
   "thread target": "instant",
   "thread close": "instant",
   say: "instant",
