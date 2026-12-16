@@ -1,5 +1,6 @@
 import type { DeliveryStatus, Event, ThreadState, ThreadView } from "./types.ts";
 import type { DiagnosticBlock, ThreadDisplay } from "./web/types.ts";
+import { pendingAnswerNotice, pendingPreview } from "./message-source.ts";
 
 export function holdSource(hold: { origin: Event["origin"]; from?: unknown }) {
   if (hold.origin === "human") return "本人が指定";
@@ -164,6 +165,20 @@ export function explainRejection(reason: string): string | null {
       "そのカードには人が先に答えています。答えは取り消せないので取り下げず、届いた答えに従ってください。",
     "named agent needs routeReason":
       '担当を名指しするときは、名指しした理由を "routeReason" に 1 行（1〜200 文字）で書いてください。理由がなければ "agent":"auto" と "work"・"size" で頼んでください。',
+    "verify not configured":
+      "このプロジェクトにはホスト検査（verify）が設定されていないため、やり直せません。",
+    "thread busy":
+      "担当が動いているか、終わっているため、検査をやり直せません。担当が止まってから出し直してください。",
+    "stale verify head":
+      '"head" が担当の作業枝の最新のコミットと一致しません。未納品の残作業にある最新の head を省略せずに書いてください。枝が進んだなら、hub が新しいコミットを検査します。',
+    "verify needs approval":
+      "外部資料を参照した案件の検査は、納品案の承認の後に走ります。やり直しは頼めません。",
+    "verify running":
+      "検査が走っているか、ほかの検査の終了を待っています。結果が届いてから判断してください。",
+    "no failed verify for head":
+      "この head の最新の検査は失敗していません（未実行・通過・見送り・承認後の検査のいずれか）。やり直せるのは、作業枝の最新コミットで失敗した検査だけです。",
+    "verify retry used":
+      "同じコミットと同じ検査設定のやり直しは 1 回までで、すでに使っています。やり直しても落ちたので、出力の要点を添えて thread.send で担当に直しを頼んでください。",
   };
   return fixed[code] ?? null;
 }
@@ -520,6 +535,20 @@ function passiveWait(view: ThreadView): [keyof typeof WAIT_LABELS, string] {
   return ["thread_wait", name + "は" + status + "です。" + next];
 }
 
+export function pendingSummary(view: ThreadView, block?: DiagnosticBlock | null) {
+  const first = view.undelivered[0];
+  const others = view.undelivered.length - 1;
+  if (!first) return "";
+  const why = block?.kind === "ready_soon" ? block.resolution : block?.summary;
+  return (
+    "未配達　" +
+    pendingPreview(first) +
+    (others ? ` ほか${others}件` : "") +
+    " · " +
+    (why ?? "担当の再開待ちです。")
+  );
+}
+
 export function threadDisplay(
   view: ThreadView,
   block: DiagnosticBlock | null = null,
@@ -566,7 +595,7 @@ export function threadDisplay(
   }
   if (view.undelivered.some((e) => e.kind === "card.answered")) {
     base.answer = "pending";
-    base.summary = "回答を受け付けました。スレッドへの配達待ちです。再回答は不要です。";
+    base.summary = pendingAnswerNotice + pendingSummary(view, block);
   }
   if (view.undelivered.length && !["working", "waiting"].includes(view.state))
     return delivering
@@ -575,7 +604,7 @@ export function threadDisplay(
           ...base,
           state: "resume_pending",
           label: "再開待ち",
-          summary: base.answer ? base.summary : (block?.summary ?? "入力の配達待ちです。"),
+          summary: base.answer ? base.summary : pendingSummary(view, block),
         };
   if (view.state === "working" && view.receivedAnswer && !base.answer)
     return { ...base, answer: "working", summary: "回答が届き、作業中です。" };

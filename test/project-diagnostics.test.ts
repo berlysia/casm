@@ -152,6 +152,31 @@ test("an unanswered dependency card and review state explain when a waiting thre
   block(diagnose({ activeCount: 1 }).threads[T]!, "concurrency_full", "wait", false);
 });
 
+test("pending input names the oldest sender, time and current wait without changing the gate", (t) => {
+  const { add, create, diagnose, events, record } = fixture(t);
+  create(T);
+  const first = add("message", {
+    thread: T,
+    origin: "agent",
+    from: "coord",
+    text: "並行作業の連絡です。\n  " + "枝".repeat(50),
+  });
+  add("message", { thread: T, origin: "human", text: "次の依頼" });
+  const blocked = diagnose({ activeCount: 1 }).threads[T]!.display!;
+  assert.equal(blocked.state, "resume_pending");
+  assert.match(
+    blocked.summary!,
+    /\d+:\d+:\d+ から.*調整役.*並行作業の連絡です。 枝+….*ほか1件.*同時実行/,
+  );
+  assert.doesNotMatch(blocked.summary!, /次の依頼|\n/);
+  add("delivered", { thread: T, seqs: [first.seq] });
+  const ready = diagnose().threads[T]!.display!;
+  assert.match(ready.summary!, /本人.*次の依頼.*次の巡回/);
+  assert.doesNotMatch(ready.summary!, /並行作業|同時実行/);
+  const view = deriveAll(events, () => record).find((v) => v.thread === T)!;
+  assert.match(threadHint(view, "demo"), /本人.*次の依頼/);
+});
+
 test("autonomous wake limits respect pending human input and completion reports", (t) => {
   const { config, add, create, diagnose } = fixture(t);
   config.autonomy.coordinatorTurns = 1;

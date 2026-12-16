@@ -13,8 +13,6 @@ import {
 } from "./shot-fixture.ts";
 
 test.use({
-  browserName: "firefox",
-  launchOptions: process.env.FIREFOX_BIN ? { executablePath: process.env.FIREFOX_BIN } : {},
   hasTouch: true,
   colorScheme: "light",
 });

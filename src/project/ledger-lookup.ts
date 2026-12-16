@@ -103,6 +103,8 @@ export function entryText(event: Event): string | null {
       return `${thread} の引き継ぎ先 ${one(event.to)}`;
     case "thread.reviewed":
       return `調整役が ${thread} を確認 head ${one(event.head)}: ${clip(one(event.checks))}`;
+    case "verify.prioritize":
+      return `調整役が ${thread} の検査を先頭に回した: ${clip(one(event.reason))}`;
     case "delivery.progress":
       return [
         `${thread} の納品 ${one(event.stage)}`,

@@ -304,6 +304,8 @@ function eventSummary(event: Event): string {
       return "既定の枝への取り込みを開始";
     case "thread.reviewed":
       return ["調整役確認済み", field("head"), field("checks")].join("  ");
+    case "verify.prioritize":
+      return "調整役が検査を先頭に回した　" + field("reason");
     case "thread.handoff":
       return "引き継ぎ先　" + field("to");
     case "thread.closed":

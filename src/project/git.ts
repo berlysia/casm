@@ -26,7 +26,15 @@ export function git(repo: string, args: string[], env = process.env): string {
 export function hasOrigin(repo: string, env = process.env): boolean {
   return repoGit(repo, ["remote", "get-url", "origin"], env).status === 0;
 }
-export function defaultBranch(repo: string, fallback = "main", env = process.env): string {
+export function defaultBranch(
+  repo: string,
+  fallback: string | { integration: string } = "main",
+  env = process.env,
+): string {
+  if (typeof fallback !== "string") {
+    git(repo, ["check-ref-format", "--branch", fallback.integration], env);
+    return fallback.integration;
+  }
   let branch = fallback;
   if (hasOrigin(repo, env)) {
     const symbolic = repoGit(repo, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"], env);
@@ -56,7 +64,7 @@ export function latestBase(repo: string, branch: string, env = process.env): str
 const lastObservation = new Map<string, number>();
 export function observeCheckout(
   repo: string,
-  fallback: string | undefined,
+  fallback: string | { integration: string } | undefined,
   env: NodeJS.ProcessEnv,
 ) {
   if ((lastObservation.get(repo) ?? 0) + 60_000 > Date.now()) return;
@@ -67,7 +75,10 @@ export function observeCheckout(
     if (repoGit(repo, ["symbolic-ref", "-q", "--short", "HEAD"], env).stdout?.trim() === base)
       return;
     latestBase(repo, base, env);
-    if (repoGit(repo, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"], env).status !== 0)
+    if (
+      typeof fallback !== "object" &&
+      repoGit(repo, ["symbolic-ref", "-q", "refs/remotes/origin/HEAD"], env).status !== 0
+    )
       git(repo, ["remote", "set-head", "origin", base], env);
   } catch (error) {
     if (isSshLocked(error)) lastObservation.delete(repo);

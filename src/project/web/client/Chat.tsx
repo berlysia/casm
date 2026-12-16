@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Check,
   ChevronDown,
+  ChevronRight,
   CornerDownRight,
   CornerUpLeft,
   FileDiff,
@@ -560,6 +561,35 @@ function MessageBubble({
   );
 }
 
+// One folded line, like the hub's notices; the summary opens the whole note. The link to the post
+// sits in the line too, so it must not toggle the note when it copies the address.
+function HandoffNote({
+  item,
+  main,
+  permalink,
+}: {
+  item: Extract<ConversationItem, { kind: "handoff" }>;
+  main: boolean;
+  permalink?: ReactNode;
+}) {
+  const linkId = useIdLinks(main);
+  return (
+    <details className="handoff-note">
+      <summary className="sys-divider">
+        <span className="sys-body">
+          <ChevronRight className="handoff-chevron size-3" aria-hidden="true" />
+          <span className="sys-text" title={item.summary}>
+            {item.summary}
+          </span>
+          <Time at={item.at} />
+          {permalink && <span onClick={(e) => e.preventDefault()}>{permalink}</span>}
+        </span>
+      </summary>
+      {item.text && <SanitizedContent className="handoff-text" text={item.text} linkId={linkId} />}
+    </details>
+  );
+}
+
 function Row({
   diagnostic,
   item,
@@ -619,6 +649,8 @@ function Row({
           <div className="brief-text">{item.text}</div>
         </details>
       );
+    case "handoff":
+      return <HandoffNote item={item} main={main} permalink={permalink} />;
     case "log":
       return (
         <div className="log-line">
@@ -786,6 +818,9 @@ export function Chat({
       say(`${what} #${seq} はこの会話に見つかりませんでした`, "error");
       return;
     }
+    // A folded handoff note is what the link points at, so it arrives open.
+    const note = row.querySelector<HTMLDetailsElement>("details.handoff-note");
+    if (note) note.open = true;
     row.focus({ preventScroll: true });
     row.scrollIntoView({ block: "center" });
     // Stop following the newest post and keep this row in place. The scroll frame ignores its
@@ -812,7 +847,8 @@ export function Chat({
   });
   // Posts and the hub's notices; cards carry their c- number instead.
   const permalinkOf = (item: ConversationItem) =>
-    (item.kind === "message" || item.kind === "divider") && Number.isSafeInteger(item.seq) ? (
+    (item.kind === "message" || item.kind === "divider" || item.kind === "handoff") &&
+    Number.isSafeInteger(item.seq) ? (
       <PostLink owner={id} seq={item.seq} />
     ) : undefined;
   const quote = (seq: number, side: "left" | "right") => {

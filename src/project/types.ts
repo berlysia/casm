@@ -1,4 +1,5 @@
 // Project data shared by the CLI, server, and browser.
+import type { DirectTaint } from "./taint-basis.ts";
 
 export type Origin = "human" | "agent" | "hub";
 export type Attachment = { id: string; name: string; bytes: number; mime: string; sha256: string };
@@ -88,6 +89,9 @@ export type DeliveryStatus = {
   next: string;
   owner: string;
   reason: string | null;
+  // Why an approval the person could give before cannot be given now. Set only while the
+  // coordinator checks again a branch it had reviewed at an earlier head.
+  recheck?: string;
 };
 export type ThreadView = {
   waitFor?: string;
@@ -129,11 +133,15 @@ export type ThreadView = {
   lastPost: string | null;
   progress: { text: string; status: string }[] | null;
   cards: Card[];
+  // Only actionable input can wake a worker or hold a delivery.
   undelivered: Event[];
+  notices?: Event[];
   rejected: number;
   tainted: boolean;
   deliveryHold?: { seq: number; at: string; origin: Origin; from?: string; reason: string | null } | null;
   directTainted?: boolean;
+  // Each own turn that read outside and what it called (src/project/taint-basis.ts).
+  directTaints?: DirectTaint[];
   inheritedTainted?: boolean;
   turns: number;
   lastHumanSeq: number;
@@ -316,10 +324,13 @@ export type Decision =
       review?: CoordinatorReview;
       // The thread's shelf images, newest first, so the card shows the latest check on top.
       images?: string[];
+      // Present while the coordinator checks the branch again: the item stays, not approvable.
+      recheck?: string;
     })
   | (DecisionBase & { kind: "stop"; stage: string });
 export type DecisionsResponse = {
   items: Decision[];
-  counts: { ask: number; delivery: number; stop: number; total: number };
+  // total leaves out the items waiting for the coordinator's recheck, counted in rechecking.
+  counts: { ask: number; delivery: number; stop: number; total: number; rechecking?: number };
   cursor: number;
 };

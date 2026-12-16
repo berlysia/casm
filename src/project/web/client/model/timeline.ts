@@ -1,4 +1,4 @@
-import { externalSender } from "../../../message-source.ts";
+import { externalSender, isNotice } from "../../../message-source.ts";
 import {
   holdSource,
   coordinatorRejection,
@@ -88,7 +88,10 @@ type Item =
       owner?: CardOwner & Pick<ThreadView, "undelivered">;
     }
   | { kind: "log"; eventKind: string; text: string; attachments?: Attachment[] }
-  | { kind: "brief"; text: string };
+  | { kind: "brief"; text: string }
+  // A note a session leaves for the next one. It is written for the agent, so the conversation
+  // folds it to one line and opens the whole text on request.
+  | { kind: "handoff"; summary: string; text: string };
 
 export type ConversationItem = Item & { seq: number; at: string | null };
 export type Conversation = {
@@ -220,7 +223,7 @@ function isQueueMessage(event: Event): event is QueueMessage {
   return event.kind === "message" && typeof event.canWithdraw === "boolean";
 }
 
-function messageItem(event: Event, pending: ReadonlySet<number>): ConversationItem {
+function messageItem(event: Event, pending: ReadonlySet<number>, closed = false): ConversationItem {
   if (event.deliveryState === "withdrawn")
     return {
       ...logItem(event),
@@ -232,10 +235,28 @@ function messageItem(event: Event, pending: ReadonlySet<number>): ConversationIt
   const undelivered = isQueueMessage(event)
     ? event.deliveryState === "queued"
     : pending.has(event.seq);
+  if (isNotice(event)) {
+    const status = undelivered || event.deliveryState === "redelivering"
+      ? closed ? "（未読のまま終了）" : "（次の再開時に配達・納品は止めません）"
+      : "";
+    return message(event, "調整役からの参考連絡" + status, "left", "relay");
+  }
   if (event.origin === "human") return message(event, "あなた", "right", null, undelivered);
   if (event.origin === "agent" && event.vouched === true)
     return message(event, externalSender(event.from), "right", "proxy", undelivered);
   return message(event, `${event.from || "エージェント"} からの伝言`, "left", "relay", undelivered);
+}
+
+export const HANDOFF_SUFFIX = "の引き継ぎの文";
+
+function handoffItem(event: Event, who: string): ConversationItem {
+  return {
+    kind: "handoff",
+    seq: event.seq,
+    at: event.at,
+    summary: who + HANDOFF_SUFFIX,
+    text: String(event.text ?? ""),
+  };
 }
 
 function cardItem(card: Card, owner: CardOwner): ConversationItem {
@@ -403,8 +424,9 @@ function coordinatorEvent(
       return withMentions(messageItem(event, pending), owners);
     case "reply":
     case "post":
-    case "handoff":
       return withMentions(message(event, "調整役"), owners);
+    case "handoff":
+      return handoffItem(event, "調整役");
     case "report": {
       const state = String(event.state ?? "");
       if (!REPORT_DIVIDER_STATES.has(state) && !(state === "blocked" && !event.card))
@@ -488,10 +510,27 @@ function coordinatorEvent(
       const action = { kind: "thread", thread, label: name } as const;
       if (event.kind === "verify.skipped")
         return divider(event, `${name} の確認は未実行`, "failed", action);
-      if (event.ok === true) return divider(event, `${name} の確認 通過`, "ok", action);
+      // A retried run says so, so a pass after a failure is never read as the first result.
+      const again = typeof event.retry === "number" ? "（やり直し）" : "";
+      if (event.ok === true)
+        return divider(event, `${name} の確認${again} 通過`, "ok", action);
       const exit = event.exitCode == null ? "" : `（exit ${event.exitCode}）`;
-      const text = `${name} の確認 失敗${exit}${reasonSuffix(event)}`;
+      const text = `${name} の確認${again} 失敗${exit}${reasonSuffix(event)}`;
       return divider(event, text, "failed", action);
+    }
+    case "verify.retry": {
+      const thread = String(event.about);
+      const name = owners.get(thread)?.title || thread;
+      const id = event.commit;
+      const commit = typeof id === "string" ? `（${id.slice(0, 8)}）` : "";
+      // The failure it repeats is the result just above; the reason says why it may be a fluke.
+      // No thread link: a linked divider is a one-line row that shrinks the name and lets a long
+      // reason run under the time. This plain one wraps, and the result rows still link.
+      return divider(
+        event,
+        `${name} の確認を、調整役が同じコミット${commit}でやり直します（前回は失敗）${reasonSuffix(event)}`,
+        "pending",
+      );
     }
     case "verify.started":
     case "verify.waiting":
@@ -573,6 +612,9 @@ export function coordinatorTimeline(
     (owner) =>
       awaitsDeliveryApproval(owner) ||
       owner.delivery?.owner === "hub" ||
+      // Back with the coordinator: the card stays and says why it cannot be approved yet.
+      // The inbox keeps recheck only where the decision list shows it (awaitsRecheck).
+      (owner.role === "thread" && !!owner.branch && !!owner.delivery?.recheck) ||
       (owner.delivery?.automation?.state === "waiting" && !!owner.delivery.review),
   );
   deliveries.forEach((owner, index) => {
@@ -627,12 +669,12 @@ function threadEvent(
       return items;
     }
     case "message":
-      return [messageItem(event, pending)];
+      return [messageItem(event, pending, view.state === "done")];
     case "post":
     case "reply":
       return [message(event, agentName)];
     case "handoff":
-      return [message(event, `${agentName}・引き継ぎ`, "left", "relay")];
+      return [handoffItem(event, agentName)];
     case "ask": {
       const card = cards.get(`c-${event.seq}`);
       return [card ? cardItem(card, view) : logItem(event)];
@@ -672,6 +714,8 @@ function threadEvent(
           "ok",
         ),
       ];
+    case "verify.prioritize":
+      return [divider(event, "調整役が検査を先頭に回しました" + reasonSuffix(event))];
     case "thread.closed":
       if (event.handedTo)
         return [
@@ -701,6 +745,7 @@ export function threadTimeline(
   showDetail = false,
 ): Conversation {
   const pending = new Set((view.undelivered ?? []).map((e) => e.seq));
+  for (const notice of view.notices ?? []) pending.add(notice.seq);
   const cards = new Map((view.cards ?? []).map((card) => [card.card, card]));
   const items = (Array.isArray(events) ? events : []).flatMap((e) =>
     threadEvent(e, view, cards, pending),

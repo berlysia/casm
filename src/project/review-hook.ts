@@ -11,6 +11,7 @@ import type { SshGate } from "./ssh-watch.ts";
 import type { Event, NewEvent, ProjectConfig } from "./store.ts";
 import type { ThreadView } from "./types.ts";
 import { movedDuringCheck, verifyConfig, verifyKey, verifyOf } from "./verify.ts";
+import { withSeen } from "./taint-basis.ts";
 
 type Conflict = { branch: string; base: string; tree: Worktree };
 
@@ -25,11 +26,24 @@ function reviewBranch(events: Event[], thread: string, config: ProjectConfig) {
 }
 
 // docsOnly: the diff against the target touches only documents and tests (unset when unread).
+// verifyOnly: the failed check is the only problem, so a passing retry of it settles the review.
 export type ReviewDecision =
   | { kind: "wait" }
   | { kind: "pass"; docsOnly?: boolean | undefined }
-  | { kind: "return"; reason: string; conflict?: Conflict; docsOnly?: boolean | undefined }
-  | { kind: "escalate"; reason: string; docsOnly?: boolean | undefined };
+  | {
+      kind: "return";
+      reason: string;
+      conflict?: Conflict;
+      docsOnly?: boolean | undefined;
+      verifyOnly?: boolean;
+    }
+  | {
+      kind: "escalate";
+      reason: string;
+      docsOnly?: boolean | undefined;
+      verifyOnly?: boolean;
+      conflictDeferred?: boolean;
+    };
 
 export function returned(events: Event[], view: ThreadView) {
   return events.some(
@@ -61,6 +75,9 @@ export function reviewHook(
   const verify = verifyConfig(config);
   let captureDeferred = false;
   let docsOnly: boolean | undefined;
+  let repeated = false;
+  let verifyFailed = false;
+  let conflictDeferred = false;
   if (tree && verify && !tree.removed) {
     const check = verifyOf(events, thread);
     const run = events.findLast(
@@ -81,7 +98,21 @@ export function reviewHook(
     // Not the worker's fault: report it instead of spending an automatic return.
     if (check.state === "failed" && movedDuringCheck(events, run.seq))
       return { kind: "escalate", reason: check.reason ?? "検査中に作業枝が進みました" };
-    if (check.state === "failed")
+    // The branch is unchanged and so is the result: another return would repeat the same words.
+    // The coordinator decides whether to retry the check or what to ask the thread; the turn's
+    // other problems still go with it.
+    repeated =
+      check.state === "failed" &&
+      events.some(
+        (e) =>
+          e.kind === "message" &&
+          e.origin === "hub" &&
+          e.reviewReturn === true &&
+          e.thread === thread &&
+          e.verifySeq === check.seq,
+      );
+    verifyFailed = check.state === "failed";
+    if (verifyFailed)
       problems.push(
         `verify 失敗（exit ${check.exitCode}） ${check.reason ?? ""}\n${check.tail?.slice(-1500) ?? ""}`,
       );
@@ -120,13 +151,15 @@ export function reviewHook(
       const conflicts = mergeConflicts(tree.repo, fork, base, tree.head, env);
       if (conflicts) {
         problems.push(`${target}（${base}）との衝突: ${conflicts.join(", ").slice(0, 1500)}`);
-        if (target === "refs/heads/" + branch)
+        if (target === "refs/heads/" + branch && !repeated)
           return {
             kind: "return",
             reason: problems.join("\n"),
             conflict: { branch, base, tree: { ...tree } },
             docsOnly,
           };
+        // Do not let a later automatic delivery sweep return the same reported conflict.
+        conflictDeferred = repeated && target === "refs/heads/" + branch;
       }
     } catch (error) {
       if (ssh && isSshLocked(error)) {
@@ -136,11 +169,25 @@ export function reviewHook(
       return { kind: "escalate", reason: "取り込み先との差分または棚画像を確認できません" };
     }
   }
-  if (problems.length) return { kind: "return", reason: problems.join("\n"), docsOnly };
+  const verifyOnly = verifyFailed && problems.length === 1;
+  if (repeated)
+    return {
+      kind: "escalate",
+      reason: [
+        "同じ検査結果ですでに一度差し戻しました。作業枝は変わっていません。" +
+          "枝の変更と関係ない失敗なら検査のやり直し（verify.retry）を、そうでなければ担当への直しの依頼を判断してください。",
+        ...problems,
+      ].join("\n"),
+      docsOnly,
+      verifyOnly,
+      ...(conflictDeferred && { conflictDeferred }),
+    };
+  if (problems.length)
+    return { kind: "return", reason: problems.join("\n"), docsOnly, verifyOnly };
   if (captureDeferred)
     return {
       kind: "escalate",
-      reason: "外部資料を参照したため、検査と撮影には納品案の承認が必要です",
+      reason: withSeen("外部資料を参照したため、検査と撮影には納品案の承認が必要です", view),
       docsOnly,
     };
   // A future prereview can return the same decision here, before the locked append.
@@ -218,14 +265,16 @@ export function reviewEvents(
   const result =
     decision.kind === "escalate"
       ? decision.reason
-      : returnWork(decision, events, view, config, record, env);
+      : returnWork(decision, events, view, config, record, env, verifySeq);
+  const deferred = decision.kind === "return" ? decision.conflict : decision.conflictDeferred;
   return typeof result === "string"
     ? [
         {
           ...report,
           verifySeq,
           reviewIssue: result,
-          ...(decision.kind === "return" && decision.conflict && { conflictDeferred: true }),
+          ...(decision.verifyOnly === true && { verifyOnly: true }),
+          ...(deferred && { conflictDeferred: true }),
         },
       ]
     : result;
@@ -253,6 +302,7 @@ export function returnWork(
   config: ProjectConfig,
   record: SessionRecord | null,
   env: NodeJS.ProcessEnv,
+  verifySeq?: number,
 ): NewEvent[] | string {
   const { conflict } = decision;
   const attempts = events.filter(
@@ -316,6 +366,8 @@ export function returnWork(
       ...(conflict && { reviewConflict: true }),
       casmId: view.casmId,
       turn: view.turns,
+      // The check this return rests on, so the same result never returns the thread twice.
+      ...(verifySeq !== undefined && { verifySeq }),
       text: conflict
         ? "既定の枝との衝突を worktree に展開しました。\n" + decision.reason
         : decision.reason,

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { wakeBody } from "../src/project/body.ts";
-import { cardsOf, deriveAll, deriveThread } from "../src/project/derive.ts";
+import { automaticBlock, cardsOf, deriveAll, deriveThread } from "../src/project/derive.ts";
+import { pendingInputReason } from "../src/project/delivery-state.ts";
 import { wakeDecision } from "../src/project/diagnostics.ts";
 import { answer, answerEvents, findCard } from "../src/project/human.ts";
 import { missingRelays } from "../src/project/relay.ts";
@@ -925,4 +926,37 @@ test("a thread's wake lists its own open cards by number, and a withdrawn one dr
   assert.match(text, /未回答の自分の問い（答えが要らなくなったら ask\.withdraw/);
   assert.match(text, new RegExp(`^> c-${open.seq} q$`, "m"));
   assert.doesNotMatch(text, new RegExp(`c-${gone.seq}\\b`));
+});
+
+for (const [name, fields] of [
+  ["peer", { from: "t-1234abcd" }],
+  ["proxy", { vouched: true }],
+  ["promoted", {}],
+] as const) {
+  test("notice flag cannot bypass delivery for " + name + " input", () => {
+    const events = [
+      created(),
+      ev("state", { casmId: "A", turn: 1, state: "review_ready" }),
+      finished(1),
+    ];
+    const message = ev("message", { from: "coord", notice: true, text: "確認", ...fields });
+    events.push(message);
+    if (name === "promoted") events.push(ev("message.promoted", { about: message.seq }, "human"));
+    const view = deriveThread(events, T, () => record("done", ["done"]));
+    assert.equal(view.state, "review_ready");
+    assert.equal(view.notices, undefined);
+    assert.deepEqual(view.undelivered.map((e) => e.seq), [message.seq]);
+    if (name === "promoted") assert.equal(view.undelivered[0]?.interrupt, true);
+    assert.equal(automaticBlock(view), pendingInputReason);
+  });
+}
+
+test("a coordinator notice cannot bypass an unanswered card", () => {
+  const events = [created(), card(), finished(1)];
+  const notice = ev("message", { from: "coord", notice: true, text: "参考" });
+  const view = deriveThread([...events, notice], T, () => record("done", ["done"]));
+  assert.deepEqual(view.notices, [notice]);
+  assert.deepEqual(view.undelivered, []);
+  assert.equal(view.state, "blocked");
+  assert.equal(automaticBlock(view), "未回答のカードがあります");
 });

@@ -15,8 +15,6 @@ import {
 } from "./shot-fixture.ts";
 
 test.use({
-  browserName: "firefox",
-  launchOptions: process.env.FIREFOX_BIN ? { executablePath: process.env.FIREFOX_BIN } : {},
   colorScheme: "light",
 });
 
@@ -132,8 +130,18 @@ for (const width of [1440, 390])
     await expect(page.locator(".decision-list")).toContainText(checks);
     update("changed");
     await page.reload();
-    await expect(page.getByText("すべて判断済み")).toBeVisible();
+    // The approval keeps its place, says why it cannot be given now, and leaves the count.
+    const recheck =
+      "作業枝が更新されたため、調整役が確認中です。調整役の確認が終わると、承認できるかが決まります";
+    const list = page.locator(".decision-list");
+    await expect(list).toContainText("確認待ち");
+    await expect(list.getByRole("status").filter({ hasText: recheck })).toBeVisible();
+    await expect(list.getByRole("button", { name: "納品案を確認", exact: true })).toBeDisabled();
+    await expect(page.locator(".decision-total")).toContainText("未判断 0 件");
+    await expect(page.locator(".decision-total")).toContainText("調整役の確認待ち 1 件");
     await page.goto(workspace);
     await expect(page.locator(".pane-main").getByText(/が「確認待ち」になりました/)).toBeVisible();
-    await expect(card).toHaveCount(0);
+    if (width === 390) await page.locator(".ws-tab-coord").click();
+    await expect(card).toContainText(recheck);
+    await expect(card.getByRole("button", { name: "納品案を確認", exact: true })).toBeDisabled();
   });

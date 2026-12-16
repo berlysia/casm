@@ -422,12 +422,29 @@ test("a review return prepares a local conflict only for the checked snapshot", 
   assert.equal(retry(both).kind, "message");
   const failures = [ordinary, { ...ordinary, seq: 2 }];
   assert.match(String(retry(failures).reviewIssue), /通常の自動差し戻しは2回/);
-  const expanded = finalize({}, failures);
+  const verify = { command: ["false"] };
+  const checked = { ...config, verify };
+  const history: Event[] = [
+    ...failures,
+    { ...running, seq: 3, commit: head, commandKey: verifyKey(verify) },
+    { ...receipt, seq: 4, kind: "verify.finished", about: "t", started: 3, ok: false, exitCode: 1 },
+  ];
+  const review = (events: Event[], turns: number) => {
+    const current = { ...view, turns };
+    const result = reviewHook(root, "demo", checked, events, current, tree, process.env);
+    return reviewEvents(result, report, events, current, checked, record, process.env);
+  };
+  const [repeated] = review([...history, { ...ordinary, seq: 5, verifySeq: 4 }], 2);
+  assert.match(String(repeated?.reviewIssue), /同じ検査結果.*\n[\s\S]*衝突/);
+  assert.equal(repeated?.conflictDeferred, true);
+  assert.equal(repeated?.verifyOnly, undefined);
+  const expanded = review(history, 1);
   assert.deepEqual(
     expanded.map((e) => e.stage ?? e.kind),
     ["conflict", "message"],
   );
   assert.equal(expanded[1]?.reviewConflict, true);
+  assert.equal(expanded[1]?.verifySeq, 4);
   assert.equal(git(tree.path, "rev-parse", "HEAD"), head);
   assert.equal(git(tree.path, "rev-parse", "MERGE_HEAD"), base);
   assert.match(readFileSync(file, "utf8"), /<<<<<<< HEAD/);
