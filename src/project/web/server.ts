@@ -63,7 +63,7 @@ import {
 import { inboxJson, threadEvents, threadListJson } from "../render.ts";
 import { cliDefault, listModels } from "../../models.ts";
 import { getAdapter } from "../../adapters/index.ts";
-import type { CliDefault, ModelChoice } from "../../models.ts";
+import type { CliDefault, ModelCatalog } from "../../models.ts";
 import {
   archiveProject,
   unarchiveProject,
@@ -362,12 +362,12 @@ export async function createWebHandler(
   // or fails gives an empty list (the window still takes a typed id).
   const modelEnv = options.env ?? process.env;
   const lister = options.listModels ?? listModels;
-  const modelLists = new Map<string, { at: number; list: Promise<ModelChoice[]> }>();
+  const modelLists = new Map<string, { at: number; list: Promise<ModelCatalog> }>();
   const clock = options.now ?? Date.now;
-  const modelsOf = (agent: string): Promise<ModelChoice[]> => {
+  const modelsOf = (agent: string): Promise<ModelCatalog> => {
     const cached = modelLists.get(agent);
     if (cached && clock() - cached.at < MODELS_TTL_MS) return cached.list;
-    const list = lister(agent, modelEnv).catch(() => []);
+    const list = lister(agent, modelEnv).catch((): ModelCatalog => ({ models: [] }));
     modelLists.set(agent, { at: clock(), list });
     return list;
   };
@@ -376,8 +376,9 @@ export async function createWebHandler(
     const lists = await Promise.all(agents.map(modelsOf));
     return {
       agents: agents.map((agent, i) => {
-        const list = lists[i]!;
-        const fallback: CliDefault = cliDefault(agent, modelEnv);
+        const { models: list, default: named } = lists[i]!;
+        // The CLI's own answer (codex) comes first; otherwise its settings, or null for unknown.
+        const fallback: CliDefault = named ?? cliDefault(agent, modelEnv);
         // agy settings name the model by its display name; show the id when the list has it.
         const id = list.find((m) => m.label === fallback.model || m.id === fallback.model)?.id;
         return {
