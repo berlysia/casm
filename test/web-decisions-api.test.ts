@@ -47,7 +47,7 @@ test("decision rows, summary, signed policy scope and replay", async (t) => {
     options: [{ label: "開始", consequence: "起票" }],
   });
   const result = await webJson(server, base + "decisions");
-  assert.deepEqual(result.counts, { ask: 1, delivery: 0, stop: 0, total: 1 });
+  assert.deepEqual(result.counts, { ask: 1, delivery: 0, stop: 0, total: 1, rechecking: 0 });
   assert.equal(result.items[0].card.card, "c-" + ask.seq);
   assert.deepEqual(await webJson(server, base + "decisions/summary"), {
     counts: result.counts,
@@ -249,6 +249,10 @@ test("manual delivery is visible from coordinator review until the signed plan i
     const inbox = await webJson(server, "/api/p/demo/inbox");
     return inbox.threads.find((v: { thread: string }) => v.thread === w.thread).delivery.automation;
   }
+  async function recheck(): Promise<string | undefined> {
+    const inbox = await webJson(server, "/api/p/demo/inbox");
+    return inbox.threads.find((v: { thread: string }) => v.thread === w.thread).delivery.recheck;
+  }
   assert.deepEqual(await automation(), { state: "manual" });
   const coord = findRecord(w.dir, parentRecord(w.dir, null))!;
   coord.project = { name: "demo", role: "coordinator", thread: "coord" };
@@ -303,7 +307,13 @@ test("manual delivery is visible from coordinator review until the signed plan i
   const changed = readRecord(w.dir, w.casmId);
   changed.worktree!.head = "b".repeat(40);
   saveRecord(w.dir, changed);
-  assert.equal((await webJson(server, path)).counts.delivery, 0);
+  const moved = await webJson(server, path);
+  assert.equal(moved.counts.delivery, 0);
+  // The approval stays in its place, out of the counts, with why it cannot be given now.
+  assert.equal(moved.counts.rechecking, 1);
+  assert.equal(moved.items[0].id, "delivery:" + w.thread);
+  assert.match(moved.items[0].recheck, /調整役が確認中です/);
+  assert.equal(await recheck(), moved.items[0].recheck);
   assert.match(w.view().delivery!.label, /再確認待ち/);
   assert.equal(w.view().delivery!.review, undefined);
   changed.worktree!.head = head;
@@ -319,9 +329,24 @@ test("manual delivery is visible from coordinator review until the signed plan i
     { ...config, policyRevision: config.policyRevision ?? 0 },
   );
   assert.deepEqual(await automation(), { state: "waiting" });
+  // The hub takes this one in by itself: neither the list nor the conversation shows a recheck.
+  const moveHead = (to: string) => {
+    const record = readRecord(w.dir, w.casmId);
+    record.worktree!.head = to;
+    saveRecord(w.dir, record);
+  };
+  moveHead("b".repeat(40));
+  assert.equal((await webJson(server, path)).items.length, 0);
+  assert.equal(await recheck(), undefined);
+  moveHead(head);
   const reason = "保護パスに変更があります";
   append(w.dir, "demo", { kind: "delivery.gate", origin: "hub", thread: w.thread, reason });
   assert.deepEqual(await automation(), { state: "excluded", reason });
+  // A gate leaves the approval to the person, so both show the recheck again.
+  moveHead("b".repeat(40));
+  assert.equal((await webJson(server, path)).counts.rechecking, 1);
+  assert.match((await recheck()) ?? "", /調整役が確認中です/);
+  moveHead(head);
   assert.equal((await webJson(server, path)).items[0].reason, reason);
   const plan = w.plan();
   w.approve(plan.id);
