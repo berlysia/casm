@@ -58,7 +58,10 @@ export function queueOperation(
   const view = deriveThread(events, thread, lookup);
   const queue = queueIndex(events);
   const selected = new Set(seqs);
-  const messages = view.undelivered.filter((e) => selected.has(e.seq));
+  const messages = view.undelivered
+    .concat(view.notices ?? [])
+    .filter((e) => selected.has(e.seq))
+    .sort((a, b) => a.seq - b.seq);
   if (
     messages.length !== selected.size ||
     messages.some(

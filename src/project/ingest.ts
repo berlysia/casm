@@ -14,6 +14,7 @@ import { LOOKUP_KIND } from "./ledger-lookup.ts";
 import { readOperation } from "./shared-read.ts";
 import { queueOperation, queueAction } from "./reroute.ts";
 import { approvedDelivery } from "./delivery-state.ts";
+import { retryProblem } from "./verify.ts";
 import { join } from "node:path";
 import { CLAIMED, names, readJson, steerDir, type Inbox } from "./steer-inbox.ts";
 import { messageControl } from "./queue-view.ts";
@@ -31,6 +32,7 @@ import { holdEvents, holdReason } from "./hold.ts";
 import { requireHoldSupport } from "./runtime.ts";
 import { appendEvents, COORD, LEDGER_VERSION, readConfig } from "./store.ts";
 import type { Event, NewEvent } from "./store.ts";
+import { ledgerBasis, type TaintBasisInput } from "./taint-basis.ts";
 
 export type IngestResult = { result: string | null; note: string | null; ok: boolean };
 // Lines (trimmed) already taken during the turn, with how many times each was seen.
@@ -333,6 +335,37 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         checks: fields.checks,
       };
     }
+    case "verify.retry": {
+      if (self !== COORD || context.record.project!.role !== "coordinator") return "調整役専用です";
+      const thread = String(fields.thread);
+      const problem = threadProblem(events, thread);
+      if (problem) return problem;
+      if (approvedDelivery(events, thread)) return "納品中です。別スレッドを起票してください";
+      const lookup = recordLookup(context.dir);
+      const view = deriveThread(events, thread, lookup);
+      const tree = view.casmId ? lookup(view.casmId)?.worktree : null;
+      const checked = retryProblem(
+        events,
+        view,
+        String(fields.head),
+        tree && !tree.removed ? tree.head : null,
+        readConfig(context.dir, context.record.project!.name),
+      );
+      if (typeof checked === "string") return checked;
+      return {
+        kind,
+        origin: "agent",
+        ...base(context),
+        from: COORD,
+        about: thread,
+        commit: fields.head,
+        commandKey: checked.commandKey,
+        // The failure this run is asked to repeat stays visible beside the retried result.
+        failed: checked.failed.seq,
+        reason: fields.reason,
+        tainted: context.tainted,
+      };
+    }
     case "verify.prioritize": {
       if (self !== COORD || context.record.project!.role !== "coordinator") return "調整役専用です";
       const thread = String(fields.thread);
@@ -376,6 +409,7 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         origin: "agent",
         thread: fields.thread as string,
         text: fields.text,
+        ...(fields.notice === true && { notice: true }),
         from: COORD,
         taintSource: context.taintSource === "direct" ? "inherited" : null,
         tainted: context.taintSource === "direct",
@@ -894,6 +928,7 @@ export function ingestTurn(
     budget?: Budget;
     live?: LiveLines;
     usage?: { contextTokens: number } | null;
+    taintBasis?: TaintBasisInput;
   } = {},
 ): IngestResult {
   const binding = record.project!;
@@ -930,6 +965,8 @@ export function ingestTurn(
           tainted: context.tainted,
           taintSource: context.taintSource,
           ...(options.inherited && { inherited: true }),
+          ...(context.taintSource === "direct" &&
+            options.taintBasis && { taintBasis: ledgerBasis(options.taintBasis) }),
         },
       ];
     });
