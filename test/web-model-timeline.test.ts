@@ -802,3 +802,59 @@ test("a handoff note folds to one line naming its writer and keeps the whole tex
     [["スレッド（codex）の引き継ぎの文", note]],
   );
 });
+
+const flakyTest = (name: string, count: number) => ({
+  file: "test/a.test.ts",
+  name,
+  count,
+  checks: [3],
+});
+test("a passing retry names the flaky tests of its first failure with their counts", () => {
+  const events = [
+    event(6, "verify.finished", {
+      about: "worker",
+      started: 5,
+      retry: 4,
+      ok: true,
+      exitCode: 0,
+      retriedTests: [{ file: "test/a.test.ts", name: "slow one" }],
+      flakyTests: [flakyTest("slow one", 3)],
+    }),
+    event(7, "verify.finished", {
+      about: "worker",
+      retry: 4,
+      ok: true,
+      retriedTests: [],
+      retriedTestsMore: true,
+      flakyTests: [flakyTest("a", 1), flakyTest("b", 2), flakyTest("c", 1)],
+    }),
+    // A failure judges nothing; a retry whose first failure named no test says nothing either.
+    event(8, "verify.finished", {
+      about: "worker",
+      ok: false,
+      exitCode: 1,
+      failedTests: [{ file: "test/a.test.ts", name: "slow one" }],
+    }),
+    event(10, "verify.finished", { about: "worker", retry: 4, ok: true, retriedTests: [] }),
+  ];
+  const coord = view({ thread: "coord", role: "coordinator" });
+  const inbox = { threads: [view({ createdSeq: null })] };
+  const rows = coordinatorTimeline(inbox, { view: coord, events }).items.map((item) => {
+    const { text, action } = item as { text?: string; action?: unknown };
+    return { text, linked: action != null };
+  });
+  // A row with tests wraps without the thread link (a linked row is fixed to one line); a row
+  // without tests keeps the link.
+  assert.deepEqual(rows, [
+    {
+      text: "調査 の確認（やり直し） 通過 — 揺れているテスト: test/a.test.ts › slow one（これまで 3 回）",
+      linked: false,
+    },
+    {
+      text: "調査 の確認（やり直し） 通過 — 揺れているテスト: test/a.test.ts › a（これまで 1 回）、test/a.test.ts › b（これまで 2 回） ほか 1 件（記録の上限を超えて落ちたテストあり）",
+      linked: false,
+    },
+    { text: "調査 の確認 失敗（exit 1）", linked: true },
+    { text: "調査 の確認（やり直し） 通過", linked: true },
+  ]);
+});
