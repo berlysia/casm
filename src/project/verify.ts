@@ -5,8 +5,15 @@
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { approvedDelivery } from "./delivery-state.ts";
-import { hostCheckGate, hostCheckKey, hostCheckStarted, withHostCheckLock } from "./host-check.ts";
+import { destinationOf, worktreeCandidate } from "./delivery-order.ts";
+import { approvedDelivery, pendingApprovals } from "./delivery-state.ts";
+import {
+  hostCheckGate,
+  hostCheckKey,
+  hostCheckStarted,
+  withdrawHostCheck,
+  withHostCheckLock,
+} from "./host-check.ts";
 import { FILE_BYTES, putVerifyScreenshot, rasterMime } from "./files.ts";
 import {
   FAILED_TESTS_MAX,
@@ -461,6 +468,7 @@ export function startVerifies(
   // Release reports waiting on a dead child even if checks were disabled meanwhile.
   if (verify === null) return;
   const command = verify.command.join(" ");
+  const candidate = worktreeCandidate(events, env);
   for (const view of list) {
     if (
       view.thread === COORD ||
@@ -529,6 +537,19 @@ export function startVerifies(
         },
       ]);
       continue;
+    }
+    if (!approval) {
+      const pending = pendingApprovals(latest);
+      const plan = pending.size > 0 && candidate(view, worktree);
+      if (
+        plan &&
+        [...pending.values()].some(
+          (other) => destinationOf(other.plan as DeliveryPlan) === destinationOf(plan),
+        )
+      ) {
+        withdrawHostCheck(hostCheckKey(dir, project, view.thread, "review"));
+        continue;
+      }
     }
     startVerify(dir, env, project, view.thread, verify, worktree.path, commit, {
       holdForReview,
