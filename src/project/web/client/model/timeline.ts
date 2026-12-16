@@ -358,7 +358,11 @@ function notice(event: Event): ConversationItem {
     case "delivery.approved":
       return divider(
         event,
-        event.auto === true ? "納品を自動で承認しました" : "納品が承認されました",
+        event.inheritedFrom
+          ? "衝突解消後の検査と点検を経て承認を引き継ぎました" + reason
+          : event.auto === true
+            ? "納品を自動で承認しました"
+            : "納品が承認されました",
       );
     case "delivery.prepare":
       return event.waiting === true
@@ -373,6 +377,10 @@ function notice(event: Event): ConversationItem {
     }
     case "delivery.gate":
       return divider(event, `自動納品を見送りました${reason}`, "pending");
+    case "resolution.check":
+      return divider(event, "点検役が承認時と衝突解消後の比較結果を報告しました");
+    case "delivery.resolution":
+      return divider(event, "承認時と衝突解消後の差分と判定結果を記録しました");
     case "delivery.rechecked":
       return divider(event, "承認済みの納品案に変わりがないことを確かめました");
     case "delivery.audit":
