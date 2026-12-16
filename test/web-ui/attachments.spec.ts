@@ -1,4 +1,5 @@
-import { expect, test, type Page, type Route, type TestInfo } from "@playwright/test";
+import { expect, test as baseTest, type Page, type Route, type TestInfo } from "@playwright/test";
+import { once } from "node:events";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer, request, type IncomingMessage, type Server } from "node:http";
 import type { Socket } from "node:net";
@@ -16,10 +17,6 @@ import {
   staticHash,
   thread,
 } from "./shot-fixture.ts";
-
-test.use({
-  colorScheme: "light",
-});
 
 const worker = "t-0000000a";
 const secure = origin.replace("http:", "https:");
@@ -73,7 +70,27 @@ async function forward(server: Server, route: Route) {
   }
 }
 
-async function fixture(page: Page, info: TestInfo, target = "coord") {
+// Chromium can fetch a download outside page.route. Give shelf reads a real
+// same-origin endpoint while keeping the other requests on the in-memory handler.
+const test = baseTest.extend<{ shelf: Server }>({
+  shelf: async ({}, use) => {
+    const shelf = createServer();
+    shelf.listen(0, "127.0.0.1");
+    await once(shelf, "listening");
+    try {
+      await use(shelf);
+    } finally {
+      const closed = once(shelf, "close");
+      shelf.close();
+      shelf.closeAllConnections();
+      await closed;
+    }
+  },
+});
+
+test.use({ colorScheme: "light" });
+
+async function fixture(page: Page, info: TestInfo, target = "coord", shelf?: Server) {
   const dir = info.outputPath("state");
   const repo = info.outputPath("repo");
   await mkdir(repo, { recursive: true });
@@ -106,6 +123,22 @@ async function fixture(page: Page, info: TestInfo, target = "coord") {
       notify: { ntfy: null },
     }),
   );
+  let site = secure;
+  if (shelf) {
+    const address = shelf.address();
+    if (!address || typeof address === "string") throw new Error("Missing shelf port");
+    site = "http://127.0.0.1:" + address.port;
+    shelf.on("request", (req, res) => {
+      if (req.method !== "GET" || !req.url?.startsWith(base + "/shelf/human/att/")) {
+        res.writeHead(404).end();
+        return;
+      }
+      req.headers.host = "hub.test";
+      req.headers.origin = "https://hub.test";
+      req.headers["tailscale-user-login"] = "owner";
+      server.emit("request", req, res);
+    });
+  }
   const service = { running: true, generation: "A", gitHead: null, updateAvailable: false };
   await serveWorkspace(
     page,
@@ -120,7 +153,7 @@ async function fixture(page: Page, info: TestInfo, target = "coord") {
       [base + "/diagnostics"]: null,
       [base + "/memory"]: { topics: [] },
     },
-    secure,
+    site,
   );
   const uploads: string[] = [];
   const copies: string[] = [];
@@ -129,13 +162,15 @@ async function fixture(page: Page, info: TestInfo, target = "coord") {
     /\/(attachments\/|shelf\/|threads\/(?:coord|t-\w+)(?:\?|\/send|\/messages\/)|say$|files$)/,
     async (route) => {
       const url = new URL(route.request().url());
+      if (shelf && url.origin === site && url.pathname.startsWith(base + "/shelf/human/att/"))
+        return route.continue();
       if (url.pathname.endsWith("/upload")) uploads.push(url.searchParams.get("name")!);
       if (url.pathname.endsWith("/copy")) copies.push(route.request().postDataJSON().path);
       if (/\/(?:say|send)$/.test(url.pathname)) sends.push(route.request().postDataJSON());
       await forward(server, route);
     },
   );
-  await page.goto(secure + "/#/p/" + project + (target === "coord" ? "" : "/t/" + target));
+  await page.goto(site + "/#/p/" + project + (target === "coord" ? "" : "/t/" + target));
   const pane = page.locator(target === "coord" ? ".pane-main" : ".pane-sub");
   const form = pane.locator(".composer");
   await expect(form).toBeVisible();
@@ -174,9 +209,15 @@ for (const [width, target] of [
 ] as const) {
   test(`${width}px で端末とファイル一覧から添付し、確定した画像とファイルを取り戻して再送する`, async ({
     page,
+    shelf,
   }, info) => {
     await page.setViewportSize({ width, height: 844 });
-    const { form, pane, strip, send, uploads, copies, sends } = await fixture(page, info, target);
+    const { form, pane, strip, send, uploads, copies, sends } = await fixture(
+      page,
+      info,
+      target,
+      shelf,
+    );
     const box = form.getByRole("textbox");
     expect(
       await box.evaluate((e) => parseFloat(getComputedStyle(e).fontSize)),

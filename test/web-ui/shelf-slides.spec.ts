@@ -54,6 +54,8 @@ for (const [width, height] of [
       }),
     ];
     await serveWorkspace(page, {
+      "/api/models": { agents: [] },
+      [base + "/diagnostics"]: null,
       "/api/projects": [{ name: project, cards: 0, threads: 1, open: 1, outstanding: [] }],
       "/api/system": { staticHash, web: service, hub: service },
       [base + "/inbox"]: {

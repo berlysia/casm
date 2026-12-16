@@ -1,5 +1,6 @@
 // CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 import { expect, test, type Page } from "@playwright/test";
+import { expectPageFits } from "./page-width.ts";
 import type { AutonomyPolicy, PolicyInput } from "../../src/project/store.ts";
 import type {
   Card,
@@ -184,14 +185,6 @@ async function changed(page: Page) {
   await page.evaluate(() => window.dispatchEvent(new Event("fixture-changed")));
 }
 
-async function checkWidth(page: Page) {
-  expect(
-    await page.evaluate(
-      () => Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - innerWidth,
-    ),
-  ).toBe(0);
-}
-
 async function capture(page: Page, name: string) {
   if (process.env.CASM_CAPTURE_DECISION_SHOTS)
     await page.screenshot({
@@ -208,7 +201,7 @@ for (const width of [360, 390]) {
     const entry = page.getByRole("link", { name: "判断集中ビュー（未判断 3 件）" });
     await expect(entry).toBeInViewport();
     await expect(page.getByRole("region", { name: "調整役との会話" })).toBeInViewport();
-    await checkWidth(page);
+    await expectPageFits(page);
     if (width === 390) await capture(page, "entry-390");
     setItems([ask, delivery]);
     await changed(page);
@@ -220,7 +213,7 @@ for (const width of [360, 390]) {
       "true",
     );
     await expect(page.getByRole("button", { name: /納品の承認/ })).toBeInViewport();
-    await checkWidth(page);
+    await expectPageFits(page);
     if (width === 360) await capture(page, "queue-360");
     setItems([{ ...delivery, stage: "conflict", reason: "既定の枝との衝突を解消してください" }]);
     await changed(page);
@@ -238,7 +231,7 @@ for (const width of [360, 390]) {
       expect(
         await control.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
       ).toBeGreaterThanOrEqual(16);
-    await checkWidth(page);
+    await expectPageFits(page);
     if (width === 390) await capture(page, "policy-390");
   });
 }

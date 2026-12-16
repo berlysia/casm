@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expectPageFits } from "./page-width.ts";
 import { describeWebPlan } from "../../src/project/web/client/model/delivery.ts";
 import type { DeliveryPlan, DeliveryStatus } from "../../src/project/types.ts";
 import {
@@ -113,14 +114,6 @@ function rect(control: Locator) {
     const { x, y, width, height } = el.getBoundingClientRect();
     return { x, y, width, height };
   });
-}
-
-async function expectPageFits(page: Page) {
-  const overflow = await page.evaluate(() => {
-    const root = document.documentElement;
-    return Math.max(root.scrollWidth, document.body.scrollWidth) - root.clientWidth;
-  });
-  expect(overflow).toBe(0);
 }
 
 async function capture(page: Page, entry: string, state: string) {
