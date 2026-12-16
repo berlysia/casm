@@ -59,15 +59,81 @@ test("a delivery gate becomes a sign after ten minutes with the same reason", ()
   assert.match(sign!.reason, /13 分止まっています: 未配達の入力があります/);
 });
 
-test("a version pulled back by syncs twice while waiting for approval is a sign", () => {
-  const pulled = (n: number) =>
-    ev("delivery.progress", { thread: "t-1", stage: "review", invalidated: true, reason: "r" + n });
-  const review = view({ delivery: { stage: "review", label: "", next: "", owner: "人", reason: null } });
-  assert.deepEqual(detectStalls([pulled(1)], [coord, review]), []);
-  const events = [pulled(1), pulled(2)];
-  assert.equal(detectStalls(events, [coord, review])[0]?.key, "withdrawn:t-1");
-  const moving = view({ delivery: { stage: "checks", label: "", next: "", owner: "hub", reason: null } });
-  assert.deepEqual(detectStalls(events, [coord, moving]), []);
+test("a stop only the person can clear is a sign only until the coordinator reviews the head", () => {
+  const reason = "スレッドが直接外部を参照しました";
+  const events = [ev("delivery.gate", { thread: "t-1", reason }, 0)];
+  const stage = { stage: "review" as const, label: "", next: "", owner: "人", reason: null };
+  const unreviewed = view({ directTainted: true, delivery: stage });
+  const later = T0 + 12 * 60_000;
+  assert.equal(detectStalls(events, [coord, unreviewed], later)[0]?.key, "gate:t-1");
+  const review = { head: "a".repeat(40), at: at(1), checks: "ok" };
+  const reviewed = view({ directTainted: true, delivery: { ...stage, review } });
+  assert.deepEqual(detectStalls(events, [coord, reviewed], later), []);
+  // Any other stop stays a sign after a review.
+  const other = [ev("delivery.gate", { thread: "t-1", reason: "verify が通過していません" }, 0)];
+  assert.equal(detectStalls(other, [coord, reviewed], later)[0]?.key, "gate:t-1");
+});
+
+test("only recent syncs that pull back the reviewed version, untouched by the worker, count", () => {
+  const h = (c: string) => c.repeat(40);
+  const reviewed = (head: string, min: number) =>
+    ev("thread.reviewed", { thread: "t-1", from: "coord", head, checks: "ok" }, min);
+  const sync = (from: string, to: string, min: number, mechanical = false) =>
+    ev(
+      "delivery.progress",
+      { thread: "t-1", stage: "review", syncedFrom: from, syncedHead: to, mechanicalSync: mechanical },
+      min,
+    );
+  const stage = { stage: "review" as const, label: "", next: "", owner: "人", reason: null };
+  const waiting = view({ delivery: stage });
+  const now = T0 + 60 * 60_000;
+  // A mechanical sync carries the review forward; a later non-mechanical one pulls it back.
+  const twice = [
+    reviewed(h("a"), 0),
+    sync(h("a"), h("b"), 5, true),
+    sync(h("b"), h("c"), 10),
+    reviewed(h("c"), 20),
+    sync(h("c"), h("d"), 30),
+  ];
+  const [sign] = detectStalls(twice, [coord, waiting], now);
+  assert.equal(sign?.key, "withdrawn:t-1");
+  assert.match(sign!.reason, /2 回引っ込みました/);
+  const moving = view({ delivery: { ...stage, stage: "checks", owner: "hub" } });
+  assert.deepEqual(detectStalls(twice, [coord, moving], now), []);
+  // Old pull-backs age out.
+  assert.deepEqual(detectStalls(twice, [coord, waiting], T0 + 200 * 60_000), []);
+  // Before any review, from a head the worker changed, a hold, or an approval pulled back for
+  // another reason: none. Only the last sync below counts.
+  const unrelated = [
+    sync(h("a"), h("b"), 0),
+    reviewed(h("b"), 5),
+    ev("turn.finished", { thread: "t-1", status: "done" }, 6),
+    sync(h("e"), h("c"), 7),
+    reviewed(h("c"), 10),
+    ev("delivery.progress", { thread: "t-1", stage: "review", invalidated: true, held: true }, 12),
+    ev("delivery.progress", { thread: "t-1", stage: "review", invalidated: true, reason: "r" }, 15),
+    sync(h("c"), h("d"), 30),
+  ];
+  assert.deepEqual(detectStalls(unrelated, [coord, waiting], now), []);
+  // A reply turn that changes no code leaves the reviewed version waiting.
+  const replied = [
+    reviewed(h("a"), 0),
+    ev("turn.finished", { thread: "t-1", status: "done" }, 3),
+    sync(h("a"), h("b"), 5),
+    reviewed(h("b"), 10),
+    sync(h("b"), h("c"), 20),
+  ];
+  assert.equal(detectStalls(replied, [coord, waiting], now)[0]?.key, "withdrawn:t-1");
+  // A carried head no longer holds once a turn breaks the chain.
+  const carried = [
+    reviewed(h("a"), 0),
+    sync(h("a"), h("b"), 5, true),
+    ev("turn.finished", { thread: "t-1", status: "done" }, 6),
+    sync(h("b"), h("c"), 7),
+    reviewed(h("c"), 10),
+    sync(h("c"), h("d"), 20),
+  ];
+  assert.deepEqual(detectStalls(carried, [coord, waiting], now), []);
 });
 
 test("an answered card the thread still waits on is a sign after five minutes", () => {
