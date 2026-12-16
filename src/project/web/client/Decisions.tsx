@@ -259,7 +259,13 @@ function DecisionList({
 
 // Approvals the hub holds back until their checks are done. Only the ones that have sat still
 // for a while say why; the rest are a count, since nothing is asked of the person yet.
-function Preparation({ project, preparing }: { project: string; preparing?: Preparing[] }) {
+function Preparation({
+  project,
+  preparing,
+}: {
+  project: string;
+  preparing: Preparing[] | undefined;
+}) {
   if (!preparing?.length) return null;
   const stalled = preparing.filter((entry) => entry.stalled);
   return (
