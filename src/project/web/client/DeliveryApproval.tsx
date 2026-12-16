@@ -67,7 +67,9 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
       </div>
     );
   // The hub takes these in without a person, so one line says what happens and opens the thread.
-  const auto = !recheck && !delivery && owner.delivery?.auto;
+  // The client may already hold one the hub is about to take in (automaticDelivery); its wait
+  // still reads from the decision list.
+  const auto = !recheck && automation?.state !== "running" && owner.delivery?.auto;
   if (auto || (!recheck && (automation?.state === "waiting" || automation?.state === "running")))
     return (
       <div
@@ -96,7 +98,7 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
                   ? owner.delivery!.label
                   : "自動統合は有効・取り込み待ち"}
             </span>
-            {label && <ThreadProcessingBadge id={owner.thread} />}
+            {label && !auto && <ThreadProcessingBadge id={owner.thread} />}
           </span>
           {verify && (
             <Badge tone={verify === "passed" ? "green" : verify === "failed" ? "red" : "subtle"}>

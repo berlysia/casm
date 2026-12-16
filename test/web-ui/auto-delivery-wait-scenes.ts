@@ -131,9 +131,10 @@ async function shoot(page: Page, list: ThreadView[], width: number, after: boole
   }
   if (width > 600) {
     const quick = page.locator(".quick-list");
-    // 3: before, both automatic ones wait on the person; after, only the held one.
-    for (const t of [auto, long])
-      await expect(quick.getByText(t.title!)).toHaveCount(after ? 0 : 1);
+    // 3: before, the one waiting for its check waits on the person; after, only the held one.
+    // The client already counts the queued one as the hub's work, before and after.
+    await expect(quick.getByText(auto.title!)).toHaveCount(after ? 0 : 1);
+    await expect(quick.getByText(long.title!)).toHaveCount(0);
     await expect(quick.getByText(held.title!)).toBeVisible();
   } else {
     await expect(page.getByRole("tab", { name: /調整役/ })).toHaveAttribute(
@@ -149,7 +150,7 @@ async function shoot(page: Page, list: ThreadView[], width: number, after: boole
     await expect(listTab).toHaveAttribute("aria-selected", "true");
     await expect(page.locator(".pane-list")).toBeVisible();
     // 4: the list tab counts only what needs the person.
-    await expect(listTab.locator(".tab-badge")).toHaveText(after ? "1" : "3");
+    await expect(listTab.locator(".tab-badge")).toHaveText(after ? "1" : "2");
   }
   // 2: the list says what the automatic one waits for.
   const row = page.locator(".pane-list .thread-row", { hasText: auto.title! });
