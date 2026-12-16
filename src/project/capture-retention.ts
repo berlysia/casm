@@ -64,6 +64,11 @@ export function capturePlan(dir: string, project: string, events: Event[], now =
   }
   const questions = [...cardsOf(events).values()].filter(isOpen);
   const references = questions.map((card) => JSON.stringify(index.get(card.seq)));
+  // A worker's pending notices are kept separate from messages that wake it.
+  for (const view of views) {
+    for (const event of [...view.undelivered, ...(view.notices ?? [])])
+      if (event.kind === "message" && typeof event.text === "string") references.push(event.text);
+  }
   const retired = retiredShots(events);
   const puts = events.filter((e) => e.kind === "file.put");
   const captures = Map.groupBy(puts.toReversed(), (e) => e.thread);

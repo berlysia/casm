@@ -165,6 +165,40 @@ test("a card in another conversation protects a closed thread's image until answ
   assert.equal(read(named), null);
 });
 
+for (const recipient of ["coord", "worker", "notice"]) {
+  test("an undelivered message protects only the named capture until delivery: " + recipient, (t) => {
+    const { add, events, plan, read, run, enable, shot } = fixture(t);
+    enable();
+    const named = shot();
+    const other = shot();
+    const latest = shot();
+    const seqs = deriveThread(events(), "coord", () => null).undelivered.map((e) => e.seq);
+    add({ kind: "delivered", origin: "hub", thread: "coord", seqs });
+    assert.deepEqual(plan(), [other, named]);
+
+    const target = recipient === "coord" ? "coord" : "t-22222222";
+    if (target !== "coord")
+      add({ kind: "thread.created", origin: "human", thread: target, title: "確認" });
+    const message = add({
+      kind: "message",
+      thread: target,
+      text: "この画像を確認してください。「" + named + "」",
+      ...(recipient === "coord"
+        ? { origin: "human" as const }
+        : { origin: "agent" as const, from: "coord", notice: recipient === "notice" }),
+    });
+    assert.deepEqual(plan(), [other]);
+    run();
+    assert.deepEqual(read(named), png);
+    assert.equal(read(other), null);
+    add({ kind: "delivered", origin: "hub", thread: target, seqs: [message.seq] });
+    assert.deepEqual(plan(), [named]);
+    run();
+    assert.equal(read(named), null);
+    assert.deepEqual(read(latest), png);
+  });
+}
+
 test("a capture after closure never enters the closed thread's cleanup", (t) => {
   const { add, read, run, enable, shot } = fixture(t);
   enable();
