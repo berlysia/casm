@@ -14,7 +14,7 @@ import { isUtf8 } from "node:buffer";
 import { mkdtempSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { atomicWrite, ensurePrivateSubdir, failure, type SessionRecord } from "../state.ts";
-import { filesOf, rasterMime, shelfBytes } from "./files.ts";
+import { filesOf, rasterMime, retiredShots, shelfBytes } from "./files.ts";
 import { handoffs } from "./handoff-links.ts";
 import { pendingProposals } from "./memory.ts";
 import { coordinatorRejection } from "./thread-state.ts";
@@ -637,7 +637,10 @@ export function eventBody(
       lines.push(
         "[casm hub] 同じコミットのやり直しは使い切った。出力の要点を添えて thread.send で担当に直しを頼む。",
       );
-    if (typeof event.screenshot === "string") lines.push("棚の画像: " + event.screenshot);
+    if (typeof event.screenshot === "string") {
+      const retired = retiredShots(all).get(event.screenshot);
+      lines.push(retired ? "撮影画像は片付け済み（版 " + retired.commit + "）" : "棚の画像: " + event.screenshot);
+    }
     if (event.ok !== true && typeof event.tail === "string" && event.tail !== "")
       lines.push(quote(`出力の末尾:\n${clip(event.tail.slice(-1500), 1500)}`));
     // The output is the thread's code running, so it is data like the thread's own words.

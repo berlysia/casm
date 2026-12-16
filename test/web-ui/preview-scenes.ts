@@ -38,7 +38,7 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
         "/api/system": { staticHash, web: service, hub: service },
         "/api/models": { agents: [] },
         [base + "/diagnostics"]: null,
-        [base + "/files"]: { files: [] },
+        [base + "/files"]: { files: [], retired: { [id + "/verify-8.png"]: "c42ef538ba".repeat(4) } },
         [base + "/memory"]: { topics: [] },
         [base + "/decisions/summary"]: { counts: { total: 0, ask: 0, stop: 0, delivery: 0 }, cursor: 0 },
         [base + "/inbox"]: {
@@ -79,6 +79,16 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
       await expect(pane.getByText(/12px はみ出しています/)).toBeInViewport();
       await expect(pane.getByText(/画面の検査に通り、撮影しました/)).toBeInViewport();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      events.push(
+        event(9, "file.put", { ...host, started: 8, path: id + "/verify-8.png" }),
+        event(11, "capture.retired", { ...host, put: 9, path: id + "/verify-8.png" }),
+      );
+      await page.reload();
+      const removed = pane.getByText("消しました。この版から撮り直せます").first();
+      await expect(removed).toContainText("c42ef538ba");
+      await removed.scrollIntoViewIfNeeded();
+      await expect(removed).toBeInViewport();
+      await photo.evaluate((img: HTMLImageElement) => img.decode());
       pictures.push((await page.screenshot({ animations: "disabled" })).toString("base64"));
     } finally {
       await page.close();

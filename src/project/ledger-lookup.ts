@@ -127,6 +127,8 @@ export function entryText(event: Event): string | null {
       ]
         .filter(Boolean)
         .join("　");
+    case "capture.retired":
+      return thread + " の撮影画像を片付け済み: " + one(event.path) + "（版 " + one(event.commit) + "）";
     case "file.put":
       return `${thread} が棚に置いた: ${one(event.path)}（中身は渡さない）`;
     default:

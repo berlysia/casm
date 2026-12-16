@@ -1,5 +1,5 @@
 import { MessageAttachments } from "./Attachments.tsx";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearch } from "@tanstack/react-router";
 import {
   ArrowUpRight,
@@ -37,6 +37,7 @@ import {
   historyPageSize,
   loadOlder,
   projectKey,
+  shelfQuery,
   answerCard,
   answeredText,
   threadQuery,
@@ -69,7 +70,7 @@ import {
   PendingContent,
   StateBadge,
 } from "./ui/index.tsx";
-import { useLibrary } from "./Library.tsx";
+import { RetiredShot, useLibrary } from "./Library.tsx";
 import { useThreadOperation, useWorkspace } from "./workspace-context.ts";
 
 export function DetailToggle({
@@ -102,6 +103,9 @@ function Time({ at }: { at: string | null }) {
 
 function OpenShelfFile({ path }: { path: string }) {
   const { open } = useLibrary();
+  const { project } = useWorkspace();
+  const retired = useQuery(shelfQuery(project)).data?.retired?.[path];
+  if (retired) return <RetiredShot commit={retired} />;
   return (
     <AsyncButton variant="secondary" size="xs" onClick={() => open("shelf", path)}>
       <FolderOpen className="size-3" aria-hidden="true" />

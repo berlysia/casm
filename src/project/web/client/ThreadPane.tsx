@@ -287,7 +287,8 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
     () => (section === "chat" ? threadTimeline(data, detailShown) : null),
     [data, detailShown, section],
   );
-  const shelfCount = useThreadShelf(data).length;
+  const shelf = useThreadShelf(data);
+  const shelfCount = shelf.files.length;
   const sections: { id: Section; glyph: LucideIcon; label: string }[] = [
     { id: "chat", glyph: MessagesSquare, label: "会話" },
     {
@@ -299,7 +300,7 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
           ? `差分 ${diffFiles(diff.files).length}`
           : "差分",
     },
-    ...(shelfCount || section === "shelf"
+    ...(shelfCount || shelf.retired.length || section === "shelf"
       ? [{ id: "shelf" as const, glyph: FolderOpen, label: `棚 ${shelfCount}` }]
       : []),
     { id: "close", glyph: GitMerge, label: view.state === "done" ? "結果" : "採否・終了" },

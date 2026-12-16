@@ -109,10 +109,20 @@ export function useLibraryCounts() {
   return { memory, shelf };
 }
 
+export function RetiredShot({ commit }: { commit: string }) {
+  return (
+    <span className="small wrap-anywhere">
+      消しました。この版から撮り直せます　<code title={commit}>{commit.slice(0, 10)}</code>
+    </span>
+  );
+}
+
 function Reader({ kind, item, back }: { kind: LibraryKind; item: string; back: () => void }) {
   const { project } = useWorkspace();
   const { open } = useLibrary();
   const image = kind === "shelf" && IMAGE.test(item);
+  const shelf = useQuery({ ...shelfQuery(project), enabled: image });
+  const retired = image && shelf.data?.retired?.[item];
   const content = useQuery({
     ...libraryContent(project, kind, item),
     enabled: !image,
@@ -126,7 +136,7 @@ function Reader({ kind, item, back }: { kind: LibraryKind; item: string; back: (
           <span>一覧へ</span>
         </Button>
         <h3 className="library-reader-title">{name}</h3>
-        {kind === "shelf" && (image || content.data?.binary) && (
+        {kind === "shelf" && !retired && (image || content.data?.binary) && (
           <a
             className="library-raw small"
             href={shelfUrl(project, item)}
@@ -139,7 +149,7 @@ function Reader({ kind, item, back }: { kind: LibraryKind; item: string; back: (
         )}
       </div>
       <div className="library-reader-body">
-        {image ? (
+        {retired ? <RetiredShot commit={retired} /> : image ? (
           <a href={shelfUrl(project, item)} target="_blank" rel="noopener noreferrer">
             <img className="library-image" src={shelfUrl(project, item)} alt={name} />
           </a>

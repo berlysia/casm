@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { devNull } from "node:os";
 import { join } from "node:path";
-import { filesOf, readShelfFile, shelfRoot } from "./files.ts";
+import { filesOf, readShelfFile, retiredShots, shelfRoot } from "./files.ts";
 import type { DeliveryPlan, Event } from "./types.ts";
 import { failure } from "../state.ts";
 import { git, repoGit } from "./git.ts";
@@ -93,9 +93,11 @@ export function missingUiImage(
       !/(?:^|\/)(?:__tests__|tests?)(?:\/|$)|\.(?:spec|test)\.[^/]+$/i.test(p) &&
       /(?:^|\/)(?:client|static)\/|\.(?:[jt]sx|css|scss|html?|vue|svelte)$/i.test(p),
   );
+  const retired = retiredShots(events);
   return (
     changesUi &&
-    !filesOf(events, thread).some((path) => {
+    !filesOf(events, thread, true).some((path) => {
+      if (retired.has(path)) return true;
       if (!/\.(png|jpe?g|gif|webp)$/i.test(path)) return false;
       const file = readShelfFile(dir, project, path);
       if (!file?.bytes) return false;

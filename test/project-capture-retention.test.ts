@@ -1,0 +1,168 @@
+import assert from "node:assert/strict";
+import { copyFileSync, mkdtempSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { deriveThread } from "../src/project/derive.ts";
+import { unprepared } from "../src/project/decision-ready.ts";
+import { missingUiImage } from "../src/project/adopt.ts";
+import { capturePlan, cleanCaptures } from "../src/project/capture-retention.ts";
+import {
+  filesOf, putPreview, putVerifyScreenshot, retiredShots, reviewImages, shelfBytes, shelfRoot,
+  snapshotAttachments,
+} from "../src/project/files.ts";
+import { append, initProject, readConfig, readEvents, type NewEvent } from "../src/project/store.ts";
+import { verifyKey, verifyOf } from "../src/project/verify.ts";
+
+const project = "demo";
+const thread = "t-11111111";
+const commit = "a".repeat(40);
+const verify = { command: ["check"], screenshot: true };
+const png = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aAfgAAAAASUVORK5CYII=",
+  "base64",
+);
+const day = 86_400_000;
+
+function fixture(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), "casm-capture-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, "state");
+  const repo = join(root, "repo");
+  mkdirSync(repo);
+  initProject(dir, { name: project, repo });
+  const add = (e: NewEvent) => append(dir, project, e);
+  const events = () => readEvents(dir, project);
+  const read = (path: string) => shelfBytes(dir, project, path);
+  const plan = (now?: number) => capturePlan(dir, project, events(), now).map((e) => e.path);
+  const run = (now?: number) => cleanCaptures(dir, project, now);
+  const enable = (enabled = true) =>
+    add({ kind: "capture.retention", origin: "human", assurance: "tty", enabled });
+  add({ kind: "thread.created", thread, title: "画面", origin: "human" });
+  function shot(preview = false) {
+    const start = add(preview
+      ? { kind: "preview.started", thread, origin: "hub", commit, request: 1 }
+      : { kind: "verify.started", thread: "coord", origin: "hub", commit, about: thread, commandKey: verifyKey(verify) });
+    const put = add((preview ? putPreview : putVerifyScreenshot)(dir, project, start, png));
+    add(preview
+      ? { kind: "preview.finished", thread, origin: "hub", commit, request: 1, ok: true, reason: put.path }
+      : { kind: "verify.finished", thread: "coord", origin: "hub", about: thread, started: start.seq,
+          ok: true, exitCode: 0, screenshot: put.path });
+    return String(put.path);
+  }
+  return { dir, add, events, read, plan, run, enable, shot };
+}
+
+test("opt in, keep the newest across both kinds, retain proof and immutable attachments", (t) => {
+  const { dir, events, read, plan, run, enable, shot } = fixture(t);
+  const old = shot();
+  const [copy] = snapshotAttachments(dir, project, [old], "shelf");
+  const latest = shot(true);
+  const missing = () => missingUiImage(dir, project, thread, events(), ["src/client/x.tsx"]);
+  const readiness = () => {
+    const view = deriveThread(events(), thread, () => null);
+    view.delivery = { stage: "review", label: "", owner: "", next: "", reason: null, head: commit };
+    return unprepared(events(), view, { ...readConfig(dir, project), verify });
+  };
+  const check = verifyOf(events(), thread);
+  assert.equal(readiness(), null);
+  assert.equal(missing(), false);
+  assert.deepEqual(plan(), [old]);
+  run();
+  assert.deepEqual(read(old), png);
+  enable();
+  run();
+  assert.equal(read(old), null);
+  assert.deepEqual(read(latest), png);
+  assert.deepEqual(read(copy!.id), png);
+  assert.equal(missing(), false);
+  assert.deepEqual(verifyOf(events(), thread), check);
+  assert.equal(readiness(), null);
+  assert.deepEqual(filesOf(events(), thread), []);
+  assert.deepEqual(reviewImages(events(), new Map([[thread, false]]), 5).images, []);
+  assert.equal(retiredShots(events()).get(old)?.commit, commit);
+  run();
+  assert.equal(events().filter((e) => e.kind === "capture.retired").length, 1);
+  enable(false);
+  shot();
+  run();
+  assert.deepEqual(read(latest), png);
+});
+
+for (const adopted of [true, false]) {
+  test("closed, adopted=" + adopted + ": exact 3 and 30 day boundaries", (t) => {
+    const { add, read, plan, run, enable, shot } = fixture(t);
+    enable();
+    const old = shot(true);
+    const latest = shot();
+    const close = add({ kind: "thread.closed", origin: "hub", thread,
+      ...(adopted ? { verdict: "adopted", merged: { commit } } : { verdict: "discarded" }) });
+    const at = Date.parse(close.at);
+    assert.deepEqual(plan(at + 3 * day - 1), []);
+    run(at + 3 * day);
+    assert.equal(read(old), null);
+    assert.deepEqual(read(latest), adopted ? null : png);
+    assert.deepEqual(plan(at + 30 * day - 1), []);
+    run(at + 30 * day);
+    assert.equal(read(latest), null);
+  });
+}
+
+test("open card, answer and pending delivery", (t) => {
+  const { add, plan, shot } = fixture(t);
+  const first = shot();
+  shot();
+  const card = add({ kind: "ask", origin: "agent", thread, question: first, options: [] });
+  assert.deepEqual(plan(), []);
+  add({ kind: "card.answered", origin: "human", thread, card: "c-" + card.seq, option: 0 });
+  assert.deepEqual(plan(), [first]);
+  add({ kind: "delivery.progress", origin: "hub", thread, stage: "conflict" });
+  assert.deepEqual(plan(), []);
+});
+
+test("leave unknown, changed, duplicate, agent and symlink entries alone", (t) => {
+  const { dir, add, plan, shot, run, enable, read } = fixture(t);
+  enable();
+  const changed = shot();
+  const duplicate = shot();
+  const shelf = shelfRoot(dir, project);
+  writeFileSync(join(shelf, changed), Buffer.alloc(png.length));
+  add({ kind: "file.put", thread, origin: "agent", path: duplicate });
+  const agent = thread + "/verify-900.png";
+  copyFileSync(join(shelf, duplicate), join(shelf, agent));
+  add({ kind: "file.put", thread, origin: "agent", path: agent });
+  const unknown = thread + "/verify-901.png";
+  copyFileSync(join(shelf, duplicate), join(shelf, unknown));
+  const link = shot();
+  const original = join(shelf, link + ".saved");
+  renameSync(join(shelf, link), original);
+  symlinkSync(original, join(shelf, link));
+  shot();
+  assert.deepEqual(plan(), []);
+  run();
+  for (const path of [duplicate, agent, unknown]) assert.deepEqual(read(path), png);
+  assert.deepEqual(read(changed), Buffer.alloc(png.length));
+  assert.throws(() => read(link));
+});
+
+test("unrecorded loss is not retirement, and a preview alone is not delivery evidence", (t) => {
+  const { dir, events, shot, run, enable } = fixture(t);
+  const path = shot();
+  writeFileSync(join(shelfRoot(dir, project), path), "invalid");
+  shot(true);
+  enable();
+  run();
+  assert.equal(retiredShots(events()).size, 0);
+  assert.equal(missingUiImage(dir, project, thread, events(), ["client/app.tsx"]), true);
+});
+
+test("a card elsewhere protects the named picture, and an ambiguous closure preserves all", (t) => {
+  const { add, plan, shot } = fixture(t);
+  const named = shot();
+  const other = shot();
+  shot();
+  add({ kind: "ask", thread: "coord", origin: "agent", question: named, options: [] });
+  assert.deepEqual(plan(), [other]);
+  const close = add({ kind: "thread.closed", origin: "hub", thread, verdict: "adopted" });
+  assert.deepEqual(plan(Date.parse(close.at) + 31 * day), []);
+});

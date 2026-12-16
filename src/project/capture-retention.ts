@@ -1,0 +1,119 @@
+import { createHash } from "node:crypto";
+import { isMissing, readRecord } from "../state.ts";
+import { cardsOf, decisionsOf, deriveAll, isOpen } from "./derive.ts";
+import { checkedCapture, retiredShots, shelfPathOf } from "./files.ts";
+import { appendEvents, policyOf, readConfig, readEvents, type Event } from "./store.ts";
+
+const DAY = 86_400_000;
+const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+
+export function retentionEnabled(events: Event[]) {
+  const setting = events.findLast((e) => e.kind === "capture.retention");
+  return setting?.origin === "human" && setting.assurance === "tty" && setting.enabled === true;
+}
+
+function capture(put: Event, index: Map<number, Event>) {
+  const preview = put.preview !== undefined;
+  const id = preview ? put.preview : put.started;
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1 || id >= put.seq ||
+      put.origin !== "hub" || !put.thread || !/^t-[a-f0-9]{8}$/.test(put.thread) ||
+      typeof put.commit !== "string" || !COMMIT.test(put.commit) ||
+      put.path !== `${put.thread}/${preview ? "preview" : "verify"}-${id}.png`) return false;
+  const start = index.get(id);
+  const end = index.get(put.seq + 1);
+  if (start?.origin !== "hub" || start.commit !== put.commit || end?.origin !== "hub" ||
+      end.ok !== true) return false;
+  return preview
+    ? put.started === undefined && start.kind === "preview.started" && start.thread === put.thread &&
+      end.kind === "preview.finished" && end.thread === put.thread && end.request === start.request &&
+      end.commit === put.commit && end.reason === put.path
+    : start.kind === "verify.started" && start.about === put.thread &&
+      end.kind === "verify.finished" && end.about === put.thread && end.started === id &&
+      end.screenshot === put.path;
+}
+
+// Read session records without refreshRecord: even the estimate must be read-only.
+export function capturePlan(dir: string, project: string, events: Event[], now = Date.now()) {
+  const index = new Map(events.map((e) => [e.seq, e]));
+  if (index.size !== events.length || events.some((e) => e.v !== 1)) return [];
+  const views = deriveAll(events, (id) => {
+    try {
+      return readRecord(dir, id);
+    } catch (error) {
+      if (isMissing(error as NodeJS.ErrnoException)) return null;
+      throw error;
+    }
+  });
+  const policy = policyOf(readConfig(dir, project));
+  const pending = new Set(decisionsOf(events, views, policy).items
+    .filter((item) => item.kind === "delivery").map((item) => item.thread));
+  const questions = [...cardsOf(events).values()].filter(isOpen);
+  const references = questions.map((card) => JSON.stringify(index.get(card.seq)));
+  const retired = retiredShots(events);
+  const puts = events.filter((e) => e.kind === "file.put");
+  const captures = Map.groupBy(puts.toReversed(), (e) => e.thread);
+  const closures = Map.groupBy(events.filter((e) => e.kind === "thread.closed"), (e) => e.thread);
+  const byPath = Map.groupBy(puts, (e) => shelfPathOf(e).toLowerCase());
+  const result: Event[] = [];
+  for (const { thread } of views) {
+    const closes = closures.get(thread) ?? [];
+    const closed = closes[0];
+    if (closes.length > 1) continue;
+    const age = closed ? now - Date.parse(closed.at) : 0;
+    if (closed && !(age >= 3 * DAY)) continue;
+    const merged = closed?.merged as { commit?: string; into?: string } | undefined;
+    const branch = events.findLast((e) => e.thread === thread &&
+      (e.kind === "thread.created" || e.kind === "thread.base"))?.defaultBranch;
+    const adopted = closed?.verdict === "adopted" && closed.origin === "hub" &&
+      COMMIT.test(merged?.commit ?? "") &&
+      (typeof branch !== "string" || merged?.into === "refs/heads/" + branch);
+    if (closed && !adopted && (merged || (closed.verdict !== undefined &&
+        closed.verdict !== "discarded"))) continue;
+    const keepLatest = !closed || (!adopted && age < 30 * DAY);
+    let kept = false;
+    for (const put of captures.get(thread) ?? []) {
+      if (!capture(put, index)) continue;
+      const path = String(put.path);
+      if (retired.has(path) || byPath.get(path)?.length !== 1 || (closed && put.seq >= closed.seq))
+        continue;
+      const protectedShot = !closed && (questions.some((q) => q.thread === thread) ||
+          references.some((text) => text.includes(path) || text.includes(path.split("/")[1]!)) ||
+          (pending.has(thread) && put.preview === undefined));
+      try {
+        checkedCapture(dir, project, put);
+      } catch {
+        continue; // Missing, replaced or unsafe. It cannot stand in for the newest picture.
+      }
+      if (keepLatest && !kept) {
+        kept = true;
+        continue;
+      }
+      if (!protectedShot) result.push(put);
+    }
+  }
+  return result;
+}
+
+// Each unlink is the commit callback of its own fsynced receipt. A failed unlink rolls back
+// just that receipt. Stop on concurrent ledger changes (including a new card or opting out).
+export function cleanCaptures(dir: string, project: string, now = Date.now()) {
+  const events = readEvents(dir, project);
+  if (!retentionEnabled(events)) return;
+  let cursor = events.at(-1)!.seq;
+  for (const put of capturePlan(dir, project, events, now)) {
+    const written = appendEvents(dir, project, (latest) => {
+      if (latest.at(-1)?.seq !== cursor) return [];
+      const data = checkedCapture(dir, project, put);
+      // Preserve the exact blob proof used by contentMerged, including SHA-256 repositories.
+      const blob = (algorithm: string) => createHash(algorithm)
+        .update("blob " + data.length + "\0").update(data).digest("hex");
+      return [{
+        kind: "capture.retired", origin: "hub", thread: put.thread!, path: put.path,
+        put: put.seq, commit: put.commit, bytes: put.bytes, sha256: put.sha256,
+        blob: blob("sha1"), blob256: blob("sha256"),
+      }];
+    }, () => { checkedCapture(dir, project, put, true); });
+    if (!written.length) break;
+    cursor = written[0]!.seq;
+  }
+}

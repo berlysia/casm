@@ -160,6 +160,10 @@ export function AttachmentPreview({
   remove: (key: string) => void;
 }) {
   const { project } = useWorkspace();
+  const retired = useQuery({
+    ...shelfQuery(project),
+    enabled: files.some((file) => !!file.previewPath),
+  }).data?.retired;
   return (
     <>
       {!!files.length && (
@@ -169,7 +173,7 @@ export function AttachmentPreview({
               <span className="attachment-icon">
                 {file.thumbnail ? (
                   <LocalThumbnail pixels={file.thumbnail} />
-                ) : raster(file.mime) && file.previewPath ? (
+                ) : raster(file.mime) && file.previewPath && !retired?.[file.previewPath] ? (
                   <img src={shelfUrl(project, file.previewPath)} alt="" />
                 ) : file.source ? (
                   <Loader2 className="animate-spin" />
@@ -182,6 +186,7 @@ export function AttachmentPreview({
                 <small>
                   {file.bytes !== undefined && size(file.bytes)}
                   {file.source && " · アップロード中…"}
+                  {file.previewPath && retired?.[file.previewPath] && " · 棚の原本は片付け済み"}
                 </small>
                 {file.error && <small role="alert">{file.error}</small>}
               </span>

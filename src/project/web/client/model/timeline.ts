@@ -672,6 +672,8 @@ function threadEvent(
       return [
         divider(event, "画面を撮影できませんでした" + clip(reasonSuffix(event), 240), "failed"),
       ];
+    case "capture.retired":
+      return [logItem(event)];
     case "file.put":
       // The result already includes the image. Keep the shelf receipt in the detailed log.
       return [event.preview === undefined ? notice(event) : logItem(event)];
