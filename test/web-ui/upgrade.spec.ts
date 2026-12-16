@@ -3,8 +3,6 @@ import { origin, serveWorkspace, staticHash, shots } from "./shot-fixture.ts";
 
 test.use({
   baseURL: origin.replace("http:", "https:"),
-  browserName: "firefox",
-  launchOptions: process.env.FIREFOX_BIN ? { executablePath: process.env.FIREFOX_BIN } : {},
 });
 
 test("配信版の差を確認し、本人確認から再接続後まで更新を追跡する", async ({ page }) => {

@@ -322,6 +322,20 @@ function startVerify(
   });
 }
 
+// Use the same host slot and interrupted-child recovery as delivery checks.
+// Only the publication decision should notify the coordinator.
+export function startReleaseVerify(
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  project: string,
+  about: string,
+  verify: VerifyConfig,
+  repo: string,
+  commit: string,
+) {
+  startVerify(dir, env, project, about, verify, repo, commit, { holdForReview: true });
+}
+
 export function needsVerifyApproval(view: ThreadView, config: ProjectConfig, events: Event[]) {
   return view.directTainted || (view.tainted && !autoAuthorized(config, events));
 }
@@ -606,7 +620,7 @@ export async function runVerify(dir: string, project: string, thread: string): P
   if (started === undefined) return;
   let checkout: string | undefined;
   try {
-    if (started.approval !== undefined) {
+    if (started.approval !== undefined || releaseCheck(started)) {
       checkout = mkdtempSync(join(dir, "verify-"));
       git(process.cwd(), ["clone", "--shared", "--no-checkout", "--", process.cwd(), checkout]);
       git(checkout, ["checkout", "--detach", String(started.commit)]);
@@ -621,8 +635,16 @@ export async function runVerify(dir: string, project: string, thread: string): P
   }
 }
 
+function releaseCheck(started: Event) {
+  return String(started.about).startsWith("release:");
+}
+
+function commandFor(config: ProjectConfig, started: Event) {
+  return releaseCheck(started) ? (config.release?.verify ?? null) : verifyConfig(config);
+}
+
 async function checkCommit(dir: string, project: string, started: Event, cwd: string) {
-  const verify = verifyConfig(readConfig(dir, project));
+  const verify = commandFor(readConfig(dir, project), started);
   const before = headOf(cwd);
   if (verify === null || started.commandKey !== verifyKey(verify) || before !== started.commit) {
     const moved = verify !== null && started.commandKey === verifyKey(verify);
@@ -644,7 +666,7 @@ async function checkCommit(dir: string, project: string, started: Event, cwd: st
   const passed = result.exitCode === 0 && !result.reason && !moved;
   appendEvents(dir, project, (events) => {
     if (events.some((e) => e.kind === "verify.finished" && e.started === started.seq)) return [];
-    const current = verifyConfig(readConfig(dir, project));
+    const current = commandFor(readConfig(dir, project), started);
     let reason = moved
       ? movedReason(started.commit, after) + (result.reason ? `\n${result.reason}` : "")
       : result.reason;
