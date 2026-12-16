@@ -2,7 +2,13 @@ import { useState, type FormEvent } from "react";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { CoordinatorSetting, ModelsResponse } from "../types.ts";
 import { actionError, api, projectKey, sign } from "./data.ts";
-import { coordinatorLabel, modelLabel, modelParts, sameSetting } from "./model/models.ts";
+import {
+  coordinatorLabel,
+  effortText,
+  modelLabel,
+  modelParts,
+  sameSetting,
+} from "./model/models.ts";
 import { projectBase } from "./model/routes.ts";
 import { useStatus } from "./Shell.tsx";
 import { useWorkspace } from "./workspace-context.ts";
@@ -17,16 +23,18 @@ export const modelsQuery = queryOptions({
   staleTime: 10 * 60 * 1000,
 });
 
-// "agy · gemini-4-neon-high" for a session; the CLI's default is named when casm passed none.
+// "agy · gemini-4-neon-high" for a session; when casm passed no model, the one the session ran
+// (ranModel) or the CLI's default is named.
 export function AgentModel({
   agent,
   model,
   effort,
+  ranModel = null,
   className = "badge badge-subtle",
-}: CoordinatorSetting & { className?: string }) {
+}: CoordinatorSetting & { ranModel?: string | null; className?: string }) {
   const { data } = useQuery(modelsQuery);
   if (!agent) return null;
-  const label = modelLabel({ agent, model, effort }, data);
+  const label = modelLabel({ agent, model, effort }, data, ranModel);
   return (
     <span className={className} title={label}>
       {label}
@@ -38,9 +46,12 @@ export function AgentModel({
 // keeps its model; the hub hands the ledger digest to a session on the new one at its next wake.
 export function CoordinatorModel({
   running,
+  ranModel = null,
   configured,
 }: {
   running: CoordinatorSetting | null;
+  // The model the running session reported; null before its first turn ends.
+  ranModel?: string | null;
   configured: CoordinatorSetting;
 }) {
   const { project, archived, signing, setSigning, passkey } = useWorkspace();
@@ -52,10 +63,17 @@ export function CoordinatorModel({
   const [effort, setEffort] = useState(configured.effort ?? "");
   const [saving, setSaving] = useState(false);
   const pending = running !== null && !sameSetting(running, configured);
-  const current = modelParts(running ?? configured, data);
+  const current = modelParts(running ?? configured, data, running === null ? null : ranModel);
   const dirty = !sameSetting({ agent, model: model || null, effort: effort || null }, configured);
   const options = data?.agents.find((a) => a.agent === agent);
-  const fallback = options?.default.model;
+  const fallback = options?.default.model
+    ? [
+        options.models.find((m) => m.id === options.default.model)?.label ?? options.default.model,
+        options.default.effort,
+      ]
+        .filter(Boolean)
+        .join("・")
+    : null;
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (archived || signing || saving || passkey.current) return;
@@ -93,7 +111,9 @@ export function CoordinatorModel({
       <summary title="調整役のエージェント・モデル・effort を切り替える">
         <span className="badge min-h-8 flex-wrap bg-[var(--accent-bg)] text-[var(--accent-fg)]">
           <span className="wrap-anywhere">{current.name}</span>
-          <span className="ml-1 border-l pl-2">effort {current.effort ?? "既定"}</span>
+          {!current.folded && (
+            <span className="ml-1 border-l pl-2">effort {effortText(current)}</span>
+          )}
         </span>
         {pending && (
           <span className="badge badge-subtle coord-model-next wrap-anywhere">

@@ -54,7 +54,7 @@ try {
           notify: { ntfy: null },
           repos: [box.repo],
         },
-        { env: box.env, listModels: async () => [] },
+        { env: box.env, listModels: async () => ({ models: [] }) },
       ),
     );
     await page.route("**/api/**", async (route) => {

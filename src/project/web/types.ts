@@ -43,11 +43,12 @@ export type InboxResponse = InboxJson & {
   coordinator: CoordinatorSetting;
 };
 // GET /api/models: per agent, the CLI's model list, the efforts casm accepts, and what the CLI
-// runs when casm passes no model or effort (null when no setting names it).
+// runs when casm passes no model or effort (null when neither the CLI nor a setting names it).
+// A model's effort is what the CLI runs it with when casm passes none, when the CLI says (codex).
 export type ModelsResponse = {
   agents: {
     agent: string;
-    models: { id: string; label: string }[];
+    models: { id: string; label: string; effort?: string }[];
     efforts: string[];
     default: { model: string | null; effort: string | null };
   }[];
