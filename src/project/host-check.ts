@@ -81,9 +81,12 @@ export function hostCheckGate(
   return null;
 }
 
-export function hostCheckStarted(key: string) {
+// A deferred review no longer competes for the slot. Its ledger keeps the original wait time.
+export function withdrawHostCheck(key: string) {
   waiters.delete(key);
 }
+
+export const hostCheckStarted = withdrawHostCheck;
 
 // For tests: forget the in-memory queue between cases.
 export function resetHostCheckQueue() {
