@@ -209,7 +209,10 @@ function DecisionList({
                       <Badge tone="amber">確認待ち</Badge>
                     )}
                   </span>
-                  <span className="decision-question">
+                  <span
+                    className="decision-question"
+                    data-spawn-limit={item.kind === "ask" && item.card.spawnRequests ? "" : undefined}
+                  >
                     {item.kind === "delivery" && item.recheck
                       ? "調整役の確認が終わるまで承認できません"
                       : busy

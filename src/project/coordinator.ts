@@ -12,10 +12,8 @@ import { answerLines, clip, mergedLine, quote, unansweredLine } from "./body.ts"
 import type { Rendered } from "./body.ts";
 import { queueIndex } from "./queue-state.ts";
 import {
-  isThreadRequest,
   deliveryGate,
   cardsOf,
-  isPersonMessage,
   deriveAll,
   deriveThread,
   relaysOf,
@@ -36,6 +34,7 @@ import {
 import type { Event } from "./store.ts";
 import type { ProjectConfig } from "./store.ts";
 import { memoryHead } from "./memory.ts";
+import { askAtLimit, individualGate, spawnLimitReached } from "./spawn-limit.ts";
 import { route } from "./route.ts";
 import { handoffSummary } from "./handoff.ts";
 import { projectDiagnostics, unhandledRequests } from "./diagnostics.ts";
@@ -434,16 +433,9 @@ export async function processRequests(
 ): Promise<number> {
   let opened = 0;
   const events = visible(readEvents(dir, project));
-  const handled = new Set<number>();
-  for (const event of events) {
-    if (event.kind === "thread.created" && typeof event.requestSeq === "number")
-      handled.add(event.requestSeq);
-    if (event.kind === "thread.refused" && typeof event.about === "number")
-      handled.add(event.about);
-  }
-  const cards = cardsOf(events);
-  for (const request of events.filter(isThreadRequest)) {
-    if ((only !== undefined && only !== request.seq) || handled.has(request.seq)) continue;
+  let limited = false;
+  for (const { request, card } of unhandledRequests(events)) {
+    if (only !== undefined && only !== request.seq) continue;
     const key = "request:" + request.seq;
 
     let agent = String(request.agent);
@@ -494,58 +486,41 @@ export async function processRequests(
     }
     const history = readEvents(dir, project);
     const policy = policyOf(requireActiveProject(dir, project));
-    const lastPerson = history.findLast(isPersonMessage)?.seq ?? 0;
-    const launches = history.filter(
-      (e) =>
-        e.kind === "thread.created" &&
-        e.requestSeq !== undefined &&
-        e.spawnApproval === undefined &&
-        e.seq > lastPerson,
-    ).length;
-    const outsideToCloud =
-      agent === "claude-cloud" && (request.tainted === true || request.externalContext === true);
-    const reason =
-      policy.spawnPolicy === "manual"
-        ? "起票方針が手動です"
-        : launches >= policy.autonomousSpawnLimit
-          ? "連続自律起票の上限に達しました"
-          : outsideToCloud
-            ? "外部を参照した依頼を cloud に送信します"
-            : policy.spawnPolicy === "gate-tainted" && request.tainted === true
-              ? "外部の資料を含む依頼です"
-              : null;
-    const card = [...cards.values()].find((c) => c.about === request.seq && c.origin === "hub");
-    if (reason || card) {
-      if (card === undefined) {
-        appendEvents(dir, project, (latest) =>
-          latest.some((e) => e.kind === "ask" && e.about === request.seq)
-            ? []
-            : [
-                {
-                  kind: "ask",
-                  origin: "hub",
-                  thread: COORD,
-                  about: request.seq,
-                  question: gateQuestion(reason!, agent, request),
-                  options: [
-                    { label: "立てる", consequence: "依頼文のとおりにスレッドを立てる" },
-                    { label: "立てない", consequence: "依頼を断り、調整役に伝える" },
-                  ],
-                  recommended: null,
-                  // Only sending outside content to the cloud cannot be taken back; a thread can
-                  // be closed.
-                  irreversible: outsideToCloud,
-                  tainted: false,
-                },
-              ],
-        );
-        continue;
-      }
-      if (card.answered === null) continue;
-      if (card.answered.option !== 1) {
-        refuse(dir, project, request.seq, "declined");
-        continue;
-      }
+    const { cloud: outsideToCloud, reason } = individualGate(policy, agent, request);
+    if (card?.answered === null) continue;
+    if (card && card.answered?.option !== 1) {
+      refuse(dir, project, request.seq, "declined");
+      continue;
+    }
+    // A policy change can add an individual gate while a batch waits for approval.
+    if (reason && (!card || card.spawnRequests)) {
+      appendEvents(dir, project, (latest) =>
+        latest.some((e) => e.kind === "ask" && e.about === request.seq && !e.spawnRequests)
+          ? []
+          : [
+              {
+                kind: "ask",
+                origin: "hub",
+                thread: COORD,
+                about: request.seq,
+                question: gateQuestion(reason, agent, request),
+                options: [
+                  { label: "立てる", consequence: "依頼文のとおりにスレッドを立てる" },
+                  { label: "立てない", consequence: "依頼を断り、調整役に伝える" },
+                ],
+                recommended: null,
+                // Only sending outside content to the cloud cannot be taken back; a thread can
+                // be closed.
+                irreversible: outsideToCloud,
+                tainted: false,
+              },
+            ],
+      );
+      continue;
+    }
+    if (!card && spawnLimitReached(history, policy.autonomousSpawnLimit)) {
+      limited = true;
+      continue;
     }
     if (ssh?.blocked(key) || !canStart(request)) continue;
     try {
@@ -589,6 +564,7 @@ export async function processRequests(
         refuse(dir, project, request.seq, errorMessage(error as Error).slice(0, 300));
     }
   }
+  if (limited) askAtLimit(dir, project);
   return opened;
 }
 // The thread whose work a request moves: the source of a reroute or the one handed off.
