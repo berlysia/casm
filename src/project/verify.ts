@@ -3,7 +3,17 @@
 // The command comes from project.json (the person's file); it runs in the thread's worktree on
 // the host, outside the worker sandbox, so direct external reads require approval.
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { destinationOf, worktreeCandidate } from "./delivery-order.ts";
@@ -15,7 +25,7 @@ import {
   withdrawHostCheck,
   withHostCheckLock,
 } from "./host-check.ts";
-import { FILE_BYTES, putVerifyScreenshot, rasterMime } from "./files.ts";
+import { FILE_BYTES, putVerifyScene, putVerifyScreenshot, rasterMime } from "./files.ts";
 import {
   FAILED_TESTS_MAX,
   failedTestsOf,
@@ -729,7 +739,18 @@ async function checkCommit(dir: string, project: string, started: Event, cwd: st
     ]);
     return;
   }
-  const result = await runVerifyCommand(verify, cwd);
+  // Review and approved checks may leave one picture per scene beside the sheet; a release
+  // check takes no picture, and a preview never passes this directory.
+  const scenes =
+    verify.screenshot && !releaseCheck(started)
+      ? mkdtempSync(join(tmpdir(), "casm-verify-scenes-"))
+      : undefined;
+  let result;
+  try {
+    result = await runVerifyCommand(verify, cwd, undefined, { scenes });
+  } finally {
+    if (scenes) rmSync(scenes, { recursive: true, force: true });
+  }
   const after = headOf(cwd);
   const moved = after !== started.commit;
   const passed = result.exitCode === 0 && !result.reason && !moved;
@@ -742,8 +763,12 @@ async function checkCommit(dir: string, project: string, started: Event, cwd: st
     const additions: NewEvent[] = [];
     if (passed && (!current || verifyKey(current) !== started.commandKey))
       reason = "verify の設定が変わりました";
-    else if (passed && result.image)
+    else if (passed && result.image) {
+      // The sheet's receipt stays right before verify.finished, as capture retention expects.
+      for (const { scene, data } of result.scenes)
+        additions.push(putVerifyScene(dir, project, started, scene, data));
       additions.push(putVerifyScreenshot(dir, project, started, result.image));
+    }
     const finished = finishedEvent(started, {
       ok: passed && reason === null,
       exitCode: result.exitCode,
@@ -753,12 +778,87 @@ async function checkCommit(dir: string, project: string, started: Event, cwd: st
     });
     Object.assign(finished, testRecord(events, started, finished.ok, result));
     if (!additions.length) return [finished];
-    return [...additions, { ...finished, screenshot: additions[0]!.path }];
+    const sheet = additions.at(-1)!;
+    const scenePaths = additions.slice(0, -1).map((put) => put.path);
+    return [
+      ...additions,
+      { ...finished, screenshot: sheet.path, ...(scenePaths.length > 0 && { scenes: scenePaths }) },
+    ];
   });
 }
 
+// Pictures a --screenshot check may add beside the sheet on stdout, one per scene. The hub makes
+// an empty private directory outside the worktree and names it in CASM_VERIFY_SCENES (and the old
+// PEDUM_ name). The command writes <scene>.png there: scene is 1-40 of a-z, 0-9 and "-", starting
+// with a letter or digit. Each file is one whole PNG of at most FILE_BYTES; at most SCENE_MAX
+// files and SCENE_TOTAL_BYTES together. Anything else in the directory fails the check. A passed
+// check keeps them on the shelf as <thread>/verify-<seq>-<scene>.png, beside verify-<seq>.png.
+// Without the variable (a preview, a release check, or no --screenshot) the command writes none.
+export const SCENES_ENV = ["CASM_VERIFY_SCENES", "PEDUM_VERIFY_SCENES"] as const;
+export const SCENE_MAX = 4;
+export const SCENE_TOTAL_BYTES = 16 * 1024 * 1024;
+const SCENE_FILE = /^([a-z0-9][a-z0-9-]{0,39})\.png$/;
+
+export type ScenePicture = { scene: string; data: Buffer };
+
+// Read the directory without following links; the reason when it holds anything but pictures.
+export function readScenes(path: string): ScenePicture[] | string {
+  if (!lstatSync(path).isDirectory()) return "場面ごとの PNG の置き場がディレクトリではありません";
+  const names = readdirSync(path).toSorted();
+  if (names.length > SCENE_MAX)
+    return `場面ごとの PNG は ${SCENE_MAX} 枚までです（${names.length} 個のファイル）`;
+  const scenes: ScenePicture[] = [];
+  let total = 0;
+  for (const name of names) {
+    const scene = SCENE_FILE.exec(name)?.[1];
+    const label = JSON.stringify(name.slice(0, 60));
+    if (scene === undefined)
+      return `場面ごとの PNG の名前が使えません: ${label}（a-z、0-9、- の 40 字以内に .png）`;
+    let fd: number;
+    try {
+      fd = openSync(
+        join(path, name),
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
+    } catch {
+      return `場面ごとの PNG を読めません: ${label}`;
+    }
+    try {
+      const stat = fstatSync(fd);
+      if (!stat.isFile()) return `場面ごとの PNG が通常のファイルではありません: ${label}`;
+      total += stat.size;
+      if (stat.size > FILE_BYTES || total > SCENE_TOTAL_BYTES)
+        return `場面ごとの PNG が大きすぎます: ${label}（1 枚 8 MiB、合計 16 MiB まで）`;
+      const data = Buffer.alloc(stat.size);
+      let offset = 0;
+      while (offset < data.length) {
+        const count = readSync(fd, data, offset, data.length - offset, null);
+        if (!count) return `場面ごとの PNG が読み取り中に変わりました: ${label}`;
+        offset += count;
+      }
+      if (!singlePng(data)) return `場面ごとの PNG が 1 枚の PNG ではありません: ${label}`;
+      scenes.push({ scene, data });
+    } finally {
+      closeSync(fd);
+    }
+  }
+  return scenes;
+}
+
 // An aborted signal kills the whole process group; its reason becomes the result's reason.
-export async function runVerifyCommand(verify: VerifyConfig, cwd: string, signal?: AbortSignal) {
+// options.scenes is the directory for pictures per scene (see SCENES_ENV); only a --screenshot
+// check reads it, and the variable never leaks in from the hub's own environment.
+export async function runVerifyCommand(
+  verify: VerifyConfig,
+  cwd: string,
+  signal?: AbortSignal,
+  options: { scenes?: string | undefined } = {},
+) {
+  const env: NodeJS.ProcessEnv = { ...process.env, CI: process.env.CI ?? "1" };
+  const scenesDir = verify.screenshot ? options.scenes : undefined;
+  for (const key of SCENES_ENV)
+    if (scenesDir) env[key] = scenesDir;
+    else delete env[key];
   const timeoutMs = Math.min(Math.max(verify.timeoutSec ?? DEFAULT_TIMEOUT_SEC, 1), 7200) * 1000;
   const chunks: Buffer[] = [];
   let bytes = 0;
@@ -774,7 +874,7 @@ export async function runVerifyCommand(verify: VerifyConfig, cwd: string, signal
         detached: true,
         cwd,
         stdio: [devNull, "pipe", "pipe"],
-        env: { ...process.env, CI: process.env.CI ?? "1" },
+        env,
       });
       closeSync(devNull);
       const keep = (stream: "stdout" | "stderr") => {
@@ -820,12 +920,20 @@ export async function runVerifyCommand(verify: VerifyConfig, cwd: string, signal
     },
   );
   let image: Buffer | undefined;
-  if (verify.screenshot && result.exitCode === 0) {
+  let scenes: ScenePicture[] = [];
+  if (verify.screenshot && result.exitCode === 0 && result.reason === null) {
     if (bytes > FILE_BYTES) result.reason = "verify の PNG が 8 MiB を超えています";
     else {
       const data = Buffer.concat(chunks);
       if (singlePng(data)) image = data;
       else result.reason = "verify の標準出力に PNG が必要です";
+    }
+    if (image && scenesDir) {
+      const read = readScenes(scenesDir);
+      if (typeof read === "string") {
+        result.reason = read;
+        image = undefined;
+      } else scenes = read;
     }
   }
   const out = scans.stdout.result();
@@ -833,7 +941,7 @@ export async function runVerifyCommand(verify: VerifyConfig, cwd: string, signal
   const all = [...new Map([...out.tests, ...err.tests].map((t) => [testKey(t), t])).values()];
   const failedTests = all.slice(0, FAILED_TESTS_MAX);
   const failedTestsMore = out.more || err.more || all.length > FAILED_TESTS_MAX;
-  return { ...result, image, failedTests, failedTestsMore };
+  return { ...result, image, scenes, failedTests, failedTestsMore };
 }
 
 // Check framing without decompressing untrusted pixels. Reject extra stdout after IEND.

@@ -77,6 +77,7 @@ node test/web-ui/project-create.ts
 - 承認後の比較: 複製ディレクトリ内ではデフォルトブランチ名が作業ブランチ自身を指すため、hubが統合結果検査では取り込み先コミットを `CASM_VERIFY_BASE` で、承認後検査全般では元リポジトリを `CASM_VERIFY_REFS` で渡します。
 - 追加方法: `sceneSheet(browser)`（PlaywrightのBrowserを受け取りPNGのBufferを返す、試験データ専用）を公開する `*-scenes.ts` を足します。
 - 並行するブランチの衝突を避けるため `verify-shot.ts` 自体は全ブランチで同一に保ちます。
+- 場面ごとの画像: 並べた1枚とは別に場面ごとの画像を残す場合は、hubが `CASM_VERIFY_SCENES` で渡すディレクトリに `<場面名>.png` を書きます。名前の規則、上限、保存先は [場面ごとの画像を受け渡す](project.md#場面ごとの画像を受け渡す) を参照してください。
 
 ## ホストへの影響
 
