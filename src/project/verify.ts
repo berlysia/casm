@@ -852,7 +852,7 @@ export async function runVerifyCommand(
   verify: VerifyConfig,
   cwd: string,
   signal?: AbortSignal,
-  options: { scenes?: string } = {},
+  options: { scenes?: string | undefined } = {},
 ) {
   const env: NodeJS.ProcessEnv = { ...process.env, CI: process.env.CI ?? "1" };
   const scenesDir = verify.screenshot ? options.scenes : undefined;
