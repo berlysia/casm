@@ -24,6 +24,9 @@ import {
 } from "../state.ts";
 
 export type Target = "web" | "hub";
+function units(target: Target) {
+  return ["casm-" + target, "pedum-" + target];
+}
 const source = fileURLToPath(new URL("../", import.meta.url));
 const digests = new Map<string, { stamp: string; digest: string }>();
 
@@ -397,12 +400,12 @@ export async function serviceRestart(
   if (!record) {
     // A web or hub from before runtime records (casm#43) leaves none; under the usual
     // systemd unit name it is still restarted, so the first upgrade moves it onto new code.
-    const unit = `casm-${target}.service`;
-    if (
-      process.platform !== "linux" ||
-      run("systemctl", ["--user", "is-active", "--quiet", unit]).status !== 0
-    )
-      return { target, state: "stopped", generation: null };
+    const unit =
+      process.platform === "linux" &&
+      units(target)
+        .map((name) => name + ".service")
+        .find((name) => run("systemctl", ["--user", "is-active", "--quiet", name]).status === 0);
+    if (!unit) return { target, state: "stopped", generation: null };
     return managerRestart(dir, target, null, unit, run, options.timeoutMs);
   }
   if (options.onlyIfStale && !systemStatus(dir)[target].updateAvailable)
@@ -480,38 +483,47 @@ export async function restart(
 
 const execute = promisify(execFile);
 
+export function detachedHubEnv(dir: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const child: NodeJS.ProcessEnv = { ...env, XDG_STATE_HOME: dirname(resolve(dir)) };
+  if (stateDirectory(child) !== resolve(dir))
+    throw failure(4, "hub の起動先を確認できませんでした");
+  delete child.INVOCATION_ID;
+  delete child.NOTIFY_SOCKET;
+  delete child.XPC_SERVICE_NAME;
+  return child;
+}
+
 export async function startHub(dir: string, env = process.env): Promise<void> {
+  const detachedEnv = detachedHubEnv(dir, env);
   const release = acquireKeyedLock(dir, "start-hub", { attempts: 1 });
   try {
     if (live(dir, "hub") || keyedLockHeld(dir, "casm-hub") || pending(dir, "hub"))
       throw failure(4, "hub は起動中です");
 
     // The web process can be managed independently. Ask about the hub unit itself.
-    const load =
-      process.platform === "linux"
-        ? await execute(
-            "systemctl",
-            ["--user", "show", "--property=LoadState", "--value", "casm-hub"],
-            { env, timeout: 3000 },
-          ).then(
-            ({ stdout }) => stdout.trim(),
-            () => "",
-          )
-        : "";
+    let unit;
+    if (process.platform === "linux") {
+      for (const name of units("hub")) {
+        const load = await execute(
+          "systemctl",
+          ["--user", "show", "--property=LoadState", "--value", name],
+          { env, timeout: 3000 },
+        ).then(
+          ({ stdout }) => stdout.trim(),
+          () => "",
+        );
+        if (load && load !== "not-found") {
+          unit = name;
+          break;
+        }
+      }
+    }
     let child;
-    if (load && load !== "not-found") {
-      await execute("systemctl", ["--user", "start", "casm-hub"], { env, timeout: 20_000 }).catch(
-        () => {
-          throw failure(4, "hub のサービスを起動できませんでした");
-        },
-      );
+    if (unit) {
+      await execute("systemctl", ["--user", "start", unit], { env, timeout: 20_000 }).catch(() => {
+        throw failure(4, "hub のサービスを起動できませんでした");
+      });
     } else {
-      const detachedEnv: NodeJS.ProcessEnv = { ...env, XDG_STATE_HOME: dirname(resolve(dir)) };
-      if (stateDirectory(detachedEnv) !== resolve(dir))
-        throw failure(4, "hub の起動先を確認できませんでした");
-      delete detachedEnv.INVOCATION_ID;
-      delete detachedEnv.NOTIFY_SOCKET;
-      delete detachedEnv.XPC_SERVICE_NAME;
       child = spawn(process.execPath, [cliPath, "hub", "run"], {
         env: detachedEnv,
         detached: true,

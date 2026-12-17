@@ -1,3 +1,4 @@
+import { workBranches } from "./branch.ts";
 // Evaluate a finished turn outside the ledger lock. Only a pass may enter prereview.
 import type { SessionRecord } from "../state.ts";
 import type { Worktree } from "../worktree.ts";
@@ -210,7 +211,7 @@ function expandConflict(conflict: Conflict, record: SessionRecord, env: NodeJS.P
     current.repo !== repo ||
     current.head !== head ||
     current.branch !== tree.branch ||
-    current.branch !== "casm/" + record.casmId.slice(0, 8) ||
+    !workBranches(record.casmId).includes(current.branch) ||
     resumeLocationProblem(record, (cwd, args) => repoGit(cwd, args, env))
   )
     return false;

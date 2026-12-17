@@ -6,7 +6,7 @@ import { delimiter, join } from "node:path";
 import { getAdapter } from "./adapters/index.ts";
 import { envelope, markOpenBody, sender } from "./envelope.ts";
 import type { Origin } from "./envelope.ts";
-import { parseHandle } from "./handle.ts";
+import { parseHandle, hasSyntheticPrefix } from "./handle.ts";
 import type { Agent } from "./handle.ts";
 import {
   checkHealth,
@@ -561,7 +561,7 @@ export async function send(
   getAdapter(target.agent);
   const record = findRecord(dir, options.target);
   const nativeId =
-    record?.nativeId ?? (target.nativeId.startsWith("casm-") ? null : target.nativeId);
+    record?.nativeId ?? (hasSyntheticPrefix(target.nativeId) ? null : target.nativeId);
   const body = envelope(options.message, from);
   const messageId = randomUUID();
   const reasons: string[] = [];

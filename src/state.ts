@@ -20,7 +20,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { parseHandle } from "./handle.ts";
+import { parseHandle, validUUID } from "./handle.ts";
 import type { Agent } from "./handle.ts";
 import type { BoardState } from "./board.ts";
 import type { CloudState } from "./cloud.ts";
@@ -156,8 +156,26 @@ export function depthSetting(
 export function currentDepth(env: NodeJS.ProcessEnv): number {
   return depthSetting(env, "DEPTH") ?? 0;
 }
+// Resolve without creating anything. A dangling link still occupies its name.
+function namedDirectory(parent: string): string {
+  const old = join(parent, "casm");
+  const next = join(parent, "pedum");
+  try {
+    if (!lstatSync(next, { throwIfNoEntry: false })) return old;
+    if (!lstatSync(old, { throwIfNoEntry: false })) return next;
+  } catch (error) {
+    throw failure(
+      3,
+      "Cannot inspect " + old + " and " + next + ": " + errorMessage(error as Error),
+    );
+  }
+  throw failure(3, "Both directories exist: " + old + " and " + next);
+}
+export function configDirectory(env: NodeJS.ProcessEnv = process.env): string {
+  return namedDirectory(env.XDG_CONFIG_HOME || join(env.HOME || homedir(), ".config"));
+}
 export function stateDirectory(env: NodeJS.ProcessEnv = process.env): string {
-  return join(env.XDG_STATE_HOME || join(env.HOME || homedir(), ".local", "state"), "casm");
+  return namedDirectory(env.XDG_STATE_HOME || join(env.HOME || homedir(), ".local", "state"));
 }
 export function ensureState(dir = stateDirectory()): string {
   try {
@@ -203,7 +221,7 @@ export function ensurePrivateSubdir(dir: string, name: string): string {
   }
 }
 function uuid(value: string): string {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) {
+  if (!validUUID(value)) {
     throw failure(2, "Invalid casmId");
   }
   return value;
@@ -279,7 +297,9 @@ export function findRecord(dir: string, handle: string): SessionRecord | null {
   ensureState(dir);
   try {
     const index = JSON.parse(privateRead(join(dir, `index-${key}.json`))) as { casmId: string };
-    return readRecord(dir, index.casmId);
+    const record = readRecord(dir, index.casmId);
+    // A stale index is not a grant to use a spelling no longer registered.
+    return record.aliases.includes(handle) ? record : null;
   } catch (error) {
     if (isMissing(error as NodeJS.ErrnoException)) return null;
     rethrow(error as Error);

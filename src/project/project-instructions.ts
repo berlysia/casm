@@ -5,9 +5,8 @@
 // current text; when a source cannot be read, the last copy that was read is used and the turn is
 // told so. The text is joined after the role appendix (instructions.ts).
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { atomicWrite, failure, isMissing, rethrow } from "../state.ts";
+import { configDirectory, atomicWrite, failure, isMissing, rethrow } from "../state.ts";
 import { projectPath, readConfig } from "./store.ts";
 
 export const MAX_PROJECT_INSTRUCTIONS = 16384;
@@ -15,10 +14,6 @@ const FETCH_TIMEOUT_MS = 5000;
 const CACHE = "instructions-cache.json";
 
 export type Fetcher = (url: string) => Promise<string>;
-
-function configHome(env: NodeJS.ProcessEnv): string {
-  return env.XDG_CONFIG_HOME || join(env.HOME || homedir(), ".config");
-}
 
 export function checkSource(source: string): string {
   if (source.startsWith("https://")) {
@@ -38,7 +33,7 @@ export function checkSource(source: string): string {
 
 // Lines of the common list; blank lines and lines starting with # are skipped.
 export function commonSources(env: NodeJS.ProcessEnv): string[] {
-  const path = join(configHome(env), "casm", "project-instructions.txt");
+  const path = join(configDirectory(env), "project-instructions.txt");
   let text: string;
   try {
     text = readFileSync(path, "utf8");

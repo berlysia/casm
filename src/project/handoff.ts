@@ -1,3 +1,4 @@
+import { workBranches } from "./branch.ts";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { acquireLock, keyedLockHeld, type SessionRecord } from "../state.ts";
@@ -230,13 +231,19 @@ export function neverLaunched(dir: string, session: Event, env = process.env) {
   if (lstatSync(join(dir, "worktrees", casmId), { throwIfNoEntry: false })) return false;
   const top = repoGit(session.cwd, ["rev-parse", "--show-toplevel"], env, 1000);
   if (top.status !== 0) return false;
-  const branch = repoGit(
-    top.stdout.trim(),
-    ["rev-parse", "--verify", "--quiet", "refs/heads/casm/" + casmId.slice(0, 8)],
-    env,
-    1000,
+  const branches = workBranches(casmId);
+  return (
+    branches.length > 0 &&
+    branches.every(
+      (name) =>
+        repoGit(
+          top.stdout.trim(),
+          ["rev-parse", "--verify", "--quiet", "refs/heads/" + name],
+          env,
+          1000,
+        ).status === 1,
+    )
   );
-  return branch.status === 1;
 }
 
 // Used for the advisory summary and repeated under the project and both session locks.

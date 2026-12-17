@@ -1,3 +1,4 @@
+import { hiddenControl } from "./control.ts";
 import type { Proto } from "./protocol.ts";
 
 export type Publication = { subject: string; body: string; description: string };
@@ -5,8 +6,13 @@ export type Publication = { subject: string; body: string; description: string }
 // Only explicitly supplied public copy goes into Git or GitHub. Never mine reports or prompts.
 // Reject common accidental disclosures as a second line of defence, including in path fallbacks.
 function publishable(value: string) {
-  return !/(?:~?\/(?:home|Users|tmp|private|var|root|mnt|opt|etc|workspace)\/|~\/|\b[a-z]:[\\/]|\\\\|-----BEGIN .*PRIVATE KEY|\b(?:gh[pousr]_|github_pat_|sk-|AKIA)[\w-]{8,}|(?:token|password|secret|api[_-]?key)\s*[:=]|bearer\s+\S+|:\/\/[^/\s]+@|^@casm )/im.test(
-    value,
+  return (
+    !value
+      .split(/\r\n|[\r\n\u0085\u2028\u2029]/)
+      .some((line) => hiddenControl(line.toLowerCase())) &&
+    !/(?:~?\/(?:home|Users|tmp|private|var|root|mnt|opt|etc|workspace)\/|~\/|\b[a-z]:[\\/]|\\\\|-----BEGIN .*PRIVATE KEY|\b(?:gh[pousr]_|github_pat_|sk-|AKIA)[\w-]{8,}|(?:token|password|secret|api[_-]?key)\s*[:=]|bearer\s+\S+|:\/\/[^/\s]+@)/i.test(
+      value,
+    )
   );
 }
 
