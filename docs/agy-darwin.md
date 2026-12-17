@@ -8,35 +8,35 @@
 
 ## 1. 身代わりで境界を調べる
 
-対象は作業ブランチ `casm/2332b6d7` で、`c5940e6b71602f79871553e8764ec775e8337f6f` の直後に記述子と状態ディレクトリの検査を追加したコミットです。以下を casm リポジトリ内で実行すると、対象の worktree に移動し、確認するコミットを `HEAD` 行に表示します。版が違う場合や未記録の変更がある場合は検査を始めません。
+リポジトリのルートで、手元の `origin/main` と同じコミットを検査します。リモートからの更新は行いません。未記録の変更がある場合や、対象の版と違う場合は停止します。第2節まで同じ zsh を使います。
 
 ```zsh
-check_agy_worktree() {
-  local branch=casm/2332b6d7
-  local base=c5940e6b71602f79871553e8764ec775e8337f6f
-  local tree
-  tree=$(git worktree list --porcelain | awk -v ref="refs/heads/$branch" '
-    /^worktree / { dir = substr($0, 10) }
-    $1 == "branch" && $2 == ref { print dir }
-  ')
-  [[ -n "$tree" ]] && cd "$tree" || return 1
-  git log -1 --format='HEAD %H' || return 1
-  [[ "$(git branch --show-current)" == "$branch" &&
-     "$(git rev-parse HEAD^)" == "$base" &&
-     -z "$(git status --porcelain)" ]] || return 1
-  grep -q 'fake-token-fd-' docs/agy-boundary.cjs || return 1
+check_agy_revision() {
+  local changes
+  changes=$(git status --porcelain) || return 1
+  [[ -z "$changes" && -f docs/check-agy-darwin.ts &&
+     "$(git rev-parse HEAD)" == "$1" &&
+     "$(git rev-parse --verify origin/main)" == "$1" ]]
 }
 check_agy_probe() {
-  check_agy_worktree || { echo 'FAIL revision'; return 1; }
+  agy_probe_head=''
+  local revision
+  revision=$(git rev-parse --verify origin/main) || return 1
+  check_agy_revision "$revision" || { echo 'FAIL revision'; return 1; }
+  echo "HEAD $revision"
   node docs/check-agy-darwin.ts probe 2>&1 | awk '
     /^PASS / { pass++ }
     /^FAIL / { fail++ }
     { print }
-    END { printf "TOTAL PASS %d FAIL %d\n", pass, fail }
+    END {
+      printf "TOTAL PASS %d FAIL %d\n", pass, fail
+      if (pass != 41 || fail) exit 1
+    }
   '
-  local code=${pipestatus[1]}
-  echo "EXIT $code"
-  return "$code"
+  local -a codes=( "${pipestatus[@]}" )
+  echo "EXIT ${codes[1]}"
+  (( codes[1] == 0 && codes[2] == 0 )) || return 1
+  agy_probe_head=$revision
 }
 check_agy_probe
 ```
@@ -89,13 +89,23 @@ check_agy_probe
 
 実認証を使い、確認用の依頼をプロバイダーに送ります。費用が発生し得ます。外側の sandbox は子プロセスにも適用されますが、認証ファイルの読み取り例外も引き継がれ、ネットワークも使えます。元ファイルへの書き込みは禁止します。キーチェーン全体へのアクセス禁止は検証していません。
 
-```sh
-agy --version
-node docs/check-agy-darwin.ts live
-echo "EXIT $?"
+第1節の検査が成功し、同じコミットのままであることを確認してから進みます。必要なら最後の `check_agy_live` の後にモデル名を付けます。
+
+```zsh
+check_agy_live() {
+  [[ -n "${agy_probe_head:-}" ]] && check_agy_revision "$agy_probe_head" ||
+    { echo 'FAIL probe or revision'; return 1; }
+  echo "HEAD $agy_probe_head"
+  agy --version || return 1
+  node docs/check-agy-darwin.ts live "$@"
+  local code=$?
+  echo "EXIT $code"
+  return "$code"
+}
+check_agy_live
 ```
 
-第1節と同じ worktree で実行します。必要なら live の後にモデル名を付けます。確認に yes と入力すると、身代わりの認証ファイルの検査7件を除く境界検査34件を再実行し、同じ起動設定で agy を直接起動します。本物の認証ファイルに対して記述子経由の変更は試しません。実認証の3件を合わせて PASS 37 行、FAIL 0 行、`EXIT 0` が正常終了の目安です。更新の証拠は別に確認します。
+確認に yes と入力すると、身代わりの認証ファイルの検査7件を除く境界検査34件を再実行し、同じ起動設定で agy を直接起動します。本物の認証ファイルに対して記述子経由の変更は試しません。実認証の3件を合わせて PASS 37 行、FAIL 0 行、`EXIT 0` が正常終了の目安です。更新の証拠は別に確認します。
 
 - `PASS first` と `PASS resume` は、初回と同じ会話 ID での再開でそれぞれ指定したファイルができたことを示します。毎回、quipu の lint と drift が成功するとファイルを作るコマンドを送り、実行記録のコマンドと `BypassSandbox: true` も照合します。記録の形式が変わって照合できない場合も FAIL です。
 - 次の入力待ちでは、元のアクセストークンの有効期限を過ぎるまで、他の agy を止めた状態で待ちます。期限や更新元を確認できなければ中断し、更新は未確認とします。認証ファイルの内容は表示・転記しません。
