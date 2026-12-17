@@ -69,27 +69,29 @@ const sheet = (count: number, label: string) => `<!doctype html><style>
 <main><div><b>あなたの作業待ち</b>　鍵を登録する</div><div>手順　設定画面を開きます</div>
 <div>作業結果　登録した鍵の名前</div><div style="width: 12em">${label}</div></main>`;
 
+const longPage = (last: string) => `<!doctype html><style>
+  body { margin: 0; height: 5000px; position: relative; font: 40px sans-serif;
+    background: repeating-linear-gradient(#fff 0 190px, #cbd5e1 190px 200px); }
+  p { position: absolute; bottom: 0; margin: 0; padding: 0 32px; line-height: 60px; }
+</style><p>${last}</p>`;
+
 export async function pictures(browser: Browser): Promise<Map<string, Buffer>> {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const page = await browser.newPage();
   try {
-    const take = async (html: string) => {
+    // Each picture names its own size: the two of a pair must be equally wide to be compared.
+    const take = async (width: number, height: number, html: string) => {
+      await page.setViewportSize({ width, height });
       await page.setContent(html);
-      return await page.screenshot({ animations: "disabled" });
+      const png = await page.screenshot({ animations: "disabled" });
+      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([width, height]);
+      return png;
     };
-    const old = await take(sheet(38, "結果を担当に送る"));
-    const small = await take(sheet(1, "この場面だけの画像"));
-    await page.setViewportSize({ width: 1000, height: 5000 });
-    const long = (last: string) =>
-      take(`<!doctype html><style>
-        body { margin: 0; height: 5000px; position: relative; font: 40px sans-serif;
-          background: repeating-linear-gradient(#fff 0 190px, #cbd5e1 190px 200px); }
-        p { position: absolute; bottom: 0; margin: 0; padding: 0 32px; line-height: 60px; }
-      </style><p>${last}</p>`);
+    const small = await take(1280, 900, sheet(1, "この場面だけの画像"));
     return new Map([
-      [path("210-long-page"), await long("最後の行　保存する")],
-      [path("240-long-page"), await long("最後の行　送信する")],
-      [path("210"), old],
-      [path("240"), await take(sheet(39, "結果を担当に送る"))],
+      [path("210"), await take(1280, 900, sheet(38, "結果を担当に送る"))],
+      [path("240"), await take(1280, 900, sheet(39, "結果を担当に送る"))],
+      [path("210-long-page"), await take(1000, 5000, longPage("最後の行　保存する"))],
+      [path("240-long-page"), await take(1000, 5000, longPage("最後の行　送信する"))],
       [path("240-list-390"), small],
       [path("210-settings-390"), small],
       [path("240-settings-390"), small],

@@ -67,6 +67,8 @@ for (const width of [1440, 390, 320]) {
     const large = enlarged.locator(".slide-image");
     for (const name of ["verify-240-long-page.png", "verify-210-long-page.png"]) {
       await expect(large.locator("img")).toHaveAttribute("alt", name);
+      // The width is set once the picture has loaded and been fitted to the stage.
+      await expect(large.locator("img")).toHaveAttribute("width", /^\d+$/);
       const mark = (await large.locator(".difference-marks rect").boundingBox())!;
       const image = (await large.locator("img").boundingBox())!;
       const stage = (await large.boundingBox())!;
