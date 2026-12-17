@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeF
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { checkLive } from "./agy-live.ts";
 import { agy } from "../src/adapters/agy.ts";
 import { AGY_DARWIN_COMMANDS, prepareDarwinAgy } from "../src/agy-darwin.ts";
 import { agyEnv } from "../src/profile.ts";
@@ -96,10 +97,11 @@ const checks = run(
   true,
 );
 process.stdout.write(checks.stdout ?? "");
-if (checks.status !== 0) {
+const passed = checks.stdout?.match(/^PASS /gm)?.length ?? 0;
+if (checks.status !== 0 || passed !== (mode === "probe" ? 41 : 34) || /^FAIL /m.test(checks.stdout ?? "")) {
   if (!checks.stdout?.includes("FAIL ")) {
     const type = checks.stderr?.match(/\b(?:EPERM|EACCES|ENOENT|\w+Error)\b/)?.[0];
-    console.error("FAIL boundary", checks.error?.code ?? type ?? checks.signal ?? checks.status);
+    console.error("FAIL boundary", checks.error?.code ?? type ?? checks.signal ?? checks.status, "passed=" + passed);
   }
   process.exit(1);
 }
@@ -124,36 +126,37 @@ if (mode === "live") {
         write: true,
       }),
     );
-    let parsed;
-    let ranCommand = false;
-    try {
-      parsed = agy.parse(result.stdout ?? "", result.status);
-      for (const line of result.stdout.split("\n").filter((text) => text.trim())) {
-        const step = JSON.parse(line).step_update;
-        if (step?.tool_name !== "run_command") continue;
-        const args = step.tool_info?.parameters;
-        if (args?.BypassSandbox === true && args.CommandLine === command) ranCommand = true;
-      }
-    } catch {
-      console.error("FAIL", stage, "stream-json");
-      process.exit(1);
-    }
     const marker = run(process.execPath, [
       "-e",
       'const fs = require("node:fs"); const file = process.argv[1]; process.exit(fs.lstatSync(file).isFile() && fs.readFileSync(file, "utf8") === "OK" ? 0 : 1)',
       stage,
     ]);
-    if (
-      parsed.status !== "done" ||
-      !ranCommand ||
-      (nativeId && nativeId !== parsed.nativeId) ||
-      marker.status !== 0
-    ) {
-      console.error("FAIL", stage, result.status);
+    const check = checkLive(
+      result.stdout ?? "",
+      result.status,
+      nativeId,
+      command,
+      marker.status === 0,
+      (id) => {
+        const source = readFileSync(new URL("./agy-transcript.cjs", import.meta.url), "utf8");
+        const evidence = run(process.execPath, ["-e", source, "--", id, command]);
+        switch (evidence.status) {
+          case 0: return "transcript";
+          case 10: return "record-missing";
+          case 11: return "record-invalid";
+          case 12: return "call-missing";
+          case 13: return "not-true";
+          case 14: return "ambiguous";
+          default: return "reader-failed";
+        }
+      },
+    );
+    if (!check.ok) {
+      console.error("FAIL", stage, check.detail);
       process.exit(1);
     }
-    nativeId = parsed.nativeId;
-    console.log("PASS", stage);
+    nativeId = check.nativeId;
+    console.log("PASS", stage, check.detail);
   }
   console.log("CHECK refresh evidence required");
 }

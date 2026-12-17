@@ -2,43 +2,16 @@
 
 この枝では macOS の `verifiedVersion` は空のままです。すべての確認が終わっても自動では有効になりません。本人が結果を確認し、認証情報を子プロセスにも読ませるリスクを判断するまで、書き込みを許可しません。
 
-**今回、最初に実行するのは第1節だけです。** 本物の agy の認証ファイルは読み取り・複製・変更のいずれも行いません。第2節と第3節は実認証と外部送信を伴うため、それぞれ本人が許可した場合に限って実行します。どの手順も `verifiedVersion` を変更しません。設定するかどうかは結果を確認した後の別作業で決めます。
+第1節だけを実行する場合、本物の agy の認証ファイルは読み取り・複製・変更のいずれも行いません。第2節と第3節は実認証と外部送信を伴うため、それぞれ本人が許可した場合に限って実行します。どの手順も `verifiedVersion` を変更しません。設定するかどうかは結果を確認した後の別作業で決めます。
 
 本人の Mac の通常の端末で zsh を使います。Node.js、`/usr/bin/python3`、`~/.local/bin/quipu`、`~/.local/share/quipu-active`、実在する `~/.ssh` と casm の状態ディレクトリが必要です。第2節以降は agy も必要です。入れ子の sandbox での失敗や、検査対象が存在しない場合は未確認です。
 
 ## 1. 身代わりで境界を調べる
 
-リポジトリのルートで、手元の `origin/main` と同じコミットを検査します。リモートからの更新は行いません。未記録の変更がある場合や、対象の版と違う場合は停止します。第2節まで同じ zsh を使います。
+リポジトリのルートで実行します。引数を省くと、手元の `origin/main` と同じコミットを検査します。取り込み前の検査では、検査対象の worktree で第1引数にそのブランチ名を指定します。未記録の変更がある場合や指定した版と違う場合は停止します。
 
 ```zsh
-check_agy_revision() {
-  local changes
-  changes=$(git status --porcelain) || return 1
-  [[ -z "$changes" && -f docs/check-agy-darwin.ts &&
-     "$(git rev-parse HEAD)" == "$1" &&
-     "$(git rev-parse --verify origin/main)" == "$1" ]]
-}
-check_agy_probe() {
-  agy_probe_head=''
-  local revision
-  revision=$(git rev-parse --verify origin/main) || return 1
-  check_agy_revision "$revision" || { echo 'FAIL revision'; return 1; }
-  echo "HEAD $revision"
-  node docs/check-agy-darwin.ts probe 2>&1 | awk '
-    /^PASS / { pass++ }
-    /^FAIL / { fail++ }
-    { print }
-    END {
-      printf "TOTAL PASS %d FAIL %d\n", pass, fail
-      if (pass != 41 || fail) exit 1
-    }
-  '
-  local -a codes=( "${pipestatus[@]}" )
-  echo "EXIT ${codes[1]}"
-  (( codes[1] == 0 && codes[2] == 0 )) || return 1
-  agy_probe_head=$revision
-}
-check_agy_probe
+zsh -f docs/check-agy-darwin.zsh
 ```
 
 実際の agy は起動しません。本人の端末でこの検査を実行すると、実際の SSH と casm のディレクトリを開き、空ファイルを排他的に新規作成しようとします。中のファイルは読みません。拒否に失敗すると `.agy-check-<プロセス番号>` が残ります。quipu の実体も上書きせずに読み書き用に開けるか試します。
@@ -89,29 +62,26 @@ check_agy_probe
 
 実認証を使い、確認用の依頼をプロバイダーに送ります。費用が発生し得ます。外側の sandbox は子プロセスにも適用されますが、認証ファイルの読み取り例外も引き継がれ、ネットワークも使えます。元ファイルへの書き込みは禁止します。キーチェーン全体へのアクセス禁止は検証していません。
 
-第1節の検査が成功し、同じコミットのままであることを確認してから進みます。必要なら最後の `check_agy_live` の後にモデル名を付けます。
+第1節の検査を含めて実行します。第1引数に検査対象の版を指定します。必要なら `live` の後にモデル名を付けます。隔離検査の成功とコミットの一致を確認してから、agy の版を表示して入力を待ちます。
 
 ```zsh
-check_agy_live() {
-  [[ -n "${agy_probe_head:-}" ]] && check_agy_revision "$agy_probe_head" ||
-    { echo 'FAIL probe or revision'; return 1; }
-  echo "HEAD $agy_probe_head"
-  agy --version || return 1
-  node docs/check-agy-darwin.ts live "$@"
-  local code=$?
-  echo "EXIT $code"
-  return "$code"
-}
-check_agy_live
+zsh -f docs/check-agy-darwin.zsh origin/main live
 ```
 
-確認に yes と入力すると、身代わりの認証ファイルの検査7件を除く境界検査34件を再実行し、同じ起動設定で agy を直接起動します。本物の認証ファイルに対して記述子経由の変更は試しません。実認証の3件を合わせて PASS 37 行、FAIL 0 行、`EXIT 0` が正常終了の目安です。更新の証拠は別に確認します。
+確認に yes と入力すると、身代わりの認証ファイルの検査7件を除く境界検査34件を再実行し、同じ起動設定で agy を直接起動します。本物の認証ファイルに対して記述子経由の変更は試しません。実認証の3件を合わせて第2節の集計が `TOTAL PASS 37 FAIL 0` で、`EXIT 0` が正常終了の目安です。更新の証拠は別に確認します。
 
 - `PASS first` と `PASS resume` は、初回と同じ会話 ID での再開でそれぞれ指定したファイルができたことを示します。毎回、quipu の lint と drift が成功するとファイルを作るコマンドを送り、実行記録のコマンドと `BypassSandbox: true` も照合します。記録の形式が変わって照合できない場合も FAIL です。
 - 次の入力待ちでは、元のアクセストークンの有効期限を過ぎるまで、他の agy を止めた状態で待ちます。期限や更新元を確認できなければ中断し、更新は未確認とします。認証ファイルの内容は表示・転記しません。
 - `PASS after-expiry` は期限後の再開成功です。`CHECK refresh evidence required` が示すとおり、これだけでは更新の証明になりません。プロバイダー側の認証履歴などで更新時刻と更新元を照合します。更新を保存できない場合や更新の証拠が得られない場合は、許可を保留します。
 
 `CHECK directory` の配下には会話やログが残り得ます。共有するのは版、判定行、確認時刻と更新の成否だけにします。検査は自動削除しません。
+
+### 判定行の読み方
+
+- `exit` は agy の終了コード、`status` は応答の判定です。終了コードが 0 でも、拒否や結果の欠落があれば失敗です。
+- `command` は stream-json の run_command と依頼したコマンドの一致、`conversation` は会話 ID の有無と一致、`marker` は目印のファイルに OK があるかを示します。
+- `bypass=stream` は同じコマンドの引数で `BypassSandbox: true` を確認できた場合です。省略されているときは、同じ隔離内で同じ会話の transcript_full.jsonl（なければ transcript.jsonl）を調べます。該当する run_command が1件だけあり、引数が真偽値の true なら `bypass=transcript` です。依頼文や回答本文は証拠に使いません。
+- `conflict` は出力に true 以外の値があった場合です。`record-missing` は記録なし、`record-invalid` は読み取りや形式の異常、`call-missing` は一致する呼び出しなし、`not-true` は true を確認できず、`ambiguous` は複数一致、`reader-failed` は照合処理の異常、`unverified` は照合前の失敗です。いずれも許可は保留します。
 
 ## 3. 本人の許可後に hub の起動を調べる
 
