@@ -38,15 +38,15 @@ const browser = japanesePages(
 // Separate PNG files that scenes ask to keep. The hub hands over an empty directory in
 // CASM_VERIFY_SCENES and shelves each <scene>.png in it (name: [a-z0-9][a-z0-9-]{0,39}, at most
 // 4 files, 8 MiB each). Without it nothing is written. stdout still carries the joined picture.
-const extraDir = process.env.CASM_VERIFY_SCENES && resolve(process.env.CASM_VERIFY_SCENES);
+const scenesDir = process.env.CASM_VERIFY_SCENES;
 let picture: Buffer;
 try {
   const sheets: Sheet[] = [];
   for (const name of names) {
     const { sceneSheet, extraShots } = (await import(new URL(name, dir).href)) as SceneModule;
     const png = await sceneSheet(browser);
-    for (const [file, data] of extraDir ? Object.entries((await extraShots?.(browser)) ?? {}) : []) {
-      const path = resolve(extraDir, basename(file));
+    for (const [file, data] of scenesDir ? Object.entries((await extraShots?.(browser)) ?? {}) : []) {
+      const path = resolve(scenesDir ?? "", basename(file));
       await writeFile(path, data);
       console.error(`別名で残した画像: ${path}（${data.length} バイト）`);
     }
