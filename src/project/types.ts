@@ -371,6 +371,16 @@ export type Resolution = {
   reviewerFocus?: boolean;
 };
 
+// Host-check pictures of one screen at the approved head and at the resolved one. A side without
+// a saved picture is left out. The check's whole sheet has no scene name.
+export type ResolutionShots = {
+  scene?: string;
+  before?: { path: string; at: string };
+  after?: { path: string; at: string };
+  // The two files are byte-identical.
+  same?: boolean;
+};
+
 export type Decision =
   | (DecisionBase & { kind: "ask"; card: Card })
   | (DecisionBase & {
@@ -380,6 +390,8 @@ export type Decision =
       // The thread's shelf images, newest first, so the card shows the latest check on top.
       images?: string[];
       resolution?: Resolution;
+      // With resolution: the pictures to compare, the sheet first.
+      shots?: ResolutionShots[];
       // Present while the coordinator checks the branch again: the item stays, not approvable.
       recheck?: string;
     })

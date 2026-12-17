@@ -9,7 +9,7 @@ import {
   turnRejection,
 } from "./thread-state.ts";
 import { isNotice } from "./message-source.ts";
-import { staleResolution, suspended } from "./resolution.ts";
+import { resolutionShots, staleResolution, suspended } from "./resolution.ts";
 import { independentReview, independentReviewLabel } from "./independent-review.ts";
 import {
   pendingRetry,
@@ -1220,7 +1220,11 @@ export function decisionsOf(
       items.push({
         kind: "delivery",
         ...(delivery.review && { review: delivery.review }),
-        ...(resolution && { resolution }),
+        ...(prior &&
+          resolution && {
+            resolution,
+            shots: resolutionShots(events, thread, prior.approval, resolution),
+          }),
         ...(images.length > 0 && { images }),
         id: "delivery:" + thread,
         thread,

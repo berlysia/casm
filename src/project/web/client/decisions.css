@@ -353,15 +353,96 @@ html:has(.decision-list) {
 .resolution-missing {
   color: var(--fg-secondary);
 }
-.resolution-pair img {
+.resolution-compare,
+.resolution-compare > [role="group"] {
+  display: grid;
+  gap: 0.4rem;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.resolution-compare p {
+  margin: 0;
+}
+.resolution-scene {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+/* Two columns at every width: the point is to see both at once. Enlarging shows the detail. */
+.resolution-shots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.resolution-shots > div {
+  display: grid;
+  gap: 0.3rem;
+  align-content: start;
+  min-width: 0;
+}
+.resolution-shots > div > p:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.4rem;
+}
+.resolution-shots time {
+  color: var(--fg-secondary);
+  font-size: 0.8rem;
+}
+/* The whole picture, so the marks show how far down a tall sheet to look. */
+.resolution-shots .shot {
+  position: relative;
+  display: block;
   width: 100%;
+  max-height: 32rem;
+  overflow: hidden;
+}
+.resolution-shots .shot img {
+  display: block;
+  aspect-ratio: auto;
+  height: auto;
+  border: 0;
+  border-radius: 0;
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+}
+.resolution-shots .shot > .resolution-marks {
+  position: absolute;
+  inset: 0 0 auto;
+  width: 100%;
+  height: auto;
+  aspect-ratio: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+/* The outline keeps its width on screen, so a band of a few rows in a tall sheet is still seen. */
+.resolution-marks rect {
+  fill: var(--amber);
+  fill-opacity: 0.2;
+  stroke: var(--amber);
+  stroke-width: 3px;
+  vector-effect: non-scaling-stroke;
+}
+.resolution-no-shot {
+  padding: 0.75rem;
+  border: 1px dashed var(--border-strong);
+  border-radius: 0.5rem;
+  color: var(--fg-secondary);
+}
+.resolution-same {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.6rem;
+}
+.resolution-same button {
+  color: var(--accent-fg);
+  text-decoration: underline;
+  cursor: pointer;
+  overflow-wrap: anywhere;
 }
 .resolution textarea {
   border: 1px solid var(--border-strong);
   padding: 0.5rem;
-}
-@media (max-width: 700px) {
-  .resolution-pair:has(img) {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }

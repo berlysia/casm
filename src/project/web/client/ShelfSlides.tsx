@@ -180,7 +180,7 @@ function ImageSlide({ path }: { path: string }) {
   const project = useShelfProject();
   const stage = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<{ width: number; height: number }>();
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const [fit, setFit] = useState(1);
   const [zoom, setZoom] = useState<number | null>(null);
   useLayoutEffect(() => {
@@ -195,7 +195,7 @@ function ImageSlide({ path }: { path: string }) {
   }, [size]);
   const scale = zoom ?? fit;
   const minimum = Math.min(fit, 0.1);
-  if (failed)
+  if (failed === path)
     return <div className="slide-stage p-4">画像を表示できません。別タブで開いてください。</div>;
   return (
     <>
@@ -207,7 +207,7 @@ function ImageSlide({ path }: { path: string }) {
           onLoad={({ currentTarget }) =>
             setSize({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })
           }
-          onError={() => setFailed(true)}
+          onError={() => setFailed(path)}
         />
       </div>
       <div className="slide-zoom">
@@ -248,6 +248,11 @@ export type ShelfSlidesProps = {
   onSelect?: (path: string) => void;
   onClose: () => void;
   /**
+   * The paths are versions of one screen: what each stands for, shown before its name. Moving
+   * between them keeps the zoom and the place.
+   */
+  labels?: Readonly<Record<string, string>>;
+  /**
    * Outside the workspace: the project to read the shelf from. The slides then leave out the
    * thread's conversation, which needs the workspace; the page around them gives the context.
    */
@@ -270,6 +275,7 @@ function Slides({
   initialPath,
   onSelect,
   onClose,
+  labels,
   conversation,
 }: ShelfSlidesProps & { conversation: boolean }) {
   const project = useShelfProject();
@@ -315,6 +321,7 @@ function Slides({
     >
       <header>
         <span className="truncate flex-1 font-semibold" aria-live="polite" title={nameOf(path)}>
+          {labels?.[path] && `${labels[path]}　`}
           {nameOf(path)}
         </span>
         <a
@@ -336,7 +343,8 @@ function Slides({
       </header>
       <section className="slide-view" aria-label="スライドショー">
         {IMAGE.test(path) ? (
-          <ImageSlide key={path} path={path} />
+          // Labelled pictures are versions of one screen: keep the zoom and place between them.
+          <ImageSlide key={labels ? "versions" : path} path={path} />
         ) : (
           <DocumentSlide key={path} path={path} />
         )}

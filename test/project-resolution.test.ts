@@ -3,7 +3,8 @@ import { test, type TestContext } from "node:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readRecord, saveRecord } from "../src/state.ts";
-import { assessment, inspectResolution, reviewerFor } from "../src/project/resolution.ts";
+import { assessment, inspectResolution, resolutionShots, reviewerFor } from "../src/project/resolution.ts";
+import { addRows, type Band } from "../src/project/web/client/image-difference.ts";
 import { resolutionScopes } from "../src/project/web/client/model/delivery.ts";
 import { approvedDelivery } from "../src/project/delivery-state.ts";
 import { decisionsOf } from "../src/project/derive.ts";
@@ -394,6 +395,7 @@ test("a changed behavior is actionable even when the policy is automatic", async
   assert.ok(item?.kind === "delivery");
   assert.equal(item.resolution?.reason, "behavior");
   assert.match(item.resolution!.diff, /new behavior/);
+  assert.deepEqual(item.shots, []);
 });
 
 test("resolution comparison rejects edits outside a conflict, invented lines and changes to permissions", (t) => {
@@ -755,4 +757,88 @@ test("the reviewer's authority and source accounts reach the card as separate da
   assert.equal(older?.gained, undefined);
   assert.equal(older?.reviewerFocus, true);
   assert.match(older!.focus, /削除できる。できなくなることはない/);
+});
+
+test("the pictures to compare come from the last check of each side, paired by scene", () => {
+  const thread = "t-0000000a";
+  const from = "a".repeat(40);
+  const head = "b".repeat(40);
+  const put = (seq: number, started: number, commit: string, sha256: string, scene?: string) => ({
+    seq,
+    v: 1,
+    at: "2026-12-16T00:00:" + String(seq).padStart(2, "0") + "Z",
+    kind: "file.put",
+    origin: "hub" as const,
+    thread,
+    path: thread + "/verify-" + started + (scene ? "-" + scene : "") + ".png",
+    started,
+    commit,
+    sha256,
+    ...(scene && { scene }),
+  });
+  const approval = {
+    seq: 10,
+    v: 1,
+    at: "2026-12-16T00:00:10Z",
+    kind: "delivery.approved",
+    origin: "human" as const,
+    thread,
+  };
+  const events = [
+    put(2, 1, from, "old"),
+    put(5, 4, from, "list", "list"),
+    put(6, 4, from, "gone", "gone"),
+    put(7, 4, from, "sheet"),
+    approval,
+    // A check of the approved commit after the approval is not what the person saw.
+    put(12, 11, from, "late"),
+    put(15, 14, head, "list", "list"),
+    put(16, 14, head, "added", "added"),
+    put(17, 14, head, "sheet 2"),
+    { ...put(18, 14, head, "theirs"), thread: "t-0000000b" },
+    { ...put(19, 14, head, "worker"), origin: "agent" as const },
+  ];
+  const at = (seq: number) => "2026-12-16T00:00:" + String(seq).padStart(2, "0") + "Z";
+  const path = (name: string) => thread + "/verify-" + name + ".png";
+  const sides = { from, head };
+  assert.deepEqual(resolutionShots(events, thread, approval, sides), [
+    { before: { path: path("4"), at: at(7) }, after: { path: path("14"), at: at(17) } },
+    { scene: "added", after: { path: path("14-added"), at: at(16) } },
+    { scene: "gone", before: { path: path("4-gone"), at: at(6) } },
+    {
+      scene: "list",
+      before: { path: path("4-list"), at: at(5) },
+      after: { path: path("14-list"), at: at(15) },
+      same: true,
+    },
+  ]);
+  // A picture removed by retention leaves its side empty instead of a broken image.
+  const sheet = events[3]!;
+  const retired = {
+    ...sheet,
+    seq: 20,
+    kind: "capture.retired",
+    put: 7,
+  };
+  assert.deepEqual(resolutionShots([...events, retired], thread, approval, sides)[0], {
+    after: { path: path("14"), at: at(17) },
+  });
+  assert.deepEqual(resolutionShots([], thread, approval, sides), []);
+});
+
+test("differing rows of two pictures join into the places to look at", () => {
+  const width = 2;
+  const rows = 100;
+  const before = new Uint8ClampedArray(width * 4 * rows);
+  const after = before.slice();
+  for (const y of [3, 4, 20, 80]) after[y * width * 4 + 5] = 1;
+  const bands: Band[] = [];
+  addRows(bands, before, after, width, 1000);
+  assert.deepEqual(bands, [
+    { top: 1003, bottom: 1021 },
+    { top: 1080, bottom: 1081 },
+  ]);
+  const none: Band[] = [];
+  addRows(none, before, before, width, 0);
+  assert.deepEqual(none, []);
 });
