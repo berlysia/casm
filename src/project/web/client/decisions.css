@@ -392,40 +392,46 @@ html:has(.decision-list) {
   color: var(--fg-secondary);
   font-size: 0.8rem;
 }
-/* The whole picture, so the marks show how far down a tall sheet to look. */
+/* The whole picture, shrunk to fit: a mark near the bottom of a tall sheet must show as well. */
 .resolution-shots .shot {
   position: relative;
   display: block;
-  width: 100%;
-  max-height: 32rem;
+  width: fit-content;
+  max-width: 100%;
   overflow: hidden;
 }
 .resolution-shots .shot img {
   display: block;
-  aspect-ratio: auto;
+  width: auto;
+  max-width: 100%;
   height: auto;
+  max-height: 32rem;
+  aspect-ratio: auto;
   border: 0;
   border-radius: 0;
   outline: 1px solid var(--border);
   outline-offset: -1px;
 }
-.resolution-shots .shot > .resolution-marks {
+.shot > .difference-marks,
+.difference-marks {
   position: absolute;
   inset: 0 0 auto;
   width: 100%;
+  max-width: none;
   height: auto;
   aspect-ratio: auto;
   padding: 0;
   border: 0;
   border-radius: 0;
   background: none;
+  pointer-events: none;
 }
 /* The outline keeps its width on screen, so a band of a few rows in a tall sheet is still seen. */
-.resolution-marks rect {
+.difference-marks rect {
   fill: var(--amber);
-  fill-opacity: 0.2;
+  fill-opacity: 0.15;
   stroke: var(--amber);
-  stroke-width: 3px;
+  stroke-width: 5px;
   vector-effect: non-scaling-stroke;
 }
 .resolution-no-shot {

@@ -1,7 +1,20 @@
 // CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { expectPageFits } from "./page-width.ts";
+import type { Resolution } from "../../src/project/types.ts";
 import { decoded, openCompare, pictures, shots } from "./approval-compare-scenes.ts";
+
+// Whether a screenshot holds the marks' colour: strong in red, weak in blue.
+const amber = (page: Page, png: Buffer) =>
+  page.evaluate(async (data) => {
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+    context.drawImage(bitmap, 0, 0);
+    const pixels = context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+    for (let i = 0; i < pixels.length; i += 4) if (pixels[i]! - pixels[i + 2]! > 100) return true;
+    return false;
+  }, png.toString("base64"));
 
 for (const width of [1440, 390, 320]) {
   test(`the question about a resolved conflict has its pictures beside it at ${width}px`, async ({
@@ -24,10 +37,45 @@ for (const width of [1440, 390, 320]) {
     expect(Math.abs(left!.y - right!.y)).toBeLessThan(1);
     for (const side of await sides.all()) {
       const image = (await side.locator("img").boundingBox())!;
-      const mark = (await side.locator(".resolution-marks rect").boundingBox())!;
+      const mark = (await side.locator(".difference-marks rect").boundingBox())!;
       expect(mark.y).toBeGreaterThanOrEqual(image.y - 3);
       expect(mark.y + mark.height).toBeLessThan(image.y + image.height * 0.15);
     }
+
+    // A tall picture is shrunk whole, so a mark at its very bottom shows on both sides.
+    const long = panel.getByRole("group", { name: "long-page" });
+    await expect(long.getByRole("status")).toContainText(/上から (98|99|100)%/);
+    const tall = long.locator(".shot");
+    await expect(tall).toHaveCount(2);
+    for (const side of await tall.all()) {
+      const frame = (await side.boundingBox())!;
+      const image = (await side.locator("img").boundingBox())!;
+      const mark = (await side.locator(".difference-marks rect").boundingBox())!;
+      expect(image.height / image.width).toBeCloseTo(5, 0);
+      expect(image.y + image.height).toBeLessThanOrEqual(frame.y + frame.height + 1);
+      expect(mark.y).toBeGreaterThan(image.y + image.height * 0.9);
+      expect(mark.y).toBeLessThan(frame.y + frame.height);
+      // The page really paints the mark there: its colour is in the last rows of the frame.
+      const strip = await page.screenshot({
+        clip: { x: frame.x, y: frame.y + frame.height - 8, width: frame.width, height: 8 },
+        fullPage: true,
+      });
+      expect(await amber(page, strip)).toBe(true);
+    }
+    await long.getByRole("button", { name: "long-page（今）を拡大" }).click();
+    const enlarged = page.getByRole("dialog");
+    const large = enlarged.locator(".slide-image");
+    for (const name of ["verify-240-long-page.png", "verify-210-long-page.png"]) {
+      await expect(large.locator("img")).toHaveAttribute("alt", name);
+      const mark = (await large.locator(".difference-marks rect").boundingBox())!;
+      const image = (await large.locator("img").boundingBox())!;
+      const stage = (await large.boundingBox())!;
+      expect(mark.y).toBeGreaterThan(image.y + image.height * 0.9);
+      expect(mark.y).toBeLessThan(stage.y + stage.height);
+      await page.keyboard.press("ArrowLeft");
+    }
+    await page.keyboard.press("Escape");
+    await expect(enlarged).toHaveCount(0);
 
     // A screen taken on one side only says so; identical files are named, not repeated.
     const added = panel.getByRole("group", { name: "list-390" });
@@ -58,6 +106,16 @@ for (const width of [1440, 390, 320]) {
     await expect(slides).toHaveCount(0);
   });
 }
+
+test("a comparison recorded without its commits still opens", async ({ page, browser }) => {
+  const recorded = { from: undefined, head: undefined } as unknown as Partial<Resolution>;
+  const panel = await openCompare(page, await pictures(browser), shots, recorded);
+  const sheet = panel.getByRole("group", { name: "検査の全体画像" });
+  await expect(sheet.locator(".shot")).toHaveCount(2);
+  await expect(sheet.locator("code")).toHaveCount(0);
+  await sheet.getByRole("button", { name: "検査の全体画像（今）を拡大" }).click();
+  await expect(page.getByRole("dialog").locator("header")).toContainText("今　verify-240.png");
+});
 
 test("the card tells how to check when pictures cannot answer", async ({ page, browser }) => {
   const shelf = await pictures(browser);

@@ -4679,11 +4679,16 @@ button[aria-busy="true"]:disabled {
   .slide-image {
     display: flex;
   }
-  .slide-image img {
-    max-width: none;
+  .slide-picture {
+    position: relative;
     flex: none;
     margin: auto;
+    overflow: hidden;
     box-shadow: 0 2px 12px rgb(0 0 0 / 12%);
+  }
+  .slide-picture img {
+    display: block;
+    max-width: none;
   }
   .slide-zoom {
     justify-content: center;

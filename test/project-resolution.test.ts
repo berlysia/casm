@@ -14,6 +14,7 @@ import { startVerifies, verifyOf } from "../src/project/verify.ts";
 import { git, until } from "./helpers.ts";
 import { projectBox } from "./project-helpers.ts";
 import { check } from "../src/project/protocol.ts";
+import type { Event, Resolution } from "../src/project/types.ts";
 import { fixture } from "./project-delivery-fixture.ts";
 import { recordTaintClear } from "../src/project/taint-clear.ts";
 
@@ -825,6 +826,10 @@ test("the pictures to compare come from the last check of each side, paired by s
     after: { path: path("14"), at: at(17) },
   });
   assert.deepEqual(resolutionShots([], thread, approval, sides), []);
+  // A record without its commits matches nothing, not the pictures that lack one too.
+  const blank = events.map(({ commit: _commit, ...e }: Event) => e as Event);
+  const missing = {} as Pick<Resolution, "from" | "head">;
+  assert.deepEqual(resolutionShots(blank, thread, approval, missing), []);
 });
 
 test("differing rows of two pictures join into the places to look at", () => {

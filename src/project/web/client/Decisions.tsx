@@ -31,7 +31,8 @@ import { CardWords, cardWords } from "./CardWords.tsx";
 import { projectBase, projectHash, threadHash } from "./model/routes.ts";
 import { shelfName } from "./model/shelf.ts";
 import { shelfUrl } from "./Library.tsx";
-import { useDifference } from "./image-difference.ts";
+import { DifferenceMarks } from "./DifferenceMarks.tsx";
+import { type Difference, useDifference } from "./image-difference.ts";
 import { ShelfSlides, Thumbnail } from "./ShelfSlides.tsx";
 import { fetchPlan, planProblem, PlanProblemNote, type PlanProblem } from "./PlanProblem.tsx";
 import { Shell } from "./Shell.tsx";
@@ -505,7 +506,7 @@ function howToCompare(shots: ResolutionShots[]) {
 }
 
 const shotName = (pair: ResolutionShots) => pair.scene ?? "検査の全体画像";
-type ShotSide = readonly ["before" | "after", label: string, head: string];
+type ShotSide = readonly ["before" | "after", label: string, head: string | undefined];
 
 // How to answer the question above it: the same screen at the approved commit and now, side by
 // side. Enlarging one opens the pair alone, so the arrows swap the two in the same place. A side
@@ -521,10 +522,11 @@ function ResolutionCompare({
   resolution: Resolution;
   shots: ResolutionShots[];
 }) {
-  const [open, setOpen] = useState<{ pair: ResolutionShots; path: string } | null>(null);
+  const [open, setOpen] = useState<ResolutionShots | null>(null);
+  // The ledger is read as it is: a comparison without its commits still shows the rest.
   const sides: ShotSide[] = [
-    ["before", "承認したとき", resolution.from.slice(0, 8)],
-    ["after", "今", resolution.head.slice(0, 8)],
+    ["before", "承認したとき", resolution.from?.slice(0, 8)],
+    ["after", "今", resolution.head?.slice(0, 8)],
   ];
   const same = shots.filter((pair) => pair.same);
   return (
@@ -537,9 +539,9 @@ function ResolutionCompare({
           <ShotPair
             key={shotName(pair)}
             project={project}
+            thread={thread}
             pair={pair}
             sides={sides}
-            onOpen={(path) => setOpen({ pair, path })}
           />
         ))}
       {!!same.length && (
@@ -550,7 +552,7 @@ function ResolutionCompare({
               type="button"
               key={shotName(pair)}
               aria-haspopup="dialog"
-              onClick={() => setOpen({ pair, path: pair.after!.path })}
+              onClick={() => setOpen(pair)}
             >
               {shotName(pair)}
             </button>
@@ -563,21 +565,51 @@ function ResolutionCompare({
         </p>
       )}
       {open && (
-        <ShelfSlides
+        <PairSlides
           project={project}
           thread={thread}
-          paths={sides.flatMap(([side]) => open.pair[side]?.path ?? [])}
-          labels={Object.fromEntries(
-            sides.flatMap(([side, label, head]) => {
-              const shot = open.pair[side];
-              return shot ? [[shot.path, `${label}（${head}）`]] : [];
-            }),
-          )}
-          initialPath={open.path}
+          pair={open}
+          sides={sides}
+          path={open.after!.path}
           onClose={() => setOpen(null)}
         />
       )}
     </section>
+  );
+}
+
+function PairSlides({
+  project,
+  thread,
+  pair,
+  sides,
+  path,
+  difference,
+  onClose,
+}: {
+  project: string;
+  thread: string;
+  pair: ResolutionShots;
+  sides: ShotSide[];
+  path: string;
+  difference?: Difference | undefined;
+  onClose: () => void;
+}) {
+  return (
+    <ShelfSlides
+      project={project}
+      thread={thread}
+      paths={sides.flatMap(([side]) => pair[side]?.path ?? [])}
+      labels={Object.fromEntries(
+        sides.flatMap(([side, label, head]) => {
+          const shot = pair[side];
+          return shot ? [[shot.path, head ? `${label}（${head}）` : label]] : [];
+        }),
+      )}
+      difference={difference}
+      initialPath={path}
+      onClose={onClose}
+    />
   );
 }
 
@@ -596,15 +628,16 @@ function differenceText(difference: ReturnType<typeof useDifference>) {
 
 function ShotPair({
   project,
+  thread,
   pair,
   sides,
-  onOpen,
 }: {
   project: string;
+  thread: string;
   pair: ResolutionShots;
   sides: ShotSide[];
-  onOpen: (path: string) => void;
 }) {
+  const [open, setOpen] = useState<string | null>(null);
   const comparable = !!pair.before && !!pair.after;
   const difference = useDifference(
     comparable ? shelfUrl(project, pair.before!.path) : undefined,
@@ -623,7 +656,7 @@ function ShotPair({
             <div key={side}>
               <p>
                 <strong>{label}</strong>
-                <code>{head}</code>
+                {head && <code>{head}</code>}
                 {shot && <time dateTime={shot.at}>{shotTime.format(new Date(shot.at))}</time>}
               </p>
               {shot ? (
@@ -632,21 +665,10 @@ function ShotPair({
                   className="shot"
                   aria-haspopup="dialog"
                   aria-label={`${name}（${label}）を拡大`}
-                  onClick={() => onOpen(shot.path)}
+                  onClick={() => setOpen(shot.path)}
                 >
                   <img src={shelfUrl(project, shot.path)} alt="" />
-                  {found && !!found.bands?.length && (
-                    // Scaled to the taller picture, so a mark sits on the same rows on both sides.
-                    <svg
-                      className="resolution-marks"
-                      viewBox={`0 0 ${found.width} ${found.height}`}
-                      aria-hidden="true"
-                    >
-                      {found.bands.map(({ top, bottom }) => (
-                        <rect key={top} y={top} width={found.width} height={bottom - top} />
-                      ))}
-                    </svg>
-                  )}
+                  <DifferenceMarks difference={found} />
                 </button>
               ) : (
                 <p className="resolution-no-shot">この画面の画像はありません</p>
@@ -655,6 +677,17 @@ function ShotPair({
           );
         })}
       </div>
+      {open && (
+        <PairSlides
+          project={project}
+          thread={thread}
+          pair={pair}
+          sides={sides}
+          path={open}
+          difference={found}
+          onClose={() => setOpen(null)}
+        />
+      )}
     </div>
   );
 }

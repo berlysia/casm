@@ -2,7 +2,7 @@
 // both commits beside it with the differing places marked. For verify-shot.ts and
 // approval-compare.spec.ts. The pictures are of small fixture pages.
 import { expect, type Browser, type Locator, type Page } from "@playwright/test";
-import type { Decision, ResolutionShots } from "../../src/project/types.ts";
+import type { Decision, Resolution, ResolutionShots } from "../../src/project/types.ts";
 import {
   base,
   origin,
@@ -30,8 +30,10 @@ export const shots: ResolutionShots[] = [
     after: after("240-settings-390"),
     same: true,
   },
+  // Tall, and different only at the very bottom.
+  { scene: "long-page", before: before("210-long-page"), after: after("240-long-page") },
 ];
-export function decision(pairs: ResolutionShots[]): Decision {
+export function decision(pairs: ResolutionShots[], recorded: Partial<Resolution> = {}): Decision {
   return {
     kind: "delivery",
     id: "delivery:" + worker,
@@ -51,6 +53,7 @@ export function decision(pairs: ResolutionShots[]): Decision {
       from,
       head,
       diff: "+ 場面を1つ追加",
+      ...recorded,
     },
   };
 }
@@ -75,7 +78,16 @@ export async function pictures(browser: Browser): Promise<Map<string, Buffer>> {
     };
     const old = await take(sheet(38, "結果を担当に送る"));
     const small = await take(sheet(1, "この場面だけの画像"));
+    await page.setViewportSize({ width: 1000, height: 5000 });
+    const long = (last: string) =>
+      take(`<!doctype html><style>
+        body { margin: 0; height: 5000px; position: relative; font: 40px sans-serif;
+          background: repeating-linear-gradient(#fff 0 190px, #cbd5e1 190px 200px); }
+        p { position: absolute; bottom: 0; margin: 0; padding: 0 32px; line-height: 60px; }
+      </style><p>${last}</p>`);
     return new Map([
+      [path("210-long-page"), await long("最後の行　保存する")],
+      [path("240-long-page"), await long("最後の行　送信する")],
       [path("210"), old],
       [path("240"), await take(sheet(39, "結果を担当に送る"))],
       [path("240-list-390"), small],
@@ -91,8 +103,9 @@ export async function openCompare(
   page: Page,
   shelf: Map<string, Buffer>,
   pairs: ResolutionShots[] = shots,
+  recorded?: Partial<Resolution>,
 ) {
-  const item = decision(pairs);
+  const item = decision(pairs, recorded);
   const coord = thread("coord", "調整役", "idle");
   const service = { running: true, generation: "a", gitHead: null, updateAvailable: false };
   const counts = { ask: 0, delivery: 1, stop: 0, total: 1, rechecking: 0 };
@@ -149,7 +162,8 @@ export async function comparePictures(browser: Browser): Promise<Record<string, 
     });
     try {
       const panel = await openCompare(page, shelf);
-      await expect(panel.getByRole("status")).toContainText("違いは印の 1 か所です");
+      for (const status of await panel.getByRole("status").all())
+        await expect(status).toContainText("違いは印の 1 か所です");
       await decoded(panel);
       out[`approval-compare-${width}`] = await page.screenshot({
         animations: "disabled",
@@ -158,6 +172,7 @@ export async function comparePictures(browser: Browser): Promise<Record<string, 
       await panel.getByRole("button", { name: "検査の全体画像（今）を拡大" }).click();
       const slide = page.getByRole("dialog").locator(".slide-image img");
       await slide.evaluate((el) => (el as HTMLImageElement).decode());
+      await expect(page.locator(".slide-picture .difference-marks rect")).toHaveCount(1);
       out[`approval-compare-zoom-${width}`] = await page.screenshot({ animations: "disabled" });
     } finally {
       await page.close();

@@ -334,7 +334,7 @@ export function resolutionShots(
       !retired.has(String(e.path)),
   );
   const taken = (commit: string, until = Infinity) => {
-    const mine = puts.filter((e) => e.commit === commit && e.seq < until);
+    const mine = puts.filter((e) => commit && e.commit === commit && e.seq < until);
     const last = mine.at(-1)?.started;
     return new Map(
       mine.filter((e) => e.started === last).map((e) => [String(e.scene ?? ""), e] as const),
