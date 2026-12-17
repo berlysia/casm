@@ -22,7 +22,7 @@ import { canSendToThread, diagnosticFor } from "./model/diagnostics.ts";
 import { diffFiles } from "./model/diff.ts";
 import { projectHash } from "./model/routes.ts";
 import { FAILED_CLOSE_LABEL } from "../../types.ts";
-import { othersHoldDelivery } from "../../thread-state.ts";
+import { othersHoldDelivery, unchangedLabel, unchangedWait } from "../../thread-state.ts";
 import { verdictLabel } from "./model/status.ts";
 import { threadTimeline } from "./model/timeline.ts";
 import { Shots, useThreadShelf } from "./ShelfSlides.tsx";
@@ -265,6 +265,7 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
     setDetail,
     expanded,
     setExpanded,
+    threadBack,
   } = useWorkspace();
   const { locked, label } = useThreadOperation(id);
   const { view, diff } = data;
@@ -352,7 +353,28 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
         </div>
       </div>
       {/* The diff and close tabs carry their own merge and close actions. */}
-      {label ? (
+      {view.unchanged && section === "chat" ? (
+        <section
+          aria-label="結果報告"
+          className="max-h-[40dvh] shrink-0 overflow-y-auto border-b border-[var(--border)] bg-[var(--bg-subtle)] px-4 py-3 text-sm [overflow-wrap:anywhere]"
+        >
+          <h3 className="font-semibold">{unchangedLabel(view.unchanged)}</h3>
+          {view.state !== "done" && <p className="muted small">{unchangedWait(view.unchanged)}</p>}
+          {view.state !== "done" && view.deliveryHold && guideButton("close", "納品前確認の解除へ")}
+          {view.unchanged.report && (
+            <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5">
+              <dt className="muted">何が分かったか</dt>
+              <dd>{view.unchanged.report.finding}</dd>
+              <dt className="muted">根拠</dt>
+              <dd>{view.unchanged.report.evidence}</dd>
+              <dt className="muted">未確認</dt>
+              <dd>{view.unchanged.report.unchecked}</dd>
+              <dt className="muted">次にすること</dt>
+              <dd>{view.unchanged.report.next}</dd>
+            </dl>
+          )}
+        </section>
+      ) : label ? (
         <ProcessingGuide id={id} />
       ) : (
         section === "chat" &&
@@ -386,6 +408,7 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
         {conversation ? (
           <ChatScroll
             position={follow}
+            lead={threadBack}
             footer={
               <WorkingSlot
                 working={conversation.working}

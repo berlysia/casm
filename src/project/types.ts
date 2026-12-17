@@ -53,6 +53,7 @@ export type Card = {
   cardSha256: string;
   origin: string;
   about: number | null;
+  spawnRequests?: number[];
   tainted: boolean;
   // The step the card is about cannot be undone (an outward send, a delete...): the thread waits
   // for the answer and the window asks for a passkey. Cards from before this flag count as
@@ -97,7 +98,18 @@ export type DeliveryStatus = {
   // coordinator checks again a branch it had reviewed at an earlier head.
   recheck?: string;
 };
+export type HumanWork = { start: number; seq: number; task: string; steps: string; result: string };
+export type ResultReport = { finding: string; evidence: string; unchecked: string; next: string };
 export type ThreadView = {
+  humanWork?: HumanWork;
+  unchanged?: {
+    report?: ResultReport;
+    first?: string;
+    automatic: boolean;
+    dirty?: boolean;
+    uncommitted?: boolean;
+    blocker?: string;
+  };
   waitFor?: string;
   waitTarget?: {
     thread: string;
@@ -361,6 +373,16 @@ export type Resolution = {
   reviewerFocus?: boolean;
 };
 
+// Host-check pictures of one screen at the approved head and at the resolved one. A side without
+// a saved picture is left out. The check's whole sheet has no scene name.
+export type ResolutionShots = {
+  scene?: string;
+  before?: { path: string; at: string };
+  after?: { path: string; at: string };
+  // The two files are byte-identical.
+  same?: boolean;
+};
+
 export type Decision =
   | (DecisionBase & { kind: "ask"; card: Card })
   | (DecisionBase & {
@@ -370,10 +392,12 @@ export type Decision =
       // The thread's shelf images, newest first, so the card shows the latest check on top.
       images?: string[];
       resolution?: Resolution;
+      // With resolution: the pictures to compare, the sheet first.
+      shots?: ResolutionShots[];
       // Present while the coordinator checks the branch again: the item stays, not approvable.
       recheck?: string;
     })
-  | (DecisionBase & { kind: "stop"; stage: string });
+  | (DecisionBase & { kind: "stop"; stage: string; humanWork?: HumanWork });
 // An approval held back until the checks before it are done (decision-ready.ts).
 export type Preparing = {
   thread: string;

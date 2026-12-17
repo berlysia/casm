@@ -258,14 +258,18 @@ function DividerText({ text, action }: { text: string; action: DividerAction | n
   );
 }
 
-// Thread and card ids in a post open what they name; an unanswered question says so.
-function useIdLinks(main: boolean): LinkId {
-  const { inbox, diagnosticByThread, openThread, jumpCard } = useWorkspace();
+// Thread and card ids in a post open what they name; an unanswered question says so. A number
+// (#18190) goes to that post. `seq` is the post's own: it can only speak of earlier ones, so a
+// larger number is something else.
+function useIdLinks(main: boolean, seq: number | undefined): LinkId {
+  const { inbox, diagnosticByThread, openThread, jumpCard, postJump, thread } = useWorkspace();
+  const say = useStatus();
   // The workspace makes new functions on each render, and the inbox on each refresh. A post
   // renders its text again only when a link in it would show something else.
-  const actions = useRef({ openThread, jumpCard });
+  const conversation = main ? "coord" : (thread ?? "coord");
+  const actions = useRef({ openThread, jumpCard, postJump });
   useLayoutEffect(() => {
-    actions.current = { openThread, jumpCard };
+    actions.current = { openThread, jumpCard, postJump };
   });
   const key = useMemo(
     () => idTargets(inbox.threads, (thread) => diagnosticByThread.get(thread)?.display.state),
@@ -274,19 +278,30 @@ function useIdLinks(main: boolean): LinkId {
   const targets = useMemo(() => JSON.parse(key) as Record<string, IdTarget>, [key]);
   return useCallback(
     (id: string) => {
+      const source = { conversation, seq: seq ?? 0 };
+      if (id.startsWith("#")) {
+        const to = Number(id.slice(1));
+        if (seq === undefined || to >= seq) return null;
+        return {
+          label: "この番号の投稿へ移動",
+          go: () => void actions.current.postJump.jumpPost(to, source, say),
+        };
+      }
       const target = Object.hasOwn(targets, id) ? targets[id]! : null;
       if (!target) return null;
       return {
         label: target.label,
         open: target.kind === "card" && target.open,
         badge: target.badge,
-        go: () =>
-          target.kind === "thread"
-            ? void actions.current.openThread(target.id)
-            : actions.current.jumpCard(target.id, !main),
+        go: () => {
+          const { postJump, openThread, jumpCard } = actions.current;
+          postJump.leave(source, target.kind === "thread" ? target.id : "coord");
+          if (target.kind === "thread") void openThread(target.id);
+          else jumpCard(target.id, !main);
+        },
       };
     },
-    [targets, main],
+    [targets, main, conversation, seq, say],
   );
 }
 
@@ -342,7 +357,7 @@ function Question({
   main: boolean;
 }) {
   const { archived, project, signing, setSigning, passkey, threadSwitching } = useWorkspace();
-  const linkId = useIdLinks(main);
+  const linkId = useIdLinks(main, card.seq);
   // 0: the answer is the person's words alone.
   const [answering, setAnswering] = useState<number>();
   const [words, setWords] = useState("");
@@ -491,6 +506,7 @@ function Question({
 
 function MessageBubble({
   item: {
+    seq,
     text,
     side = "right",
     who = "あなた",
@@ -520,7 +536,7 @@ function MessageBubble({
   main?: boolean;
   permalink?: ReactNode;
 }) {
-  const linkId = useIdLinks(main);
+  const linkId = useIdLinks(main, seq);
   const receiptAt =
     !undelivered && deliveredAt && (!queue || queue.deliveryState === "delivered")
       ? deliveredAt
@@ -595,7 +611,7 @@ function HandoffNote({
   main: boolean;
   permalink?: ReactNode;
 }) {
-  const linkId = useIdLinks(main);
+  const linkId = useIdLinks(main, item.seq);
   return (
     <details className="handoff-note">
       <summary className="sys-divider">
@@ -626,7 +642,7 @@ function RunAside({
   main: boolean;
   permalink?: ReactNode;
 }) {
-  const linkId = useIdLinks(main);
+  const linkId = useIdLinks(main, item.seq);
   return (
     <div className="run-aside">
       <div className="sys-divider run-aside-head">
@@ -860,8 +876,7 @@ export function Chat({
     project,
     positions,
     diagnostics,
-    setTab,
-    setSection,
+    postJump,
     thread: selected,
   } = useWorkspace();
   const cache = useQueryClient();
@@ -940,53 +955,6 @@ export function Chat({
     () => new Map(conversation.items.map((item) => [item.seq, item])),
     [conversation.items],
   );
-  // Brings a post of either conversation into view and lights it up, reading older pages first
-  // when it is not loaded yet.
-  async function reveal(owner: string, seq: number, older: boolean, what: string) {
-    const ownerDetail = owner === "coord" ? mainDetailShown : detailShown;
-    const key = threadQuery(project, owner, ownerDetail).queryKey;
-    try {
-      let before = older ? cache.getQueryData(key)?.olderBefore : null;
-      while (before && seq < before) {
-        await loadOlder(cache, project, owner, ownerDetail);
-        const next = cache.getQueryData(key)?.olderBefore;
-        if (next === before) break;
-        before = next;
-      }
-    } catch (error) {
-      say(`${what}を読み込めませんでした　` + errorText(error), "error");
-      return;
-    }
-    const pane = owner === "coord" ? "coord" : "thread";
-    flushSync(() => {
-      setTab(pane);
-      if (pane === "thread") setSection("chat");
-    });
-    positions.get(owner)?.reveal?.(seq);
-    const row = document.querySelector<HTMLElement>(
-      `.${pane === "coord" ? "pane-main" : "pane-sub"} [data-seq="${seq}"]`,
-    );
-    if (!row) {
-      say(`${what} #${seq} はこの会話に見つかりませんでした`, "error");
-      return;
-    }
-    // A folded handoff note is what the link points at, so it arrives open.
-    const note = row.querySelector<HTMLDetailsElement>("details.handoff-note");
-    if (note) note.open = true;
-    row.focus({ preventScroll: true });
-    row.scrollIntoView({ block: "center" });
-    // Stop following the newest post and keep this row in place. The scroll frame ignores its
-    // own scroll events while it restores a pane that was just shown, and would otherwise
-    // bring the conversation back to the end on the next frame.
-    const frame = row.closest<HTMLElement>(".chat-scroll");
-    if (frame) {
-      const reading = readingPosition(positions, owner);
-      reading.current = false;
-      rememberRow(frame, reading);
-    }
-    row.classList.add("quote-highlight");
-    setTimeout(() => row.classList.remove("quote-highlight"), 1600);
-  }
   // A permanent address (?seq=) opens its post once, in the conversation it names.
   const search = useSearch({ strict: false }) as Record<string, unknown>;
   const linked = postSeq(search);
@@ -997,15 +965,17 @@ export function Chat({
     delete position.restored;
     if (!linked || !addressed || arrived.current === `${id}:${linked}`) return;
     arrived.current = `${id}:${linked}`;
-    void reveal(id, linked, true, "投稿");
+    void postJump.revealPost(id, linked, { older: true, what: "投稿", say });
   });
+  // A link in another conversation can lead here, or a reader can be on the way back.
+  useEffect(() => postJump.arrive(id, say));
   // Posts and the hub's notices; cards carry their c- number instead.
   const permalinkOf = (item: ConversationItem) =>
     (item.kind === "message" || item.kind === "divider" || item.kind === "handoff") &&
     Number.isSafeInteger(item.seq) ? (
       <PostLink owner={id} seq={item.seq} />
     ) : undefined;
-  const quote = (seq: number, side: "left" | "right") => {
+  const quote = (seq: number, side: "left" | "right", from: number) => {
     const target = bySeq.get(seq);
     const other = main ? selected : "coord";
     const source =
@@ -1024,7 +994,14 @@ export function Chat({
       <button
         type="button"
         className={side === "right" ? "quote-link quote-right" : "quote-link quote-left"}
-        onClick={() => void reveal(owner, seq, !target, "返信元")}
+        onClick={() =>
+          void postJump.jumpPost(
+            seq,
+            { conversation: id, seq: from },
+            say,
+            { owner, older: !target, what: "返信元" },
+          )
+        }
       >
         <CornerDownRight className="size-3 shrink-0 text-[var(--accent-fg)]" aria-hidden="true" />
         <span className="font-semibold text-[var(--accent-fg)] shrink-0">返信元 #{seq}</span>
@@ -1077,7 +1054,7 @@ export function Chat({
       {blocks.map((run) => {
         const row = (item: ConversationItem, inRun = false) => (
           <div key={rowKey(item)} data-seq={item.seq} data-row={rowKey(item)} tabIndex={-1}>
-            {item.kind === "message" && item.replyTo && quote(item.replyTo, item.side)}
+            {item.kind === "message" && item.replyTo && quote(item.replyTo, item.side, item.seq)}
             <Row
               diagnostic={diagnostic}
               item={item}

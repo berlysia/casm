@@ -165,6 +165,7 @@ test("a branch successor needs an adopted result with delivery completed", () =>
 test("coordinator protocol binds a new request by requestSeq only", () => {
   const request = {
     kind: "thread.new",
+    work: "impl",
     routeReason: "テスト",
     agent: "codex",
     title: "比較",
@@ -510,6 +511,7 @@ test("ledger append rechecks a live lock and earlier lines, without changing man
   assert.equal(run(close).kind, "protocol.rejected");
   const requested = run({
     kind: "thread.new",
+    work: "impl",
     routeReason: "テスト",
     agent: "codex",
     title: "比較",
@@ -553,6 +555,7 @@ test("ledger append rechecks a live lock and earlier lines, without changing man
   assert.equal(
     run({
       kind: "thread.new",
+      work: "impl",
       routeReason: "テスト",
       agent: "codex",
       title: "後続",

@@ -13,14 +13,16 @@ import {
   isOpen,
   isPersonMessage,
   isStallSignal,
+  standsReady,
   visible,
+  waitsForDelivery,
 } from "./derive.ts";
 import { hubRuntime } from "./runtime.ts";
 import { COORD, listProjects, readConfig, readEvents } from "./store.ts";
 import type { ProjectConfig } from "./store.ts";
 import type { RecordLookup } from "./derive.ts";
 import { failedTurnProblem, recordLookup } from "./thread.ts";
-import type { Event, ThreadView } from "./types.ts";
+import type { Card, Event, ThreadView } from "./types.ts";
 import { verifyKey, verifyOf, verifyWaitOf } from "./verify.ts";
 import type {
   DiagnosticBlock,
@@ -31,7 +33,7 @@ import type {
 } from "./web/types.ts";
 
 import { activeSlots, deliveryBatch, priorityOf, selectSlot, type Priority } from "./scheduler.ts";
-import { threadDisplay } from "./thread-state.ts";
+import { rerouteWorktreeBlock, threadDisplay } from "./thread-state.ts";
 
 type Hub = DiagnosticsResponse["hub"];
 
@@ -218,17 +220,17 @@ export function unhandledRequests(events: Event[]) {
     if (e.kind === "thread.refused" && typeof e.about === "number") handled.add(e.about);
   }
   const requests = events.filter((e) => isThreadRequest(e) && !handled.has(e.seq));
-  const gates = new Map<number, string>();
+  const gates = new Map<number, Card>();
   if (requests.length) {
     for (const card of cardsOf(events).values()) {
-      if (card.about !== null && card.origin === "hub" && isOpen(card))
-        gates.set(card.about, card.card);
+      if (card.about !== null && card.origin === "hub" && card.withdrawn === null)
+        for (const seq of card.spawnRequests ?? [card.about]) gates.set(seq, card);
     }
   }
-  return requests.map((request) => ({
-    request,
-    cardId: gates.get(request.seq) ?? null,
-  }));
+  return requests.map((request) => {
+    const card = gates.get(request.seq);
+    return { request, card, cardId: card && isOpen(card) ? card.card : null };
+  });
 }
 
 function sshBlock(command: string) {
@@ -263,16 +265,21 @@ function pendingRequests(events: Event[], hub: Hub, operations: string[]): Pendi
   });
 }
 
-export function waitingDependencies(view: ThreadView, byThread: Map<string, ThreadView>) {
+export function waitingDependencies(
+  view: ThreadView,
+  byThread: Map<string, ThreadView>,
+  events: Event[] = [],
+) {
   return view.after.flatMap((id) => {
     const dep = byThread.get(id);
-    return dep && dep.state !== "done" && (view.waitDelivery || dep.state !== "review_ready")
+    return dep && dep.state !== "done" && (waitsForDelivery(view, dep) || !standsReady(events, dep))
       ? [dep]
       : [];
   });
 }
 
 export function verifyCandidate(view: ThreadView, events: Event[]) {
+  if (view.unchanged) return false;
   if (
     view.thread === COORD ||
     view.casmId === null ||
@@ -398,7 +405,9 @@ function blockFor(
       resolution: "カードを開いて選択肢を選んでください。",
     };
   if (wake === "waiting") {
-    const deps = waitingDependencies(view, byThread);
+    const worktree = rerouteWorktreeBlock(view, byThread.values());
+    if (worktree) return worktree;
+    const deps = waitingDependencies(view, byThread, context.events);
     if (deps.length) {
       const failed = deps.find((dep) => dep.state === "failed");
       const attention = deps.filter((dep) => {
@@ -416,7 +425,9 @@ function blockFor(
           : attention.length
             ? `先行スレッド（${attention.map((d) => d.thread).join("、")}）を開いて対応状況を確認してください。`
             : view.waitDelivery
-              ? "元のブランチが取り込まれると自動で起動します。"
+              ? deps.some((dep) => dep.unchanged && !dep.unchanged.report)
+                ? "移送元の担当が変更なしの結果報告をそろえると起動します。"
+                : "元のブランチが取り込まれると自動で起動します。"
               : "先行スレッドがレビュー待ちか完了になると自動で起動します。",
       };
     }

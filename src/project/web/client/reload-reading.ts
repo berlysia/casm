@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { ReadingPosition } from "./ChatScroll.tsx";
 import { loadOlder, threadQuery } from "./data.ts";
+import type { TrailEntry } from "./PostJump.tsx";
 import type { Pane } from "./workspace-context.ts";
 
 const key = "casm.reloadReading";
@@ -8,6 +9,7 @@ type Reading = {
   project: string;
   tab: Pane;
   positions: [string, ReadingPosition][];
+  trail: TrailEntry[];
   mainDetail: boolean;
   detail: boolean;
 };

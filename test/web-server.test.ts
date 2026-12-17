@@ -890,6 +890,9 @@ test("queue action binds the project, thread, operation, seqs and timing to a si
   assert.equal(readEvents(w.box.dir, "demo").at(-1)?.assurance, "passkey");
   const delta = await w.call("GET", "/api/p/demo/threads/" + T + "/events?afterSeq=" + b!.seq);
   assert.deepEqual(delta.json.queueUpdates, [after]);
+  const place = await w.call("GET", "/api/p/demo/posts/" + b!.seq);
+  assert.deepEqual(place.json, { seq: b!.seq, kind: "message", threads: [T], detail: false });
+  assert.equal((await w.call("GET", "/api/p/demo/posts/999999")).status, 404);
   for (const seq of [a!.seq, b!.seq]) {
     const sign = await w.call("POST", path + "action-challenge", {
       action: "withdraw",

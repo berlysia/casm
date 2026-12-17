@@ -3,7 +3,7 @@ import { Marked, Renderer, type Tokens } from "marked";
 import { renderMermaid } from "./mermaid.ts";
 import cjk from "marked-cjk-friendly";
 import { lazy, useLayoutEffect, useRef } from "react";
-import { isMarkdownLinkAllowed, splitIds } from "./model/text.ts";
+import { isMarkdownLinkAllowed, splitRefs } from "./model/text.ts";
 import type { IdBadge } from "./model/links.ts";
 
 const marked = new Marked({ gfm: true, breaks: true }, cjk());
@@ -55,15 +55,16 @@ function keepIdsWhole(fragment: DocumentFragment, linkId?: LinkId) {
   const found: Text[] = [];
   while (walker.nextNode()) {
     const node = walker.currentNode as Text;
-    if (splitIds(node.data).length > 1 && !node.parentElement?.closest("pre")) found.push(node);
+    if (splitRefs(node.data).length > 1 && !node.parentElement?.closest("pre")) found.push(node);
   }
   for (const node of found) {
     // Code spans and links keep their text; only prose ids open what they name.
     const plain = !node.parentElement?.closest("code, a, button");
     node.replaceWith(
-      ...splitIds(node.data).flatMap((part, i): (string | HTMLElement)[] => {
+      ...splitRefs(node.data).flatMap((part, i): (string | HTMLElement)[] => {
         if (i % 2 === 0) return [part];
         const link = plain ? linkId?.(part) : null;
+        if (!link && part.startsWith("#")) return [part];
         const id = document.createElement(link ? "button" : "span");
         id.className = "id-text";
         id.textContent = part;

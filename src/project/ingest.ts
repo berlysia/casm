@@ -2,7 +2,14 @@
 // while the turn runs (stage 2) and again from the final result; a line already taken live is
 // skipped at the end. The final read happens before the record is saved as finished, so the
 // ledger never lags a finished turn even without a hub.
-import { checkHandoff, handoffDeadline, handoffNext, handoffs, linkProblem } from "./handoff.ts";
+import {
+  unchangedWorktree,
+  checkHandoff,
+  handoffDeadline,
+  handoffNext,
+  handoffs,
+  linkProblem,
+} from "./handoff.ts";
 import { reviewerFor, suspended } from "./resolution.ts";
 import { feedbackReceipt } from "./feedback.ts";
 import { LOOKUP_KIND } from "./ledger-lookup.ts";
@@ -72,7 +79,7 @@ function threadProblem(events: Event[], thread: string, dependency = false): str
       (e) =>
         e.thread === thread &&
         (e.kind === "thread.failed" ||
-          (e.kind === "thread.closed" && (!dependency || e.from === COORD))),
+          (e.kind === "thread.closed" && (!dependency || (e.from === COORD && !e.unchanged)))),
     )
   )
     return "thread is done or failed";
@@ -108,11 +115,12 @@ function retainedChanges(record: SessionRecord | null): string | undefined {
 
 // The project lock serializes hub reservations and messages. Also exclude direct
 // resume until the ledger write finishes. Never wait on a worker holding its lock.
-function closeFailed(
+function closeThread(
   context: Context,
   events: Event[],
   thread: string,
   reason: string,
+  unchanged: boolean,
 ): NewEvent | string {
   const session = currentSession(events, thread);
   if (!session || session.role === "coordinator")
@@ -135,6 +143,27 @@ function closeFailed(
   const lookup = recordLookup(context.dir);
   const view = deriveThread(events, thread, lookup);
   const record = view.casmId ? lookup(view.casmId) : null;
+  if (unchanged) {
+    if (!view.unchanged || !record || !view.handle)
+      return "変更なしの完了報告とコミットのない作業ブランチが必要です";
+    if (view.unchanged.blocker) return view.unchanged.blocker;
+    if (!view.unchanged.report || view.unchanged.automatic)
+      return "レビューと調査は hub が自動で閉じます";
+    if (!unchangedWorktree(record, (context.handoffDeadline ??= handoffDeadline())))
+      return "作業場所に変更があるか、起点との一致を確認できません";
+    return {
+      kind: "thread.closed",
+      origin: "agent",
+      thread,
+      from: COORD,
+      unchanged: true,
+      reason,
+      head: record.worktree!.head,
+      turn: context.turn,
+      casmId: context.record.casmId,
+      tainted: context.tainted || view.tainted,
+    };
+  }
   if (record?.status === "running" || view.state !== "failed")
     return "失敗したスレッドだけを閉じられます。現在の状態は " + view.state;
   // Closing invalidates the grant, so its notice no longer needs delivery. An answer the
@@ -296,7 +325,7 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         // A review reads other branches and the shelf, which a read-only worker cannot reach.
         mode: fields.work === "review" ? "worktree" : (fields.mode ?? "worktree"),
         ...(after.length === 0 ? {} : { after }),
-        ...(fields.work === undefined ? {} : { workKind: fields.work }),
+        workKind: fields.work,
         ...(fields.size === undefined ? {} : { size: fields.size }),
         ...(fields.model === undefined ? {} : { model: fields.model }),
         ...(fields.effort === undefined ? {} : { effort: fields.effort }),
@@ -340,7 +369,13 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
           reason: fields.reason,
         };
       }
-      return closeFailed(context, events, String(fields.thread), String(fields.reason));
+      return closeThread(
+        context,
+        events,
+        String(fields.thread),
+        String(fields.reason),
+        fields.unchanged === true,
+      );
     case "thread.sync": {
       if (self !== COORD || context.record.project!.role !== "coordinator") return "調整役専用です";
       const thread = String(fields.thread);
@@ -1089,6 +1124,25 @@ export function ingestTurn(
         context.taintSource = "direct";
       }
       const pending = eventsFor(context, events, parsed, { interrupted });
+      // Include live rejections. Don't loop if the correction is itself rejected.
+      if (status === "done" && binding.role === "thread") {
+        const mine = (e: NewEvent) => e.thread === binding.thread && e.casmId === record.casmId;
+        const current = [...events, ...pending].filter((e) => mine(e) && e.turn === context.turn);
+        if (
+          current.some((e) => e.kind === "protocol.rejected" && String(e.reason).startsWith("human wait: ")) &&
+          !current.some((e) => e.kind === "state") &&
+          !events.some((e) => mine(e) && e.humanWaitCorrection && e.turn === context.turn - 1)
+        )
+          pending.push({
+            kind: "message",
+            origin: "hub",
+            ...base(context),
+            from: "hub",
+            humanWaitCorrection: true,
+            tainted: context.tainted,
+            text: "本人待ちの報告を受理できませんでした。拒否理由に沿って state を書き直してください。",
+          });
+      }
       return [
         ...pending,
         ...(status === "done" ? missingCardNotice(context, events, pending) : []),

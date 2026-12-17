@@ -124,7 +124,14 @@ test("a candidate must start the line", () => {
 test("coordinator kinds only from the coordinator", () => {
   const coordinatorLines = [
     line({ kind: "reply", text: "返事" }),
-    line({ kind: "thread.new", agent: "codex", title: "t", brief: "b", mode: "worktree" }),
+    line({
+      kind: "thread.new",
+      work: "impl",
+      agent: "codex",
+      title: "t",
+      brief: "b",
+      mode: "worktree",
+    }),
     line({ kind: "thread.send", thread: "t-0123abcd", text: "x" }),
   ].join("\n");
   assert.equal(read(coordinatorLines, "coordinator").events.length, 3);
@@ -138,7 +145,14 @@ test("coordinator kinds only from the coordinator", () => {
   assert.equal(read(threadLines, "coordinator").rejected.length, 2);
   assert.equal(
     read(
-      line({ kind: "thread.new", agent: "codex", title: "t", brief: "b", mode: "in-place" }),
+      line({
+        kind: "thread.new",
+        work: "impl",
+        agent: "codex",
+        title: "t",
+        brief: "b",
+        mode: "in-place",
+      }),
       "coordinator",
     ).events.length,
     0,

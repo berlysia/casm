@@ -31,6 +31,7 @@ import { Shell } from "./Shell.tsx";
 import { Library } from "./Library.tsx";
 import { WorkingSlot } from "./LiveOutput.tsx";
 import { PaneDivider } from "./PaneDivider.tsx";
+import { usePostJump, type View } from "./PostJump.tsx";
 import { ThreadList } from "./ThreadList.tsx";
 import type { DecisionsResponse } from "../../types.ts";
 import {
@@ -89,7 +90,7 @@ export function Workspace({
   const [panePending, startPaneTransition] = useTransition();
   const [sectionPending, startThreadTransition] = useTransition();
   const [sectionSource, setSectionSource] = useState<string>();
-  const pending = useRef<{ id: string; section: Section } | null>(null);
+  const pending = useRef<{ id: string | undefined; section: Section; tab?: Pane } | null>(null);
   const passkey = useRef<AbortController | null>(null);
   const [signing, setSigning] = useState(false);
   const activeActions = useRef(new Map<string, ThreadAction>());
@@ -158,6 +159,46 @@ export function Workspace({
     }
   }
   const [positions] = useState(() => new Map<string, ReadingPosition>(restored?.positions));
+  const threadSwitching = requestedThread !== thread;
+  const openThread = async (id: string, next?: Section) => {
+    startPaneTransition(() => setTab("thread"));
+    if (id === thread && !threadSwitching) {
+      if (next) startThreadTransition(() => setSection(next));
+      document.querySelector(".pane-sub .chat-scroll")?.scrollIntoView({ block: "nearest" });
+    } else {
+      pending.current = { id, section: next ?? "chat" };
+      await navigate({ to: "/p/$project/t/$thread", params: { project, thread: id } });
+    }
+  };
+  // Puts back the pane, the thread and its section that a link moved the reader away from.
+  const restoreView = async (view: View) => {
+    flushSync(() => {
+      setTab(view.tab);
+      if (view.thread !== thread) return;
+      setSection(view.section);
+      setExpanded(view.expanded);
+    });
+    if (view.thread === thread && !threadSwitching) return;
+    pending.current = { id: view.thread, section: view.section, tab: view.tab };
+    await (view.thread === undefined
+      ? navigate({ to: "/p/$project", params: { project } })
+      : navigate({ to: "/p/$project/t/$thread", params: { project, thread: view.thread } }));
+  };
+  const postJump = usePostJump({
+    project,
+    positions,
+    initialTrail: restored?.trail,
+    view: { tab, section, expanded, ...(thread !== undefined && { thread }) },
+    switching: threadSwitching,
+    requestedThread,
+    detailOf: (owner) => (owner === "coord" ? mainDetailShown : detailShown),
+    setTab,
+    setSection,
+    openThread,
+    restoreView,
+  });
+  // The way back stands in the pane the last link led to; a narrow screen shows only that one.
+  const backInThread = tab === "thread" && thread !== undefined && !threadCollapsed;
   useLayoutEffect(() => {
     clearReading();
     const save = () =>
@@ -166,24 +207,25 @@ export function Workspace({
         tab,
         mainDetail: mainDetailShown,
         detail: detailShown,
+        trail: postJump.trail,
         positions: [...positions]
           .filter(([id]) => id === "coord" || id === thread)
           .map(([id, pos]) => [id, { ...pos, restored: true }]),
       });
     window.addEventListener("casm-save-reading", save);
     return () => window.removeEventListener("casm-save-reading", save);
-  }, [project, thread, tab, mainDetailShown, detailShown, positions]);
+  }, [project, thread, tab, mainDetailShown, detailShown, positions, postJump.trail]);
   const follow = readingPosition(positions, "coord");
   const mainPane = useRef<HTMLElement>(null);
   const mainPending = mainDetail !== mainDetailShown;
-  const threadSwitching = requestedThread !== thread;
   const threadPending = threadSwitching || sectionPending || detail !== detailShown;
   if (thread !== lastThread) {
     setLastThread(thread);
     setSectionSource(undefined);
     setExpanded(false);
-    setTab(thread ? "thread" : tab === "thread" ? "list" : tab);
-    setSection(pending.current && pending.current.id === thread ? pending.current.section : "chat");
+    const arriving = pending.current?.id === thread ? pending.current : null;
+    setTab(arriving?.tab ?? (thread ? "thread" : tab === "thread" ? "list" : tab));
+    setSection(arriving?.section ?? "chat");
   }
   useLayoutEffect(() => {
     if (thread === requestedThread || pending.current?.id !== requestedThread)
@@ -222,16 +264,6 @@ export function Workspace({
   const changeSection = (next: Section, source: string) => {
     setSectionSource(source);
     startThreadTransition(() => setSection(next));
-  };
-  const openThread = async (id: string, next?: Section) => {
-    startPaneTransition(() => setTab("thread"));
-    if (id === thread && !threadSwitching) {
-      if (next) startThreadTransition(() => setSection(next));
-      document.querySelector(".pane-sub .chat-scroll")?.scrollIntoView({ block: "nearest" });
-    } else {
-      pending.current = { id, section: next ?? "chat" };
-      await navigate({ to: "/p/$project/t/$thread", params: { project, thread: id } });
-    }
   };
   const jumpCard = (id: string, inThread = false) => {
     const selector = `[data-card="${CSS.escape(id)}"]`;
@@ -296,6 +328,8 @@ export function Workspace({
           diagnostics,
           diagnosticByThread,
           jumpCard,
+          postJump,
+          threadBack: backInThread && postJump.backButton,
           openThread,
           setTab,
           section,
@@ -432,6 +466,7 @@ export function Workspace({
                 >
                   <ChatScroll
                     position={follow}
+                    lead={!backInThread && postJump.backButton}
                     footer={
                       <WorkingSlot
                         working={conversation.working}
@@ -484,7 +519,9 @@ export function Workspace({
                                 onClick={() =>
                                   openThread(
                                     t.thread,
-                                    displayOf(t).state === "review_ready" ? "diff" : "chat",
+                                    displayOf(t).state === "review_ready" && !t.unchanged
+                                      ? "diff"
+                                      : "chat",
                                   )
                                 }
                               >

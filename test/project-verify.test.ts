@@ -1071,6 +1071,7 @@ for (const path of ["manual", "failed", "switch", "compact", "interrupted", "out
 
     const request = {
       kind: "thread.new",
+      work: "impl",
       routeReason: "テスト",
       agent: "claude-cloud",
       title: "雲",

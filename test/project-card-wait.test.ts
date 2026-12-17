@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { wakeBody } from "../src/project/body.ts";
-import { deriveThread } from "../src/project/derive.ts";
+import { recordMessage } from "../src/project/human.ts";
+import { decisionsOf, decisionPolicy, deriveThread } from "../src/project/derive.ts";
 import { runHub } from "../src/project/hub.ts";
 import { ingestLive, ingestTurn, type LiveLines } from "../src/project/ingest.ts";
 import { BYTE_LIMIT } from "../src/project/protocol.ts";
-import { append, readEvents } from "../src/project/store.ts";
+import { append, readConfig, readEvents } from "../src/project/store.ts";
 import { newThread } from "../src/project/thread.ts";
 import { requireRecord } from "../src/run.ts";
 import { parentRecord } from "./helpers.ts";
@@ -15,7 +16,16 @@ import { hubOnce, projectBox, settle } from "./project-helpers.ts";
 const line = (value: object) => "@casm " + JSON.stringify(value);
 const post = (text: string) => line({ kind: "post", text });
 const blocked = (reason: string) =>
-  line({ kind: "state", state: "blocked", waitFor: "human", reason });
+  line({
+    kind: "state",
+    state: "blocked",
+    waitFor: "human",
+    task: "選択肢を確認",
+    steps: "質問カード",
+    result: "カードに回答",
+    cardOnly: true,
+    reason,
+  });
 const ready = line({ kind: "state", state: "review_ready", reason: "実装済み" });
 const ask = line({
   kind: "ask",
@@ -53,7 +63,15 @@ function fixture(t: TestContext) {
     const wake = wakeBody("demo", thread, view.undelivered, new Map(), views, all);
     return { all, view, body: wake.text };
   }
-  return { stream, finish, dir, thread };
+  function current(all = readEvents(dir, "demo")) {
+    return deriveThread(all, thread, () => record);
+  }
+  function queue() {
+    const all = readEvents(dir, "demo");
+    const views = [current(all), deriveThread(all, "coord", () => null)];
+    return decisionsOf(all, views, decisionPolicy(readConfig(dir, "demo"), all)).items;
+  }
+  return { stream, finish, dir, thread, queue, current };
 }
 
 test("a live wait report followed by review_ready prompts the worker without rejection", (t) => {
@@ -131,7 +149,7 @@ test("settings, negation, past waits, quotations and another worker's cards do n
     post("カードの回答待ちでしたが、解決しました。"),
     post("「カードの答え待ち」と表示します。"),
     post("別の担当がカードの回答を待っています。"),
-    blocked("本人の設定待ち"),
+    line({ ...work, reason: "本人の設定待ち" }),
   ].join("\n"));
   assert.equal(view.undelivered.length, 0);
 });
@@ -298,4 +316,133 @@ test("interleaved pairs are collapsed just once in each live or final batch", (t
   assert.deepEqual(all.filter((e) => e.kind === "post").map((e) => e.text), [
     "live", "live", "final", "final",
   ]);
+});
+
+const work = {
+  kind: "state", state: "blocked", waitFor: "human", reason: "端末での確認待ち",
+  task: "検証を実行", steps: "README の検証手順", result: "成否とログ",
+};
+
+for (const field of ["task", "steps", "result"] as const)
+  test("human wait returns a correction for missing " + field, (t) => {
+    const { finish, stream } = fixture(t);
+    const invalid = line({ ...work, [field]: undefined });
+    assert.ok(stream(invalid));
+    const { all, view, body } = finish(invalid);
+    assert.equal(all.some((e) => e.kind === "state"), false);
+    assert.equal(view.undelivered.filter((e) => e.humanWaitCorrection).length, 1);
+    assert.match(body, new RegExp("「" + field + "」を直して"));
+  });
+
+test("human work stays in decisions across card answers and messages until its result", (t) => {
+  const { dir, thread, finish, queue } = fixture(t);
+  const { view } = finish(ask + "\n" + line(work));
+  const seq = view.humanWork!.seq;
+  assert.deepEqual(queue().map((item) => item.kind), ["ask", "stop"]);
+  append(dir, "demo", {
+    kind: "card.answered", origin: "human", thread, card: view.cards[0]!.card, option: 1,
+  });
+  const proof = { assurance: "tty" } as const;
+  recordMessage(dir, "demo", thread, "手順について質問", proof);
+  assert.equal(queue().length, 1);
+  const [item] = queue();
+  assert.ok(item?.kind === "stop" && item.humanWork?.seq === seq);
+  assert.equal(item.reason, work.task);
+  const send = () => recordMessage(dir, "demo", thread, "成功", proof, { workResult: seq });
+  assert.throws(
+    () => recordMessage(dir, "demo", thread, "古い結果", proof, { workResult: seq - 1 }),
+    /更新された/,
+  );
+  assert.equal(send().text, "成功");
+  assert.deepEqual(queue(), []);
+  assert.throws(send, /すでに結果/);
+});
+
+function resumedWork(t: TestContext) {
+  const f = fixture(t);
+  const { dir, thread, finish } = f;
+  const { view } = finish(line(work));
+  const turn = { thread, casmId: view.casmId, turn: view.turns + 1 };
+  const proof = { assurance: "tty" } as const;
+  const question = recordMessage(dir, "demo", thread, "手順について質問", proof);
+  append(dir, "demo", { ...turn, kind: "delivered", origin: "hub", seqs: [question.seq] });
+  return {
+    ...f,
+    declare: (fields: object) =>
+      append(dir, "demo", { ...turn, kind: "state", origin: "agent", ...fields }),
+    result: () =>
+      recordMessage(dir, "demo", thread, "成功", proof, { workResult: view.humanWork!.seq }),
+    end: () => append(dir, "demo", { ...turn, kind: "turn.finished", origin: "hub", status: "done" }),
+  };
+}
+
+test("human work repeated before the result stays resolved when the turn finishes", (t) => {
+  const { queue, declare, result, end } = resumedWork(t);
+  assert.equal(queue().length, 1);
+  declare(work);
+  assert.equal(queue().length, 1);
+  result();
+  assert.deepEqual(queue(), []);
+  end();
+  assert.deepEqual(queue(), []);
+});
+
+test("human work declared after the result starts a new wait", (t) => {
+  const { current, declare, result, end } = resumedWork(t);
+  result();
+  const next = declare(work);
+  end();
+  assert.equal(current().humanWork?.start, next.seq);
+});
+
+for (const state of ["review_ready", "idle"])
+  test("human work blocks automatic closure after " + state, (t) => {
+    const { current, declare, end, result } = resumedWork(t);
+    if (state === "review_ready") declare({ state });
+    end();
+    assert.equal(current().state, "blocked");
+    assert.equal(current().waitFor, "human");
+    result();
+    assert.equal(current().state, state);
+  });
+
+test("human work coexists with a spawn limit card", (t) => {
+  const { dir, queue, result } = resumedWork(t);
+  append(dir, "demo", {
+    ...JSON.parse(ask.slice(6)),
+    thread: "coord",
+    origin: "hub",
+    spawnRequests: [1, 2],
+    recommended: null,
+    irreversible: false,
+  });
+  assert.deepEqual(queue().map((item) => item.kind), ["stop", "ask"]);
+  result();
+  assert.deepEqual(queue().map((item) => item.kind), ["ask"]);
+});
+
+test("card-only human wait does not add a separate task", (t) => {
+  const { finish, queue } = fixture(t);
+  finish(ask + "\n" + blocked("回答待ち"));
+  assert.deepEqual(queue().map((item) => item.kind), ["ask"]);
+});
+
+test("human wait correction wakes the worker once and explains how to repair it", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  box.setResult(line({ ...work, steps: "　" }));
+  await newThread(box.dir, box.env, {
+    project: "demo",
+    agent: "codex",
+    brief: "x",
+    origin: "human",
+    mode: "read-only",
+  });
+  await settle(box.dir);
+  assert.deepEqual(await runHub(box.dir, box.env, hubOnce), { woke: 1 });
+  await settle(box.dir);
+  const prompt = box.logs().at(-1)!.args.at(-1)!;
+  assert.match(prompt, /「steps」を直してください/);
+  assert.match(prompt, /本人待ちの報告を受理できません/);
+  assert.deepEqual(await runHub(box.dir, box.env, hubOnce), { woke: 0 });
 });

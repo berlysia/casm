@@ -120,7 +120,7 @@ import {
   vapidKeys,
   vapidPublicKey,
 } from "./push.ts";
-import { eventPage } from "./history.ts";
+import { eventPage, postPlace } from "./history.ts";
 import { streamLive } from "./live.ts";
 import { macPeerOwner, peerUid } from "./peer.ts";
 import type { Runner } from "./peer.ts";
@@ -225,11 +225,14 @@ export type WebOptions = {
 };
 
 function messageOptions(body: Json, coord = false) {
+  if (body.workResult !== undefined && (coord || typeof body.workResult !== "number"))
+    throw failure(2, "Expected a numeric workResult for a worker");
   if (body.replyTo != null && typeof body.replyTo !== "number")
     throw failure(2, "Expected a numeric replyTo");
   if (coord && body.interrupt !== undefined && typeof body.interrupt !== "boolean")
     throw failure(2, "Expected a boolean interrupt");
   return {
+    ...(body.workResult === undefined ? {} : { workResult: body.workResult }),
     ...(body.replyTo == null ? {} : { replyTo: body.replyTo }),
     ...(body.attachments === undefined ? {} : { attachments: attachmentIds(body.attachments) }),
     interrupt: coord && body.interrupt === true,
@@ -856,6 +859,15 @@ export async function createWebHandler(
             readyDecisions(p, events, settings, list),
           );
         return threadListJson(list);
+      },
+    },
+    {
+      method: "GET",
+      pattern: /^\/api\/p\/([^/]+)\/posts\/([1-9]\d{0,14})$/,
+      run: ([name, seq]) => {
+        const place = postPlace(readEvents(dir, project(name!)), Number(seq));
+        if (!place) throw new NotFound(seq);
+        return place;
       },
     },
     {

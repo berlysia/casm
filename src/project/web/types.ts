@@ -79,6 +79,7 @@ export type DiagnosticBlock = {
   | { kind: "blocked_card"; action: "answer_card"; cardId: string }
   | {
       kind: "waiting_after";
+      worktreeBlocked?: boolean;
       action: "open_dependency";
       dependencies: Pick<ThreadView, "thread" | "title" | "state">[];
     }
@@ -194,6 +195,8 @@ export type QueueChangeResponse = {
   message: QueueMessage;
   draft: { thread: string; text: string; replyTo: number | null; attachments?: string[] } | null;
 };
+// GET posts/<seq>: the conversations that hold an event. `detail`: only their detail log shows it.
+export type PostPlace = { seq: number; kind: string; threads: string[]; detail: boolean };
 export type HistoryPage = {
   cursor?: number;
   queueUpdates?: QueueMessage[];

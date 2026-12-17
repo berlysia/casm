@@ -212,6 +212,7 @@ test(
     recordMessage(box.dir, "demo", "coord", "開始", { assurance: "tty" });
     await cycle({
       kind: "thread.new",
+      work: "impl",
       routeReason: "テスト",
       agent: "claude",
       mode: "read-only",

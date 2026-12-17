@@ -138,6 +138,10 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
     roles: ["thread"],
     fields: {
       state: { type: "enum", values: ["review_ready", "blocked", "failed"] },
+      finding: { type: "text", min: 0, max: 500, optional: true },
+      evidence: { type: "text", min: 0, max: 500, optional: true },
+      unchecked: { type: "text", min: 0, max: 500, optional: true },
+      next: { type: "text", min: 0, max: 500, optional: true },
       reason: { type: "text", min: 0, max: 500, optional: true },
     },
   },
@@ -160,7 +164,7 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       holdReason: { type: "text", min: 1, max: 500, optional: true },
       handoffFrom: { type: "thread", optional: true },
       after: { type: "threads", optional: true },
-      work: { type: "enum", values: KINDS, optional: true },
+      work: { type: "enum", values: KINDS },
       size: { type: "enum", values: ["S", "M", "L"], optional: true },
       model: { type: "text", min: 1, max: 100, optional: true },
       effort: { type: "enum", values: ["low", "medium", "high", "xhigh", "max"], optional: true },
@@ -188,6 +192,7 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
     roles: ["coordinator"],
     fields: {
       handedTo: { type: "thread", optional: true },
+      unchanged: { type: "boolean", optional: true },
       thread: { type: "thread" },
       reason: { type: "text", min: 1, max: 500 },
     },
@@ -283,7 +288,16 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
   },
 };
 const extras: Record<string, (value: Record<string, unknown>) => string | null> = {
-  state: ({ state, waitFor }) => {
+  state: ({ state, waitFor, task, steps, result, cardOnly }) => {
+    if (waitFor === "human" && state === "blocked") {
+      for (const [key, value] of Object.entries({ task, steps, result })) {
+        if (typeof value !== "string" || !value.trim() || value.length > 500 || textProblem(value, false))
+          return "human wait: " + key;
+      }
+      if (cardOnly !== undefined && typeof cardOnly !== "boolean") return "human wait: cardOnly";
+    } else if ([task, steps, result, cardOnly].some((v) => v !== undefined)) {
+      return "bad waitFor";
+    }
     if (waitFor === undefined) return null;
     return state === "blocked" &&
       typeof waitFor === "string" &&
@@ -323,7 +337,12 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
     notice === true && files !== undefined
       ? "参考連絡に files は付けられません。通常の依頼で送ってください"
       : null,
-  "thread.close": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),
+  "thread.close": (value) =>
+    value.unchanged !== undefined && (value.unchanged !== true || value.handedTo)
+      ? "unchanged は true のみで、handedTo と併用できません"
+      : String(value.reason).trim()
+        ? null
+        : "bad reason: blank",
   "verify.retry": ({ head, reason }) => {
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(String(head))) return "bad head: full commit hash";
     return String(reason).trim() ? null : "bad reason: blank";
@@ -366,7 +385,7 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
   },
 };
 const fieldsWithExtra: Record<string, string[]> = {
-  state: ["waitFor"],
+  state: ["waitFor", "task", "steps", "result", "cardOnly"],
   progress: ["items"],
   ask: ["options", "recommended"],
 };

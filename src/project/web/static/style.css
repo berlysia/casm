@@ -4286,6 +4286,52 @@ button[aria-busy="true"]:disabled {
   z-index: 1;
 }
 
+/* Room under the last post, so the way back never covers it at the end of the conversation. */
+.chat-back-room {
+  padding-bottom: 3rem;
+}
+
+/* The way back from a link, across from 最新へ. */
+.chat-back {
+  position: absolute;
+  left: 0.75rem;
+  bottom: 0.5rem;
+  z-index: 1;
+  display: flex;
+  white-space: nowrap;
+}
+
+.chat-back-go {
+  border-right: 0;
+  border-radius: 0.5rem 0 0 0.5rem;
+}
+
+.chat-back-clear {
+  padding-inline: 0.45rem;
+  border-radius: 0 0.5rem 0.5rem 0;
+}
+
+.chat-back-count {
+  min-width: 1.25rem;
+  padding: 0 0.3rem;
+  border-radius: 999px;
+  background-color: var(--accent-bg);
+  color: var(--accent-fg);
+  font-size: 0.72rem;
+  text-align: center;
+}
+
+@media (pointer: coarse) {
+  .chat-back-room {
+    padding-bottom: 3.75rem;
+  }
+
+  .chat-back > .btn-sm {
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+}
+
 .pane-divider,
 .expand-thread,
 .back-label,
@@ -4633,11 +4679,16 @@ button[aria-busy="true"]:disabled {
   .slide-image {
     display: flex;
   }
-  .slide-image img {
-    max-width: none;
+  .slide-picture {
+    position: relative;
     flex: none;
     margin: auto;
+    overflow: hidden;
     box-shadow: 0 2px 12px rgb(0 0 0 / 12%);
+  }
+  .slide-picture img {
+    display: block;
+    max-width: none;
   }
   .slide-zoom {
     justify-content: center;
