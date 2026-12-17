@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { test } from "node:test";
-import { block, OUTSIDE_MARK } from "../src/board.ts";
+import { block, effectiveAccess, inheritedTaint, OUTSIDE_MARK } from "../src/board.ts";
+import { normalizedEnv } from "../src/env.ts";
+import { whoami } from "../src/envelope.ts";
 import { resume, start, status } from "../src/run.ts";
 import { listRecords, recordPath } from "../src/state.ts";
 import type { SessionRecord } from "../src/state.ts";
@@ -29,6 +31,38 @@ test("default none hides the board; write passes CASM_BOARD but never AGENT_BOAR
   } finally {
     box.cleanup();
   }
+});
+
+test("an old launcher's actual parent retains its narrower board and taint", async (t) => {
+  const box = sandbox();
+  t.after(box.cleanup);
+  const previous = parentRecord(box.dir, boardOf({ id: "previous" }));
+  const actual = parentRecord(box.dir, boardOf({ access: "write", tainted: true }));
+  const mixed = {
+    ...box.env,
+    CASM_SELF: actual,
+    PEDUM_SELF: previous,
+    CASM_PARENT: previous,
+    PEDUM_PARENT: "claude:stale",
+    CASM_BOARD: "b1",
+    PEDUM_BOARD: "previous",
+  };
+  const normalized = normalizedEnv(mixed);
+  assert.equal(normalized.PEDUM_PARENT, previous);
+  for (const env of [mixed, normalized]) {
+    assert.equal(whoami(env), actual);
+    assert.equal(effectiveAccess("rw", env, box.dir), "write");
+    assert(inheritedTaint(env, box.dir));
+  }
+  const child = await start(
+    { agent: "claude", prompt: "hi", cwd: box.root, board: "rw" },
+    mixed,
+    box.dir,
+  );
+  assert.equal(child.parent, actual);
+  assert.equal(child.board?.id, "b1");
+  assert.equal(child.board?.access, "write");
+  assert.equal(child.board?.tainted, true);
 });
 
 test("access narrows by CASM_BOARD_ACCESS and the parent record", async () => {

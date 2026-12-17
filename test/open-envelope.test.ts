@@ -42,6 +42,7 @@ test("T1: no origin is the data mark", () => {
 });
 test("T1: a terminal with no agent clue sends the body as is", () => {
   assert.equal(mark(TERMINAL), "X");
+  assert.equal(mark(TERMINAL, { CASM_PARENT: "", PEDUM_SELF: "" }), "X");
 });
 test("T1: without a terminal the local-agent mark is added", () => {
   assert.equal(mark(NO_TERMINAL), `${agentMark("local-agent")}X`);
@@ -63,7 +64,10 @@ test("T1: worker signals fall to the data mark", () => {
     [{ CASM_DEPTH: "1" }, undefined],
     [{}, `claude:${ID}`],
     [{ CASM_SELF: `claude:${ID}` }, undefined],
-    [{ CASM_PARENT: "" }, undefined],
+    [{ CASM_PARENT: "claude:parent" }, undefined],
+    [{ PEDUM_PARENT: "claude:parent" }, undefined],
+    [{ PEDUM_DEPTH: "1" }, undefined],
+    [{ PEDUM_SELF: `claude:${ID}` }, undefined],
   ] as const) {
     assert.match(mark(TERMINAL, { ...env }, from), DATA_MARK, JSON.stringify([env, from]));
   }

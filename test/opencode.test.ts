@@ -48,7 +48,12 @@ test(
   "a read-only opencode worker runs the reader agent with casm's config and no secrets",
   { timeout: 10000 },
   async () => {
-    const box = sandbox({ FAKE_NATIVE_ID: "ses_abc", FAKE_API_TOKEN: "s3cret" });
+    const box = sandbox({
+      FAKE_NATIVE_ID: "ses_abc",
+      FAKE_API_TOKEN: "s3cret",
+      CASM_API_TOKEN: "fake-old",
+      PEDUM_API_TOKEN: "fake-new",
+    });
     try {
       const run = await cli(box.env, [
         "spawn",
@@ -81,6 +86,9 @@ test(
       assert.equal(log.configHome, join(box.dir, "opencode-config"));
       assert.equal(log.disableClaude, "1");
       assert.equal(log.secret, undefined);
+      assert.equal(log.casmApiToken, undefined);
+      assert.equal(log.pedum.apiToken, undefined);
+      assert.equal(log.pedum.self, log.self);
       // Read-only needs no sandbox: the reader agent has neither bash nor edits.
       assert.equal(box.bwrapLogs().length, 0);
       const config = JSON.parse(
@@ -262,7 +270,15 @@ test("sandbox plans: hidden places, writable places, and the macOS profile", () 
 test("custom XDG_STATE_HOME is hidden", () => {
   const home = "/home/u";
   assert.deepEqual(hiddenStateDir(home, "/home/u/.local/state/casm"), []);
-  assert.deepEqual(hiddenStateDir(home, "/tmp/x/state/casm"), ["/tmp/x/state/casm"]);
+  assert.deepEqual(hiddenStateDir(home, "/home/u/.local/state/pedum"), []);
+  for (const name of ["casm", "pedum"]) {
+    assert.deepEqual(hiddenStateDir(home, "/tmp/x/state/" + name), [
+      "/tmp/x/state/casm",
+      "/tmp/x/state/pedum",
+    ]);
+  }
   const plan = agySandboxPlan(home, "/tmp/x/state/casm", "/tmp/agy", "/repo", false, {});
   assert(plan.hiddenExtra.includes("/tmp/x/state/casm"));
+  assert(plan.hiddenExtra.includes("/tmp/x/state/pedum"));
+  assert(seatbeltProfile(plan).includes("/home/u/.local/state/pedum"));
 });
