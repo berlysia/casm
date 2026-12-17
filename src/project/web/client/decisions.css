@@ -373,10 +373,13 @@ html:has(.decision-list) {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.5rem;
 }
+/* Both sides share the label row: one label wrapping must not push its picture down. */
 .resolution-shots > div {
   display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
   gap: 0.3rem;
-  align-content: start;
+  align-items: start;
   min-width: 0;
 }
 .resolution-shots > div > p:first-child {
