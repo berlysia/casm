@@ -3,8 +3,7 @@
 import { devNull } from "node:os";
 import { git, repoGit } from "./git.ts";
 import { directTaints, directTaintReason, taintClearedOf } from "./taint-basis.ts";
-import { retiredShots } from "./files.ts";
-import type { DeliveryPlan, Event, Resolution, ResolutionShots } from "./types.ts";
+import type { DeliveryPlan, Event, Resolution } from "./types.ts";
 
 export function suspended(events: Event[], thread: string) {
   const approval = events.findLast((e) => e.thread === thread && e.kind === "delivery.approved");
@@ -157,47 +156,6 @@ export function inspectResolution(
     }
     if (!count || remaining !== marked.slice(offset)) return unknown;
   }
-}
-
-// The pictures a person compares to answer the question about a resolved conflict: those of the
-// last check at the approved head before the approval, and of the last one at the new head,
-// paired by scene. Read from the ledger each time, so stored comparisons get them as well.
-export function resolutionShots(
-  events: Event[],
-  thread: string,
-  approval: Event,
-  { from, head }: Pick<Resolution, "from" | "head">,
-): ResolutionShots[] {
-  const retired = retiredShots(events);
-  const puts = events.filter(
-    (e) =>
-      e.kind === "file.put" &&
-      e.origin === "hub" &&
-      e.thread === thread &&
-      e.started &&
-      e.preview === undefined &&
-      !retired.has(String(e.path)),
-  );
-  const taken = (commit: string, until = Infinity) => {
-    const mine = puts.filter((e) => e.commit === commit && e.seq < until);
-    const last = mine.at(-1)?.started;
-    return new Map(
-      mine.filter((e) => e.started === last).map((e) => [String(e.scene ?? ""), e] as const),
-    );
-  };
-  const before = taken(from, approval.seq);
-  const after = taken(head);
-  const side = (e: Event) => ({ path: String(e.path), at: e.at });
-  return [...new Set([...before.keys(), ...after.keys()])].toSorted().map((scene) => {
-    const old = before.get(scene);
-    const now = after.get(scene);
-    return {
-      ...(scene && { scene }),
-      ...(old && { before: side(old) }),
-      ...(now && { after: side(now) }),
-      ...(!!old?.sha256 && old.sha256 === now?.sha256 && { same: true }),
-    };
-  });
 }
 
 // A comparison recorded as external before the person lifted the marks is compared again; the

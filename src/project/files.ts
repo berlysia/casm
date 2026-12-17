@@ -27,7 +27,12 @@ import {
   isMissing,
 } from "../state.ts";
 import type { SessionRecord } from "../state.ts";
-import { MAX_ATTACHMENTS, type Attachment } from "./types.ts";
+import {
+  MAX_ATTACHMENTS,
+  type Attachment,
+  type Resolution,
+  type ResolutionShots,
+} from "./types.ts";
 import { checkThread, projectPath, requireActiveProject } from "./store.ts";
 import type { Event, NewEvent } from "./store.ts";
 
@@ -307,6 +312,47 @@ export function retiredShots(events: Event[]) {
         put.commit === e.commit && put.bytes === e.bytes) retired.set(e.path, e);
   }
   return retired;
+}
+
+// The pictures a person compares to answer the question about a resolved conflict: those of the
+// last check at the approved head before the approval, and of the last one at the new head,
+// paired by scene. Read from the ledger each time, so stored comparisons get them as well.
+export function resolutionShots(
+  events: Event[],
+  thread: string,
+  approval: Event,
+  { from, head }: Pick<Resolution, "from" | "head">,
+): ResolutionShots[] {
+  const retired = retiredShots(events);
+  const puts = events.filter(
+    (e) =>
+      e.kind === "file.put" &&
+      e.origin === "hub" &&
+      e.thread === thread &&
+      e.started &&
+      e.preview === undefined &&
+      !retired.has(String(e.path)),
+  );
+  const taken = (commit: string, until = Infinity) => {
+    const mine = puts.filter((e) => e.commit === commit && e.seq < until);
+    const last = mine.at(-1)?.started;
+    return new Map(
+      mine.filter((e) => e.started === last).map((e) => [String(e.scene ?? ""), e] as const),
+    );
+  };
+  const before = taken(from, approval.seq);
+  const after = taken(head);
+  const side = (e: Event) => ({ path: String(e.path), at: e.at });
+  return [...new Set([...before.keys(), ...after.keys()])].toSorted().map((scene) => {
+    const old = before.get(scene);
+    const now = after.get(scene);
+    return {
+      ...(scene && { scene }),
+      ...(old && { before: side(old) }),
+      ...(now && { after: side(now) }),
+      ...(!!old?.sha256 && old.sha256 === now?.sha256 && { same: true }),
+    };
+  });
 }
 
 export function checkedCapture(dir: string, project: string, put: Event, remove = false) {

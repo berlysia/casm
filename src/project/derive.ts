@@ -9,7 +9,7 @@ import {
   turnRejection,
 } from "./thread-state.ts";
 import { isNotice } from "./message-source.ts";
-import { resolutionShots, staleResolution, suspended } from "./resolution.ts";
+import { staleResolution, suspended } from "./resolution.ts";
 import { independentReview, independentReviewLabel } from "./independent-review.ts";
 import {
   pendingRetry,
@@ -29,7 +29,7 @@ import {
   pendingInputReason,
 } from "./delivery-state.ts";
 import { createHash } from "node:crypto";
-import { filesOf } from "./files.ts";
+import { filesOf, resolutionShots } from "./files.ts";
 import { directTaintReason, directTaints, taintClearedOf, taintMarkSeq } from "./taint-basis.ts";
 import type { SessionRecord } from "../state.ts";
 import { autoAuthorized, COORD, LEDGER_VERSION, policyOf } from "./store.ts";
