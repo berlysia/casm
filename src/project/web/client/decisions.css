@@ -105,6 +105,10 @@ html:has(.decision-list) {
   grid-column: 1;
   font-size: 1rem;
 }
+.decision-question[data-spawn-limit] {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
 .decision-detail,
 .policy-form {
   display: grid;
