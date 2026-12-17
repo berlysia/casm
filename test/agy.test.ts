@@ -11,11 +11,12 @@ import {
 import { alwaysTainted, taints } from "../src/board.ts";
 import { agyEnv, prepareAgyStateDir } from "../src/profile.ts";
 import { sweep } from "../src/project/hub.ts";
-import { readEvents } from "../src/project/store.ts";
-import { newThread, threadView } from "../src/project/thread.ts";
+import { unchangedWorktree } from "../src/project/handoff.ts";
+import { append, readEvents } from "../src/project/store.ts";
+import { newThread, recordLookup, threadView } from "../src/project/thread.ts";
 import { cancel, resume, sessionOutput, start } from "../src/run.ts";
 import { agySandboxPlan, bwrapArgs } from "../src/sandbox.ts";
-import { ensureState, readRecord } from "../src/state.ts";
+import { ensureState, readRecord, saveRecord } from "../src/state.ts";
 import { cli, initGitRepo, sandbox, until } from "./helpers.ts";
 import { hubOnce, projectBox, settle } from "./project-helpers.ts";
 import { inSandbox } from "./requirements.ts";
@@ -694,3 +695,58 @@ test("macOS agy keeps an undelivered commit through a read-only resume and hub s
   assert.equal(readRecord(box.dir, thread.casmId).worktree?.head, first.worktree!.head);
   assert.equal(readFileSync(join(first.cwd, "draft.md"), "utf8"), "draft\n");
 });
+
+for (const change of ["none", "commit", "untracked", "unavailable"] as const) {
+  test(`legacy agy research checks Git before closing: ${change}`, async (t) => {
+    if (process.platform !== "darwin") return t.skip("macOS only");
+    const box = projectBox({
+      ...GIT_IDENTITY,
+      FAKE_AGY_RESPONSE:
+        '@casm {"kind":"state","state":"review_ready","finding":"確認済みです。","evidence":"調査しました。","unchecked":"実機は未確認です。","next":"追加作業はありません。"}',
+    });
+    t.after(box.cleanup);
+    box.setResult("ok");
+    const request = append(box.dir, "demo", {
+      kind: "thread.requested",
+      origin: "agent",
+      thread: "coord",
+      agent: "agy",
+      brief: "調査",
+      workKind: "research",
+    });
+    const env = writeEnv(box);
+    env.FAKE_LOG = "";
+    if (change === "commit") env.FAKE_WRITE = "draft.md";
+    const { thread, casmId } = await newThread(box.dir, env, {
+      project: "demo",
+      agent: "agy",
+      origin: "human",
+      mode: "worktree",
+      brief: "調査",
+      requestSeq: request.seq,
+    });
+    await settle(box.dir);
+    const old = readRecord(box.dir, casmId);
+    assert.equal(old.worktree?.commits, change === "commit" ? 1 : 0);
+    if (change === "untracked") writeFileSync(join(old.cwd, "notes.md"), "pending");
+    if (change === "unavailable") old.worktree!.repo = join(box.root, "missing");
+    saveRecord(box.dir, { ...old, mode: "read-only", write: false, agyReadOnlyFallback: true });
+    for (let i = 0; i < 2; i++) {
+      await sweep(box.dir, box.env, "demo", hubOnce);
+      await settle(box.dir);
+    }
+    const view = threadView(box.dir, "demo", thread);
+    assert.equal(view.state, change === "none" ? "done" : "review_ready");
+    const closed = readEvents(box.dir, "demo").filter(
+      (event) => event.thread === thread && event.kind === "thread.closed",
+    );
+    assert.equal(closed.length, change === "none" ? 1 : 0);
+    if (change === "none") assert.equal(closed[0]?.unchanged, true);
+    if (change === "untracked" || change === "unavailable") assert.equal(view.unchanged?.dirty, true);
+    assert.equal(readRecord(box.dir, casmId).mode, "read-only");
+    const record = recordLookup(box.dir)(casmId)!;
+    assert.equal(record.mode, "worktree");
+    assert.equal(record.write, false);
+    assert.equal(unchangedWorktree(record), change === "none");
+  });
+}

@@ -65,6 +65,17 @@ export function recordLookup(dir: string): RecordLookup {
     let record: SessionRecord | null;
     try {
       record = refreshRecord(dir, readRecord(dir, casmId));
+      // Older agy fallbacks changed the session mode as well as write access.
+      // Keep the project lifecycle on the usual Git checks for closure and handoff.
+      if (
+        record.agent === "agy" &&
+        record.project?.role === "thread" &&
+        record.agyReadOnlyFallback === true &&
+        record.mode === "read-only" &&
+        record.write === false &&
+        record.worktree
+      )
+        record = { ...record, mode: "worktree" };
     } catch (error) {
       if (!isMissing(error as NodeJS.ErrnoException)) throw error;
       record = null;
