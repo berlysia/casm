@@ -503,6 +503,19 @@ test("the detail log summarizes delivery, reports and progress; unknown events r
   );
 });
 
+test("worktree check changes stay in the detail log while the header shows the result", () => {
+  const events = [
+    event(5, "thread.unchanged", { dirty: true }),
+    event(6, "thread.unchanged", { dirty: false }),
+  ];
+  const data = { view: view(), events };
+  assert.deepEqual(threadTimeline(data).items, []);
+  const items = threadTimeline(data, true).items;
+  assert.deepEqual(items.map((item) => item.kind), ["log", "log"]);
+  assert.match(eventSummary(events[0]!), /確認できませんでした/);
+  assert.match(eventSummary(events[1]!), /変更はありません/);
+});
+
 test("no conversation shows a ledger event by its internal name", () => {
   const coord = view({ thread: "coord", role: "coordinator" });
   // The ledger records these for one side only: a worker's lifecycle, and the coordinator's

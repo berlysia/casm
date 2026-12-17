@@ -90,6 +90,7 @@ export function deliveryPlan(
 ): DeliveryPlan {
   env = { ...env, GIT_NO_REPLACE_OBJECTS: "1" };
   const view = threadView(dir, project, thread);
+  if (view.unchanged) throw failure(2, "変更なしで完了したため納品案はありません");
   const record = view.casmId ? readRecordIfPresent(dir, view.casmId) : null;
   const tree = record?.worktree;
   const cloud = record?.cloud;

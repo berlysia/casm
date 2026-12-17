@@ -22,7 +22,7 @@ export type IndependentReview =
 // Only held work that reported ready is judged. A review is a thread requested with work "review"
 // that waits on this one with after; it counts once it has reported or closed.
 export function independentReview(events: Event[], view: ThreadView): IndependentReview | null {
-  if (!view.deliveryHold || view.state !== "review_ready") return null;
+  if (view.unchanged || !view.deliveryHold || view.state !== "review_ready") return null;
   // The hub marks the ready report of this turn after reading the diff against the target.
   const report = events.findLast(
     (e) =>
