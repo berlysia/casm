@@ -5,8 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export function inSandbox(env: NodeJS.ProcessEnv): boolean {
-  if (env.CASM_TEST_ENV !== undefined) return env.CASM_TEST_ENV === "sandbox";
-  return env.CODEX_SANDBOX === "seatbelt" || env.CLAUDE_CODE_SANDBOX === "1";
+  if (env.CASM_TEST_ENV === "host") return false;
+  if (env.CASM_TEST_ENV === "sandbox") return true;
+  if (env.CASM_TEST_ENV !== undefined) {
+    throw new Error("CASM_TEST_ENV must be sandbox or host");
+  }
+  return (
+    env.CODEX_SANDBOX === "seatbelt" ||
+    env.SANDBOX_RUNTIME === "1" ||
+    env.CLAUDE_CODE_SANDBOX === "1"
+  );
 }
 
 function denied(error: unknown): false {

@@ -7,7 +7,19 @@ test("host mode overrides sandbox hints and the default is strict", () => {
   assert.equal(inSandbox({}), false);
   assert.equal(inSandbox({ CODEX_SANDBOX: "seatbelt" }), true);
   assert.equal(inSandbox({ CLAUDE_CODE_SANDBOX: "1" }), true);
+  assert.equal(inSandbox({ SANDBOX_RUNTIME: "1" }), true);
+  assert.equal(inSandbox({ SANDBOX_RUNTIME: "0" }), false);
+  assert.equal(inSandbox({ CASM_TEST_ENV: "host", SANDBOX_RUNTIME: "1" }), false);
   assert.equal(inSandbox({ CASM_TEST_ENV: "host", CODEX_SANDBOX: "seatbelt" }), false);
+});
+
+test("invalid CASM_TEST_ENV values fail even when sandbox hints are present", () => {
+  for (const value of ["", "sandobx", "HOST"]) {
+    assert.throws(
+      () => inSandbox({ CASM_TEST_ENV: value, SANDBOX_RUNTIME: "1" }),
+      /CASM_TEST_ENV must be sandbox or host/,
+    );
+  }
 });
 
 test("only a denied capability in sandbox mode produces a skip", async (t) => {

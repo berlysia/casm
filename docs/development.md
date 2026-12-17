@@ -26,7 +26,9 @@ pnpm run test
 
 `pnpm run test` は全件を対象に、CPUコア数に近い数のファイルを並行処理します。
 
-隔離の中では `CASM_TEST_ENV=sandbox pnpm run test`、ホストでは `CASM_TEST_ENV=host pnpm run test` を使います。未指定なら `CODEX_SANDBOX=seatbelt` または `CLAUDE_CODE_SANDBOX=1` のときだけ隔離として扱います。ホストでは必要な機能が使えなくてもテストを実行し、権限エラーを失敗として扱います。
+`CASM_TEST_ENV` が未指定なら、`CODEX_SANDBOX=seatbelt`、`SANDBOX_RUNTIME=1`、`CLAUDE_CODE_SANDBOX=1` のいずれかがあるときだけ隔離として扱います。
+
+判定を上書きするには、隔離の中では `CASM_TEST_ENV=sandbox pnpm run test`、ホストでは `CASM_TEST_ENV=host pnpm run test` を使います。空文字を含め、`sandbox` と `host` 以外の値を指定するとエラーになります。ホストでは必要な機能が使えなくてもテストを実行し、権限エラーを失敗として扱います。
 
 テストに必要な機能は `test/requirements.ts` の `needs` で指定します。たとえば `const needsTcp = await needs("tcp-listen")` をファイルの先頭で定義し、`test("名前", needsTcp, async () => { … })` と書きます。隔離の中で実際に待ち受けを試し、拒否されたときだけそのテストを飛ばします。複数指定すると、最初に使えなかった機能を理由に数えます。依存パッケージの不足やテスト本体の例外は失敗のままです。
 
