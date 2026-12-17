@@ -4,6 +4,7 @@ import { processRequests } from "../src/project/coordinator.ts";
 import { cardsOf, isOpen } from "../src/project/derive.ts";
 import { unhandledRequests } from "../src/project/diagnostics.ts";
 import { recordAnswer } from "../src/project/human.ts";
+import { spawnLimitReached } from "../src/project/spawn-limit.ts";
 import { append, policyOf, readConfig, readEvents, setPolicy } from "../src/project/store.ts";
 import { projectBox, settle } from "./project-helpers.ts";
 
@@ -14,12 +15,16 @@ function setup(t: TestContext, limit = 1) {
   const { dir, env } = box;
   const config = () => readConfig(dir, "demo");
   const events = () => readEvents(dir, "demo");
-  function configure(spawnPolicy: "auto" | "manual" | "gate-tainted") {
+  function configure(
+    spawnPolicy: "auto" | "manual" | "gate-tainted",
+    autonomousSpawnLimit = limit,
+    coordinatorTurns = 10,
+  ) {
     const c = config();
     setPolicy(
       dir,
       "demo",
-      { ...policyOf(c), spawnPolicy, autonomousSpawnLimit: limit },
+      { ...policyOf(c), spawnPolicy, autonomousSpawnLimit, coordinatorTurns },
       { assurance: "tty" },
       { ...c, policyRevision: c.policyRevision ?? 0 },
     );
@@ -44,7 +49,9 @@ function setup(t: TestContext, limit = 1) {
   const open = () => [...cardsOf(events()).values()].filter(isOpen);
   const answer = (card: string, choice = "1") =>
     recordAnswer(dir, "demo", card, choice, { assurance: "tty" });
-  return { request, run, open, answer, events, configure };
+  const say = () =>
+    append(dir, "demo", { kind: "message", thread: "coord", origin: "human", text: "続けて" });
+  return { request, run, open, answer, events, configure, say };
 }
 
 test("one answer opens the batch and allows exactly the displayed number of automatic starts", async (t) => {
@@ -154,4 +161,77 @@ test("individual approval does not reset the budget and a stricter policy still 
   assert.equal(open()[0]!.about, b);
   assert.match(open()[0]!.question, /外部の資料/);
   assert.equal(await run(), 0);
+});
+
+for (const { count, shown, changed, turns } of [
+  { count: 1, shown: 1, changed: 3, turns: 10 },
+  { count: 2, shown: 1, changed: 3, turns: 10 },
+  { count: 2, shown: 2, changed: 1, turns: 10 },
+  { count: 1, shown: 1, changed: 1, turns: 20 },
+]) {
+  const scenario = `${count} request(s), limit ${shown} to ${changed}, turns ${turns}`;
+  test(`honor the displayed allowance for ${scenario}`, async (t) => {
+    const { request, run, open, answer, configure, events } = setup(t, shown);
+    for (let i = 0; i < shown; i++) request("初回" + i);
+    for (let i = 0; i < count; i++) request("承認待ち" + i);
+    assert.equal(await run(), shown);
+    const card = open()[0]!;
+    assert.equal(events().find((e) => e.seq === card.seq)?.spawnLimit, shown);
+    assert.equal(card.spawnRequests?.length, count);
+    assert.ok(card.question.includes(`あと ${shown} 件まで`));
+    configure("auto", changed, turns);
+    answer(card.card);
+    assert.equal(await run(), count);
+    for (let i = 0; i < shown; i++) request("自動" + i);
+    const next = request("次の上限");
+    assert.equal(await run(), shown);
+    assert.deepEqual(open()[0]!.spawnRequests, [next]);
+    assert.ok(open()[0]!.question.includes(`あと ${changed} 件まで`));
+    assert.equal(await run(), 0);
+  });
+}
+
+test("raising the limit cannot bypass an unanswered card or extend an approved run", async (t) => {
+  const { request, run, open, answer, configure, say } = setup(t);
+  request("最初");
+  const a = request("待機中");
+  assert.equal(await run(), 1);
+  configure("auto", 2);
+  const b = request("追加");
+  assert.equal(await run(), 0);
+  const batch = open()[0]!;
+  assert.deepEqual(batch.spawnRequests, [a, b]);
+  assert.match(batch.question, /あと 2 件まで/);
+  answer(batch.card);
+  configure("auto", 3);
+  request("自動一");
+  request("自動二");
+  const next = request("次の上限");
+  assert.equal(await run(), 4);
+  assert.deepEqual(open()[0]!.spawnRequests, [next]);
+  assert.match(open()[0]!.question, /あと 3 件まで/);
+  answer(open()[0]!.card, "2");
+  say();
+  for (let i = 0; i < 4; i++) request("発言後" + i);
+  assert.equal(await run(), 3);
+  assert.equal(await run(), 0);
+});
+
+test("an earlier batch card keeps the allowance in its final line", () => {
+  const hub = { v: 1, at: "", origin: "hub" } as const;
+  const history = [
+    {
+      ...hub,
+      kind: "ask",
+      seq: 2,
+      spawnRequests: [1],
+      question: "・「あと 99 件」（codex）\n「立てる」と答えると、あと 1 件まで自動で起票します。",
+    },
+    { ...hub, origin: "human" as const, kind: "card.answered", seq: 3, card: "c-2", option: 1 },
+  ];
+  assert.equal(spawnLimitReached(history, 3), false);
+  assert.equal(
+    spawnLimitReached([...history, { ...hub, kind: "thread.created", seq: 4, requestSeq: 4 }], 3),
+    true,
+  );
 });

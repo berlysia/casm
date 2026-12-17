@@ -34,7 +34,7 @@ import {
 import type { Event } from "./store.ts";
 import type { ProjectConfig } from "./store.ts";
 import { memoryHead } from "./memory.ts";
-import { askAtLimit, individualGate, launchesSinceReset } from "./spawn-limit.ts";
+import { askAtLimit, individualGate, spawnLimitReached } from "./spawn-limit.ts";
 import { route } from "./route.ts";
 import { handoffSummary } from "./handoff.ts";
 import { projectDiagnostics, unhandledRequests } from "./diagnostics.ts";
@@ -518,7 +518,7 @@ export async function processRequests(
       );
       continue;
     }
-    if (!card && launchesSinceReset(history) >= policy.autonomousSpawnLimit) {
+    if (!card && spawnLimitReached(history, policy.autonomousSpawnLimit)) {
       limited = true;
       continue;
     }

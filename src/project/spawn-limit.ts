@@ -18,24 +18,37 @@ export function individualGate(policy: AutonomyPolicy, agent: string, request: E
   return { cloud, reason };
 }
 
-export function launchesSinceReset(events: Event[]) {
-  let launches = 0;
-  const limits = new Set<string>();
+function displayedLimit(ask: Event): number {
+  if (typeof ask.spawnLimit === "number") return ask.spawnLimit;
+  // Earlier batch cards stored the allowance only in the hub's final line.
+  const match = /\n「立てる」と答えると、あと (\d+) 件まで自動で起票します。$/.exec(
+    String(ask.question),
+  );
+  return match ? Number(match[1]) : 0;
+}
+
+// A policy edit cannot reopen an exhausted run or change the allowance the person
+// approved. A person message starts a fresh run under the current policy.
+export function spawnLimitReached(events: Event[], configured: number): boolean {
+  let remaining = configured;
+  const allowances = new Map<string, number>();
   for (const e of events) {
-    if (e.kind === "ask" && e.origin === "hub" && Array.isArray(e.spawnRequests))
-      limits.add(`c-${e.seq}`);
-    if (
-      isPersonMessage(e) ||
-      (e.kind === "card.answered" &&
-        e.origin === "human" &&
-        e.option === 1 &&
-        limits.has(String(e.card)))
-    )
-      launches = 0;
-    if (e.kind === "thread.created" && e.requestSeq !== undefined && e.spawnApproval === undefined)
-      launches++;
+    if (isPersonMessage(e)) {
+      remaining = configured;
+    } else if (e.kind === "ask" && e.origin === "hub" && Array.isArray(e.spawnRequests)) {
+      remaining = 0;
+      allowances.set(`c-${e.seq}`, displayedLimit(e));
+    } else if (e.kind === "card.answered" && e.origin === "human" && e.option === 1) {
+      remaining = allowances.get(String(e.card)) ?? remaining;
+    } else if (
+      e.kind === "thread.created" &&
+      e.requestSeq !== undefined &&
+      e.spawnApproval === undefined
+    ) {
+      remaining--;
+    }
   }
-  return launches;
+  return remaining <= 0;
 }
 
 type Candidate = { request: Event; agent: string };
@@ -49,6 +62,7 @@ export function limitQuestion(batch: Candidate[], limit: number): NewEvent {
     origin: "hub",
     thread: COORD,
     about: batch[0]!.request.seq,
+    spawnLimit: limit,
     spawnRequests: batch.map(({ request }) => request.seq),
     question: [
       `連続自律起票の上限に達しました。次の ${batch.length} 件のスレッドを立てますか？`,
@@ -72,7 +86,7 @@ export function askAtLimit(dir: string, project: string) {
   appendEvents(dir, project, (history) => {
     const config = requireActiveProject(dir, project);
     const policy = policyOf(config);
-    if (launchesSinceReset(history) < policy.autonomousSpawnLimit) return [];
+    if (!spawnLimitReached(history, policy.autonomousSpawnLimit)) return [];
     const events = visible(history);
     const routes = new Map<number, string>();
     for (const e of events)
