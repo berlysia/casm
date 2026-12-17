@@ -74,19 +74,7 @@ export function versions(root = source) {
       .filter((name) => name.endsWith(".ts"))
       .toSorted()
       .map((name) => join(root, sub, name));
-  const workers = [
-    "cli",
-    "envelope",
-    "handle",
-    "board",
-    "cloud",
-    "proc",
-    "profile",
-    "run",
-    "sandbox",
-    "state",
-    "worktree",
-  ].map((name) => join(root, name + ".ts"));
+  const workers = ts(".");
   const project = ts("project");
   const hubLoop = join(root, "project/hub.ts");
   const terminalWatch = join(root, "project/watch.ts");

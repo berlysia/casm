@@ -136,11 +136,25 @@ export function rethrow(error: Error): never {
 export function isMissing(error: NodeJS.ErrnoException): boolean {
   return error.code === "ENOENT";
 }
-// Shared by send and open: an unparsable or negative CASM_DEPTH is a caller error (6).
+// An older launcher updates only CASM_ and leaves PEDUM_ at the previous generation.
+// Validate both before comparing them so a valid spelling cannot mask an invalid one.
+export function depthSetting(
+  env: NodeJS.ProcessEnv,
+  key: "DEPTH" | "MAX_DEPTH",
+): number | undefined {
+  let result: number | undefined;
+  for (const prefix of ["CASM_", "PEDUM_"]) {
+    const raw = env[prefix + key];
+    if (!raw) continue;
+    const value = Number(raw);
+    if (!Number.isSafeInteger(value) || value < 0) throw failure(6, `Invalid ${prefix}${key}`);
+    if (result === undefined) result = value;
+    else result = key === "DEPTH" ? Math.max(result, value) : Math.min(result, value);
+  }
+  return result;
+}
 export function currentDepth(env: NodeJS.ProcessEnv): number {
-  const current = Number(env.CASM_DEPTH ?? "0");
-  if (!Number.isSafeInteger(current) || current < 0) throw failure(6, "Invalid CASM_DEPTH");
-  return current;
+  return depthSetting(env, "DEPTH") ?? 0;
 }
 export function stateDirectory(env: NodeJS.ProcessEnv = process.env): string {
   return join(env.XDG_STATE_HOME || join(env.HOME || homedir(), ".local", "state"), "casm");

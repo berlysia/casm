@@ -3,7 +3,7 @@
 // state directories are writable; the network stays open (the provider and the web are allowed).
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { failure } from "./state.ts";
 
 // Relative to $HOME. Directories get an empty tmpfs (Linux) or a read deny (macOS); files get
@@ -27,6 +27,7 @@ export const HIDDEN_HOME_PATHS = [
   ".local/share/keyrings",
   ".local/share/agent-board",
   ".local/state/casm",
+  ".local/state/pedum",
   ".netrc",
   ".git-credentials",
   ".npmrc",
@@ -36,8 +37,10 @@ export const HIDDEN_HOME_PATHS = [
 // The casm state directory holds every worker's records and project ledgers. HIDDEN_HOME_PATHS
 // covers the default place; a custom XDG_STATE_HOME puts it elsewhere, so it is hidden by path.
 export function hiddenStateDir(home: string, dir: string): string[] {
-  const fallback = join(home, ".local", "state", "casm");
-  return dir === fallback || dir.startsWith(`${fallback}/`) ? [] : [dir];
+  const parent = dirname(dir);
+  if (!["casm", "pedum"].includes(basename(dir))) return [dir];
+  if (parent === join(home, ".local", "state")) return [];
+  return [join(parent, "casm"), join(parent, "pedum")];
 }
 
 export type BindMount = { source: string; target: string; readonly?: boolean };

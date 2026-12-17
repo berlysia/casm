@@ -1,6 +1,7 @@
 // casm project stage 2: choosing the agent for `auto` requests, and recording outcomes. Both are
 // external commands. A project router overrides the optional per-user router. When the
 // router is missing or fails, the project's default agent is used so a request still opens (K13).
+import { stripWorkerEnv } from "../env.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
@@ -19,10 +20,6 @@ export type Routed =
     }
   | { wait: true; until: string | null };
 const OUTPUT_BYTES = 64 * 1024;
-const AGENT_MARKERS = /^(CASM_SELF|CASM_PARENT|CASM_DEPTH|CASM_PROJECT_TAINTED)$/;
-function childEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([key]) => !AGENT_MARKERS.test(key)));
-}
 export function defaultAgent(
   config: ProjectConfig,
   agents: readonly string[] = config.agents,
@@ -52,7 +49,7 @@ function run(
   const result = spawnSync(command[0]!, command.slice(1), {
     shell: false,
     cwd,
-    env: childEnv(env),
+    env: stripWorkerEnv(env),
     input: `${JSON.stringify(input)}\n`,
     timeout: timeoutSec * 1000,
     maxBuffer: OUTPUT_BYTES,

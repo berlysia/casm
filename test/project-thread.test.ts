@@ -324,7 +324,7 @@ test("taint comes from a web tool or from the hub's taint floor", async () => {
     assert.equal(post().tainted, false);
     const floor = await newThread(
       box.dir,
-      { ...box.env, FAKE_EVENTS: "[]", CASM_PROJECT_TAINTED: "1" },
+      { ...box.env, FAKE_EVENTS: "[]", CASM_PROJECT_TAINTED: "0", PEDUM_PROJECT_TAINTED: "1" },
       { project: "demo", agent: "claude", brief: "x", origin: "human", mode: "read-only" },
     );
     await wait(floor.handle, 10, box.dir);

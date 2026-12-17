@@ -2,6 +2,7 @@
 // Workers run inside each CLI's sandbox and cannot write ~/.local/share/agent-board, so the
 // supervisor (outside the sandbox) relays their "@agent-board {...}" lines with `agent-board relay`
 // and decides the trust tier from what it saw, never from the worker's own claim.
+import { boardCeiling, narrower, setPair, workerValue } from "./env.ts";
 import { execFile, execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -11,8 +12,9 @@ import type { Agent } from "./handle.ts";
 import { errorMessage, failure, findRecord } from "./state.ts";
 import type { SessionRecord } from "./state.ts";
 
-export const accesses = ["rw", "write", "none"] as const;
-export type BoardAccess = (typeof accesses)[number];
+import type { BoardAccess } from "./env.ts";
+export { accesses, isAccess, narrower } from "./env.ts";
+export type { BoardAccess } from "./env.ts";
 export type BoardState = {
   access: BoardAccess;
   id: string | null;
@@ -50,19 +52,13 @@ const KINDS = new Set(["finding", "dead-end", "claim", "handoff"]);
 const NETWORK_COMMANDS = new Set(["curl", "wget", "gh"]);
 const PREFIX = "@agent-board ";
 
-const rank: Record<BoardAccess, number> = { none: 0, write: 1, rw: 2 };
-export function isAccess(value: string | undefined): value is BoardAccess {
-  return value !== undefined && (accesses as readonly string[]).includes(value);
-}
-export function narrower(a: BoardAccess, b: BoardAccess): BoardAccess {
-  return rank[a] <= rank[b] ? a : b;
-}
 export function noBoard(): BoardState {
   return { access: "none", id: null, tainted: false, written: 0, rejected: 0, reason: null };
 }
 
 function parentRecord(dir: string, env: NodeJS.ProcessEnv): SessionRecord | null {
-  return env.CASM_SELF === undefined ? null : findRecord(dir, env.CASM_SELF);
+  const self = workerValue(env, "SELF");
+  return self ? findRecord(dir, self) : null;
 }
 // The ceiling is the narrowest of the request, CASM_BOARD_ACCESS and the parent worker's record.
 // It is a cooperative limit like CASM_MAX_DEPTH: a worker that clears the env is not stopped.
@@ -72,12 +68,9 @@ export function effectiveAccess(
   dir: string,
 ): BoardAccess {
   let access = requested;
-  const ceiling = env.CASM_BOARD_ACCESS;
-  if (ceiling !== undefined) {
-    if (!isAccess(ceiling)) throw failure(2, `Invalid CASM_BOARD_ACCESS: ${ceiling}`);
-    access = narrower(access, ceiling);
-  }
-  if (env.CASM_SELF !== undefined) {
+  const ceiling = boardCeiling(env);
+  if (ceiling) access = narrower(access, ceiling);
+  if (workerValue(env, "SELF")) {
     const parent = parentRecord(dir, env);
     access = narrower(access, parent?.board?.access ?? "none");
   }
@@ -140,7 +133,7 @@ export function resolveBoard(
   env: NodeJS.ProcessEnv,
   cwd: string,
 ): { id: string; callerTainted: boolean } {
-  let id = env.CASM_BOARD || env.AGENT_BOARD;
+  let id = workerValue(env, "BOARD") || env.AGENT_BOARD;
   try {
     if (!id) id = callSync(["id"], env, cwd).trim();
   } catch (error) {
@@ -159,8 +152,9 @@ export function resolveBoard(
 
 // Whether the parent worker (CASM_SELF) carries a taint into a new or resumed child.
 export function inheritedTaint(env: NodeJS.ProcessEnv, dir: string): boolean {
-  if (env.CASM_SELF === undefined) return false;
-  const parsed = parseHandle(env.CASM_SELF);
+  const self = workerValue(env, "SELF");
+  if (!self) return false;
+  const parsed = parseHandle(self);
   if ("kind" in parsed || parsed.agent === "codex") return true;
   const parent = parentRecord(dir, env);
   return parent === null || parent.board?.tainted === true;
@@ -908,9 +902,8 @@ export function composePrompt(record: SessionRecord, env: NodeJS.ProcessEnv): st
 export function workerEnv(env: NodeJS.ProcessEnv, board: BoardState | null): NodeJS.ProcessEnv {
   const next: NodeJS.ProcessEnv = { ...env };
   delete next.AGENT_BOARD;
-  delete next.CASM_BOARD;
-  next.CASM_BOARD_ACCESS = board?.access ?? "none";
-  if (board !== null && board.access !== "none" && board.id !== null) next.CASM_BOARD = board.id;
+  setPair(next, "BOARD_ACCESS", board?.access ?? "none");
+  setPair(next, "BOARD", board && board.access !== "none" ? board.id ?? undefined : undefined);
   return next;
 }
 export function handleOf(record: SessionRecord): string {

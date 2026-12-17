@@ -1,3 +1,4 @@
+import { normalizedEnv } from "./env.ts";
 import { readEvents, COORD } from "./project/store.ts";
 import type { Attachment } from "./project/types.ts";
 import { rmSync, writeFileSync } from "node:fs";
@@ -315,6 +316,7 @@ export async function start(
   env: NodeJS.ProcessEnv = process.env,
   dir = ensureState(),
 ): Promise<SessionRecord> {
+  env = normalizedEnv(env);
   const childDepth = depth(env);
   const adapter = getAdapter(options.agent);
   const effort = validateEffort(adapter, options.effort);
@@ -447,6 +449,7 @@ export async function resume(
   attachments: Attachment[] = [],
   previewImages: Attachment[] = [],
 ): Promise<SessionRecord> {
+  env = normalizedEnv(env);
   const settleMs = lockSettleMs(env);
   const existing = requireRecord(dir, handle);
   if (collect && existing.agent !== CLOUD_AGENT)

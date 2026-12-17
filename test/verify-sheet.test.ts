@@ -190,6 +190,8 @@ test("an approved check in a clone still finds the scenes the branch changed", (
   const integrated = clone(merged);
   const env = sceneBaseEnv(started({ commit: merged, base, tree: "x" }), dir);
   assert.equal(env.CASM_VERIFY_BASE, base);
+  assert.equal(env.PEDUM_VERIFY_BASE, base);
+  assert.equal(env.PEDUM_VERIFY_REFS, dir);
   assert.deepEqual(scenes(integrated, env), ["b-scenes.ts"]);
 
   // Checks before approval run in the worktree itself and release checks take no picture.
