@@ -6,10 +6,11 @@ import {
   currentSession,
   deriveThread,
   isOpen,
-  isThreadRequest,
+  waitingAfter,
   relaysOf,
   unreadable,
   type RecordLookup,
+  type ThreadView,
 } from "./derive.ts";
 import { approvedDelivery } from "./delivery-state.ts";
 import { repoGit, resumeLocationProblem } from "./git.ts";
@@ -76,6 +77,29 @@ export function unchangedWorktree(record: SessionRecord, deadline = handoffDeadl
   return record.mode === "worktree" && cleanSource(record, deadline) === undefined;
 }
 
+const uncommittedReason = "作業ツリーに変更が残っています";
+
+// Closing and launching a reroute both probe Git. Record transitions only, scoped to this turn.
+export function checkUnchangedWorktree(record: SessionRecord, view: ThreadView) {
+  const reason = cleanSource(record, handoffDeadline());
+  const dirty = record.mode !== "worktree" || reason !== undefined;
+  const uncommitted = reason === uncommittedReason;
+  const previous = view.unchanged;
+  const event =
+    dirty === !!previous?.dirty && uncommitted === !!previous?.uncommitted
+      ? null
+      : {
+          kind: "thread.unchanged",
+          origin: "hub" as const,
+          thread: view.thread,
+          casmId: view.casmId,
+          turn: view.turns,
+          dirty,
+          uncommitted,
+        };
+  return { dirty, event };
+}
+
 function checkWorktree(
   record: SessionRecord,
   tree: NonNullable<SessionRecord["worktree"]>,
@@ -102,7 +126,7 @@ function checkWorktree(
   )
     return "作業ブランチと起点の一致を確認できません";
   if (status.stdout.split("\n").some((line) => line && !line.startsWith("# ")))
-    return "作業ツリーに変更が残っています";
+    return uncommittedReason;
   const branch = run(tree.repo, ["rev-parse", "--verify", "refs/heads/" + tree.branch]);
   if (
     branch.status !== 0 ||
@@ -125,22 +149,6 @@ function completedResult(record: SessionRecord, closed: Event) {
     merged?.branch === branch &&
     typeof merged.commit === "string" &&
     !!merged.commit
-  );
-}
-
-export function waitingAfter(events: Event[], thread: string) {
-  return events.some(
-    (e) =>
-      Array.isArray(e.after) &&
-      e.after.includes(thread) &&
-      (e.kind === "thread.created"
-        ? !events.some((r) => r.thread === e.thread && r.kind === "thread.closed")
-        : isThreadRequest(e) &&
-          !events.some(
-            (r) =>
-              (r.kind === "thread.created" && r.requestSeq === e.seq) ||
-              (r.kind === "thread.refused" && r.about === e.seq),
-          )),
   );
 }
 

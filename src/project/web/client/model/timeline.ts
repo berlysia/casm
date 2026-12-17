@@ -53,6 +53,8 @@ const INTERNAL_EVENTS = new Set([
   "memory.lookup",
   "thread.linked",
   "thread.routed",
+  // The thread header already shows the current worktree check.
+  "thread.unchanged",
   "recorder.done",
   "recorder.failed",
   "protocol.rejected",
@@ -145,6 +147,10 @@ export function eventSummary(event: Event): string {
       event.items
         .map((i) => `${i.status === "done" ? "✓" : i.status === "doing" ? "▶" : "○"} ${i.text}`)
         .join(" / "),
+    );
+  } else if (event.kind === "thread.unchanged") {
+    parts.push(
+      event.dirty ? "作業場所に変更がないことを確認できませんでした" : "作業場所に変更はありません",
     );
   } else if (event.kind === "card.answered") {
     parts.push(
@@ -880,9 +886,11 @@ function threadEvent(
       return [
         divider(
           event,
-          event.from === "coord"
-            ? `調整役が失敗したスレッドを閉じました。理由　${String(event.reason)}`
-            : `スレッドを閉じました（結果　${verdictLabel(event.verdict == null ? null : String(event.verdict))}）`,
+          event.unchanged
+            ? "変更なしで完了" + reasonSuffix(event)
+            : event.from === "coord"
+              ? `調整役が失敗したスレッドを閉じました。理由　${String(event.reason)}`
+              : `スレッドを閉じました（結果　${verdictLabel(event.verdict == null ? null : String(event.verdict))}）`,
           "done",
         ),
       ];

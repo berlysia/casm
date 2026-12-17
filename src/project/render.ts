@@ -12,6 +12,9 @@ import type { Event, ProjectConfig } from "./store.ts";
 import type { DiagnosticsResponse } from "./web/types.ts";
 import {
   holdLabel,
+  rerouteWorktreeBlock,
+  unchangedLabel,
+  unchangedWait,
   holdSource,
   requestLabels,
   requestNext,
@@ -57,7 +60,21 @@ export function replies(events: Event[], count = 5): Event[] {
     .filter((e) => e.kind === "reply")
     .slice(-count);
 }
-export function threadHint(view: ThreadView, project: string): string {
+export function threadHint(view: ThreadView, project: string, list: ThreadView[] = []): string {
+  if (view.state === "waiting") {
+    const wait = rerouteWorktreeBlock(view, list);
+    if (wait) return wait.summary + "。" + wait.resolution;
+  }
+  if (view.unchanged)
+    return line(
+      [
+        unchangedLabel(view.unchanged),
+        view.unchanged.first,
+        view.state !== "done" && unchangedWait(view.unchanged),
+      ]
+        .filter(Boolean)
+        .join("　"),
+    );
   const display = threadDisplay(view);
   if (display.read || display.passiveWait) return line(display.label + "　" + display.summary);
   if (display.state === "no_question") {
@@ -170,13 +187,13 @@ export function inboxText(
       );
       if (view.reason !== null && (state === "failed" || state === "paused"))
         out.push(`    理由: ${line(view.reason)}`);
-      const hint = threadHint(view, project);
+      const hint = threadHint(view, project, list);
       if (hint) out.push("    " + hint);
       if (view.lastPost !== null) out.push(`    最後の post: ${line(view.lastPost).slice(0, 300)}`);
       for (const path of filesOf(events, view.thread)) out.push(`    ファイル: ${line(path)}`);
       out.push(...openCardLines(view, project, state === "done" || state === "failed"));
       const thread = line(view.thread);
-      if (state === "review_ready") {
+      if (state === "review_ready" && !view.unchanged) {
         if (view.branch) out.push(`    ブランチ: ${line(view.branch)}`);
         // The hub takes it in alone; the command stays for delivering it by hand.
         out.push(
@@ -211,7 +228,7 @@ export function threadListText(list: ThreadView[], project = "<プロジェク�
         view.delivery
           ? line(view.delivery.label + (view.delivery.reason ? " " + view.delivery.reason : ""))
           : null,
-        threadHint(view, project),
+        threadHint(view, project, list),
         view.branch ? `ブランチ: ${line(view.branch)}` : null,
         openCards.length > 0
           ? `未回答カード: ${openCards.map((card) => card.card).join(", ")}`
@@ -319,6 +336,7 @@ function eventSummary(event: Event, deletions: Set<number>): string {
       return "引き継ぎ先　" + field("to");
     case "thread.closed":
       if (event.handedTo) return "引き継ぎ済み → " + field("handedTo") + "　" + field("reason");
+      if (event.unchanged && event.from === COORD) return "変更なしで完了　" + field("reason");
       if (event.unchanged === true) return "作業ブランチに変更がないため報告の受領で終了";
       return event.from === COORD ? "調整役が失敗後に終了　" + field("reason") : field("verdict");
     case "state": {

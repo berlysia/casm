@@ -18,6 +18,7 @@ const line = (value: object): string => `@casm ${JSON.stringify(value)}`;
 const newLine = (title: string, agent = "codex") =>
   line({
     kind: "thread.new",
+    work: "research",
     agent,
     routeReason: "テスト",
     title,
