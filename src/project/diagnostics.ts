@@ -1,7 +1,7 @@
 // Read models for the Hub's scheduling decisions and the project diagnostics endpoint.
-import { isMissing, keyedLockHeld } from "../state.ts";
+import { configDirectory, isMissing, keyedLockHeld } from "../state.ts";
 import { compacting } from "./compact.ts";
-import { approvedDelivery } from "./delivery-state.ts";
+import { approvedDelivery, pendingApprovals } from "./delivery-state.ts";
 import {
   isThreadRequest,
   cardsOf,
@@ -21,7 +21,7 @@ import type { ProjectConfig } from "./store.ts";
 import type { RecordLookup } from "./derive.ts";
 import { failedTurnProblem, recordLookup } from "./thread.ts";
 import type { Event, ThreadView } from "./types.ts";
-import { verifyOf, verifyWaitOf } from "./verify.ts";
+import { verifyKey, verifyOf, verifyWaitOf } from "./verify.ts";
 import type {
   DiagnosticBlock,
   DiagnosticsResponse,
@@ -615,7 +615,7 @@ export function projectDiagnostics(
     const title = titles.get(worker.project)?.get(worker.thread) ?? worker.thread;
     return { ...worker, title };
   });
-  return diagnoseProject(
+  const diagnostics = diagnoseProject(
     config,
     events,
     list,
@@ -632,4 +632,39 @@ export function projectDiagnostics(
       : [],
     lookup,
   );
+  const release = config.release;
+  const receipt =
+    release &&
+    events.findLast(
+      (e) =>
+        e.kind === "delivery.progress" &&
+        e.origin === "hub" &&
+        e.stage === "merged" &&
+        typeof e.remoteId === "string" &&
+        e.into === release.integration,
+    );
+  const about =
+    release &&
+    receipt &&
+    ["release", release.integration, release.verified, receipt.remoteId].join(":");
+  const check = about && events.findLast((e) => e.kind === "verify.started" && e.about === about);
+  return {
+    ...diagnostics,
+    roots: { state: dir, config: configDirectory() },
+    originChange: {
+      cleanup: list.filter((view) => view.delivery?.stage === "cleanup").length,
+      undeliveredCloud: list.filter(
+        (view) => view.agent === "claude-cloud" && view.state !== "done",
+      ).length,
+      releasePending: !!(
+        release &&
+        receipt &&
+        (!check ||
+          check.commit !== receipt.commit ||
+          check.commandKey !== verifyKey(release.verify) ||
+          !events.some((e) => e.releaseCheck === check.seq))
+      ),
+      pendingApprovals: pendingApprovals(events).size,
+    },
+  };
 }

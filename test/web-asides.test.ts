@@ -24,7 +24,7 @@ const lookup = (results: (string | null)[]) => (id: string) =>
 
 test("a finished turn gives its words outside @casm lines, and nothing when it had none", () => {
   const rows = [finished(3, 1), finished(5, 2), finished(7, 3), finished(9, 4), finished(11, 1, "b")];
-  const results = ["確認します。", null, ' \n@casm {"kind":"reply"}\n', '前\n@casm {"kind":"x"}\n後'];
+  const results = ["確認します。", null, ' \n@casm {"kind":"reply"}\n', '前\n  @pedum {}\u2028@casm {"kind":"x"}\n後'];
   assert.deepEqual(turnAsides(rows, rows, lookup(results)), { 3: "確認します。", 9: "前\n後" });
   assert.equal(turnAsides(rows, rows, lookup(["長".repeat(30_000)]))[3]!.length, 20_001);
 });

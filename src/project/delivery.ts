@@ -1,3 +1,4 @@
+import { workBranches } from "./branch.ts";
 import type { SshGate } from "./ssh-watch.ts";
 // Only the hub may advance a signed snapshot through a verified base sync.
 import { createHash } from "node:crypto";
@@ -122,7 +123,7 @@ export function deliveryPlan(
   if (
     !head ||
     !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) ||
-    (tree ? branch !== "casm/" + record.casmId.slice(0, 8) : !branch.startsWith("claude/"))
+    (tree ? !workBranches(record.casmId).includes(branch) : !branch.startsWith("claude/"))
   )
     throw failure(2, "作業ブランチの確定した head がありません");
   const ref = "refs/heads/" + branch;

@@ -139,7 +139,7 @@ test("a failed live append leaves a rejection only for lines missing from the fi
   const { stream, finish, dir } = fixture(t);
   const echo = post("再掲");
   assert.equal(stream([ask, echo].join("\n"), join(dir, "unavailable")), false);
-  const { all, body } = finish(echo);
+  const { all, body } = finish(echo.replace("@casm", "@pedum"));
   assert.equal(all.filter((e) => e.kind === "post").length, 1);
   assert.equal(all.filter((e) => e.kind === "ask").length, 0);
   const rejected = all.filter((e) => e.kind === "protocol.rejected");
@@ -177,4 +177,62 @@ test("each final echo recovers only one failed live occurrence", (t) => {
   const { all } = finish(twice);
   assert.equal(all.filter((e) => e.kind === "post").length, 2);
   assert.equal(all.filter((e) => e.kind === "protocol.rejected").length, 1);
+});
+
+test("a successful opposite spelling covers exactly one failed live occurrence", (t) => {
+  const { stream, finish, dir } = fixture(t);
+  assert.equal(stream(ask + "  ", join(dir, "unavailable")), false);
+  assert.ok(stream(ask.replace("@casm", "@pedum")));
+  const { all } = finish(ask);
+  assert.equal(all.filter((e) => e.kind === "ask").length, 1);
+  assert.equal(all.filter((e) => e.kind === "protocol.rejected").length, 0);
+});
+
+test("two failed live occurrences need two opposite successes to clear both rejections", (t) => {
+  const { stream, finish, dir } = fixture(t);
+  const old = post("再掲");
+  const next = old.replace("@casm", "@pedum");
+  assert.equal(stream(old + "\n" + old, join(dir, "unavailable")), false);
+  assert.ok(stream(next));
+  const { all } = finish("");
+  assert.equal(all.filter((e) => e.kind === "post").length, 1);
+  assert.equal(all.filter((e) => e.kind === "protocol.rejected").length, 1);
+});
+
+test("an indented thread marker is rejected once without consuming a valid echo", (t) => {
+  const { stream, finish } = fixture(t);
+  const old = "  " + post("字下げ") + " ";
+  const next = "\t" + post("最終").replace("@casm", "@pedum");
+  assert.ok(stream(old));
+  const { all } = finish([old, old.trim(), next].join("\n"));
+  assert.deepEqual(all.filter((e) => e.kind === "post").map((e) => e.text), ["字下げ"]);
+  const errors = all.filter((e) => e.kind === "protocol.rejected");
+  assert.deepEqual(errors.map((e) => e.reason), ["misplaced prefix", "misplaced prefix"]);
+  assert.deepEqual(errors.map((e) => e.bytes), [Buffer.byteLength(old), Buffer.byteLength(next)]);
+});
+
+test("pair old and new live posts across chunks and final echoes by occurrence", (t) => {
+  const { stream, finish } = fixture(t);
+  const old = post("同じ内容");
+  const next = old.replace("@casm", "@pedum");
+  assert.ok(stream(" " + post("字下げ") + "\n" + next));
+  assert.ok(stream(old));
+  assert.ok(stream(next));
+  const { all } = finish([old, next, next, old].join("\n"));
+  assert.deepEqual(all.filter((e) => e.kind === "post").map((e) => e.text), ["同じ内容", "同じ内容"]);
+});
+
+function pairs(text: string) {
+  const old = post(text);
+  const next = old.replace("@casm", "@pedum");
+  return [old, next, next, old].join("\n");
+}
+
+test("interleaved pairs are collapsed just once in each live or final batch", (t) => {
+  const { stream, finish } = fixture(t);
+  assert.ok(stream(pairs("live")));
+  const { all } = finish(pairs("final"));
+  assert.deepEqual(all.filter((e) => e.kind === "post").map((e) => e.text), [
+    "live", "live", "final", "final",
+  ]);
 });

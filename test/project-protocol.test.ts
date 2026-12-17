@@ -13,7 +13,7 @@ test("each kind is read and removed from the text", () => {
     line({ kind: "post", text: "調べた\n二行目" }),
     line({ kind: "progress", items: [{ text: "a", status: "done" }] }),
     ask([opt("A"), opt("B")], 1),
-    `  ${line({ kind: "state", state: "review_ready", reason: "済" })}`,
+    line({ kind: "state", state: "review_ready", reason: "済" }),
     "後書き",
   ].join("\n");
   const result = read(text, "thread");

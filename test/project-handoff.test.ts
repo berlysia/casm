@@ -335,7 +335,9 @@ test("never launched means no casm worktree directory and no casm branch", (t) =
   assert.equal(neverLaunched(b.dir, { ...session, mode: "read-only" }, b.env), true);
   assert.equal(neverLaunched(b.dir, { ...session, mode: "cloud" }, b.env), false);
   assert.equal(neverLaunched(b.dir, { ...session, cwd: b.root + "/missing" }, b.env), false);
-  git(root, "branch", "casm/abcdef12");
+  git(root, "branch", "pedum/abcdef12");
+  assert.equal(neverLaunched(b.dir, session, b.env), false);
+  git(root, "branch", "-m", "pedum/abcdef12", "casm/abcdef12");
   assert.equal(neverLaunched(b.dir, session, b.env), false);
   git(root, "branch", "-D", "casm/abcdef12");
   assert.equal(neverLaunched(b.dir, session, b.env), true);

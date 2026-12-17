@@ -112,7 +112,7 @@ test("an edited PR is never merged under approval for another description", asyn
 
 test("live commit lines consume one slot even when echoed in the final answer", () => {
   const copy = { kind: "commit", subject: "[io] Keep existing labels" };
-  const echo = line(copy).trim();
+  const echo = JSON.stringify(copy);
   const live = Object.assign(new Map([[echo, 1]]), { deferred: [copy] });
   const budget = { lines: 19, bytes: 500 };
   const pr = {

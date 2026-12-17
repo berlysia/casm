@@ -362,7 +362,12 @@ for (const check of ["passed", "failed", "disabled", "skipped"] as const) {
   });
 }
 
-test("a review return prepares a local conflict only for the checked snapshot", (t) => {
+for (const prefix of ["casm", "pedum"])
+  test("a review return prepares a local conflict only for the checked snapshot on " + prefix, (t) =>
+    checkReviewConflict(t, prefix),
+  );
+
+function checkReviewConflict(t: TestContext, prefix: string) {
   const root = mkdtempSync(join(tmpdir(), "casm-conflict-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const main = repo(root);
@@ -372,6 +377,10 @@ test("a review return prepares a local conflict only for the checked snapshot", 
   assert.ok(record);
   const { casmId } = record;
   const tree = createWorktree(root, main, casmId, process.env);
+  if (prefix === "pedum") {
+    tree.branch = "pedum/" + casmId.slice(0, 8);
+    git(tree.path, "branch", "-m", tree.branch);
+  }
   record.mode = "worktree";
   record.write = true;
   record.cwd = tree.path;
@@ -458,7 +467,7 @@ test("a review return prepares a local conflict only for the checked snapshot", 
   assert.equal(git(tree.path, "show", "-s", "--format=%P"), head + " " + base);
   assert.equal(git(main, "rev-parse", "HEAD"), base);
   assert.equal(check().kind, "pass");
-});
+}
 
 for (const scenario of ["ui", "conflict", "rejected", "budget"] as const) {
   test(`review hook returns work without waking coordinator: ${scenario}`, async () => {

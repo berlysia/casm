@@ -249,10 +249,10 @@ test("setCoordinator refuses an unknown agent, a malformed model and an unknown 
   }
 });
 
-test("auto uses the user router for allowed agents only, with project overrides first", async () => {
+for (const root of ["casm", "pedum"]) test("auto uses the " + root + " user router for allowed agents only, with project overrides first", async () => {
   const box = projectBox({}, { agents: ["claude", "codex"] });
   try {
-    const dir = join(box.root, "config", "casm");
+    const dir = join(box.root, "config", root);
     mkdirSync(dir, { recursive: true });
     const env = {
       ...box.env,

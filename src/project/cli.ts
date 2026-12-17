@@ -1098,13 +1098,11 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
       allThreads(dir, project!, events),
       config,
     );
-    if (parsed.flags.has("--json")) json(inboxJson(list, events));
-    else
-      process.stdout.write(
-        inboxText(project!, list, events, config, {
-          diagnostics: projectDiagnostics(dir, project!, events, list),
-        }),
-      );
+    const diagnostics = projectDiagnostics(dir, project!, events, list);
+    if (parsed.flags.has("--json")) {
+      const { roots, originChange } = diagnostics;
+      json({ ...inboxJson(list, events), diagnostics: { roots, originChange } });
+    } else process.stdout.write(inboxText(project!, list, events, config, { diagnostics }));
     return 0;
   },
   web: async (args) => {

@@ -1,4 +1,5 @@
 // What a thread changed: the commits on its worktree branch since it branched, read-only.
+import { workBranches } from "../branch.ts";
 import { promisify } from "node:util";
 import { execFile, execFileSync } from "node:child_process";
 import type { ThreadView } from "../derive.ts";
@@ -48,7 +49,7 @@ export async function threadDiff(dir: string, view: ThreadView): Promise<ThreadD
   } catch {
     return null;
   }
-  if (worktree === null || !/^casm\/[0-9a-f]{8}$/.test(worktree.branch)) return null;
+  if (worktree === null || !workBranches(view.casmId).includes(worktree.branch)) return null;
   if (!/^[0-9a-f]{40,64}$/.test(worktree.base)) return null;
   const git = (args: string[]): string =>
     execFileSync("git", ["-C", worktree.repo, ...args], {

@@ -1,3 +1,5 @@
+import { hiddenControl } from "../control.ts";
+import { splitLines } from "../protocol.ts";
 import type { RecordLookup } from "../derive.ts";
 import type { Event } from "../types.ts";
 
@@ -19,9 +21,8 @@ export function turnAsides(
     if (typeof event.casmId !== "string" || typeof event.turn !== "number") continue;
     const result = lookup(event.casmId)?.turns[event.turn - 1]?.result ?? "";
     // A turn whose lines could not be recorded keeps them in its result.
-    const text = result
-      .split("\n")
-      .filter((line) => !/^\s*@casm(?:\s|$)/.test(line))
+    const text = splitLines(result)
+      .filter((line) => !hiddenControl(line))
       .join("\n")
       .trim();
     if (text) asides[event.seq] = text.length > LIMIT ? text.slice(0, LIMIT) + "…" : text;
