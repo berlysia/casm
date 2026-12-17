@@ -423,6 +423,7 @@ function MergeBox({
     data.view,
     data.verify?.state,
   );
+  if (data.view.unchanged) return null;
   if (onlyWithPlan && !plan && !checkingPlan && !delivery && action !== "delivery") return null;
   if (
     !delivery &&

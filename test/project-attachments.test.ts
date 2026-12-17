@@ -132,6 +132,7 @@ test("thread.new and thread.send deliver explicit snapshots only to their target
   };
   const setup = {
     kind: "thread.new",
+    work: "impl",
     routeReason: "テスト",
     agent: "codex",
     title: "対象",

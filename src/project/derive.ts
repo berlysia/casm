@@ -103,6 +103,7 @@ export const KNOWN = new Set([
   "thread.failed",
   "thread.handoff",
   "thread.closed",
+  "thread.unchanged",
   "delivery.approved",
   "delivery.audit",
   "delivery.progress",
@@ -503,6 +504,129 @@ function withoutIdleRelays(pending: Event[], events: Event[]): Event[] {
   return pending.every(idle) ? [] : pending;
 }
 
+// A thread that declared review_ready in this session and has only finished turns since without a
+// new declaration (for example a turn that just took a later message) still stands on that report.
+function readyAgain(events: Event[], view: ThreadView): boolean {
+  if (view.state !== "idle" || view.turns === 0) return false;
+  const mine = events.filter((e) => e.thread === view.thread && e.casmId === view.casmId);
+  const last = mine.findLast((e) => e.kind === "turn.finished");
+  const declared = mine.findLast((e) => e.kind === "state");
+  return (
+    last?.status === "done" &&
+    last.turn === view.turns &&
+    declared?.state === "review_ready" &&
+    !mine.some((e) => e.kind === "turn.finished" && e.seq > declared.seq && e.status !== "done")
+  );
+}
+
+// A read request this session sent to the coordinator that no grant, denial, revocation or
+// withdrawal has answered yet.
+function waitingRead(events: Event[], view: ThreadView): boolean {
+  return events.some(
+    (request) =>
+      request.kind === "message" &&
+      request.readAction === "request" &&
+      request.thread === COORD &&
+      request.from === view.thread &&
+      request.casmId === view.casmId &&
+      !events.some(
+        (d) =>
+          d.thread === view.thread &&
+          d.readAction !== undefined &&
+          (d.readRequest === request.seq ||
+            (d.readAction === "revoke" && d.seq > request.seq && d.readPath === request.readPath)),
+      ),
+  );
+}
+
+export function waitingAfter(events: Event[], thread: string) {
+  return events.some(
+    (e) =>
+      Array.isArray(e.after) &&
+      e.after.includes(thread) &&
+      (e.kind === "thread.created"
+        ? !events.some((r) => r.thread === e.thread && r.kind === "thread.closed")
+        : isThreadRequest(e) &&
+          !events.some(
+            (r) =>
+              (r.kind === "thread.created" && r.requestSeq === e.seq) ||
+              (r.kind === "thread.refused" && r.about === e.seq),
+          )),
+  );
+}
+
+const sentences = new Intl.Segmenter("ja", { granularity: "sentence" });
+
+function resultOf(event: Event | undefined) {
+  const fields = ["finding", "evidence", "unchecked", "next"] as const;
+  const missing: string[] = [];
+  const report = {} as Record<(typeof fields)[number], string>;
+  for (const field of fields) {
+    const value = event?.[field];
+    const text = typeof value === "string" ? value.trim() : "";
+    if (!/[\p{L}\p{N}]/u.test(text) || [...sentences.segment(text)].length > 2) missing.push(field);
+    report[field] = text;
+  }
+  return missing.length
+    ? { blocker: "結果報告の書き直し待ち（各1〜2文） " + missing.join("、") }
+    : { report, first: [...sentences.segment(report.finding)][0]!.segment.trim() };
+}
+
+function unchangedBlocker(events: Event[], view: ThreadView, work: unknown) {
+  if (view.deliveryHold) return "納品前確認が指定されています";
+  if (view.cards.some(isOpen)) return "未回答のカードがあります";
+  if (view.undelivered.length) return "未配達の入力があります";
+  if (view.state === "blocked") return "担当が停止中です";
+  if (waitingRead(events, view)) return "資料の読み取り申請が残っています";
+  if (verifyOf(events, view.thread)?.state === "running") return "検査中です";
+  if (work !== "review" && waitingAfter(events, view.thread)) return "after で待つ後続があります";
+}
+
+function unchangedResult(
+  events: Event[],
+  mine: Event[],
+  view: ThreadView,
+  record: SessionRecord | null,
+  closed?: Event,
+): ThreadView["unchanged"] {
+  const tree = record?.worktree;
+  if (
+    !closed?.unchanged &&
+    (closed ||
+      view.thread === COORD ||
+      !view.casmId ||
+      record?.mode !== "worktree" ||
+      !tree?.base ||
+      tree.removed ||
+      tree.error ||
+      tree.cloudConflict ||
+      tree.head !== tree.base ||
+      tree.commits !== 0 ||
+      record.status !== "done" ||
+      record.reason === "interrupted" ||
+      record.turns.at(-1)?.status !== "done" ||
+      approvedDelivery(events, view.thread) ||
+      (view.state !== "review_ready" && !readyAgain(mine, view) && view.state !== "blocked"))
+  )
+    return;
+  const declaration = mine.findLast((e) => e.kind === "state" && e.casmId === view.casmId);
+  if (!closed && declaration?.state !== "review_ready") return;
+  const result = resultOf(declaration);
+  if (closed) return { automatic: closed.auto === true, ...(result.report && result) };
+  const request = events.find((e) => e.seq === view.requestSeq && isThreadRequest(e));
+  const automatic = request?.workKind === "review" || request?.workKind === "research";
+  const check = mine.findLast(
+    (e) => e.kind === "thread.unchanged" && e.casmId === view.casmId && e.turn === view.turns,
+  );
+  const blocker = unchangedBlocker(events, view, request?.workKind) ?? result.blocker;
+  return {
+    automatic,
+    ...result,
+    ...(blocker && { blocker }),
+    ...(check?.dirty === true && { dirty: true }),
+  };
+}
+
 export function deriveThread(
   all: Event[],
   thread: string,
@@ -737,9 +861,8 @@ function baseView(
     selection?.kind === "thread.target"
       ? selection
       : (mine.findLast((e) => e.kind === "thread.base") ?? created);
-  return {
+  const view: ThreadView = {
     thread,
-    delivery: deliveryState(mine, record, state, undelivered.length > 0, events),
     role: created?.role === "coordinator" || thread === COORD ? "coordinator" : "thread",
     title: (created?.title as string) ?? (thread === COORD ? "調整役" : thread),
     agent: (session?.agent as string) ?? (created?.agent as string) ?? "",
@@ -755,6 +878,7 @@ function baseView(
     requestSeq: typeof created?.requestSeq === "number" ? created.requestSeq : null,
     state,
     ...(closed?.from === COORD &&
+      !closed.unchanged &&
       (typeof closed.handedTo === "string"
         ? { handedTo: closed.handedTo }
         : { closedFailed: true })),
@@ -804,8 +928,12 @@ function baseView(
     }),
     after: Array.isArray(created?.after) ? (created.after as string[]) : [],
   };
+  const unchanged = unchangedResult(events, mine, view, record, closed);
+  if (unchanged) view.unchanged = unchanged;
+  else view.delivery = deliveryState(mine, record, state, undelivered.length > 0, events);
+  return view;
 }
-// A coordinator closure is terminal for the inbox but still a failure for the dependency graph.
+// A failure or handoff remains a failure for dependencies. A clean result is a success.
 export function dependencyView(view: ThreadView): ThreadView {
   return view.closedFailed || view.handedTo ? { ...view, state: "failed" } : view;
 }

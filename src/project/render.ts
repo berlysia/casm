@@ -12,6 +12,7 @@ import type { Event, ProjectConfig } from "./store.ts";
 import type { DiagnosticsResponse } from "./web/types.ts";
 import {
   holdLabel,
+  unchangedWait,
   holdSource,
   requestLabels,
   requestNext,
@@ -58,6 +59,16 @@ export function replies(events: Event[], count = 5): Event[] {
     .slice(-count);
 }
 export function threadHint(view: ThreadView, project: string): string {
+  if (view.unchanged)
+    return line(
+      [
+        "変更なしで完了",
+        view.unchanged.first,
+        view.state !== "done" && unchangedWait(view.unchanged),
+      ]
+        .filter(Boolean)
+        .join("　"),
+    );
   const display = threadDisplay(view);
   if (display.read || display.passiveWait) return line(display.label + "　" + display.summary);
   if (display.state === "no_question") {
@@ -176,7 +187,7 @@ export function inboxText(
       for (const path of filesOf(events, view.thread)) out.push(`    ファイル: ${line(path)}`);
       out.push(...openCardLines(view, project, state === "done" || state === "failed"));
       const thread = line(view.thread);
-      if (state === "review_ready") {
+      if (state === "review_ready" && !view.unchanged) {
         if (view.branch) out.push(`    ブランチ: ${line(view.branch)}`);
         // The hub takes it in alone; the command stays for delivering it by hand.
         out.push(
@@ -319,6 +330,7 @@ function eventSummary(event: Event, deletions: Set<number>): string {
       return "引き継ぎ先　" + field("to");
     case "thread.closed":
       if (event.handedTo) return "引き継ぎ済み → " + field("handedTo") + "　" + field("reason");
+      if (event.unchanged && event.from === COORD) return "変更なしで完了　" + field("reason");
       if (event.unchanged === true) return "作業ブランチに変更がないため報告の受領で終了";
       return event.from === COORD ? "調整役が失敗後に終了　" + field("reason") : field("verdict");
     case "state": {

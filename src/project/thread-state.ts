@@ -127,6 +127,8 @@ export function explainRejection(reason: string): string | null {
       ? `${where}に使えない文字（制御文字・ゼロ幅文字・双方向の書式制御文字など）が含まれています。取り除いてください。`
       : `${where}には改行を入れられません。1 行にしてください。`;
   }
+  if (code === "missing work")
+    return '変更なしで終了する条件を判定するため、名指しでも "work" が必須です。research・impl・mechanical・review・triage・draft から選んでください。';
   m = /^missing ([\w.]+)$/.exec(code);
   if (m) return `必須の "${m[1]}" がありません。`;
   m = /^unknown key (.*)$/.exec(code);
@@ -559,6 +561,11 @@ export function pendingSummary(view: ThreadView, block?: DiagnosticBlock | null)
     " · " +
     (why ?? "担当の再開待ちです。")
   );
+}
+
+export function unchangedWait(result: NonNullable<ThreadView["unchanged"]>) {
+  if (result.dirty) return "作業場所に変更があるか、起点との一致を確認できません";
+  return result.blocker ?? (result.automatic ? "自動終了待ち" : "調整役の確認待ち");
 }
 
 export function threadDisplay(

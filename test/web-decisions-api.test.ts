@@ -452,10 +452,20 @@ test("coordinator can request hold at creation and later, but cannot release it"
   assert.ok(send({ kind: "thread.hold", thread, hold: false }));
   assert.equal(readEvents(box.dir, "demo").at(-1)?.kind, "protocol.rejected");
   assert.equal(threadView(box.dir, "demo", thread).deliveryHold?.reason, "既存");
-  assert.ok(send({
-    kind: "thread.new", routeReason: "テスト", title: "新規", brief: "作業", agent: "codex",
-    mode: "read-only", after: [thread], hold: true, holdReason: "起票時",
-  }));
+  assert.ok(
+    send({
+      kind: "thread.new",
+      work: "impl",
+      routeReason: "テスト",
+      title: "新規",
+      brief: "作業",
+      agent: "codex",
+      mode: "read-only",
+      after: [thread],
+      hold: true,
+      holdReason: "起票時",
+    }),
+  );
   assert.equal(await processRequests(box.dir, box.env, "demo", readConfig(box.dir, "demo")), 1);
   const events = readEvents(box.dir, "demo");
   const created = events.findLast((e) => e.kind === "thread.created")!;

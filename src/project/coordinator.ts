@@ -39,7 +39,7 @@ import { memoryHead } from "./memory.ts";
 import { route } from "./route.ts";
 import { handoffSummary } from "./handoff.ts";
 import { projectDiagnostics, unhandledRequests } from "./diagnostics.ts";
-import { holdLabel, requestLabels } from "./thread-state.ts";
+import { holdLabel, requestLabels, unchangedWait } from "./thread-state.ts";
 import { independentReview, independentReviewLabel } from "./independent-review.ts";
 import { suspended } from "./resolution.ts";
 import { outstandingLines } from "./delivery-state.ts";
@@ -81,6 +81,11 @@ export function deliverySummary(dir: string, project: string): string {
   return [
     "[casm hub] 未納品の残作業（案件・次の一手・担当）",
     `[casm hub] 現在の納品方針は ${automatic ? "auto" : "manual"}。ホスト検査は${!config.verify ? "未設定" : config.verify.screenshot ? "撮影あり" : "撮影なし"}。この Hub は verify --screenshot に対応しています。`,
+    ...views.flatMap((v) =>
+      v.unchanged && v.state !== "done"
+        ? [quote(v.thread + " 変更なしで完了　" + unchangedWait(v.unchanged))]
+        : [],
+    ),
     ...handoffSummary(dir, project, events).map((line) => quote(line)),
     ...views.flatMap((v) => {
       if (v.state !== "review_ready" || v.delivery?.stage !== "review" || v.delivery.review)
@@ -168,7 +173,9 @@ export function deliverySummary(dir: string, project: string): string {
 function hostCheckLines(events: Event[], views: ThreadView[]): string[] {
   const first = verifyPriorityOf(events);
   const waits = views
-    .filter((v) => v.role === "thread" && v.state !== "done" && v.state !== "failed")
+    .filter(
+      (v) => v.role === "thread" && !v.unchanged && v.state !== "done" && v.state !== "failed",
+    )
     .flatMap((v) => {
       const wait = verifyWaitOf(events, v.thread);
       return wait && wait.approval === undefined ? [{ thread: v.thread, at: wait.at }] : [];

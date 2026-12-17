@@ -338,6 +338,7 @@ test("manual handoff respects session and launch locks, preceding input, and sup
   const [requested] = f.run([
     {
       kind: "thread.new",
+      work: "impl",
       routeReason: "テスト",
       agent: "codex",
       title: "比較",
@@ -380,6 +381,7 @@ test("manual handoff respects session and launch locks, preceding input, and sup
     f.run([
       {
         kind: "thread.new",
+        work: "impl",
         routeReason: "テスト",
         agent: "codex",
         title: "後続",

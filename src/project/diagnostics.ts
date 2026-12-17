@@ -273,6 +273,7 @@ export function waitingDependencies(view: ThreadView, byThread: Map<string, Thre
 }
 
 export function verifyCandidate(view: ThreadView, events: Event[]) {
+  if (view.unchanged) return false;
   if (
     view.thread === COORD ||
     view.casmId === null ||

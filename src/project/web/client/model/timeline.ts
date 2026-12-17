@@ -880,9 +880,11 @@ function threadEvent(
       return [
         divider(
           event,
-          event.from === "coord"
-            ? `調整役が失敗したスレッドを閉じました。理由　${String(event.reason)}`
-            : `スレッドを閉じました（結果　${verdictLabel(event.verdict == null ? null : String(event.verdict))}）`,
+          event.unchanged
+            ? "変更なしで完了" + reasonSuffix(event)
+            : event.from === "coord"
+              ? `調整役が失敗したスレッドを閉じました。理由　${String(event.reason)}`
+              : `スレッドを閉じました（結果　${verdictLabel(event.verdict == null ? null : String(event.verdict))}）`,
           "done",
         ),
       ];

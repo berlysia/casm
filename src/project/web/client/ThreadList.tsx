@@ -1,4 +1,4 @@
-import { holdSource, othersHoldDelivery } from "../../thread-state.ts";
+import { holdSource, othersHoldDelivery, unchangedWait } from "../../thread-state.ts";
 import { Fragment, useState } from "react";
 import { needsAction, shortReason } from "./model/diagnostics.ts";
 import { pendingAnswerNotice, pendingPreview } from "../../message-source.ts";
@@ -165,8 +165,17 @@ function ThreadRow({ t }: { t: ThreadView }) {
               ))}
           </div>
         )}
-        {t.lastPost && (
-          <div className="thread-row-preview">{clip(t.lastPost.replace(/\s+/g, " "), 90)}</div>
+        {t.unchanged ? (
+          <>
+            <div className="thread-row-hint">
+              変更なしで完了{t.state !== "done" && " · " + unchangedWait(t.unchanged)}
+            </div>
+            {t.unchanged.first && <div className="thread-row-preview">{t.unchanged.first}</div>}
+          </>
+        ) : (
+          t.lastPost && (
+            <div className="thread-row-preview">{clip(t.lastPost.replace(/\s+/g, " "), 90)}</div>
+          )
         )}
       </a>
     </li>

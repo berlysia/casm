@@ -1,15 +1,21 @@
+import { IDENTITY, parentRecord } from "./helpers.ts";
+import { requireRecord } from "../src/run.ts";
+import { ingestTurn } from "../src/project/ingest.ts";
+import { eventBody } from "../src/project/body.ts";
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { deriveThread } from "../src/project/derive.ts";
-import { runHub } from "../src/project/hub.ts";
-import { append, readEvents, setVerify, type Event } from "../src/project/store.ts";
+import { decisionsOf, decisionPolicy, deriveThread } from "../src/project/derive.ts";
+import { verifyCandidate } from "../src/project/diagnostics.ts";
+import { deliveryCandidate, runHub } from "../src/project/hub.ts";
+import { append, readConfig, readEvents, setVerify, type Event } from "../src/project/store.ts";
 import { newThread, recordLookup } from "../src/project/thread.ts";
-import { processStart, readRecord } from "../src/state.ts";
+import { processStart, readRecord, saveRecord } from "../src/state.ts";
 import { hubOnce, projectBox, settle } from "./project-helpers.ts";
 
-const READY = '@casm {"kind":"state","state":"review_ready","reason":"確認済み"}';
+const READY =
+  '@casm {"kind":"state","state":"review_ready","reason":"確認済み","finding":"修正済みです。変更は不要です。","evidence":"対象のテストが通りました。","unchecked":"実機は未確認です。","next":"追加作業はありません。"}';
 
 function setup(t: { after: (fn: () => void) => void }) {
   const box = projectBox();
@@ -64,14 +70,14 @@ test("unchanged research closes on its report without an approval", async (t) =>
 });
 
 for (const work of ["impl", null] as const)
-  test(`unchanged ${work ?? "unrecorded"} work stays open for a delivery approval`, async (t) => {
+  test(`unchanged ${work ?? "unrecorded"} work waits for the coordinator`, async (t) => {
     const { box, sweep, start, closed, state } = setup(t);
     const thread = await start({ work });
     for (let i = 0; i < 2; i++) assert.equal(closed(await sweep(), thread), undefined);
     assert.equal(state(thread), "review_ready");
     assert.equal(
-      deriveThread(readEvents(box.dir, "demo"), thread, recordLookup(box.dir)).delivery?.stage,
-      "review",
+      deriveThread(readEvents(box.dir, "demo"), thread, recordLookup(box.dir)).unchanged?.automatic,
+      false,
     );
   });
 
@@ -98,12 +104,8 @@ test("a report waiting on undelivered input closes after a later turn without a 
   assert.ok(done!.seq > finished[1]!.seq);
   assert.equal(state(thread), "done");
   // The coordinator hears the completion, not a separate report of the idle state.
-  assert.ok(
-    !events.some((e) => e.kind === "report" && e.about === thread && e.state === "idle"),
-  );
-  assert.ok(
-    events.some((e) => e.kind === "report" && e.about === thread && e.state === "done"),
-  );
+  assert.ok(!events.some((e) => e.kind === "report" && e.about === thread && e.state === "idle"));
+  assert.ok(events.some((e) => e.kind === "report" && e.about === thread && e.state === "done"));
 });
 
 test("a hold keeps an unchanged thread open", async (t) => {
@@ -213,6 +215,9 @@ test("an untracked file keeps an unchanged thread open", async (t) => {
   const thread = await start();
   const casmId = deriveThread(readEvents(box.dir, "demo"), thread, recordLookup(box.dir)).casmId!;
   writeFileSync(join(readRecord(box.dir, casmId).worktree!.path, "notes.md"), "未追跡");
+  const events = await sweep();
+  assert.equal(deriveThread(events, thread, recordLookup(box.dir)).unchanged?.dirty, true);
+  assert.equal(closed(events, thread), undefined);
   for (let i = 0; i < 2; i++) assert.equal(closed(await sweep(), thread), undefined);
 });
 
@@ -231,4 +236,122 @@ test("unchanged research stays open while another thread waits on it with after"
   });
   events = await sweep();
   assert.equal(closed(events, first)?.unchanged, true);
+});
+
+function coordinatorClose(dir: string, thread: string) {
+  const record = requireRecord(dir, parentRecord(dir, null));
+  record.project = { name: "demo", role: "coordinator", thread: "coord" };
+  saveRecord(dir, record);
+  append(dir, "demo", {
+    kind: "thread.created",
+    origin: "hub",
+    thread: "coord",
+    casmId: record.casmId,
+    handle: record.aliases[0],
+    role: "coordinator",
+    mode: "read-only",
+  });
+  const close = { kind: "thread.close", thread, unchanged: true, reason: "修正済みと確認" };
+  assert.ok(ingestTurn(dir, record, "@casm " + JSON.stringify(close), "done", null, false).ok);
+  return readEvents(dir, "demo").at(-2)!;
+}
+
+for (const work of ["impl", null] as const)
+  test("coordinator closes a clean result without approval, work=" + work, async (t) => {
+    const { box, start, sweep } = setup(t);
+    setVerify(box.dir, "demo", { command: ["true"] });
+    const thread = await start({ work });
+    await sweep();
+    const events = await sweep();
+    const view = deriveThread(events, thread, recordLookup(box.dir));
+    assert.equal(view.delivery, undefined);
+    assert.equal(deliveryCandidate(view, events, readConfig(box.dir, "demo")), false);
+    assert.equal(verifyCandidate(view, events), false);
+    assert.equal(view.unchanged?.first, "修正済みです。");
+    assert.equal(
+      decisionsOf(events, [view], decisionPolicy(readConfig(box.dir, "demo"), events)).items.length,
+      0,
+    );
+    assert.ok(!events.some((e) => e.kind === "verify.started" || e.kind.startsWith("delivery.")));
+    const done = coordinatorClose(box.dir, thread);
+    assert.equal(done.kind, "thread.closed", String(done.reason));
+    assert.equal(done.unchanged, true);
+    assert.equal(done.reason, "修正済みと確認");
+    const result = deriveThread(readEvents(box.dir, "demo"), thread, recordLookup(box.dir));
+    assert.equal(result.state, "done");
+    assert.equal(result.closedFailed, undefined);
+    assert.equal(result.unchanged?.report?.unchecked, "実機は未確認です。");
+  });
+
+for (const problem of [
+  "commit",
+  "dirty",
+  "hold",
+  "card",
+  "input",
+  "after",
+  "missing",
+  "long",
+] as const) {
+  test("coordinator refuses unchanged closure with " + problem, async (t) => {
+    const { box, start, closed } = setup(t);
+    if (problem === "commit") Object.assign(box.env, IDENTITY, { FAKE_WRITE: "work.txt" });
+    if (problem === "missing") box.setResult(READY.replace(',"next":"追加作業はありません。"', ""));
+    if (problem === "long") box.setResult(READY.replace("実機は未確認です。", "一。二。三。"));
+    if (problem === "card")
+      box.setResult(
+        '@casm {"kind":"ask","question":"選択","options":[{"label":"A","consequence":"甲"},{"label":"B","consequence":"乙"}],"recommended":0}\n' +
+          READY,
+      );
+    const thread = await start({ work: "impl" });
+    const events = () => readEvents(box.dir, "demo");
+    const id = deriveThread(events(), thread, recordLookup(box.dir)).casmId!;
+    if (problem === "commit") assert.ok(readRecord(box.dir, id).worktree!.commits);
+    if (problem === "dirty")
+      writeFileSync(join(readRecord(box.dir, id).worktree!.path, "note"), "未保存");
+    if (problem === "hold")
+      append(box.dir, "demo", { kind: "delivery.hold", origin: "human", thread, hold: true });
+    if (problem === "input")
+      append(box.dir, "demo", { kind: "message", origin: "human", thread, text: "続き" });
+    if (problem === "after") await start({ after: [thread] });
+    const rejection = coordinatorClose(box.dir, thread);
+    assert.equal(rejection.kind, "protocol.rejected");
+    assert.match(
+      String(rejection.reason),
+      {
+        commit: /コミット/,
+        dirty: /作業場所/,
+        hold: /納品前確認/,
+        card: /未回答/,
+        input: /未配達/,
+        after: /after/,
+        missing: /next/,
+        long: /unchecked/,
+      }[problem]!,
+    );
+    assert.equal(closed(events(), thread), undefined);
+  });
+}
+
+test("an incomplete research report needs correction before automatic closure", async (t) => {
+  const { box, start, sweep, closed } = setup(t);
+  box.setResult(READY.replace(',"evidence":"対象のテストが通りました。"', ""));
+  const thread = await start();
+  const events = await sweep();
+  assert.equal(closed(events, thread), undefined);
+  const view = deriveThread(events, thread, recordLookup(box.dir));
+  const report = events.find((e) => e.kind === "report" && e.about === thread)!;
+  const body = eventBody(report, new Map(), new Map([[thread, view]]), events).text;
+  assert.match(body, /evidence/);
+  assert.match(body, /thread.send/);
+  append(box.dir, "demo", {
+    kind: "message",
+    origin: "agent",
+    thread,
+    from: "coord",
+    text: "根拠を添えて再提出",
+  });
+  box.setResult(READY);
+  await sweep();
+  assert.equal(closed(await sweep(), thread)?.unchanged, true);
 });

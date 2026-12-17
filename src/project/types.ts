@@ -97,7 +97,15 @@ export type DeliveryStatus = {
   // coordinator checks again a branch it had reviewed at an earlier head.
   recheck?: string;
 };
+export type ResultReport = { finding: string; evidence: string; unchecked: string; next: string };
 export type ThreadView = {
+  unchanged?: {
+    report?: ResultReport;
+    first?: string;
+    automatic: boolean;
+    dirty?: boolean;
+    blocker?: string;
+  };
   waitFor?: string;
   waitTarget?: {
     thread: string;

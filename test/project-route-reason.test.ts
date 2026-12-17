@@ -10,7 +10,7 @@ import { parentRecord } from "./helpers.ts";
 import { projectBox } from "./project-helpers.ts";
 
 const line = (value: object) => "@casm " + JSON.stringify(value);
-const named = { kind: "thread.new", agent: "codex", title: "調査", brief: "作業" };
+const named = { kind: "thread.new", work: "impl", agent: "codex", title: "調査", brief: "作業" };
 
 function fixture(t: TestContext) {
   const box = projectBox();
@@ -85,4 +85,14 @@ test("auto requests, reviews and router-overridden models need no reason", (t) =
   // A named request keeps the other checks ahead of the reason.
   const denied = f.run({ ...named, agent: "nobody" }).at(-1);
   assert.equal(denied?.reason, "agent not allowed");
+});
+
+test("a named request without a work kind returns correction instructions", (t) => {
+  const f = fixture(t);
+  for (const work of [undefined, "", " "]) {
+    const result = f.run({ ...named, routeReason: "指定", work }).at(-1)!;
+    assert.equal(result.kind, "protocol.rejected");
+    assert.match(coordinatorRejection(result), /work/);
+    assert.match(coordinatorRejection(result), /research/);
+  }
 });

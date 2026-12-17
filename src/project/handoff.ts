@@ -6,7 +6,7 @@ import {
   currentSession,
   deriveThread,
   isOpen,
-  isThreadRequest,
+  waitingAfter,
   relaysOf,
   unreadable,
   type RecordLookup,
@@ -125,22 +125,6 @@ function completedResult(record: SessionRecord, closed: Event) {
     merged?.branch === branch &&
     typeof merged.commit === "string" &&
     !!merged.commit
-  );
-}
-
-export function waitingAfter(events: Event[], thread: string) {
-  return events.some(
-    (e) =>
-      Array.isArray(e.after) &&
-      e.after.includes(thread) &&
-      (e.kind === "thread.created"
-        ? !events.some((r) => r.thread === e.thread && r.kind === "thread.closed")
-        : isThreadRequest(e) &&
-          !events.some(
-            (r) =>
-              (r.kind === "thread.created" && r.requestSeq === e.seq) ||
-              (r.kind === "thread.refused" && r.about === e.seq),
-          )),
   );
 }
 

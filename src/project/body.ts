@@ -650,6 +650,30 @@ export function eventBody(
     if (merged !== null) lines.push(merged);
     else if (about?.branch && (event.state === "review_ready" || event.state === "done"))
       lines.push(quote(`作業ブランチ: ${about.branch}`));
+    if (about?.unchanged) {
+      const { report, blocker, automatic, dirty } = about.unchanged;
+      if (report) {
+        lines.push(
+          quote("何が分かったか　" + report.finding),
+          quote("根拠　" + report.evidence),
+          quote("未確認　" + report.unchecked),
+          quote("次にすること　" + report.next),
+        );
+      }
+      if (event.thread === COORD && about.state !== "done") {
+        lines.push(
+          "[casm hub] 変更なしで完了。" +
+            (dirty
+              ? "作業場所の変更を担当に確認する"
+              : (blocker ??
+                (automatic
+                  ? "自動終了待ち"
+                  : "報告を確認し thread.close に unchanged:true と理由を付けて閉じる"))),
+        );
+        if (!report)
+          lines.push("[casm hub] thread.send で担当に4項目を添えた review_ready の再提出を頼む。");
+      }
+    }
     if (about?.reason) lines.push(quote(`理由: ${about.reason}`));
     if (about?.lastPost)
       for (const line of postLines(
@@ -681,7 +705,12 @@ export function eventBody(
       );
     for (const path of shelf(event.about as string))
       lines.push(quote(`ファイル一覧のファイル: ${path}`));
-    if (verify !== null && event.state === "review_ready" && !about?.directTainted)
+    if (
+      !about?.unchanged &&
+      verify !== null &&
+      event.state === "review_ready" &&
+      !about?.directTainted
+    )
       lines.push(
         `[casm hub] このあと hub がこのスレッドのブランチで確認（${verify}）を走らせる。結果が届くまで人には渡さない`,
       );
@@ -764,7 +793,9 @@ export function eventBody(
     return {
       text:
         head +
-        " [casm hub] 調整役が失敗したスレッド " +
+        (event.unchanged
+          ? " [casm hub] 調整役が変更なしで完了したスレッド "
+          : " [casm hub] 調整役が失敗したスレッド ") +
         event.thread +
         " を閉じました。\n" +
         quote(String(event.reason)) +
