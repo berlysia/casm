@@ -79,6 +79,7 @@ async function fixture() {
   git(path, "commit", "-m", "feature");
   const head = git(path, "rev-parse", "HEAD");
   record.mode = "worktree";
+  record.write = true;
   record.worktree = {
     repo: box.repo,
     path,
@@ -216,6 +217,27 @@ test("conflicts leave the checkout clean and return the worktree to its thread",
   }
 });
 
+test("a read-only agy worktree reports a conflict without entering resolution", async () => {
+  const w = await fixture();
+  try {
+    await w.enroll();
+    saveRecord(w.dir, { ...w.record, agent: "agy", write: false, agyReadOnlyFallback: true });
+    writeFileSync(join(w.repo, "feature"), "person\n");
+    git(w.repo, "add", "feature");
+    git(w.repo, "commit", "-m", "conflicting change");
+    const result = await w.post(w.url + "close-challenge", { merge: true });
+    assert.equal(result.status, 409);
+    assert.equal(result.json.wait, undefined);
+    assert.match(result.json.error, /読み取り専用.*衝突/);
+    const path = w.record.worktree!.path;
+    assert.equal(git(path, "rev-parse", "HEAD"), w.head);
+    assert.equal(git(path, "status", "--porcelain"), "");
+    assert.ok(!readEvents(w.dir, "demo").some((e) => e.deliveryConflict));
+  } finally {
+    w.cleanup();
+  }
+});
+
 test("target, unsupported merges and reply/interrupt messages are validated by the owner routes", async () => {
   const w = await fixture();
   try {
@@ -229,6 +251,7 @@ test("target, unsupported merges and reply/interrupt messages are validated by t
     assert.equal((await w.post(w.url + "close-challenge", { merge: true })).status, 400);
     w.record.worktree = null;
     w.record.mode = "read-only";
+    w.record.write = false;
     saveRecord(w.dir, w.record);
     assert.equal((await w.post(w.url + "close-challenge", { merge: true })).status, 400);
     const url = "/api/p/demo/say";
