@@ -563,6 +563,17 @@ export function waitingAfter(events: Event[], thread: string) {
 
 const sentences = new Intl.Segmenter("ja", { granularity: "sentence" });
 
+// Keep offsets into the original text while hiding punctuation inside quotations
+// and the period in a numbered list marker from the sentence segmenter.
+function reportSentences(text: string) {
+  const masked = text
+    .replace(/「[^」]*」|『[^』]*』/gu, (quote) => "字".repeat(quote.length))
+    .replace(/(^|[。！？!?\s])([0-9０-９]+)[.．](?=\s*\p{L})/gu, "$1$2、");
+  return Array.from(sentences.segment(masked), ({ index, segment }) =>
+    text.slice(index, index + segment.length).trim(),
+  );
+}
+
 function resultOf(event: Event | undefined) {
   const fields = ["finding", "evidence", "unchecked", "next"] as const;
   const missing: string[] = [];
@@ -570,23 +581,26 @@ function resultOf(event: Event | undefined) {
   for (const field of fields) {
     const value = event?.[field];
     const text = typeof value === "string" ? value.trim() : "";
-    if (!/[\p{L}\p{N}]/u.test(text) || [...sentences.segment(text)].length > 2) missing.push(field);
+    if (!/[\p{L}\p{N}]/u.test(text) || reportSentences(text).length > 2) missing.push(field);
     report[field] = text;
   }
   return missing.length
     ? { blocker: "結果報告の書き直し待ち（各1〜2文） " + missing.join("、") }
-    : { report, first: [...sentences.segment(report.finding)][0]!.segment.trim() };
+    : { report, first: reportSentences(report.finding)[0]! };
 }
 
 function unchangedBlocker(events: Event[], view: ThreadView, work: unknown, incomplete?: string) {
-  if (view.deliveryHold) return "納品前確認が指定されています";
+  if (view.deliveryHold) return "本人が結果報告を確認して納品前確認を解除するまで待ちます";
+  // A worker may report again while the person's task is still outstanding.
+  if ("humanWork" in view && view.humanWork) return "本人の作業が残っています";
   if (view.cards.some(isOpen)) return "未回答のカードがあります";
   if (view.undelivered.length) return "未配達の入力があります";
   if (view.state === "blocked") return "担当が停止中です";
   if (waitingRead(events, view)) return "資料の読み取り申請が残っています";
   if (verifyOf(events, view.thread)?.state === "running") return "検査中です";
   if (incomplete) return incomplete;
-  if (work !== "review" && waitingAfter(events, view.thread)) return "after で待つ後続があります";
+  if (work !== "review" && waitingAfter(events, view.thread))
+    return "この案件の結果を待つ後続の案件があります";
 }
 
 function unchangedResult(

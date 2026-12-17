@@ -10,7 +10,10 @@ import { test } from "node:test";
 import { decisionsOf, decisionPolicy, deriveAll, deriveThread } from "../src/project/derive.ts";
 import { threadHint } from "../src/project/render.ts";
 import { needsAction } from "../src/project/web/client/model/diagnostics.ts";
-import { unchangedWait } from "../src/project/thread-state.ts";
+import { awaitsPersonOn } from "../src/project/web/client/model/status.ts";
+import { deliverySummary } from "../src/project/coordinator.ts";
+import { recordHold } from "../src/project/hold.ts";
+import { threadDisplay, unchangedLabel, unchangedWait } from "../src/project/thread-state.ts";
 import { diagnoseProject, verifyCandidate } from "../src/project/diagnostics.ts";
 import { deliveryCandidate, runHub } from "../src/project/hub.ts";
 import { append, readConfig, readEvents, setVerify, type Event } from "../src/project/store.ts";
@@ -112,17 +115,74 @@ test("a report waiting on undelivered input closes after a later turn without a 
   assert.ok(events.some((e) => e.kind === "report" && e.about === thread && e.state === "done"));
 });
 
-test("a hold keeps an unchanged thread open", async (t) => {
+test("a held unchanged review needs the person to release it, then closes on the next sweep", async (t) => {
   const { box, sweep, start, closed } = setup(t);
-  const thread = await start();
+  const thread = await start({ work: "review" });
+  const proof = { assurance: "tty" } as const;
+  recordHold(box.dir, "demo", thread, true, "本人が見る", proof);
+  for (let i = 0; i < 2; i++) {
+    const events = await sweep();
+    assert.equal(closed(events, thread), undefined);
+    const view = deriveThread(events, thread, recordLookup(box.dir));
+    assert.equal(view.state, "review_ready");
+    assert.equal(awaitsPersonOn(view, threadDisplay(view)), true);
+    assert.match(deliverySummary(box.dir, "demo"), /本人が結果報告を確認して納品前確認を解除/);
+    assert.equal(deliveryCandidate(view, events, readConfig(box.dir, "demo")), false);
+  }
+  recordHold(box.dir, "demo", thread, false, undefined, proof);
+  const released = deriveThread(readEvents(box.dir, "demo"), thread, recordLookup(box.dir));
+  assert.equal(awaitsPersonOn(released, threadDisplay(released)), false);
+  assert.equal(closed(await sweep(), thread)?.unchanged, true);
+});
+
+test("a human task still blocked after a report prevents unchanged closure", async (t) => {
+  const { box, sweep, start, closed } = setup(t);
+  const thread = await start({ work: "review" });
   append(box.dir, "demo", {
-    kind: "delivery.hold",
-    origin: "human",
+    kind: "message",
+    origin: "agent",
+    from: "coord",
     thread,
-    hold: true,
-    reason: "本人が見る",
+    text: "実機での確認も必要です",
   });
-  for (let i = 0; i < 2; i++) assert.equal(closed(await sweep(), thread), undefined);
+  box.setResult(
+    '@casm {"kind":"state","state":"blocked","waitFor":"human","reason":"実機での確認待ち"}',
+  );
+  await sweep();
+  for (let i = 0; i < 2; i++) {
+    const events = await sweep();
+    const view = deriveThread(events, thread, recordLookup(box.dir));
+    assert.equal(view.state, "blocked");
+    assert.equal(view.waitFor, "human");
+    assert.equal(closed(events, thread), undefined);
+  }
+});
+
+test("quoted punctuation and list numbers preserve the first sentence of a two-sentence report", async (t) => {
+  const { box, sweep, start, closed } = setup(t);
+  const first = "1. 「完了。」と表示されました。";
+  box.setResult(
+    READY.replace("修正済みです。変更は不要です。", first + "２．『保存済み。』も確認しました。"),
+  );
+  const thread = await start();
+  const events = await sweep();
+  assert.equal(closed(events, thread)?.unchanged, true);
+  assert.equal(deriveThread(events, thread, recordLookup(box.dir)).unchanged?.first, first);
+});
+
+test("an edit after the implementation report changes the label on the next sweep", async (t) => {
+  const { box, sweep, start } = setup(t);
+  const thread = await start({ work: "impl" });
+  const view = async () => deriveThread(await sweep(), thread, recordLookup(box.dir));
+  const clean = await view();
+  assert.equal(unchangedLabel(clean.unchanged!), "変更なしで完了");
+  const file = join(readRecord(box.dir, clean.casmId!).worktree!.path, ".gitkeep");
+  writeFileSync(file, "未保存");
+  const dirty = await view();
+  assert.equal(unchangedLabel(dirty.unchanged!), "作業場所の確認待ち");
+  assert.match(unchangedWait(dirty.unchanged!), /未保存/);
+  writeFileSync(file, "");
+  assert.equal(unchangedLabel((await view()).unchanged!), "変更なしで完了");
 });
 
 test("a running verify keeps an unchanged thread open until it finishes", async (t) => {
@@ -332,7 +392,7 @@ for (const problem of [
         hold: /納品前確認/,
         card: /未回答/,
         input: /未配達/,
-        after: /after/,
+        after: /結果を待つ後続/,
         missing: /next/,
         long: /unchecked/,
       }[problem]!,
@@ -403,7 +463,7 @@ test("default reroute starts on a clean impl report without waiting for adoption
   assert.equal(state(target.thread!), "review_ready");
   assert.match(
     deriveThread(events, thread, recordLookup(box.dir)).unchanged?.blocker ?? "",
-    /after/,
+    /結果を待つ後続/,
   );
   const coord = makeCoordinator(box.dir);
   assert.equal(coordinatorClose(box.dir, target.thread!, coord).kind, "thread.closed");
@@ -462,7 +522,10 @@ test("a pending reroute rechecks the worktree when starting the destination", as
     assert.ok(block?.kind === "waiting_after");
     assert.equal(needsAction(block, diagnostics), false);
     const destination = views.find((v) => v.thread === target.thread)!;
-    assert.match(threadHint(destination, "demo", views), /移送元に未保存の変更.*記録するか元に戻す/);
+    assert.match(
+      threadHint(destination, "demo", views),
+      /移送元に未保存の変更.*記録するか元に戻す/,
+    );
     assert.equal(block.needsHuman, false);
     assert.match(block.summary, /移送元に未保存の変更/);
     assert.match(block.resolution, /記録するか元に戻す/);

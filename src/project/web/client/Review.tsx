@@ -240,7 +240,16 @@ function DeliveryHold({ data }: { data: ThreadResponse }) {
         <>
           <strong>納品前確認を指定中（{holdSource(held)}）</strong>
           {held.reason && <p className="[overflow-wrap:anywhere]">{held.reason}</p>}
-          <p>納品前確認を解除せずに承認できます。自動納品が有効な場合、解除してほかの条件がそろうと自動納品が再開します。</p>
+          {data.view.unchanged ? (
+            <p>
+              納品案はありません。結果報告を確認し、納品前確認を解除してください。
+              {data.view.unchanged.automatic
+                ? "ほかの条件がそろうと自動で閉じます。"
+                : "解除後、調整役が報告と終了条件を確認して閉じます。"}
+            </p>
+          ) : (
+            <p>納品前確認を解除せずに承認できます。自動納品が有効な場合、解除してほかの条件がそろうと自動納品が再開します。</p>
+          )}
         </>
       ) : (
         // space-y spaces with margin-block-end, which an inline label drops; the focus ring needs it.

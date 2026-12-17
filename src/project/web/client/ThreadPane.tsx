@@ -359,6 +359,7 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
         >
           <h3 className="font-semibold">{unchangedLabel(view.unchanged)}</h3>
           {view.state !== "done" && <p className="muted small">{unchangedWait(view.unchanged)}</p>}
+          {view.state !== "done" && view.deliveryHold && guideButton("close", "納品前確認の解除へ")}
           {view.unchanged.report && (
             <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1.5">
               <dt className="muted">何が分かったか</dt>

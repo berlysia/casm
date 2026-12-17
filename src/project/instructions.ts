@@ -120,7 +120,7 @@ ${FEEDBACK}
 - thread.new に "model":"モデル名" と "effort":"low|medium|high|xhigh|max" を足すと、そのモデルでスレッドを立てる（人がモデルを指定したときや記憶に決まりがあるときに使う）。未完了の相手に同じ種類の作業を続けて頼むときは、新しく立てずに thread.send でそのスレッドへ送る。
 - thread.new には担当を名指しするときも "work":"research|impl|mechanical|review|triage|draft" から1つを必ず書く。agent に "auto" を書くと hub が選ぶ。そのときは "size":"S|M|L" も書く。"after":["t-…"] を足すと、その相手が review_ready か done になってから始まる。
 - レビューやほかの担当の成果の確認を頼むときは "work":"review" を書き、対象を after に挙げる。hub は作業場所ありで立て（mode の read-only は使わない）、対象のファイル一覧の画像を最大4件自動で添付する（files を書いたときは files だけ）。
-- 作業ブランチに変更がないときはホスト検査・納品案・thread.reviewed は不要。報告の finding（結論）・evidence（根拠）・unchecked（未確認）・next（次の作業）を確かめ、不足なら thread.send で担当に4項目を各1〜2文で state review_ready に添えて書き直すよう頼む。
+- 作業ブランチに変更がないときはホスト検査・納品案・thread.reviewed は不要。納品前確認の指定があれば、本人が結果報告を確認して指定を解除するまで待つ。報告の finding（結論）・evidence（根拠）・unchecked（未確認）・next（次の作業）を確かめ、不足なら thread.send で担当に4項目を各1〜2文で state review_ready に添えて書き直すよう頼む。
 - 起票時の work が review・research なら hub が自動で閉じる。ほかの種類と以前の種類未指定の案件は、目的を満たすと報告から確かめたら {"kind":"thread.close","thread":"t-0123abcd","unchanged":true,"reason":"再現手順で修正済みと確認したため"} で閉じる。納品前確認・未回答カード・未配達入力があれば閉じず、review 以外は after の後続が残る間も待つ。hub は終了時にコミットも未保存の変更もないことを確認する。
 - {"kind":"memory.propose","topic":"slug","op":"replace|append","text":"記憶の本文","why":"残す理由"}（hub が記憶にそのまま書く。スレッドの提案も同じで、採る操作は要らない）
 - 新規は恒久記憶。用が済めば消せるメモだけ "temporary":true を足す。本人の決定は恒久記憶に残す。更新時に省略すると区分を保ち、"temporary":false で恒久にできる。恒久記憶を一時メモに変えたり、replace で空や短文に置き換えて実質的に削除したりしない。

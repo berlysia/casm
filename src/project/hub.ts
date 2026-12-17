@@ -317,8 +317,8 @@ function reportAndClose(
             return [];
           if (!result.report || result.blocker) return out;
           // The record alone is enough to skip delivery. Only Git can confirm a clean tree.
-          // Keep a failed check visible without waking the person or repeating it every sweep.
-          if (!result.automatic && !out.length && !result.dirty) return out;
+          // Manual edits can arrive after the report while the coordinator is reviewing it.
+          // Probe again, but append only transitions and never wake the person for a probe.
           const { dirty, event } = checkUnchangedWorktree(record, view);
           if (event) out.push(event);
           if (dirty || !result.automatic) return out;
