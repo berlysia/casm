@@ -10,12 +10,14 @@ import {
 } from "../src/adapters/agy.ts";
 import { alwaysTainted, taints } from "../src/board.ts";
 import { agyEnv, prepareAgyStateDir } from "../src/profile.ts";
-import { newThread } from "../src/project/thread.ts";
+import { sweep } from "../src/project/hub.ts";
+import { readEvents } from "../src/project/store.ts";
+import { newThread, threadView } from "../src/project/thread.ts";
 import { cancel, resume, sessionOutput, start } from "../src/run.ts";
 import { agySandboxPlan, bwrapArgs } from "../src/sandbox.ts";
 import { ensureState, readRecord } from "../src/state.ts";
 import { cli, initGitRepo, sandbox, until } from "./helpers.ts";
-import { projectBox, settle } from "./project-helpers.ts";
+import { hubOnce, projectBox, settle } from "./project-helpers.ts";
 import { inSandbox } from "./requirements.ts";
 
 function writeEnv(
@@ -657,4 +659,38 @@ exec node "$FAKE_DRIVER" "$@"
     assert(statSync(join(record.cwd, name)).size > 0);
     assert(!existsSync(join(repo, name)));
   }
+});
+
+test("macOS agy keeps an undelivered commit through a read-only resume and hub sweep", async (t) => {
+  if (process.platform !== "darwin") return t.skip("macOS only");
+  const box = projectBox({ ...GIT_IDENTITY, FAKE_AGY_RESPONSE: "draft" });
+  t.after(box.cleanup);
+  box.setResult("ok");
+  const thread = await newThread(box.dir, { ...writeEnv(box), FAKE_WRITE: "draft.md" }, {
+    project: "demo",
+    agent: "agy",
+    origin: "human",
+    brief: "write a draft",
+    mode: "worktree",
+  });
+  await settle(box.dir);
+  const first = readRecord(box.dir, thread.casmId);
+  assert.equal(first.worktree?.commits, 1);
+  const env = writeEnv(box, "fail");
+  env.FAKE_LOG = "";
+  env.FAKE_AGY_RESPONSE = '@casm {"kind":"state","state":"review_ready"}';
+  const result = await resume(first.aliases[0]!, "report", 30, env, box.dir);
+  assert.equal(result.status, "done", result.reason ?? "");
+  assert.equal(result.write, false);
+  assert.equal(result.agyReadOnlyFallback, true);
+  assert.equal(result.mode, "worktree");
+  await settle(box.dir);
+  await sweep(box.dir, box.env, "demo", hubOnce);
+  const view = threadView(box.dir, "demo", thread.thread);
+  assert.equal(view.state, "review_ready");
+  assert.equal(view.branch, first.worktree!.branch);
+  assert.equal(view.delivery?.stage, "review");
+  assert(!readEvents(box.dir, "demo").some(e => e.thread === thread.thread && e.kind === "thread.closed"));
+  assert.equal(readRecord(box.dir, thread.casmId).worktree?.head, first.worktree!.head);
+  assert.equal(readFileSync(join(first.cwd, "draft.md"), "utf8"), "draft\n");
 });

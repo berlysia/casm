@@ -339,7 +339,9 @@ export async function worker(dir: string, id: string): Promise<void> {
     let prepared = prepareDarwinAgy(host, dir, record.casmId, record.cwd, record.write);
     if (record.write && !checkDarwinAgy(prepared.plan, record.cwd)) {
       record.write = false;
-      record.mode = "read-only";
+      // A project still owns its branch for review, handoff and delivery.
+      // write controls the agent's permissions independently of that lifecycle.
+      if (record.project?.role !== "thread" || !record.worktree) record.mode = "read-only";
       record.agyReadOnlyFallback = true;
       saveRecord(dir, record);
       prepared = prepareDarwinAgy(host, dir, record.casmId, record.cwd, false);

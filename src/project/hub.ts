@@ -183,7 +183,8 @@ function automaticClose(
   )
     return null;
 
-  if (record.mode !== "read-only")
+  // Earlier agy fallbacks could leave a read-only record with an undelivered tree.
+  if (record.mode !== "read-only" || record.worktree)
     return record.worktree?.head === observed?.head ? observed : null;
   if (
     view.state !== "review_ready" &&
