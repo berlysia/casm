@@ -119,8 +119,8 @@ export function verifyWrite(adapter: Adapter, cwd: string, env: NodeJS.ProcessEn
   verifyWriteConfined(adapter);
 }
 // Writing is allowed only for an agent/OS pair whose sandbox has been checked.
-// The CLI version is not compared: agents update every few days, and an exact match
-// blocked every write after each update. verifiedVersion records which release was checked.
+// This is the static OS capability. macOS agy additionally checks the installed
+// version on selection, start and resume.
 export function writeConfined(adapter: Adapter, platform: string = process.platform): boolean {
   return platform === "linux" || platform === "darwin"
     ? adapter.capabilities.writeConfined[platform].verifiedVersion !== null
@@ -342,7 +342,7 @@ export async function worker(dir: string, id: string): Promise<void> {
   }
   const instructions = withAppendix(
     workerInstructions(process.env) +
-      (!record.project && record.worktree ? "\n\n" + COMMIT_INSTRUCTIONS : ""),
+      (!record.project && record.write && record.worktree ? "\n\n" + COMMIT_INSTRUCTIONS : ""),
     record.project,
     projectInstructions,
   );
@@ -358,7 +358,9 @@ export async function worker(dir: string, id: string): Promise<void> {
     prompt = `${instructions}\n\n${prompt}`;
   }
   let env = workerEnv(process.env, board);
-  let profileNote: string | null = null;
+  let profileNote: string | null = record.agyReadOnlyFallback
+    ? "macOS の agy は確認済みの版と専用の作業ブランチが必要なため、読み取り専用で起動しました"
+    : null;
   if (record.workerHome !== null) {
     const prepared = prepareCodexHome(dir, process.env, instructions, record.workerHome);
     env.CODEX_HOME = prepared.home;
@@ -443,8 +445,8 @@ export async function worker(dir: string, id: string): Promise<void> {
   } else if (record.agent === "agy") {
     env = agyEnv(env);
     let plan: SandboxPlan | undefined;
-    if (darwinAgy) {
-      ({ env, plan } = prepareDarwinAgy(env, dir, record.casmId, record.cwd));
+    if (darwinAgy || (process.platform === "darwin" && record.agyReadOnlyFallback)) {
+      ({ env, plan } = prepareDarwinAgy(env, dir, record.casmId, record.cwd, record.write));
     } else if (process.platform === "linux") {
       plan = agySandboxPlan(
         homeOf(process.env),

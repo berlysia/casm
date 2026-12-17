@@ -1,8 +1,36 @@
+import { spawnSync } from "node:child_process";
 import { lstatSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
+import { agy } from "./adapters/agy.ts";
+import { agyEnv } from "./profile.ts";
 import { homeOf, HIDDEN_HOME_PATHS, hiddenStateDir } from "./sandbox.ts";
 import type { SandboxPlan } from "./sandbox.ts";
 import { ensurePrivateSubdir, failure } from "./state.ts";
+
+// Probe and launch with the same search path. A relative entry could resolve to
+// a different executable in the checkout or the newly created worktree.
+function searchPath(home: string, env: NodeJS.ProcessEnv): string {
+  return [join(home, ".local", "bin"), ...(env.PATH ?? "").split(":").filter(isAbsolute)].join(":");
+}
+
+export function darwinAgyCanWrite(env: NodeJS.ProcessEnv): boolean {
+  const expected = agy.capabilities.writeConfined.darwin.verifiedVersion;
+  if (!expected) return false;
+  try {
+    const home = realpathSync(homeOf(env));
+    const result = spawnSync(agy.command, ["--version"], {
+      cwd: home,
+      env: { ...agyEnv(env), PATH: searchPath(home, env) },
+      encoding: "utf8",
+      timeout: 3000,
+      killSignal: "SIGKILL",
+      maxBuffer: 4096,
+    });
+    return !result.error && result.status === 0 && result.stdout.trim() === expected;
+  } catch {
+    return false;
+  }
+}
 
 // Repeat on resume too. Only the inner sandbox is skipped. The outer profile covers descendants.
 export const AGY_DARWIN_COMMANDS =
@@ -26,6 +54,7 @@ export function prepareDarwinAgy(
   dir: string,
   casmId: string,
   cwd: string,
+  write = true,
 ): { env: NodeJS.ProcessEnv; plan: SandboxPlan } {
   const home = realpathSync(homeOf(env));
   const state = realpathSync(dir);
@@ -43,7 +72,8 @@ export function prepareDarwinAgy(
   if (
     work === "/" ||
     hidden.some((path) => inside(path, work)) ||
-    (hidden.some((path) => inside(work, path)) && work !== join(state, "worktrees", casmId))
+    ((write || hidden.some((path) => inside(work, path))) &&
+      work !== join(state, "worktrees", casmId))
   )
     throw failure(5, "Unsafe agy working directory");
 
@@ -87,13 +117,13 @@ export function prepareDarwinAgy(
       XDG_STATE_HOME: join(worker, ".local", "state"),
       XDG_DATA_HOME: join(worker, ".local", "share"),
       XDG_CACHE_HOME: join(worker, ".cache"),
-      PATH: [join(home, ".local", "bin"), env.PATH].filter(Boolean).join(":"),
+      PATH: searchPath(home, env),
     },
     plan: {
       home,
       writable: [],
-      exposedWritable: [work, worker],
-      exposedReadOnly: [],
+      exposedWritable: write ? [work, worker] : [worker],
+      exposedReadOnly: write ? [] : [work],
       hiddenExtra: extra,
       agyOAuth: { token, tokenLink, state },
     },

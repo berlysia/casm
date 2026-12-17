@@ -68,6 +68,15 @@ test("darwin agy allows writes and isolates HOME, temp, OAuth and quipu on resum
   assert.equal(prepare("one").env.HOME, home);
   assert.notEqual(prepare("two").env.HOME, home);
   assert.deepEqual(plan.exposedWritable, [work, home]);
+  const repo = join(box.root, "repo");
+  mkdirSync(repo);
+  assert.throws(() => prepare("one", repo), /Unsafe agy/);
+  for (const cwd of [repo, work]) {
+    const fallback = prepareDarwinAgy(box.env, state, "one", cwd, false);
+    assert.deepEqual(fallback.plan.exposedWritable, [home]);
+    assert.deepEqual(fallback.plan.exposedReadOnly, [cwd]);
+    assert.equal(fallback.env.HOME, home);
+  }
   assert(plan.hiddenExtra.includes(state));
   const sibling = join(state, "..", "pedum");
   assert(plan.hiddenExtra.includes(sibling));
@@ -157,10 +166,10 @@ test("darwin agy rejects a redirected host token", (t) => {
   const auth = join(box.root, ".gemini", "antigravity-cli");
   mkdirSync(auth, { recursive: true });
   symlinkSync(join(box.root, "bin", "agy.ts"), join(auth, "antigravity-oauth-token"));
-  assert.throws(
-    () => prepareDarwinAgy(box.env, ensureState(box.dir), "id", join(box.root, "bin")),
-    /OAuth/,
-  );
+  const dir = ensureState(box.dir);
+  const cwd = join(dir, "worktrees", "id");
+  mkdirSync(cwd, { recursive: true });
+  assert.throws(() => prepareDarwinAgy(box.env, dir, "id", cwd), /OAuth/);
 });
 
 test("worker wraps initial and resumed agy writes and keeps hidden targets behind Seatbelt", (t) => {
@@ -313,6 +322,17 @@ test("Seatbelt protects the OAuth link and descriptors and allows zsh process su
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readFileSync(join(cwd, "inside"), "utf8"), "ok");
   assert.equal(readFileSync(outside, "utf8"), "unchanged");
+  const fallback = prepareDarwinAgy(hostEnv, dir, "one", cwd, false);
+  const reader = sandboxed(fallback.plan, process.execPath, [
+    "-e",
+    `const fs = require("node:fs");
+    const assert = require("node:assert/strict");
+    assert.equal(fs.readFileSync("inside", "utf8"), "ok");
+    assert.throws(() => fs.writeFileSync("inside", "changed"),
+      (error) => error.code === "EPERM" || error.code === "EACCES");`,
+  ]);
+  const denied = spawnSync(reader.command, reader.args, { cwd, env: fallback.env, encoding: "utf8" });
+  assert.equal(denied.status, 0, denied.stderr);
   assert.equal(readlinkSync(link), token);
   assert.equal(prepareDarwinAgy(hostEnv, dir, "one", cwd).env.HOME, env.HOME);
   const fdProbe = readFileSync(new URL("../docs/agy-fd.py", import.meta.url), "utf8");

@@ -110,7 +110,7 @@ export function snapshot(
   drafts: Proto[] = [],
 ): void {
   const tree = record.worktree;
-  if (tree === null || tree.removed) return;
+  if (tree === null || tree.removed || record.agyReadOnlyFallback) return;
   const fail = (step: string, result: { stderr: string }): void => {
     tree.error = `${step}: ${result.stderr.slice(-300)}`;
   };

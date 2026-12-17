@@ -8,6 +8,7 @@ import { configDirectory } from "../state.ts";
 import { isAbsolute, join } from "node:path";
 import { getAdapter } from "../adapters/index.ts";
 import { writeConfined } from "../proc.ts";
+import { darwinAgyCanWrite } from "../agy-darwin.ts";
 import type { ProjectConfig } from "./store.ts";
 
 export type Routed =
@@ -30,7 +31,12 @@ export function defaultAgent(
 // Whether the agent can take a thread that writes on this host: claude-cloud writes on its own
 // cloud branch; a local agent needs its write sandbox checked on this OS (the same table
 // verifyWriteConfined reads when the worker starts, so a routed thread is not refused there).
-export function canWrite(agent: string, platform: string = process.platform): boolean {
+export function canWrite(
+  agent: string,
+  platform: string = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (agent === "agy" && platform === "darwin") return darwinAgyCanWrite(env);
   return agent === "claude-cloud" || writeConfined(getAdapter(agent), platform);
 }
 function run(
@@ -76,7 +82,7 @@ export function route(
   platform: string = process.platform,
 ): Routed {
   const router = config.router ?? userRouter(env);
-  const writers = write ? config.agents.filter((agent) => canWrite(agent, platform)) : [];
+  const writers = write ? config.agents.filter((agent) => canWrite(agent, platform, env)) : [];
   if (write && writers.length === 0)
     return {
       agent: defaultAgent(config),

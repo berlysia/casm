@@ -11,7 +11,7 @@ import {
 import { alwaysTainted, taints } from "../src/board.ts";
 import { agyEnv, prepareAgyStateDir } from "../src/profile.ts";
 import { newThread } from "../src/project/thread.ts";
-import { cancel, sessionOutput, start } from "../src/run.ts";
+import { cancel, resume, sessionOutput, start } from "../src/run.ts";
 import { agySandboxPlan, bwrapArgs } from "../src/sandbox.ts";
 import { ensureState, readRecord } from "../src/state.ts";
 import { cli, initGitRepo, sandbox, until } from "./helpers.ts";
@@ -259,7 +259,7 @@ test(
   async () => {
     const box = sandbox({
       ...GIT_IDENTITY,
-      FAKE_VERSION: "1.5.21",
+      FAKE_VERSION: process.platform === "darwin" ? "1.5.32" : "1.5.21",
       FAKE_NATIVE_ID: "agy-env-1",
       FAKE_API_TOKEN: "top-secret",
       CASM_API_TOKEN: "casm-secret-tok",
@@ -307,8 +307,12 @@ test(
           logs.push(JSON.parse(readFileSync(join(wrOut.cwd, "worker.log"), "utf8")));
         }
         assert.equal(logs.length, 2);
-        // Writing does not run `agy --version`: the CLI version is not pinned.
-        assert.equal(box.versionLogs().length, 0);
+        const versions = box.versionLogs();
+        assert.equal(versions.length, process.platform === "darwin" ? 1 : 0);
+        for (const entry of versions) {
+          assert.equal(entry.secret, undefined);
+          assert.deepEqual(entry.antigravityKeys, []);
+        }
       } else {
         assert.equal(wrRun.code, 5, wrRun.stderr);
         assert.match(wrRun.stderr, /--read-only/);
@@ -334,7 +338,12 @@ test(
 
 test("agy project thread writes to its own worktree on macOS", async (t) => {
   if (process.platform !== "darwin") return t.skip("macOS only");
-  const box = projectBox({ ...GIT_IDENTITY, FAKE_WRITE: "draft.md", FAKE_AGY_RESPONSE: "ok" });
+  const box = projectBox({
+    ...GIT_IDENTITY,
+    FAKE_VERSION: "1.5.32",
+    FAKE_WRITE: "draft.md",
+    FAKE_AGY_RESPONSE: "ok",
+  });
   t.after(box.cleanup);
   box.setResult("ok");
   const thread = await newThread(box.dir, writeEnv(box), {
@@ -512,7 +521,7 @@ test(
 );
 
 test(
-  "agy writes with a CLI newer than the checked release and refuses casm send while live/mailbox are disabled",
+  "agy newer than the checked release is read-only on macOS and still writes on Linux",
   { timeout: 10000 },
   async () => {
     const box = sandbox({ ...GIT_IDENTITY, FAKE_VERSION: "1.5.99", FAKE_NATIVE_ID: "agy-v1" });
@@ -521,8 +530,16 @@ test(
       mkdirSync(repo);
       initGitRepo(repo, box.env);
 
-      const newer = await cli(writeEnv(box), ["spawn", "agy", "--cwd", repo, "--", "edit"]);
-      if (process.platform === "linux" || process.platform === "darwin")
+      const newer = await cli({ ...writeEnv(box), FAKE_LOG: "" }, [
+        "spawn", "agy", "--cwd", repo, "--", "edit",
+      ]);
+      if (process.platform === "darwin") {
+        assert.equal(newer.code, 0, newer.stderr);
+        const output = JSON.parse(newer.stdout);
+        assert.equal(output.mode, "read-only");
+        assert.equal(output.worktree, null);
+        assert.match(output.reason, /読み取り専用/);
+      } else if (process.platform === "linux")
         assert.equal(newer.code, 0, newer.stderr);
       else assert.equal(newer.code, 5);
 
@@ -533,3 +550,52 @@ test(
     }
   },
 );
+
+for (const scenario of ["in-place", "older", "version-error", "resume-upgrade"] as const) {
+  test(`macOS agy falls back to read-only on ${scenario}`, async (t) => {
+    if (process.platform !== "darwin") return t.skip("macOS only");
+    const box = sandbox({ ...GIT_IDENTITY, FAKE_VERSION: "1.5.32", FAKE_AGY_RESPONSE: "ok" });
+    t.after(box.cleanup);
+    const repo = join(box.root, "repo");
+    mkdirSync(repo);
+    initGitRepo(repo, box.env);
+    const env = writeEnv(box);
+    const casmId = "11111111-2222-3333-4444-555555555555";
+    const log = join(box.dir, "agy-state", casmId, "calls");
+    env.FAKE_LOG = log;
+    if (scenario === "older") env.FAKE_VERSION = "1.5.31";
+    // Force the version command alone to exit nonzero before it can report a version.
+    if (scenario === "version-error") env.FAKE_VERSION_LOG = join(box.root, "missing", "log");
+    let record = await start(
+      {
+        agent: "agy",
+        casmId,
+        mode: scenario === "in-place" ? "in-place" : "worktree",
+        cwd: repo,
+        prompt: "edit",
+      },
+      env,
+      ensureState(box.dir),
+    );
+    if (scenario === "resume-upgrade") {
+      assert.equal(record.mode, "worktree");
+      assert.equal(record.status, "done", record.reason ?? "");
+      writeFileSync(join(record.cwd, "pending"), "do not commit");
+      env.FAKE_VERSION = "1.5.33";
+      record = await resume(record.aliases[0]!, "continue", 30, env, box.dir);
+      assert.equal(record.worktree?.commits, 0);
+    } else {
+      assert.equal(record.worktree, null);
+      assert.equal(record.cwd, repo);
+    }
+    assert.equal(record.status, "done", record.reason ?? "");
+    assert.equal(record.mode, "read-only");
+    assert.equal(record.write, false);
+    assert.match(record.reason!, /読み取り専用/);
+    const { args } = JSON.parse(readFileSync(log, "utf8").trim().split("\n").at(-1)!);
+    const settings = JSON.parse(args[args.indexOf("--settings") + 1]);
+    assert.deepEqual(settings.permissions.deny, AGY_READONLY_DENY_RULES);
+    assert.deepEqual(settings.permissions.allow, AGY_READONLY_ALLOW_RULES);
+    assert.doesNotMatch(args.at(-1), /BypassSandbox: true/);
+  });
+}

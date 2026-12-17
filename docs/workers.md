@@ -5,7 +5,7 @@
 | ローカルのworker         | Linuxでの編集 | macOSでの編集 |
 | ------------------------ | ------------- | ------------- |
 | Claude Code・Codex       | 可            | 可            |
-| Antigravity              | 可            | 可            |
+| Antigravity              | 可            | 1.5.32 の専用 worktree のみ |
 | OpenCode Go              | 可            | 不可          |
 | Grok                     | 不可          | 不可          |
 
@@ -74,7 +74,9 @@ OpenCodeのworkerが受け付けるのは、OpenCode Goのモデル（`--model o
 - Linuxでは両モードを `bwrap` で隔離します。対象は `~/.gemini`・`~/.agents`・`HIDDEN_HOME_PATHS`・`XDG_RUNTIME_DIR` です。
 - worker状態は `~/.gemini/antigravity-cli` へbindし、`antigravity-oauth-token` を読取専用で重ねる構成です。
 - `/` は読取専用bindとなるため、隠蔽対象外のホストファイルは読めます。また `antigravity-oauth-token` は両モードで読取専用bindされます。通信も可能なので、書き込みは信頼できる依頼に限ります。[共有掲示板の判定条件](usage.md#投稿が段階2になる条件)はツールごとに異なります。
-- macOS の書き込み担当は子プロセスごと Seatbelt で隔離します。ファイルの書き込み先は作業場と担当専用の HOME（一時領域を含む）です。通常の HOME にある agy の認証ファイルは読み取り専用です。子プロセスも認証ファイルを読めて外部に通信できるため、信頼できる依頼に限ります。
+- macOS で編集できるのは、`agy --version` が正常終了して `1.5.32` を返したときの専用 worktree だけです。`--in-place`（旧名 `--write`）、版の不一致、版の取得失敗では読み取り専用で起動します。再開時も照合します。読み取り専用に切り替わった会話では、後から版が一致しても編集を再開しません。
+- macOS で書き込みを依頼した場合、子プロセスも Seatbelt で隔離します。読み取り専用に切り替わると、作業場への書き込みを禁止します。担当専用の HOME とその中の一時領域には、会話の保存などのために書き込めます。
+- 元の agy 認証ファイルは書き換えられませんが、子プロセスもその内容を読み取れます。読み取った値を出力に含めたり、書き込める通常のファイルに複製したり、外部に送信したりできるため、信頼できる依頼に限ります。
 - macOSの `--read-only` はOS sandboxなしで実行され、ホームは隔離されません。
 
 ## 権限と制約
@@ -92,7 +94,7 @@ Claude Code（2.1.332）は `--restricted`、`--strict-mcp-config`、`--permissi
 Codexは読み取り専用では `read-only`、書き込みでは `workspace-write` のsandboxで起動します。
 
 - 既定と `--in-place` ではagent・OSごとに `writeConfined.verifiedVersion` が必要です。未設定なら終了コード5で止め、`--read-only` を案内します。`--in-place` はcwdのrealpathとgit worktreeの最上位の一致も必要です。
-- `verifiedVersion` は境界を確かめた版です。数日おきのCLI更新で書き込みが止まらないよう、実行時の版とは照合しません。
+- `verifiedVersion` は境界を確かめた版です。実行時の版と照合するのは macOS の agy だけです。
 - CLIごとにworktree外への書き込みと設定・hookの保護を確認します。LinuxのOpenCodeは `/tmp` と専用のデータ・キャッシュ・状態ディレクトリにも書き込めます。
 
 Linuxで確認した版は `codex-cli 0.172.0`・`2.1.332 (Claude Code)`・`agy 1.5.21`・`opencode v2.2.5` です。

@@ -307,7 +307,7 @@ echo '{"v":1,"agent":"codex"}'
 });
 
 test("a writing request offers the router only agents that can write on this OS", () => {
-  const box = projectBox({}, { agents: ["agy", "claude", "codex"] });
+  const box = projectBox({ FAKE_VERSION: "1.5.32" }, { agents: ["agy", "claude", "codex"] });
   try {
     const config = readConfig(box.dir, "demo");
     const req = { kind: "impl", size: "S", title: "t" };
@@ -341,6 +341,9 @@ test("a writing request offers the router only agents that can write on this OS"
     });
     assert.deepEqual(sent().at(-1).agents, ["opencode", "claude", "codex"]);
     const router = { command: script(box, "pick", '{"v":1,"agent":"agy"}\n') };
+    const newer = { ...box.env, FAKE_VERSION: "1.5.33" };
+    route({ ...config, router }, req, newer, true, "darwin");
+    assert.deepEqual(sent().at(-1).agents, ["claude", "codex"]);
     for (const [write, platform] of [
       [false, "darwin"],
       [true, "darwin"],
