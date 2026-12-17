@@ -118,29 +118,37 @@ async function fixture(t: TestContext, options: { deliver?: boolean; realOpen?: 
   return { box, requests, base: ["open", "codex", "--device", "devB"] };
 }
 
-test("open codex --device devB --cwd /remote/dir -- hi: the request carries op open, agent, unresolved cwd, prompt, depth 0", needsUnix, async (t) => {
-  const f = await fixture(t);
-  await cli(f.box.env, [...f.base, "--cwd", "/remote/dir", "--", "hi"]);
-  assert.deepEqual(
-    {
-      op: f.requests[0]?.op,
-      agent: f.requests[0]?.agent,
-      cwd: f.requests[0]?.cwd,
-      prompt: f.requests[0]?.prompt,
-      depth: f.requests[0]?.depth,
-    },
-    { op: "open", agent: "codex", cwd: "/remote/dir", prompt: "hi", depth: 0 },
-  );
-});
+test(
+  "open codex --device devB --cwd /remote/dir -- hi: the request carries op open, agent, unresolved cwd, prompt, depth 0",
+  needsUnix,
+  async (t) => {
+    const f = await fixture(t);
+    await cli(f.box.env, [...f.base, "--cwd", "/remote/dir", "--", "hi"]);
+    assert.deepEqual(
+      {
+        op: f.requests[0]?.op,
+        agent: f.requests[0]?.agent,
+        cwd: f.requests[0]?.cwd,
+        prompt: f.requests[0]?.prompt,
+        depth: f.requests[0]?.depth,
+      },
+      { op: "open", agent: "codex", cwd: "/remote/dir", prompt: "hi", depth: 0 },
+    );
+  },
+);
 
-test("peer returns handle codex:id -> output handle devB/codex:id, exit 0", needsUnix, async (t) => {
-  const f = await fixture(t);
-  const result = await cli(f.box.env, [...f.base, "--cwd", f.box.root, "--", "hi"]);
-  assert.equal(result.code, 0);
-  const output = JSON.parse(result.stdout) as { handle: string; displayName: string };
-  assert.equal(output.handle, "devB/codex:id");
-  assert.equal(output.displayName, "devB/codex:id");
-});
+test(
+  "peer returns handle codex:id -> output handle devB/codex:id, exit 0",
+  needsUnix,
+  async (t) => {
+    const f = await fixture(t);
+    const result = await cli(f.box.env, [...f.base, "--cwd", f.box.root, "--", "hi"]);
+    assert.equal(result.code, 0);
+    const output = JSON.parse(result.stdout) as { handle: string; displayName: string };
+    assert.equal(output.handle, "devB/codex:id");
+    assert.equal(output.displayName, "devB/codex:id");
+  },
+);
 
 test("no --cwd -> 2, no request is sent", needsUnix, async (t) => {
   const f = await fixture(t);
@@ -186,21 +194,29 @@ test("CASM_DEPTH=1 -> 6, no request is sent", needsUnix, async (t) => {
   assert.equal(f.requests.length, 0);
 });
 
-test("stdin prompt via -- -: the daemon's turn/start text has exactly one [casm] from= line, then the body", needsUnix, async (t) => {
-  const f = await fixture(t, { realOpen: true });
-  const x = await codexBox();
-  t.after(() => x.done());
-  Object.assign(f.box.env, {
-    CODEX_HOME: x.box.env.CODEX_HOME,
-    CASM_CODEX_RPC_TIMEOUT_MS: x.box.env.CASM_CODEX_RPC_TIMEOUT_MS,
-  });
-  const result = await cli(f.box.env, [...f.base, "--cwd", f.box.root, "--", "-"], "line1\nline2");
-  assert.equal(result.code, 0, result.stderr);
-  const turn = x.daemon.received.find((item) => item.method === "turn/start")?.params as {
-    input: { text: string }[];
-  };
-  const text = turn.input[0]!.text;
-  assert.equal(text.split("\n").filter((line) => line.startsWith("[casm] from=")).length, 1);
-  assert.ok(text.startsWith("[casm] from="));
-  assert.ok(text.endsWith("\nline1\nline2"), JSON.stringify(text));
-});
+test(
+  "stdin prompt via -- -: the daemon's turn/start text has exactly one [casm] from= line, then the body",
+  needsUnix,
+  async (t) => {
+    const f = await fixture(t, { realOpen: true });
+    const x = await codexBox();
+    t.after(() => x.done());
+    Object.assign(f.box.env, {
+      CODEX_HOME: x.box.env.CODEX_HOME,
+      CASM_CODEX_RPC_TIMEOUT_MS: x.box.env.CASM_CODEX_RPC_TIMEOUT_MS,
+    });
+    const result = await cli(
+      f.box.env,
+      [...f.base, "--cwd", f.box.root, "--", "-"],
+      "line1\nline2",
+    );
+    assert.equal(result.code, 0, result.stderr);
+    const turn = x.daemon.received.find((item) => item.method === "turn/start")?.params as {
+      input: { text: string }[];
+    };
+    const text = turn.input[0]!.text;
+    assert.equal(text.split("\n").filter((line) => line.startsWith("[casm] from=")).length, 1);
+    assert.ok(text.startsWith("[casm] from="));
+    assert.ok(text.endsWith("\nline1\nline2"), JSON.stringify(text));
+  },
+);

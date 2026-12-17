@@ -264,84 +264,88 @@ test("T2: a worker target keeps the data mark even from a terminal", async (t) =
   assert.equal(queue.args[0], "queue");
   assert.match(queue.args.at(-1)!, DATA_MARK);
 });
-test("T2: serve passes the authenticated device as origin, not one from the request", needsUnix, async (t) => {
-  const box = sandbox();
-  t.after(() => box.cleanup());
-  const daemon = await startFakeTorifune(box.env.TORIFUNE_DEVICE_HOME!);
-  t.after(() => daemon.close());
-  const serveSess = await registerSession(
-    {
-      kind: "casm-serve",
-      version: "1",
-      installationId: "casm-serve",
-      nativeSessionId: "casm-serve",
-      instanceId: "s1",
-      displayName: "casm serve",
-      state: "running",
-    },
-    box.env,
-  );
-  const repo = join(box.root, "repo");
-  mkdirSync(repo, { recursive: true });
-  initGitRepo(repo, box.env);
-  mkdirSync(box.dir, { recursive: true, mode: 0o700 });
-  writeFileSync(
-    join(box.dir, "serve.json"),
-    JSON.stringify({
-      allowedDevices: ["devB"],
-      allowedOps: ["send"],
-      allowedAgents: ["codex"],
-      allowedCwdRoots: [repo],
-      allowWrite: false,
-    }),
-    { mode: 0o600 },
-  );
-  const worker = await start(
-    { agent: "codex", prompt: "seed", write: false, cwd: repo },
-    box.env,
-    box.dir,
-  );
-  const req = {
-    protocol: 1,
-    requestId: "req-origin",
-    op: "send",
-    deadline: Date.now() + 30_000,
-    from: "unknown",
-    depth: 0,
-    targetHandle: `codex:${worker.nativeId!}`,
-    message: "ping",
-    // A forged field: it must not become the origin.
-    device: "devEvil",
-  } as ServeRequest & { device: string };
-  daemon.pushInbox(serveSess.id, {
-    message: { deviceId: "devB", messageId: req.requestId },
-    from: {
-      deviceId: "devB",
-      sessionId: "remote-caller",
-      harness: { kind: "casm", installationId: "casm", nativeSessionId: "casm" },
-    },
-    to: { deviceId: daemon.deviceId, sessionId: serveSess.id },
-    contentType: "text/plain",
-    body: JSON.stringify(req),
-    replyTo: null,
-    createdAt: new Date().toISOString(),
-    delivery: {
-      localSavedAt: new Date().toISOString(),
-      deviceSavedAt: new Date().toISOString(),
-      adapterAcceptedAt: null,
-      acknowledgedAt: null,
-    },
-  });
-  const seen: Array<SendOptions | undefined> = [];
-  const fake = async (options: SendOptions): Promise<SendResult> => {
-    seen.push(options);
-    return {
-      output: { route: "live", state: "accepted", messageId: "m" },
-      exitCode: 0,
-      reason: null,
+test(
+  "T2: serve passes the authenticated device as origin, not one from the request",
+  needsUnix,
+  async (t) => {
+    const box = sandbox();
+    t.after(() => box.cleanup());
+    const daemon = await startFakeTorifune(box.env.TORIFUNE_DEVICE_HOME!);
+    t.after(() => daemon.close());
+    const serveSess = await registerSession(
+      {
+        kind: "casm-serve",
+        version: "1",
+        installationId: "casm-serve",
+        nativeSessionId: "casm-serve",
+        instanceId: "s1",
+        displayName: "casm serve",
+        state: "running",
+      },
+      box.env,
+    );
+    const repo = join(box.root, "repo");
+    mkdirSync(repo, { recursive: true });
+    initGitRepo(repo, box.env);
+    mkdirSync(box.dir, { recursive: true, mode: 0o700 });
+    writeFileSync(
+      join(box.dir, "serve.json"),
+      JSON.stringify({
+        allowedDevices: ["devB"],
+        allowedOps: ["send"],
+        allowedAgents: ["codex"],
+        allowedCwdRoots: [repo],
+        allowWrite: false,
+      }),
+      { mode: 0o600 },
+    );
+    const worker = await start(
+      { agent: "codex", prompt: "seed", write: false, cwd: repo },
+      box.env,
+      box.dir,
+    );
+    const req = {
+      protocol: 1,
+      requestId: "req-origin",
+      op: "send",
+      deadline: Date.now() + 30_000,
+      from: "unknown",
+      depth: 0,
+      targetHandle: `codex:${worker.nativeId!}`,
+      message: "ping",
+      // A forged field: it must not become the origin.
+      device: "devEvil",
+    } as ServeRequest & { device: string };
+    daemon.pushInbox(serveSess.id, {
+      message: { deviceId: "devB", messageId: req.requestId },
+      from: {
+        deviceId: "devB",
+        sessionId: "remote-caller",
+        harness: { kind: "casm", installationId: "casm", nativeSessionId: "casm" },
+      },
+      to: { deviceId: daemon.deviceId, sessionId: serveSess.id },
+      contentType: "text/plain",
+      body: JSON.stringify(req),
+      replyTo: null,
+      createdAt: new Date().toISOString(),
+      delivery: {
+        localSavedAt: new Date().toISOString(),
+        deviceSavedAt: new Date().toISOString(),
+        adapterAcceptedAt: null,
+        acknowledgedAt: null,
+      },
+    });
+    const seen: Array<SendOptions | undefined> = [];
+    const fake = async (options: SendOptions): Promise<SendResult> => {
+      seen.push(options);
+      return {
+        output: { route: "live", state: "accepted", messageId: "m" },
+        exitCode: 0,
+        reason: null,
+      };
     };
-  };
-  await pollServeOnce(serveSess.id, box.dir, box.env, { activeSpawns: 0 }, { send: fake });
-  assert.equal(seen.length, 1);
-  assert.deepEqual(seen[0]!.origin, { kind: "serve", device: "devB" });
-});
+    await pollServeOnce(serveSess.id, box.dir, box.env, { activeSpawns: 0 }, { send: fake });
+    assert.equal(seen.length, 1);
+    assert.deepEqual(seen[0]!.origin, { kind: "serve", device: "devB" });
+  },
+);

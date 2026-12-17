@@ -186,7 +186,13 @@ test("OpenCode reads text and uses the tool call ID to merge its state", () => {
     truncated: false,
     steps: [
       { id: "call", kind: "tool", label: "bash", detail: "ls", state: "done" },
-      { id: "thought", kind: "thinking", label: "Thinking", detail: "Check the output", state: "done" },
+      {
+        id: "thought",
+        kind: "thinking",
+        label: "Thinking",
+        detail: "Check the output",
+        state: "done",
+      },
     ],
   });
 });
@@ -266,34 +272,38 @@ function runningWorker(dir: string) {
   return worker;
 }
 
-test("readLiveSnapshot bounds stdout reads and ignores unsafe permissions and symlinks", needsPs, (t) => {
-  const dir = project(t);
-  const worker = runningWorker(dir);
-  const snapshot = () => readLiveSnapshot(dir, "demo", thread);
-  assert.deepEqual(snapshot(), {
-    running: true,
-    agent: "claude",
-    startedAt: worker.turnStartedAt,
-    lastOutputAt: null,
-    text: "",
-    steps: [],
-    truncated: false,
-  });
-  writeFileSync(
-    worker.outputFile,
-    jsonl(claudeText("old")) + "x".repeat(256 * 1024) + "\n" + jsonl(claudeText("tail")),
-    { mode: 0o600 },
-  );
-  assert.equal(snapshot().text, "tail");
-  assert.equal(snapshot().truncated, true);
-  chmodSync(worker.outputFile, 0o644);
-  assert.equal(snapshot().text, "");
-  const target = join(dir, "other.stdout");
-  writeFileSync(target, jsonl(claudeText("private")), { mode: 0o600 });
-  rmSync(worker.outputFile);
-  symlinkSync(target, worker.outputFile);
-  assert.equal(snapshot().text, "");
-});
+test(
+  "readLiveSnapshot bounds stdout reads and ignores unsafe permissions and symlinks",
+  needsPs,
+  (t) => {
+    const dir = project(t);
+    const worker = runningWorker(dir);
+    const snapshot = () => readLiveSnapshot(dir, "demo", thread);
+    assert.deepEqual(snapshot(), {
+      running: true,
+      agent: "claude",
+      startedAt: worker.turnStartedAt,
+      lastOutputAt: null,
+      text: "",
+      steps: [],
+      truncated: false,
+    });
+    writeFileSync(
+      worker.outputFile,
+      jsonl(claudeText("old")) + "x".repeat(256 * 1024) + "\n" + jsonl(claudeText("tail")),
+      { mode: 0o600 },
+    );
+    assert.equal(snapshot().text, "tail");
+    assert.equal(snapshot().truncated, true);
+    chmodSync(worker.outputFile, 0o644);
+    assert.equal(snapshot().text, "");
+    const target = join(dir, "other.stdout");
+    writeFileSync(target, jsonl(claudeText("private")), { mode: 0o600 });
+    rmSync(worker.outputFile);
+    symlinkSync(target, worker.outputFile);
+    assert.equal(snapshot().text, "");
+  },
+);
 
 // Use the HTTP parser and ServerResponse without binding a port.
 async function connect(

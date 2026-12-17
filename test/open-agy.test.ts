@@ -48,49 +48,53 @@ const gone = async (pids: number[], ms: number): Promise<void> =>
   await waitFor(() => pids.every((pid) => !alive(pid)), ms);
 
 describe("T1: open agy", { concurrency: true }, () => {
-  it("starts agy with the stream-json argv and one body line, and leaves a live host", needsUnixAndPs, async () => {
-    const x = await agyBox();
-    try {
-      const body = 'a\nb {"event":"x"}';
-      const result = await cli(x.box.env, [...openArgs(x, "--model", "m1"), "--", body]);
-      assert.equal(result.code, 0, result.stderr);
-      const output = JSON.parse(result.stdout) as OpenOutput;
-      assert.equal(output.handle, `agy:${FAKE_CONVERSATION}`);
-      const host = output.host as {
-        type: string;
-        pid: number;
-        processStart: string | null;
-        controlSocket: string;
-        logFile: string;
-      };
-      assert.equal(host.type, "agy-host");
-      assert.equal(host.processStart, processStart(host.pid));
-      assert.equal(host.controlSocket.startsWith(join(x.box.dir, "s")), true);
-      assert.deepEqual(agyLog(x.box.env)[0]!.argv, [
-        "--remote-control",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--model",
-        "m1",
-        "-p=",
-      ]);
-      const lines = agyLines(x.box.env);
-      assert.equal(lines.length, 1);
-      const sent = JSON.parse(lines[0]!) as { event: string; message: { content: string } };
-      assert.equal(sent.event, "user");
-      assert.equal(sent.message.content, `${MARK}${body}`);
-      // casm open has exited by now; the host and agy stay.
-      assert.equal(alive(host.pid), true);
-      assert.equal(alive(fakePid(x)), true);
-      assert.equal(x.records().length, 1);
-      assert.equal(statSync(join(x.box.dir, "s")).mode & 0o777, 0o700);
-      assert.equal(statSync(host.logFile).mode & 0o777, 0o600);
-    } finally {
-      await x.stop();
-    }
-  });
+  it(
+    "starts agy with the stream-json argv and one body line, and leaves a live host",
+    needsUnixAndPs,
+    async () => {
+      const x = await agyBox();
+      try {
+        const body = 'a\nb {"event":"x"}';
+        const result = await cli(x.box.env, [...openArgs(x, "--model", "m1"), "--", body]);
+        assert.equal(result.code, 0, result.stderr);
+        const output = JSON.parse(result.stdout) as OpenOutput;
+        assert.equal(output.handle, `agy:${FAKE_CONVERSATION}`);
+        const host = output.host as {
+          type: string;
+          pid: number;
+          processStart: string | null;
+          controlSocket: string;
+          logFile: string;
+        };
+        assert.equal(host.type, "agy-host");
+        assert.equal(host.processStart, processStart(host.pid));
+        assert.equal(host.controlSocket.startsWith(join(x.box.dir, "s")), true);
+        assert.deepEqual(agyLog(x.box.env)[0]!.argv, [
+          "--remote-control",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--model",
+          "m1",
+          "-p=",
+        ]);
+        const lines = agyLines(x.box.env);
+        assert.equal(lines.length, 1);
+        const sent = JSON.parse(lines[0]!) as { event: string; message: { content: string } };
+        assert.equal(sent.event, "user");
+        assert.equal(sent.message.content, `${MARK}${body}`);
+        // casm open has exited by now; the host and agy stay.
+        assert.equal(alive(host.pid), true);
+        assert.equal(alive(fakePid(x)), true);
+        assert.equal(x.records().length, 1);
+        assert.equal(statSync(join(x.box.dir, "s")).mode & 0o777, 0o700);
+        assert.equal(statSync(host.logFile).mode & 0o777, 0o600);
+      } finally {
+        await x.stop();
+      }
+    },
+  );
   it("exits 12 and leaves nothing when no conversation id comes", needsUnixAndList, async () => {
     const x = await agyBox({ FAKE_AGY_NO_ID: "1", CASM_OPEN_AGY_TIMEOUT_MS: "1000" });
     try {
@@ -168,18 +172,22 @@ describe("T1: open agy", { concurrency: true }, () => {
       await x.stop();
     }
   });
-  it("survives 2 MiB of output without a newline and still times out with 12", needsUnixAndList, async () => {
-    const x = await agyBox({
-      FAKE_AGY_NO_ID: "1",
-      FAKE_AGY_NOLF: String(2 * 1024 * 1024),
-      CASM_OPEN_AGY_TIMEOUT_MS: "1000",
-    });
-    try {
-      const result = await cli(x.box.env, [...openArgs(x), "--", "hi"]);
-      assert.equal(result.code, 12, result.stderr);
-      await gone([...hostsOf(x), ...fakePids(x)], 2000);
-    } finally {
-      await x.stop();
-    }
-  });
+  it(
+    "survives 2 MiB of output without a newline and still times out with 12",
+    needsUnixAndList,
+    async () => {
+      const x = await agyBox({
+        FAKE_AGY_NO_ID: "1",
+        FAKE_AGY_NOLF: String(2 * 1024 * 1024),
+        CASM_OPEN_AGY_TIMEOUT_MS: "1000",
+      });
+      try {
+        const result = await cli(x.box.env, [...openArgs(x), "--", "hi"]);
+        assert.equal(result.code, 12, result.stderr);
+        await gone([...hostsOf(x), ...fakePids(x)], 2000);
+      } finally {
+        await x.stop();
+      }
+    },
+  );
 });

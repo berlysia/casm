@@ -105,76 +105,92 @@ function markRunning(t: TestContext, box: Box, first: SessionRecord, pid: number
   });
 }
 
-test("done record, owner exits after 200 ms: resume waits, then succeeds and the CLI starts only after the owner exited", needsPs, async (t) => {
-  const { box, alias } = await finished();
-  const launched = box.logs().length;
-  const owner = holdLock(t, box, alias, 0.2);
-  let ownerExited = false;
-  void owner.exited.then(() => {
-    ownerExited = true;
-    rmSync(owner.path, { force: true });
-  });
-  const began = Date.now();
-  // The worker budget only bounds the fake CLI run, which returns at once; 1 s ran out on a loaded
-  // CI runner.
-  const pending = resume(alias, "again", 10, box.env, box.dir);
-  await sleep(100);
-  assert.equal(ownerExited, false);
-  assert.equal(box.logs().length, launched);
-  const record = await pending;
-  assert.equal(ownerExited, true);
-  assert.ok(Date.now() - began >= 150);
-  assert.equal(record.status, "done");
-  assert.equal(status(alias, box.dir).status, "done");
-  assert.equal(box.logs().length, launched + 1);
-});
+test(
+  "done record, owner exits after 200 ms: resume waits, then succeeds and the CLI starts only after the owner exited",
+  needsPs,
+  async (t) => {
+    const { box, alias } = await finished();
+    const launched = box.logs().length;
+    const owner = holdLock(t, box, alias, 0.2);
+    let ownerExited = false;
+    void owner.exited.then(() => {
+      ownerExited = true;
+      rmSync(owner.path, { force: true });
+    });
+    const began = Date.now();
+    // The worker budget only bounds the fake CLI run, which returns at once; 1 s ran out on a loaded
+    // CI runner.
+    const pending = resume(alias, "again", 10, box.env, box.dir);
+    await sleep(100);
+    assert.equal(ownerExited, false);
+    assert.equal(box.logs().length, launched);
+    const record = await pending;
+    assert.equal(ownerExited, true);
+    assert.ok(Date.now() - began >= 150);
+    assert.equal(record.status, "done");
+    assert.equal(status(alias, box.dir).status, "done");
+    assert.equal(box.logs().length, launched + 1);
+  },
+);
 
-test("done record, owner never exits, CASM_LOCK_SETTLE_MS=100: Session locked (4) after about 100 ms", needsPs, async (t) => {
-  const { box, alias } = await finished();
-  const launched = box.logs().length;
-  holdLock(t, box, alias, 30);
-  const began = Date.now();
-  const beganMono = performance.now();
-  await assert.rejects(resume(alias, "again", 1, withSettle(box, "100"), box.dir), {
-    exitCode: 4,
-    message: /Session locked/,
-  });
-  // Why two clocks: the product waits until a Date.now() deadline, so the Date.now() elapsed time
-  // never falls below the floor, while a wall-clock jump only shortens the real elapsed time and
-  // cannot push it over the ceiling. The ceiling is therefore measured monotonically.
-  const waited = Date.now() - began;
-  const waitedMono = performance.now() - beganMono;
-  assert.ok(waited >= 90 && waitedMono < 700, `waited ${waited} ms (monotonic ${waitedMono} ms)`);
-  assert.equal(box.logs().length, launched);
-});
+test(
+  "done record, owner never exits, CASM_LOCK_SETTLE_MS=100: Session locked (4) after about 100 ms",
+  needsPs,
+  async (t) => {
+    const { box, alias } = await finished();
+    const launched = box.logs().length;
+    holdLock(t, box, alias, 30);
+    const began = Date.now();
+    const beganMono = performance.now();
+    await assert.rejects(resume(alias, "again", 1, withSettle(box, "100"), box.dir), {
+      exitCode: 4,
+      message: /Session locked/,
+    });
+    // Why two clocks: the product waits until a Date.now() deadline, so the Date.now() elapsed time
+    // never falls below the floor, while a wall-clock jump only shortens the real elapsed time and
+    // cannot push it over the ceiling. The ceiling is therefore measured monotonically.
+    const waited = Date.now() - began;
+    const waitedMono = performance.now() - beganMono;
+    assert.ok(waited >= 90 && waitedMono < 700, `waited ${waited} ms (monotonic ${waitedMono} ms)`);
+    assert.equal(box.logs().length, launched);
+  },
+);
 
-test("running record with a live owner: Session is running (4) without waiting", needsPs, async (t) => {
-  const { box, first, alias } = await finished();
-  const launched = box.logs().length;
-  const owner = holdLock(t, box, alias, 30);
-  markRunning(t, box, first, owner.child.pid!);
-  const began = performance.now();
-  await assert.rejects(resume(alias, "again", 1, box.env, box.dir), {
-    exitCode: 4,
-    message: /Session is running/,
-  });
-  assert.ok(performance.now() - began < 500);
-  assert.equal(box.logs().length, launched);
-});
+test(
+  "running record with a live owner: Session is running (4) without waiting",
+  needsPs,
+  async (t) => {
+    const { box, first, alias } = await finished();
+    const launched = box.logs().length;
+    const owner = holdLock(t, box, alias, 30);
+    markRunning(t, box, first, owner.child.pid!);
+    const began = performance.now();
+    await assert.rejects(resume(alias, "again", 1, box.env, box.dir), {
+      exitCode: 4,
+      message: /Session is running/,
+    });
+    assert.ok(performance.now() - began < 500);
+    assert.equal(box.logs().length, launched);
+  },
+);
 
-test("a held lock whose record turns running during the wait: Session is running (4) before the settle limit", needsPs, async (t) => {
-  const { box, first, alias } = await finished();
-  const owner = holdLock(t, box, alias, 30);
-  const began = performance.now();
-  const rejected = assert.rejects(resume(alias, "again", 1, withSettle(box, "2000"), box.dir), {
-    exitCode: 4,
-    message: /Session is running/,
-  });
-  await sleep(50);
-  markRunning(t, box, first, owner.child.pid!);
-  await rejected;
-  assert.ok(performance.now() - began < 1000);
-});
+test(
+  "a held lock whose record turns running during the wait: Session is running (4) before the settle limit",
+  needsPs,
+  async (t) => {
+    const { box, first, alias } = await finished();
+    const owner = holdLock(t, box, alias, 30);
+    const began = performance.now();
+    const rejected = assert.rejects(resume(alias, "again", 1, withSettle(box, "2000"), box.dir), {
+      exitCode: 4,
+      message: /Session is running/,
+    });
+    await sleep(50);
+    markRunning(t, box, first, owner.child.pid!);
+    await rejected;
+    assert.ok(performance.now() - began < 1000);
+  },
+);
 
 test("20 fresh sessions: a foreground start returns done and the immediate resume never meets Session locked", async () => {
   const { outcomes } = await chains;
@@ -206,31 +222,38 @@ test("CASM_LOCK_SETTLE_MS=0: a held lock fails at once", needsPs, async (t) => {
   assert.ok(performance.now() - began < 300);
 });
 
-test("notAfter 100 ms ahead, owner never exits: Session locked (4) after about 100 ms, no CLI start", needsPs, async (t) => {
-  const { box, alias } = await finished();
-  const launched = box.logs().length;
-  holdLock(t, box, alias, 30);
-  const began = Date.now();
-  const beganMono = performance.now();
-  // Why a 10 s settle and a 5 s ceiling: a resume that ignores notAfter waits out the settle, so the
-  // default 2 s settle left only 1.5-2 s between "stopped at notAfter" and "kept waiting". A full run
-  // once took 1529 ms here; the cause is either the wall-clock jump observed on this WSL
-  // (+1.64-1.81 s) or load, and is not yet isolated. With 10 s the two cases are 10 s apart. A 700 ms
-  // ceiling failed 2 of 16 full runs.
-  // Why two clocks: the product waits until a Date.now() deadline, so the Date.now() elapsed time
-  // never falls below the floor, while a wall-clock jump only shortens the real elapsed time.
-  await assert.rejects(
-    resume(alias, "again", 1, withSettle(box, "10000"), box.dir, Date.now() + 100),
-    {
-      exitCode: 4,
-      message: /Session locked/,
-    },
-  );
-  const waited = Date.now() - began;
-  const waitedMono = performance.now() - beganMono;
-  assert.ok(waited >= 90 && waitedMono < 5000, `waited ${waited} ms (monotonic ${waitedMono} ms)`);
-  assert.equal(box.logs().length, launched);
-});
+test(
+  "notAfter 100 ms ahead, owner never exits: Session locked (4) after about 100 ms, no CLI start",
+  needsPs,
+  async (t) => {
+    const { box, alias } = await finished();
+    const launched = box.logs().length;
+    holdLock(t, box, alias, 30);
+    const began = Date.now();
+    const beganMono = performance.now();
+    // Why a 10 s settle and a 5 s ceiling: a resume that ignores notAfter waits out the settle, so the
+    // default 2 s settle left only 1.5-2 s between "stopped at notAfter" and "kept waiting". A full run
+    // once took 1529 ms here; the cause is either the wall-clock jump observed on this WSL
+    // (+1.64-1.81 s) or load, and is not yet isolated. With 10 s the two cases are 10 s apart. A 700 ms
+    // ceiling failed 2 of 16 full runs.
+    // Why two clocks: the product waits until a Date.now() deadline, so the Date.now() elapsed time
+    // never falls below the floor, while a wall-clock jump only shortens the real elapsed time.
+    await assert.rejects(
+      resume(alias, "again", 1, withSettle(box, "10000"), box.dir, Date.now() + 100),
+      {
+        exitCode: 4,
+        message: /Session locked/,
+      },
+    );
+    const waited = Date.now() - began;
+    const waitedMono = performance.now() - beganMono;
+    assert.ok(
+      waited >= 90 && waitedMono < 5000,
+      `waited ${waited} ms (monotonic ${waitedMono} ms)`,
+    );
+    assert.equal(box.logs().length, launched);
+  },
+);
 
 test("owner exits after 50 ms, notAfter 30 ms ahead: 4 or 5, no CLI start", needsPs, async (t) => {
   const { box, alias } = await finished();
@@ -257,87 +280,95 @@ test("a lock acquired after notAfter is released and exits 5 (Request deadline e
   assert.equal(existsSync(join(box.dir, `lock-${handleKey(alias)}`)), false);
 });
 
-test("serve op resume with a deadline 100 ms ahead and a held lock: 4 or 5, no CLI start", needsUnixAndPs, async (t) => {
-  const { box, alias } = await finished();
-  const launched = box.logs().length;
-  holdLock(t, box, alias, 30);
-  const daemon = await startFakeTorifune(box.env.TORIFUNE_DEVICE_HOME!);
-  t.after(() => daemon.close());
-  const session = await registerSession(
-    {
-      kind: "casm-serve",
-      version: "1",
-      installationId: "casm-serve",
-      nativeSessionId: "casm-serve",
-      instanceId: "s1",
-      displayName: "casm serve",
-      state: "running",
-    },
-    box.env,
-  );
-  const allowed = join(box.root, "allowed");
-  mkdirSync(allowed, { recursive: true });
-  writeFileSync(
-    join(box.dir, "serve.json"),
-    JSON.stringify({
-      allowedDevices: ["dev-a"],
-      allowedOps: ["resume"],
-      allowedAgents: ["codex"],
-      allowedCwdRoots: [allowed],
-      allowWrite: false,
-    }),
-    { mode: 0o600 },
-  );
-  const req: ServeRequest = {
-    protocol: 1,
-    requestId: "resume-1",
-    op: "resume",
-    targetHandle: alias,
-    prompt: "again",
-    from: "claude:caller",
-    depth: 0,
-    deadline: Date.now() + 100,
-  };
-  daemon.pushInbox(session.id, {
-    message: { deviceId: "dev-a", messageId: req.requestId },
-    from: {
-      deviceId: "dev-a",
-      sessionId: "remote-caller",
-      harness: { kind: "casm", installationId: "casm", nativeSessionId: "casm" },
-    },
-    to: { deviceId: daemon.deviceId, sessionId: session.id },
-    contentType: "text/plain",
-    body: JSON.stringify(req),
-    replyTo: null,
-    createdAt: new Date().toISOString(),
-    delivery: {
-      localSavedAt: new Date().toISOString(),
-      deviceSavedAt: new Date().toISOString(),
-      adapterAcceptedAt: null,
-      acknowledgedAt: null,
-    },
-  });
-  await pollServeOnce(session.id, box.dir, box.env, { activeSpawns: 0 });
-  await until(() => daemon.sentMessages.length > 0);
-  const reply = JSON.parse((daemon.sentMessages[0] as { body: string }).body) as ServeResponse;
-  assert.ok(reply.exitCode === 4 || reply.exitCode === 5, JSON.stringify(reply));
-  assert.equal(box.logs().length, launched);
-});
+test(
+  "serve op resume with a deadline 100 ms ahead and a held lock: 4 or 5, no CLI start",
+  needsUnixAndPs,
+  async (t) => {
+    const { box, alias } = await finished();
+    const launched = box.logs().length;
+    holdLock(t, box, alias, 30);
+    const daemon = await startFakeTorifune(box.env.TORIFUNE_DEVICE_HOME!);
+    t.after(() => daemon.close());
+    const session = await registerSession(
+      {
+        kind: "casm-serve",
+        version: "1",
+        installationId: "casm-serve",
+        nativeSessionId: "casm-serve",
+        instanceId: "s1",
+        displayName: "casm serve",
+        state: "running",
+      },
+      box.env,
+    );
+    const allowed = join(box.root, "allowed");
+    mkdirSync(allowed, { recursive: true });
+    writeFileSync(
+      join(box.dir, "serve.json"),
+      JSON.stringify({
+        allowedDevices: ["dev-a"],
+        allowedOps: ["resume"],
+        allowedAgents: ["codex"],
+        allowedCwdRoots: [allowed],
+        allowWrite: false,
+      }),
+      { mode: 0o600 },
+    );
+    const req: ServeRequest = {
+      protocol: 1,
+      requestId: "resume-1",
+      op: "resume",
+      targetHandle: alias,
+      prompt: "again",
+      from: "claude:caller",
+      depth: 0,
+      deadline: Date.now() + 100,
+    };
+    daemon.pushInbox(session.id, {
+      message: { deviceId: "dev-a", messageId: req.requestId },
+      from: {
+        deviceId: "dev-a",
+        sessionId: "remote-caller",
+        harness: { kind: "casm", installationId: "casm", nativeSessionId: "casm" },
+      },
+      to: { deviceId: daemon.deviceId, sessionId: session.id },
+      contentType: "text/plain",
+      body: JSON.stringify(req),
+      replyTo: null,
+      createdAt: new Date().toISOString(),
+      delivery: {
+        localSavedAt: new Date().toISOString(),
+        deviceSavedAt: new Date().toISOString(),
+        adapterAcceptedAt: null,
+        acknowledgedAt: null,
+      },
+    });
+    await pollServeOnce(session.id, box.dir, box.env, { activeSpawns: 0 });
+    await until(() => daemon.sentMessages.length > 0);
+    const reply = JSON.parse((daemon.sentMessages[0] as { body: string }).body) as ServeResponse;
+    assert.ok(reply.exitCode === 4 || reply.exitCode === 5, JSON.stringify(reply));
+    assert.equal(box.logs().length, launched);
+  },
+);
 
-test("acquireLock failures carry lock: held for a live owner, initializing for an empty lock file", needsPs, async (t) => {
-  const box = sandbox();
-  t.after(() => box.cleanup());
-  const owner = holdLock(t, box, "codex:held", 30);
-  assert.throws(
-    () => acquireLock(box.dir, "codex:held"),
-    (error: Error & { exitCode?: number; lock?: string }) =>
-      error.exitCode === 4 && error.lock === "held",
-  );
-  rmSync(owner.path);
-  writeFileSync(join(box.dir, `lock-${handleKey("codex:init")}`), "", { mode: 0o600 });
-  assert.throws(
-    () => acquireLock(box.dir, "codex:init"),
-    (error: Error & { exitCode?: number; lock?: string }) =>
-      error.exitCode === 4 && error.lock === "initializing",
-  );
-});
+test(
+  "acquireLock failures carry lock: held for a live owner, initializing for an empty lock file",
+  needsPs,
+  async (t) => {
+    const box = sandbox();
+    t.after(() => box.cleanup());
+    const owner = holdLock(t, box, "codex:held", 30);
+    assert.throws(
+      () => acquireLock(box.dir, "codex:held"),
+      (error: Error & { exitCode?: number; lock?: string }) =>
+        error.exitCode === 4 && error.lock === "held",
+    );
+    rmSync(owner.path);
+    writeFileSync(join(box.dir, `lock-${handleKey("codex:init")}`), "", { mode: 0o600 });
+    assert.throws(
+      () => acquireLock(box.dir, "codex:init"),
+      (error: Error & { exitCode?: number; lock?: string }) =>
+        error.exitCode === 4 && error.lock === "initializing",
+    );
+  },
+);

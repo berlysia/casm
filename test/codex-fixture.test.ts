@@ -76,38 +76,42 @@ const replay =
   (m, c) =>
     c.reply(m.id, unloadedRow(name).result);
 
-test("0.172.0 unloaded: casm resumes then sends turn/start against a daemon replaying the fixture", needsUnix, async () => {
-  const x = await codexBox({
-    "thread/read": replay("read-unloaded"),
-    "thread/resume": replay("resume-unloaded"),
-    "turn/start": replay("turn-start-after-resume"),
-  });
-  try {
-    saveOpenRecord(
-      x.box.dir,
-      record({
-        agent: "codex",
-        casmId: "11111111-2222-4333-8444-555555555555",
-        nativeId: THREAD_ID,
-        aliases: [`codex:${THREAD_ID}`],
-        host: { type: "codex-daemon", socket: "/unused" },
-      }),
-      true,
-    );
-    const result = await send(
-      { target: `codex:${THREAD_ID}`, message: "hi" },
-      x.box.env,
-      x.box.dir,
-    );
-    assert.equal(result.exitCode, 0);
-    const methods = x.daemon.methods().filter((m) => m !== "initialize" && m !== "initialized");
-    assert.deepEqual(methods, ["thread/read", "thread/resume", "turn/start"]);
-    const resumeParams = x.daemon.received.find((m) => m.method === "thread/resume")?.params;
-    assert.deepEqual(resumeParams, { threadId: THREAD_ID, excludeTurns: true });
-  } finally {
-    await x.done();
-  }
-});
+test(
+  "0.172.0 unloaded: casm resumes then sends turn/start against a daemon replaying the fixture",
+  needsUnix,
+  async () => {
+    const x = await codexBox({
+      "thread/read": replay("read-unloaded"),
+      "thread/resume": replay("resume-unloaded"),
+      "turn/start": replay("turn-start-after-resume"),
+    });
+    try {
+      saveOpenRecord(
+        x.box.dir,
+        record({
+          agent: "codex",
+          casmId: "11111111-2222-4333-8444-555555555555",
+          nativeId: THREAD_ID,
+          aliases: [`codex:${THREAD_ID}`],
+          host: { type: "codex-daemon", socket: "/unused" },
+        }),
+        true,
+      );
+      const result = await send(
+        { target: `codex:${THREAD_ID}`, message: "hi" },
+        x.box.env,
+        x.box.dir,
+      );
+      assert.equal(result.exitCode, 0);
+      const methods = x.daemon.methods().filter((m) => m !== "initialize" && m !== "initialized");
+      assert.deepEqual(methods, ["thread/read", "thread/resume", "turn/start"]);
+      const resumeParams = x.daemon.received.find((m) => m.method === "thread/resume")?.params;
+      assert.deepEqual(resumeParams, { threadId: THREAD_ID, excludeTurns: true });
+    } finally {
+      await x.done();
+    }
+  },
+);
 
 test("0.172.0 unloaded: the fixture holds no user paths, names, secrets or real ids", () => {
   const text = readFileSync(CODEX_UNLOADED_FIXTURE, "utf8");

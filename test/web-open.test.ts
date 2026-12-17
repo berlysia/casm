@@ -40,35 +40,39 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-test("web open prints the URL and says when nothing listens; web refuses a second start", needsTcp, async () => {
-  const box = sandbox();
-  try {
-    const port = await freePort();
-    mkdirSync(box.dir, { recursive: true, mode: 0o700 });
-    writeFileSync(
-      join(box.dir, "web.json"),
-      JSON.stringify({ owner: "me@example.com", host: "box.tail.ts.net", httpsPort: 8444, port }),
-      { mode: 0o600 },
-    );
-    const idle = await cli(box.env, ["web", "open", "demo", "--print"]);
-    assert.equal(idle.code, 0, idle.stderr);
-    assert.equal(idle.stdout, "https://box.tail.ts.net:8444/#/p/demo\n");
-    assert.match(idle.stderr, /not running/);
-
-    const other = createServer((socket) => socket.destroy());
-    await new Promise<void>((resolve) => other.listen(port, "127.0.0.1", resolve));
+test(
+  "web open prints the URL and says when nothing listens; web refuses a second start",
+  needsTcp,
+  async () => {
+    const box = sandbox();
     try {
-      assert.equal(await listening(port), true);
-      const running = await cli(box.env, ["web", "open", "--print"]);
-      assert.equal(running.code, 0);
-      assert.equal(running.stderr, "");
-      const second = await cli(box.env, ["web"]);
-      assert.equal(second.code, 1);
-      assert.match(second.stderr, /already running/);
+      const port = await freePort();
+      mkdirSync(box.dir, { recursive: true, mode: 0o700 });
+      writeFileSync(
+        join(box.dir, "web.json"),
+        JSON.stringify({ owner: "me@example.com", host: "box.tail.ts.net", httpsPort: 8444, port }),
+        { mode: 0o600 },
+      );
+      const idle = await cli(box.env, ["web", "open", "demo", "--print"]);
+      assert.equal(idle.code, 0, idle.stderr);
+      assert.equal(idle.stdout, "https://box.tail.ts.net:8444/#/p/demo\n");
+      assert.match(idle.stderr, /not running/);
+
+      const other = createServer((socket) => socket.destroy());
+      await new Promise<void>((resolve) => other.listen(port, "127.0.0.1", resolve));
+      try {
+        assert.equal(await listening(port), true);
+        const running = await cli(box.env, ["web", "open", "--print"]);
+        assert.equal(running.code, 0);
+        assert.equal(running.stderr, "");
+        const second = await cli(box.env, ["web"]);
+        assert.equal(second.code, 1);
+        assert.match(second.stderr, /already running/);
+      } finally {
+        await new Promise<void>((resolve) => other.close(() => resolve()));
+      }
     } finally {
-      await new Promise<void>((resolve) => other.close(() => resolve()));
+      box.cleanup();
     }
-  } finally {
-    box.cleanup();
-  }
-});
+  },
+);

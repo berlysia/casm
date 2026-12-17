@@ -219,29 +219,33 @@ function seedCard(dir: string, extra: Record<string, unknown> = {}): string {
   return `c-${ask!.seq}`;
 }
 
-test("the window refuses requests that did not come through Serve as the owner", needsTcp, async () => {
-  const w = await windowBox();
-  try {
-    assert.equal(
-      (await w.call("GET", "/api/projects", undefined, { host: "127.0.0.1" })).status,
-      403,
-    );
-    assert.equal(
-      (
-        await w.call(
-          "POST",
-          "/api/p/demo/say",
-          { text: "x" },
-          { host: good.host, "tailscale-user-login": OWNER },
-        )
-      ).status,
-      403,
-    );
-    assert.equal((await w.call("GET", "/api/nothing")).status, 404);
-  } finally {
-    await w.close();
-  }
-});
+test(
+  "the window refuses requests that did not come through Serve as the owner",
+  needsTcp,
+  async () => {
+    const w = await windowBox();
+    try {
+      assert.equal(
+        (await w.call("GET", "/api/projects", undefined, { host: "127.0.0.1" })).status,
+        403,
+      );
+      assert.equal(
+        (
+          await w.call(
+            "POST",
+            "/api/p/demo/say",
+            { text: "x" },
+            { host: good.host, "tailscale-user-login": OWNER },
+          )
+        ).status,
+        403,
+      );
+      assert.equal((await w.call("GET", "/api/nothing")).status, 404);
+    } finally {
+      await w.close();
+    }
+  },
+);
 
 test("reads match the CLI views and the page ships a CSP", needsTcp, async () => {
   const w = await windowBox();
@@ -275,20 +279,24 @@ test("reads match the CLI views and the page ships a CSP", needsTcp, async () =>
   }
 });
 
-test("say from the web is the person's message, confirmed by the tailnet login", needsTcp, async () => {
-  const w = await windowBox();
-  try {
-    const said = await w.call("POST", "/api/p/demo/say", { text: "hello" });
-    assert.equal(said.status, 200, said.text);
-    const event = readEvents(w.box.dir, "demo").at(-1)!;
-    assert.equal(event.origin, "human");
-    assert.equal(event.assurance, "tailnet");
-    assert.equal(event.by, OWNER);
-    assert.equal(event.text, "hello");
-  } finally {
-    await w.close();
-  }
-});
+test(
+  "say from the web is the person's message, confirmed by the tailnet login",
+  needsTcp,
+  async () => {
+    const w = await windowBox();
+    try {
+      const said = await w.call("POST", "/api/p/demo/say", { text: "hello" });
+      assert.equal(said.status, 200, said.text);
+      const event = readEvents(w.box.dir, "demo").at(-1)!;
+      assert.equal(event.origin, "human");
+      assert.equal(event.assurance, "tailnet");
+      assert.equal(event.by, OWNER);
+      assert.equal(event.text, "hello");
+    } finally {
+      await w.close();
+    }
+  },
+);
 
 test("enrolling needs a live token, once", needsTcp, async () => {
   const w = await windowBox();
@@ -690,66 +698,78 @@ test("the React client defines unified Japanese state labels, verdicts, and pass
   assert.match(client, /登録用の URL/);
 });
 
-test("memory and files endpoints return the shapes the library drawer reads", needsTcp, async () => {
-  const w = await windowBox();
-  try {
-    seedCard(w.box.dir);
-    const memory = await w.call("GET", "/api/p/demo/memory");
-    assert.equal(memory.status, 200, memory.text);
-    assert.deepEqual(memory.json, { topics: [] });
-    const files = await w.call("GET", "/api/p/demo/files");
-    assert.equal(files.status, 200, files.text);
-    assert.deepEqual(files.json, { files: [] });
-  } finally {
-    await w.close();
-  }
-});
+test(
+  "memory and files endpoints return the shapes the library drawer reads",
+  needsTcp,
+  async () => {
+    const w = await windowBox();
+    try {
+      seedCard(w.box.dir);
+      const memory = await w.call("GET", "/api/p/demo/memory");
+      assert.equal(memory.status, 200, memory.text);
+      assert.deepEqual(memory.json, { topics: [] });
+      const files = await w.call("GET", "/api/p/demo/files");
+      assert.equal(files.status, 200, files.text);
+      assert.deepEqual(files.json, { files: [] });
+    } finally {
+      await w.close();
+    }
+  },
+);
 
-test("the coordinator conversation is readable before and after the person speaks", needsTcp, async () => {
-  const w = await windowBox();
-  try {
-    const before = await w.call("GET", "/api/p/demo/threads/coord");
-    assert.equal(before.status, 200, before.text);
-    assert.equal(before.json.view.thread, "coord");
-    assert.equal(before.json.view.casmId, null);
-    assert.ok(Array.isArray(before.json.events));
-    const said = await w.call("POST", "/api/p/demo/say", { text: "hello" });
-    assert.equal(said.status, 200, said.text);
-    const after = await w.call("GET", "/api/p/demo/threads/coord");
-    assert.equal(after.status, 200, after.text);
-    const message = after.json.events.find((e: any) => e.seq === said.json.seq);
-    assert.equal(message.kind, "message");
-    assert.equal(message.origin, "human");
-    assert.equal(message.text, "hello");
-    // Not yet delivered by the hub: the page marks it as such.
-    assert.ok(after.json.view.undelivered.some((e: any) => e.seq === said.json.seq));
-  } finally {
-    await w.close();
-  }
-});
+test(
+  "the coordinator conversation is readable before and after the person speaks",
+  needsTcp,
+  async () => {
+    const w = await windowBox();
+    try {
+      const before = await w.call("GET", "/api/p/demo/threads/coord");
+      assert.equal(before.status, 200, before.text);
+      assert.equal(before.json.view.thread, "coord");
+      assert.equal(before.json.view.casmId, null);
+      assert.ok(Array.isArray(before.json.events));
+      const said = await w.call("POST", "/api/p/demo/say", { text: "hello" });
+      assert.equal(said.status, 200, said.text);
+      const after = await w.call("GET", "/api/p/demo/threads/coord");
+      assert.equal(after.status, 200, after.text);
+      const message = after.json.events.find((e: any) => e.seq === said.json.seq);
+      assert.equal(message.kind, "message");
+      assert.equal(message.origin, "human");
+      assert.equal(message.text, "hello");
+      // Not yet delivered by the hub: the page marks it as such.
+      assert.ok(after.json.view.undelivered.some((e: any) => e.seq === said.json.seq));
+    } finally {
+      await w.close();
+    }
+  },
+);
 
-test("a merge close is refused before signing when there is no branch, and binds merge", needsTcp, async () => {
-  const w = await windowBox();
-  try {
-    await w.enroll();
-    seedCard(w.box.dir);
-    // T is a seeded thread without a branch to merge.
-    const refused = await w.call("POST", `/api/p/demo/threads/${T}/close-challenge`, {
-      verdict: "adopted",
-      merge: true,
-    });
-    assert.equal(refused.status, 400);
-    assert.match(refused.json.error, /working|no worker|no worktree branch/);
-    assert.equal(refused.json.challenge, undefined);
-    const wrongVerdict = await w.call("POST", `/api/p/demo/threads/${T}/close-challenge`, {
-      verdict: "patched",
-      merge: true,
-    });
-    assert.equal(wrongVerdict.status, 400);
-  } finally {
-    await w.close();
-  }
-});
+test(
+  "a merge close is refused before signing when there is no branch, and binds merge",
+  needsTcp,
+  async () => {
+    const w = await windowBox();
+    try {
+      await w.enroll();
+      seedCard(w.box.dir);
+      // T is a seeded thread without a branch to merge.
+      const refused = await w.call("POST", `/api/p/demo/threads/${T}/close-challenge`, {
+        verdict: "adopted",
+        merge: true,
+      });
+      assert.equal(refused.status, 400);
+      assert.match(refused.json.error, /working|no worker|no worktree branch/);
+      assert.equal(refused.json.challenge, undefined);
+      const wrongVerdict = await w.call("POST", `/api/p/demo/threads/${T}/close-challenge`, {
+        verdict: "patched",
+        merge: true,
+      });
+      assert.equal(wrongVerdict.status, 400);
+    } finally {
+      await w.close();
+    }
+  },
+);
 
 test("a thread read carries the hub's check and the shelf pictures, which the window serves", async () => {
   const w = await windowBox("memory");
