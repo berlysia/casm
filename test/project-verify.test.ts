@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -22,12 +22,14 @@ import type { Event, ProjectConfig } from "../src/project/store.ts";
 import { newThread, recordLookup, threadView } from "../src/project/thread.ts";
 import {
   putFromBranch,
+  putVerifyScene,
   putVerifyScreenshot,
   shelfBytes,
   stageAttachment,
 } from "../src/project/files.ts";
 import { findRecord, type SessionRecord } from "../src/state.ts";
 import {
+  readScenes,
   runVerifyCommand,
   verifiedFor,
   verifyConfig,
@@ -699,6 +701,195 @@ test("verify can supply the UI image without adding it to the worker branch", as
     );
     assert.ok(events.some((e) => e.kind === "report" && e.about === thread && !e.reviewIssue));
     assert.ok(!events.some((e) => e.reviewReturn));
+  } finally {
+    box.cleanup();
+  }
+});
+
+// Writes the stdout sheet and, when the hub names a directory, the given files into it.
+const sceneCommand = (files: Record<string, string>) =>
+  node(
+    `const fs = require('node:fs'); const dir = process.env.CASM_VERIFY_SCENES;
+     console.error('scenes:' + (dir ? 'set' : 'unset'));
+     if (dir) for (const [name, body] of Object.entries(${JSON.stringify(files)}))
+       fs.writeFileSync(require('node:path').join(dir, name), body === 'png' ? Buffer.from('${png}', 'base64') : body);
+     process.stdout.write(Buffer.from('${png}', 'base64'))`,
+  );
+
+test("capture mode reads pictures per scene only from the directory the hub names", async (t) => {
+  const scenes = mkdtempSync(join(tmpdir(), "casm-scenes-"));
+  t.after(() => rmSync(scenes, { recursive: true, force: true }));
+  const inherited = process.env.CASM_VERIFY_SCENES;
+  process.env.CASM_VERIFY_SCENES = scenes;
+  t.after(() => {
+    if (inherited === undefined) delete process.env.CASM_VERIFY_SCENES;
+    else process.env.CASM_VERIFY_SCENES = inherited;
+  });
+  const command = sceneCommand({ "project-create-details.png": "png", "empty-1.png": "png" });
+  // The hub's own environment never names the directory for the command.
+  const plain = await runVerifyCommand({ command, screenshot: true }, process.cwd());
+  assert.equal(plain.out, "scenes:unset\n");
+  assert.deepEqual(plain.scenes, []);
+  const preview = await runVerifyCommand({ command }, process.cwd(), undefined, { scenes });
+  assert.match(preview.out, /^scenes:unset\n/);
+  const result = await runVerifyCommand({ command, screenshot: true }, process.cwd(), undefined, {
+    scenes,
+  });
+  assert.equal(result.reason, null);
+  assert.deepEqual(result.image, Buffer.from(png, "base64"));
+  assert.deepEqual(
+    result.scenes.map((s) => [s.scene, s.data.equals(Buffer.from(png, "base64"))]),
+    [
+      ["empty-1", true],
+      ["project-create-details", true],
+    ],
+  );
+});
+
+test("capture mode fails a check whose scene directory holds anything but pictures", async (t) => {
+  const cases: [string, (dir: string) => void, RegExp][] = [
+    ["bad name", (d) => writeFileSync(join(d, "Upper.png"), Buffer.from(png, "base64")), /名前/],
+    ["not png", (d) => writeFileSync(join(d, "a.png"), "text"), /1 枚の PNG/],
+    ["directory", (d) => mkdirSync(join(d, "a.png")), /通常のファイル/],
+    ["link", (d) => symlinkSync(join(d, "..", "elsewhere.png"), join(d, "a.png")), /読めません/],
+    [
+      "too many",
+      (d) => {
+        for (const n of [1, 2, 3, 4, 5])
+          writeFileSync(join(d, `s${n}.png`), Buffer.from(png, "base64"));
+      },
+      /4 枚まで/,
+    ],
+    [
+      "too large",
+      (d) => {
+        writeFileSync(join(d, "s1.png"), Buffer.alloc(8 * 1024 * 1024 + 1));
+      },
+      /大きすぎます/,
+    ],
+    [
+      "too large together",
+      (d) => {
+        // Each is a framed PNG of 6 MiB (a large ancillary chunk after IHDR), within 8 MiB alone.
+        const small = Buffer.from(png, "base64");
+        const filler = Buffer.alloc(12 + 6 * 1024 * 1024 - small.length);
+        filler.writeUInt32BE(filler.length - 12, 0);
+        filler.write("zzZz", 4, "latin1");
+        const big = Buffer.concat([small.subarray(0, 33), filler, small.subarray(33)]);
+        for (const n of [1, 2, 3]) writeFileSync(join(d, `s${n}.png`), big);
+        assert.ok(!(readScenes(d) as string).includes("s1.png"));
+      },
+      /大きすぎます: "s3\.png"/,
+    ],
+  ];
+  for (const [label, fill, reason] of cases) {
+    const root = mkdtempSync(join(tmpdir(), "casm-scenes-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const scenes = join(root, "scenes");
+    mkdirSync(scenes);
+    writeFileSync(join(root, "elsewhere.png"), Buffer.from(png, "base64"));
+    fill(scenes);
+    assert.match(String(readScenes(scenes)), reason, label);
+    const result = await runVerifyCommand(
+      { command: sceneCommand({}), screenshot: true },
+      process.cwd(),
+      undefined,
+      { scenes },
+    );
+    assert.equal(result.image, undefined, label);
+    assert.deepEqual(result.scenes, [], label);
+    assert.match(String(result.reason), reason, label);
+  }
+});
+
+test("capture mode reserves pictures per scene from file.put", () => {
+  const dir = mkdtempSync(join(tmpdir(), "casm-shelf-"));
+  try {
+    mkdirSync(join(dir, "projects", "demo"), { mode: 0o700, recursive: true });
+    const thread = "t-12345678";
+    const source = repo(dir);
+    writeFileSync(join(source, "package.json"), '{"name":"demo"}\n');
+    git(source, "add", "package.json");
+    git(source, "commit", "--quiet", "-m", "package");
+    const record = {
+      mode: "worktree",
+      project: { name: "demo", thread },
+      worktree: { repo: source, branch: "HEAD" },
+    } as SessionRecord;
+    const put = (path: string) => putFromBranch(dir, record, path, "package.json", false);
+    const data = Buffer.from(png, "base64");
+    const started: Event = {
+      v: 1,
+      seq: 42,
+      at: "",
+      kind: "verify.started",
+      origin: "hub",
+      about: thread,
+      commit: "c",
+    };
+    const scene = putVerifyScene(dir, "demo", started, "project-create-empty", data);
+    assert.equal(scene.path, thread + "/verify-42-project-create-empty.png");
+    assert.equal(scene.started, 42);
+    assert.equal(scene.scene, "project-create-empty");
+    assert.throws(() => putVerifyScene(dir, "demo", started, "../x", data));
+    assert.throws(() => putVerifyScene(dir, "demo", started, "a", Buffer.from("text")));
+    for (const path of [
+      "verify-42-project-create-empty.png",
+      "VERIFY-42-Other.PNG",
+      "verify-7-x.png/child",
+    ])
+      assert.equal(put(path), "reserved verify screenshot path", path);
+    assert.deepEqual(shelfBytes(dir, "demo", String(scene.path)), data);
+    for (const path of ["verify-result.png", "verify-shots/a.png", "my-verify-42-a.png"])
+      assert.equal(typeof put(path), "object", path);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a passed check keeps its pictures per scene beside the sheet", async () => {
+  const box = projectBox(IDENTITY);
+  try {
+    const command = sceneCommand({
+      "project-create-details.png": "png",
+      "project-create-empty.png": "png",
+    });
+    setVerify(box.dir, "demo", { command, screenshot: true });
+    const thread = await readyThread(box, { FAKE_WRITE: "app.tsx" });
+    await runHub(box.dir, box.env, hubOnce);
+    const done = await finished(box, thread);
+    assert.equal(done.ok, true, String(done.reason));
+    assert.equal(done.tail, "scenes:set\n");
+    const sheet = `${thread}/verify-${done.started}.png`;
+    const scenes = ["project-create-details", "project-create-empty"].map(
+      (scene) => `${thread}/verify-${done.started}-${scene}.png`,
+    );
+    assert.equal(done.screenshot, sheet);
+    assert.deepEqual(done.scenes, scenes);
+    for (const path of [sheet, ...scenes])
+      assert.deepEqual(shelfBytes(box.dir, "demo", path), Buffer.from(png, "base64"));
+    const events = readEvents(box.dir, "demo");
+    const puts = events.filter((e) => e.kind === "file.put" && e.started === done.started);
+    assert.deepEqual(puts.map((e) => e.path), [...scenes, sheet]);
+    // The sheet's receipt is still the one right before the result, as retention expects.
+    assert.equal(puts.at(-1)!.seq + 1, done.seq);
+    const body = eventBody(done, cardsOf(events), new Map(), events, null).text;
+    for (const path of scenes) assert.ok(body.includes("ファイル一覧の場面ごとの画像: " + path), body);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("a scene picture that is not a PNG fails the check and leaves the shelf empty", async () => {
+  const box = projectBox(IDENTITY);
+  try {
+    setVerify(box.dir, "demo", { command: sceneCommand({ "a.png": "text" }), screenshot: true });
+    const thread = await readyThread(box, { FAKE_WRITE: "app.tsx" });
+    await runHub(box.dir, box.env, hubOnce);
+    const done = await finished(box, thread);
+    assert.equal(done.ok, false);
+    assert.match(String(done.reason), /1 枚の PNG/);
+    assert.ok(!readEvents(box.dir, "demo").some((e) => e.kind === "file.put"));
   } finally {
     box.cleanup();
   }

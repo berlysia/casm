@@ -713,6 +713,9 @@ export function eventBody(
         retired ? "撮影画像は片付け済み（版 " + retired.commit + "）" : "ファイル一覧の画像: " + event.screenshot,
       );
     }
+    if (Array.isArray(event.scenes))
+      for (const path of event.scenes)
+        if (typeof path === "string") lines.push("ファイル一覧の場面ごとの画像: " + path);
     if (event.ok !== true && typeof event.tail === "string" && event.tail !== "")
       lines.push(quote(`出力の末尾:\n${clip(event.tail.slice(-1500), 1500)}`));
     // The output is the thread's code running, so it is data like the thread's own words.
