@@ -4,18 +4,43 @@ import { setTimeout as sleep } from "node:timers/promises";
 // Run only inside the test profile. No token, path or JSON parse error leaves this process.
 export const expiryReader = String.raw`
   const fs = require("node:fs");
-  try {
-    const token = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-    if (typeof token.access_token !== "string" || !token.access_token) process.exit(1);
+  function inspect() {
+    let raw, stored;
+    try { raw = fs.readFileSync(process.argv[1], "utf8"); } catch { return 10; }
+    try { stored = JSON.parse(raw); } catch { return 11; }
+    if (!stored || typeof stored !== "object") return 12;
+    // agy 1.5.32 codeassistclient.StoredToken wraps oauth2.Token under "token".
+    const token = Object.hasOwn(stored, "token") ? stored.token : stored;
+    if (typeof token?.access_token !== "string" || !token.access_token) return 12;
     const expiry = token.expiry;
+    if (expiry == null) return 13;
     if (typeof expiry !== "string" ||
         !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(expiry))
-      process.exit(1);
+      return 14;
     const time = Date.parse(expiry);
-    if (!Number.isFinite(time) || time <= 0) process.exit(1);
+    if (!Number.isFinite(time) || time <= 0) return 14;
     console.log(time);
-  } catch { process.exit(1); }
+    return 0;
+  }
+  process.exitCode = inspect();
 `;
+
+export function expiryFailure(status: number | null): string {
+  switch (status) {
+    case 10:
+      return "認証ファイルを読み取れません";
+    case 11:
+      return "認証ファイルが JSON 形式ではありません";
+    case 12:
+      return "認証の保存形式を識別できません";
+    case 13:
+      return "有効期限の記録がありません";
+    case 14:
+      return "有効期限の時刻を解釈できません";
+    default:
+      return "期限の取得処理が完了しませんでした";
+  }
+}
 
 export function agyTerminals(output: string): string[] | null {
   const peers: string[] = [];

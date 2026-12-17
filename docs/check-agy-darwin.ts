@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { checkLive } from "./agy-live.ts";
-import { expiryReader, otherAgy, peerWarning, waitForExpiry } from "./agy-expiry.ts";
+import { expiryFailure, expiryReader, otherAgy, peerWarning, waitForExpiry } from "./agy-expiry.ts";
 import { agy } from "../src/adapters/agy.ts";
 import { AGY_DARWIN_COMMANDS, prepareDarwinAgy } from "../src/agy-darwin.ts";
 import { agyEnv } from "../src/profile.ts";
@@ -116,27 +116,33 @@ if (checks.status !== 0 || passed !== (mode === "probe" ? 41 : 34) || /^FAIL /m.
   process.exit(1);
 }
 
-function readExpiry(): number | null {
+function readExpiry(): number {
   try {
     const token = prepareDarwinAgy(env, dir, "probe", cwd).plan.agyOAuth!.token;
     const result = run(process.execPath, ["-e", expiryReader, "--", token]);
-    if (result.status !== 0 || !/^\d{1,16}\n$/.test(result.stdout)) return null;
+    if (result.status !== 0 || !/^\d{1,16}\n$/.test(result.stdout))
+      unverified(expiryFailure(result.status));
     const value = Number(result.stdout);
-    return Number.isFinite(new Date(value).getTime()) ? value : null;
+    if (!Number.isFinite(new Date(value).getTime())) unverified(expiryFailure(14));
+    return value;
   } catch {
-    return null;
+    unverified("期限の取得に必要な隔離を準備できません");
   }
 }
 
 if (mode !== "probe") {
   const refresh = mode === "refresh";
   const initial = refresh ? readExpiry() : null;
-  if (refresh && initial === null) unverified("期限を取得できません");
-  if (initial !== null && initial <= Date.now()) unverified("開始時点ですでに期限切れです");
+  if (initial !== null) {
+    console.log("認証期限", new Date(initial).toLocaleString("ja-JP"));
+    if (initial <= Date.now())
+      console.log("開始時点で期限切れです。期限後の起動と再開を調べます。期限をまたぐ再開は未確認です。");
+  }
   let nativeId: string | null = null;
   const stages = refresh ? ["first", "resume", "after-expiry"] : ["first", "resume"];
   for (const stage of stages) {
     if (stage === "after-expiry") {
+      if (readExpiry() !== initial) unverified("初回・再開の検査中に期限が変わりました");
       const interrupt = () => unverified("待機を中断しました");
       process.once("SIGINT", interrupt);
       process.once("SIGTERM", interrupt);

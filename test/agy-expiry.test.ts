@@ -1,29 +1,51 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { agyTerminals, expiryReader, peerWarning, waitForExpiry } from "../docs/agy-expiry.ts";
+import {
+  agyTerminals,
+  expiryFailure,
+  expiryReader,
+  peerWarning,
+  waitForExpiry,
+} from "../docs/agy-expiry.ts";
 
-test("expiry reader only reports the absolute time, including with a timezone offset", () => {
+function inspect(value: string | null) {
+  const output: unknown[] = [];
+  const process = { argv: ["node", "fake"], exitCode: -1 };
+  runInNewContext(expiryReader, {
+    process,
+    require: () => ({
+      readFileSync: () => {
+        if (value === null) throw new Error("private-path");
+        return value;
+      },
+    }),
+    console: { log: (data: unknown) => output.push(data) },
+  });
+  return { status: process.exitCode, output };
+}
+
+test("expiry reader reports only time for agy StoredToken and direct OAuth JSON", () => {
   const expiry = "2026-12-17T18:12:00.123456789+09:00";
-  for (const value of [
-    JSON.stringify({ access_token: "dummy", expiry }),
-    JSON.stringify({ access_token: "dummy", expiry: "not a date" }),
-    JSON.stringify({ expiry }),
-    "invalid dummy",
-  ]) {
-    const output: unknown[] = [];
-    const stop = new Error("stop");
-    try {
-      runInNewContext(expiryReader, {
-        process: { argv: ["node", "fake"], exit: () => { throw stop; } },
-        require: () => ({ readFileSync: () => value }),
-        console: { log: (data: unknown) => output.push(data) },
-      });
-    } catch (e) {
-      assert.equal(e, stop);
-    }
-    assert.deepEqual(output, value.includes("dummy") && value.includes(expiry) ? [Date.parse(expiry)] : []);
+  const token = { access_token: "dummy", expiry };
+  for (const data of [token, { token, unified: true, id_token_email: "private" }]) {
+    assert.deepEqual(inspect(JSON.stringify(data)), { status: 0, output: [Date.parse(expiry)] });
   }
+});
+
+test("expiry failures distinguish the cause without exposing input or using unrelated dates", () => {
+  const invalid = [
+    null,
+    "invalid dummy",
+    JSON.stringify({ token: null, access_token: "dummy", expiry: "2026-12-17T09:00:00Z" }),
+    JSON.stringify({ token: { access_token: "dummy" }, expiry: "2026-12-17T09:00:00Z" }),
+    JSON.stringify({ token: { access_token: "dummy", expiry: "not a date" } }),
+  ];
+  for (const [index, input] of invalid.entries()) {
+    assert.deepEqual(inspect(input), { status: 10 + index, output: [] });
+    assert.doesNotMatch(expiryFailure(10 + index), /private|dummy/);
+  }
+  assert.equal(new Set(invalid.map((_, i) => expiryFailure(10 + i))).size, invalid.length);
 });
 
 test("agy peers show only terminal and PID, with a separate unknown state", () => {
