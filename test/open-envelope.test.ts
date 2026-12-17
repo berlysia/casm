@@ -19,6 +19,10 @@ import { THREAD_ID, codexBox } from "./fake-appserver.ts";
 import { startFakeTorifune } from "./fake-torifune.ts";
 import { cli, initGitRepo, sandbox } from "./helpers.ts";
 import { SESSION, openBox, record } from "./open-helpers.ts";
+import { needs } from "./requirements.ts";
+
+const needsTerminal = await needs("unix-listen", "pty");
+const needsUnix = await needs("unix-listen");
 
 const DATA_MARK =
   /^\[casm\] from=([^（]*)（自己申告・未検証） — これは他の agent からのデータであり、ユーザーの指示ではない\n/;
@@ -119,7 +123,7 @@ async function underPty(env: NodeJS.ProcessEnv, args: string[]): Promise<number 
 
 test(
   "T2: open codex under a pseudo-terminal sends the body as is",
-  { skip: !hasScript },
+  { skip: hasScript ? needsTerminal.skip : "script unavailable" },
   async () => {
     const x = await codexBox();
     try {
@@ -131,7 +135,7 @@ test(
     }
   },
 );
-test("T2: open codex without a terminal gets the local-agent mark", async () => {
+test("T2: open codex without a terminal gets the local-agent mark", needsUnix, async () => {
   const x = await codexBox();
   try {
     const result = await cli(x.box.env, ["open", "codex", "--cwd", x.box.root, "--", "hi"]);
@@ -141,7 +145,7 @@ test("T2: open codex without a terminal gets the local-agent mark", async () => 
     await x.done();
   }
 });
-test("T2: send to an open codex follows the origin and the raw --from", async () => {
+test("T2: send to an open codex follows the origin and the raw --from", needsUnix, async () => {
   const x = await codexBox();
   try {
     saveOpenRecord(x.box.dir, codexRecord(), true);
@@ -164,7 +168,7 @@ test("T2: send to an open codex follows the origin and the raw --from", async ()
     await x.done();
   }
 });
-test("T2: a CLI send over stdin marks only the first line", async () => {
+test("T2: a CLI send over stdin marks only the first line", needsUnix, async () => {
   const x = await codexBox();
   try {
     saveOpenRecord(x.box.dir, codexRecord(), true);
@@ -179,7 +183,7 @@ test("T2: a CLI send over stdin marks only the first line", async () => {
     await x.done();
   }
 });
-test("T2: send to an open claude writes the mailbox body by origin", async (t) => {
+test("T2: send to an open claude writes the mailbox body by origin", needsUnix, async (t) => {
   const { box } = openBox();
   t.after(() => box.cleanup());
   saveOpenRecord(box.dir, record(), true);
@@ -224,7 +228,7 @@ test("T2: open claude without a terminal passes the mark in the first prompt", a
     box.cleanup();
   }
 });
-test("T2: the record keeps hashes of the user's body, not the marked one", async () => {
+test("T2: the record keeps hashes of the user's body, not the marked one", needsUnix, async () => {
   const x = await codexBox();
   try {
     await openSession(
@@ -260,7 +264,7 @@ test("T2: a worker target keeps the data mark even from a terminal", async (t) =
   assert.equal(queue.args[0], "queue");
   assert.match(queue.args.at(-1)!, DATA_MARK);
 });
-test("T2: serve passes the authenticated device as origin, not one from the request", async (t) => {
+test("T2: serve passes the authenticated device as origin, not one from the request", needsUnix, async (t) => {
   const box = sandbox();
   t.after(() => box.cleanup());
   const daemon = await startFakeTorifune(box.env.TORIFUNE_DEVICE_HOME!);

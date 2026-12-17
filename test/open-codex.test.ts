@@ -15,13 +15,16 @@ import { lookupOpen, openSession, openStatus } from "../src/open.ts";
 import type { OpenOutput } from "../src/open-state.ts";
 import { cli } from "./helpers.ts";
 import { THREAD_ID, codexBox, listenOn } from "./fake-appserver.ts";
+import { needs } from "./requirements.ts";
+
+const needsUnix = await needs("unix-listen");
 
 const params = (
   daemon: { received: Array<{ method?: string; params?: unknown }> },
   method: string,
 ) => daemon.received.find((message) => message.method === method)?.params;
 
-test("T2: open codex over the CLI starts a thread with only cwd and model, then the turn", async () => {
+test("T2: open codex over the CLI starts a thread with only cwd and model, then the turn", needsUnix, async () => {
   const x = await codexBox();
   try {
     const result = await cli(x.box.env, [
@@ -59,7 +62,7 @@ test("T2: open codex over the CLI starts a thread with only cwd and model, then 
     await x.done();
   }
 });
-test("T2: without --cwd the thread starts in the realpath of the caller's cwd", async () => {
+test("T2: without --cwd the thread starts in the realpath of the caller's cwd", needsUnix, async () => {
   const x = await codexBox();
   try {
     const result = await openSession({ agent: "codex", prompt: "hi" }, x.box.env, x.box.dir);
@@ -69,7 +72,7 @@ test("T2: without --cwd the thread starts in the realpath of the caller's cwd", 
     await x.done();
   }
 });
-test("T2: no socket exits 12 with the daemon start hint and writes no record", async () => {
+test("T2: no socket exits 12 with the daemon start hint and writes no record", needsUnix, async () => {
   const x = await codexBox();
   try {
     await x.daemon.stop();
@@ -82,7 +85,7 @@ test("T2: no socket exits 12 with the daemon start hint and writes no record", a
     await x.done();
   }
 });
-test("T2: a regular file at the socket path exits 3", async () => {
+test("T2: a regular file at the socket path exits 3", needsUnix, async () => {
   const x = await codexBox();
   try {
     await x.daemon.stop();
@@ -95,7 +98,7 @@ test("T2: a regular file at the socket path exits 3", async () => {
     await x.done();
   }
 });
-test("T2: a failing turn/start keeps the record, exits 12 and reports unknown", async () => {
+test("T2: a failing turn/start keeps the record, exits 12 and reports unknown", needsUnix, async () => {
   const x = await codexBox({ "turn/start": (m, c) => c.fail(m.id, -32000, "busy") });
   try {
     const result = await openSession({ agent: "codex", prompt: "hi" }, x.box.env, x.box.dir);
@@ -108,7 +111,7 @@ test("T2: a failing turn/start keeps the record, exits 12 and reports unknown", 
     await x.done();
   }
 });
-test("T2: thread/start failing or silent exits 12 without a record; silence says a thread may exist", async () => {
+test("T2: thread/start failing or silent exits 12 without a record; silence says a thread may exist", needsUnix, async () => {
   const failing = await codexBox({ "thread/start": (m, c) => c.fail(m.id, -32000, "no") });
   try {
     await assert.rejects(
@@ -131,7 +134,7 @@ test("T2: thread/start failing or silent exits 12 without a record; silence says
     await silent.done();
   }
 });
-test("T2: a thread id such as ../x is refused with 12 and no record", async () => {
+test("T2: a thread id such as ../x is refused with 12 and no record", needsUnix, async () => {
   const x = await codexBox({
     "thread/start": (m, c) => c.reply(m.id, { thread: { id: "../x" } }),
   });
@@ -146,7 +149,7 @@ test("T2: a thread id such as ../x is refused with 12 and no record", async () =
     await x.done();
   }
 });
-test("T2: control characters in a daemon error never reach the message raw", async () => {
+test("T2: control characters in a daemon error never reach the message raw", needsUnix, async () => {
   const x = await codexBox({
     "thread/start": (m, c) => c.fail(m.id, -32000, "\u001b]0;pwn\u0007"),
   });
@@ -166,7 +169,7 @@ test("T2: control characters in a daemon error never reach the message raw", asy
     await x.done();
   }
 });
-test("T2: CASM_DEPTH of 1 exits 6 and never connects", async () => {
+test("T2: CASM_DEPTH of 1 exits 6 and never connects", needsUnix, async () => {
   const x = await codexBox();
   try {
     await assert.rejects(
@@ -178,7 +181,7 @@ test("T2: CASM_DEPTH of 1 exits 6 and never connects", async () => {
     await x.done();
   }
 });
-test("T2: a 0775 ancestor of CODEX_HOME exits 3 over the CLI and names the ancestor and the check", async () => {
+test("T2: a 0775 ancestor of CODEX_HOME exits 3 over the CLI and names the ancestor and the check", needsUnix, async () => {
   const x = await codexBox();
   try {
     chmodSync(x.box.root, 0o775);
@@ -191,7 +194,7 @@ test("T2: a 0775 ancestor of CODEX_HOME exits 3 over the CLI and names the ances
     await x.done();
   }
 });
-test("T2: a resolved socket path over 108 bytes exits 12 over the CLI without a stack trace", async () => {
+test("T2: a resolved socket path over 108 bytes exits 12 over the CLI without a stack trace", needsUnix, async () => {
   const x = await codexBox();
   try {
     await x.daemon.stop();

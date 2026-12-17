@@ -35,7 +35,7 @@ function seedCard(box: ReturnType<typeof projectBox>): string {
 }
 
 test("watch shows the inbox with the answer help under it", () => {
-  const box = projectBox();
+  const box = projectBox({}, { ps: "optional" });
   try {
     const card = seedCard(box);
     const text = screen(box.dir, "demo", "メモ");
@@ -48,7 +48,7 @@ test("watch shows the inbox with the answer help under it", () => {
 });
 
 test("a typed line answers a card for the person and is refused for an agent", () => {
-  const box = projectBox();
+  const box = projectBox({}, { ps: "optional" });
   try {
     const card = seedCard(box);
     assert.match(
@@ -82,7 +82,7 @@ test("a typed line answers a card for the person and is refused for an agent", (
 });
 
 test("without a terminal, casm watch prints the inbox once and exits", async () => {
-  const box = projectBox();
+  const box = projectBox({}, { ps: "optional" });
   try {
     const out = await cli(box.env, ["watch", "demo"]);
     assert.equal(out.code, 0, out.stderr);
@@ -116,7 +116,7 @@ test("watch detects a live hub lock without creating state", () => {
 });
 
 test("watch can send a message to the coordinator, reload and show help", () => {
-  const box = projectBox();
+  const box = projectBox({}, { ps: "optional" });
   try {
     for (const command of ["r", "reload"])
       assert.equal(handleLine(box.dir, "demo", command, {}, human), "更新しました");

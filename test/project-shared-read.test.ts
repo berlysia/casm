@@ -25,7 +25,7 @@ import { recordMessage } from "../src/project/human.ts";
 const thread = "t-abcdef01";
 const path = "notes.md";
 const reason = "比較資料の確認";
-const linux = { skip: process.platform !== "linux" };
+const linux = { skip: process.platform !== "linux" && "Linux only" };
 function setup(t: TestContext) {
   const box = projectBox();
   t.after(box.cleanup);

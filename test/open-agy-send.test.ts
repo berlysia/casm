@@ -19,6 +19,10 @@ import {
   waitFor,
 } from "./fake-agy-stream.ts";
 import { cli } from "./helpers.ts";
+import { needs } from "./requirements.ts";
+
+const needsUnix = await needs("unix-listen");
+const needsUnixAndList = await needs("unix-listen", "ps-list");
 
 const MARK = "[casm] from=local-agent（この機械の利用者の agent セッション・自己申告）\n";
 const HANDLE = `agy:${FAKE_CONVERSATION}`;
@@ -48,7 +52,7 @@ const shapes = (lines: string[]): string[] =>
   ].toSorted();
 
 describe("T2: send, status and ls for an open agy session", { concurrency: true }, () => {
-  it("delivers a second line, marks the first, and reports accepted", async () => {
+  it("delivers a second line, marks the first, and reports accepted", needsUnix, async () => {
     const x = await agyBox();
     try {
       const opened = await openOne(x);
@@ -65,7 +69,7 @@ describe("T2: send, status and ls for an open agy session", { concurrency: true 
       await x.stop();
     }
   });
-  it("sends a body with newlines and a fake event as one line", async () => {
+  it("sends a body with newlines and a fake event as one line", needsUnix, async () => {
     const x = await agyBox();
     try {
       await openOne(x);
@@ -81,7 +85,7 @@ describe("T2: send, status and ls for an open agy session", { concurrency: true 
       await x.stop();
     }
   });
-  it("refuses a record whose control socket is outside the state directory", async () => {
+  it("refuses a record whose control socket is outside the state directory", needsUnix, async () => {
     const x = await agyBox();
     try {
       const opened = await openOne(x);
@@ -102,7 +106,7 @@ describe("T2: send, status and ls for an open agy session", { concurrency: true 
       await x.stop();
     }
   });
-  it("refuses a control socket replaced by a symlink to another socket", async () => {
+  it("refuses a control socket replaced by a symlink to another socket", needsUnix, async () => {
     const x = await agyBox();
     try {
       const opened = await openOne(x);
@@ -123,7 +127,7 @@ describe("T2: send, status and ls for an open agy session", { concurrency: true 
       await x.stop();
     }
   });
-  it("refuses a control socket replaced by a regular file", async () => {
+  it("refuses a control socket replaced by a regular file", needsUnix, async () => {
     const x = await agyBox();
     try {
       const opened = await openOne(x);
@@ -138,7 +142,7 @@ describe("T2: send, status and ls for an open agy session", { concurrency: true 
       await x.stop();
     }
   });
-  it("refuses a control socket owned by another user before connecting", async () => {
+  it("refuses a control socket owned by another user before connecting", needsUnix, async () => {
     const x = await agyBox();
     try {
       const opened = await openOne(x);
@@ -157,7 +161,7 @@ describe("T2: send, status and ls for an open agy session", { concurrency: true 
       await x.stop();
     }
   });
-  it("keeps the connect-failure path when the control socket is missing", async () => {
+  it("keeps the connect-failure path when the control socket is missing", needsUnix, async () => {
     const x = await agyBox();
     try {
       const opened = await openOne(x);
@@ -176,7 +180,7 @@ describe("T2: send, status and ls for an open agy session", { concurrency: true 
   });
   it(
     "refuses to send when the control socket cannot be inspected (EACCES)",
-    { skip: process.getuid?.() === 0 ? "root ignores directory modes" : false },
+    { skip: process.getuid?.() === 0 ? "root ignores directory modes" : needsUnix.skip },
     async () => {
       const x = await agyBox();
       const sockets = join(x.box.dir, "s");
@@ -203,7 +207,7 @@ describe("T2: send, status and ls for an open agy session", { concurrency: true 
       }
     },
   );
-  it("stops the host and fails when the record cannot be written", async () => {
+  it("stops the host and fails when the record cannot be written", needsUnixAndList, async () => {
     const x = await agyBox();
     try {
       const open = ensurePrivateSubdir(x.box.dir, "open");
@@ -221,7 +225,7 @@ describe("T2: send, status and ls for an open agy session", { concurrency: true 
       await x.stop();
     }
   });
-  it("answers 7 without a state field when the host is gone", async () => {
+  it("answers 7 without a state field when the host is gone", needsUnix, async () => {
     const x = await agyBox();
     try {
       const opened = await openOne(x);
@@ -235,7 +239,7 @@ describe("T2: send, status and ls for an open agy session", { concurrency: true 
       await x.stop();
     }
   });
-  it("refuses --via mailbox with 7", async () => {
+  it("refuses --via mailbox with 7", needsUnix, async () => {
     const x = await agyBox();
     try {
       await openOne(x);
@@ -246,7 +250,7 @@ describe("T2: send, status and ls for an open agy session", { concurrency: true 
       await x.stop();
     }
   });
-  it("reports live while the host runs and gone after it stops, in status and ls", async () => {
+  it("reports live while the host runs and gone after it stops, in status and ls", needsUnix, async () => {
     const x = await agyBox();
     try {
       const opened = await openOne(x);

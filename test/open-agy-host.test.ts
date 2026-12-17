@@ -9,6 +9,9 @@ import { join } from "node:path";
 import { cliPath } from "../src/proc.ts";
 import { ensurePrivateSubdir } from "../src/state.ts";
 import { agyBox, agyLines, alive, waitFor } from "./fake-agy-stream.ts";
+import { needs } from "./requirements.ts";
+
+const needsUnix = await needs("unix-listen");
 
 type Box = Awaited<ReturnType<typeof agyBox>>;
 type Started = { child: ChildProcess; id: string; casmId: string; socket: string };
@@ -83,7 +86,7 @@ describe("T1: open agy host", { concurrency: true }, () => {
       await x.stop();
     }
   });
-  it("forces an existing 0644 log to 0600", async () => {
+  it("forces an existing 0644 log to 0600", needsUnix, async () => {
     const x = await agyBox();
     const casmId = randomUUID();
     let handle: Awaited<ReturnType<typeof startHost>> | null = null;
@@ -100,7 +103,7 @@ describe("T1: open agy host", { concurrency: true }, () => {
       await x.stop();
     }
   });
-  it("answers an unknown version with ok:false and writes nothing to agy", async () => {
+  it("answers an unknown version with ok:false and writes nothing to agy", needsUnix, async () => {
     const x = await agyBox();
     let handle: Awaited<ReturnType<typeof startHost>> | null = null;
     try {
@@ -119,7 +122,7 @@ describe("T1: open agy host", { concurrency: true }, () => {
       await x.stop();
     }
   });
-  it("closes a connection that sends nothing", async () => {
+  it("closes a connection that sends nothing", needsUnix, async () => {
     const x = await agyBox();
     let handle: Awaited<ReturnType<typeof startHost>> | null = null;
     try {
@@ -138,7 +141,7 @@ describe("T1: open agy host", { concurrency: true }, () => {
       await x.stop();
     }
   });
-  it("answers busy to a fifth simultaneous connection", async () => {
+  it("answers busy to a fifth simultaneous connection", needsUnix, async () => {
     const x = await agyBox({ CASM_AGY_HOST_READ_TIMEOUT_MS: "3000" });
     let handle: Awaited<ReturnType<typeof startHost>> | null = null;
     const held: ReturnType<typeof connect>[] = [];
@@ -161,7 +164,7 @@ describe("T1: open agy host", { concurrency: true }, () => {
       await x.stop();
     }
   });
-  it("writes requests to agy in the order they were sent", async () => {
+  it("writes requests to agy in the order they were sent", needsUnix, async () => {
     const x = await agyBox();
     let handle: Awaited<ReturnType<typeof startHost>> | null = null;
     try {

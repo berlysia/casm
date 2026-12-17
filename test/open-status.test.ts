@@ -7,6 +7,9 @@ import { send } from "../src/send.ts";
 import { startFakeTorifune } from "./fake-torifune.ts";
 import { cli } from "./helpers.ts";
 import { SESSION, openBox, record } from "./open-helpers.ts";
+import { needs } from "./requirements.ts";
+
+const needsUnix = await needs("unix-listen");
 
 test("T3: claude status is live, gone or unknown", async () => {
   const { box, setAgents, agentCalls } = openBox();
@@ -75,7 +78,7 @@ test("T3: wait, resume and cancel refuse open handles with 2", async () => {
     box.cleanup();
   }
 });
-test("T3: send to an open claude refuses live (7) and routes through the mailbox", async (t) => {
+test("T3: send to an open claude refuses live (7) and routes through the mailbox", needsUnix, async (t) => {
   const { box } = openBox();
   t.after(() => box.cleanup());
   saveOpenRecord(box.dir, record(), true);

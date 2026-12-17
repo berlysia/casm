@@ -16,6 +16,9 @@ import {
 import { THREAD_ID, codexBox } from "./fake-appserver.ts";
 import type { Handler } from "./fake-appserver.ts";
 import { record } from "./open-helpers.ts";
+import { needs } from "./requirements.ts";
+
+const needsUnix = await needs("unix-listen");
 
 test("T4: the gone rule matches what the real daemon answered for a missing thread", () => {
   const id = "11111111-2222-3333-4444-555555555555";
@@ -73,7 +76,7 @@ const replay =
   (m, c) =>
     c.reply(m.id, unloadedRow(name).result);
 
-test("0.172.0 unloaded: casm resumes then sends turn/start against a daemon replaying the fixture", async () => {
+test("0.172.0 unloaded: casm resumes then sends turn/start against a daemon replaying the fixture", needsUnix, async () => {
   const x = await codexBox({
     "thread/read": replay("read-unloaded"),
     "thread/resume": replay("resume-unloaded"),

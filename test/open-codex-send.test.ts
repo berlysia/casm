@@ -10,6 +10,9 @@ import { cli } from "./helpers.ts";
 import { THREAD_ID, codexBox } from "./fake-appserver.ts";
 import type { Handler, Rpc } from "./fake-appserver.ts";
 import { record } from "./open-helpers.ts";
+import { needs } from "./requirements.ts";
+
+const needsUnix = await needs("unix-listen");
 
 const codexRecord = (id = THREAD_ID, casmId = "11111111-2222-4333-8444-555555555555"): OpenRecord =>
   record({
@@ -33,7 +36,7 @@ const sent = (daemon: { methods(): string[] }): string[] =>
 const paramsOf = (daemon: { received: Rpc[] }, method: string) =>
   daemon.received.find((message) => message.method === method)?.params;
 
-test("T3: status is live, gone or unknown by what thread/read answers", async () => {
+test("T3: status is live, gone or unknown by what thread/read answers", needsUnix, async () => {
   let reply: Handler = threadOf("idle");
   const x = await codexBox({ "thread/read": (m, c) => reply(m, c) });
   try {
@@ -63,7 +66,7 @@ test("T3: status is live, gone or unknown by what thread/read answers", async ()
     await x.done();
   }
 });
-test("T3: ls connects once for five Codex rows and a silent daemon costs one budget", async () => {
+test("T3: ls connects once for five Codex rows and a silent daemon costs one budget", needsUnix, async () => {
   const x = await codexBox({ "thread/read": silent });
   try {
     for (let index = 0; index < 5; index++)
@@ -83,7 +86,7 @@ test("T3: ls connects once for five Codex rows and a silent daemon costs one bud
     await x.done();
   }
 });
-test("T3: an idle thread gets turn/start (through the CLI) and is accepted", async () => {
+test("T3: an idle thread gets turn/start (through the CLI) and is accepted", needsUnix, async () => {
   const x = await codexBox({ "thread/read": threadOf("idle") });
   try {
     saveOpenRecord(x.box.dir, codexRecord(), true);
@@ -111,7 +114,7 @@ test("T3: an idle thread gets turn/start (through the CLI) and is accepted", asy
     await x.done();
   }
 });
-test("T3: an active thread with an in-progress latest turn is steered with that turn id", async () => {
+test("T3: an active thread with an in-progress latest turn is steered with that turn id", needsUnix, async () => {
   const x = await codexBox({
     "thread/read": threadOf("active"),
     "thread/turns/list": (m, c) =>
@@ -134,7 +137,7 @@ test("T3: an active thread with an in-progress latest turn is steered with that 
     await x.done();
   }
 });
-test("T3: an active thread with no turns, or a completed latest turn, gets turn/start", async () => {
+test("T3: an active thread with no turns, or a completed latest turn, gets turn/start", needsUnix, async () => {
   let turns: unknown[] = [];
   const x = await codexBox({
     "thread/read": threadOf("active"),
@@ -157,7 +160,7 @@ test("T3: an active thread with no turns, or a completed latest turn, gets turn/
     await x.done();
   }
 });
-test("T3: a failing turn/steer exits 8 and turn/start is not called", async () => {
+test("T3: a failing turn/steer exits 8 and turn/start is not called", needsUnix, async () => {
   const x = await codexBox({
     "thread/read": threadOf("active"),
     "thread/turns/list": (m, c) => c.reply(m.id, { data: [{ id: "t1", status: "inProgress" }] }),
@@ -182,7 +185,7 @@ test("T3: a failing turn/steer exits 8 and turn/start is not called", async () =
     await x.done();
   }
 });
-test("T3: a disconnect or silence on turn/start exits 8 with unknown", async () => {
+test("T3: a disconnect or silence on turn/start exits 8 with unknown", needsUnix, async () => {
   let mode: "drop" | "silent" = "drop";
   const x = await codexBox({
     "thread/read": threadOf("idle"),
@@ -213,7 +216,7 @@ test("T3: a disconnect or silence on turn/start exits 8 with unknown", async () 
     await x.done();
   }
 });
-test("T3: a notLoaded thread is resumed with threadId and excludeTurns only, then gets turn/start", async () => {
+test("T3: a notLoaded thread is resumed with threadId and excludeTurns only, then gets turn/start", needsUnix, async () => {
   const x = await codexBox({ "thread/read": threadOf("notLoaded") });
   try {
     saveOpenRecord(x.box.dir, codexRecord(), true);
@@ -232,7 +235,7 @@ test("T3: a notLoaded thread is resumed with threadId and excludeTurns only, the
     await x.done();
   }
 });
-test("T3: an unknown thread status exits 8 and neither turn/start nor turn/steer is called", async () => {
+test("T3: an unknown thread status exits 8 and neither turn/start nor turn/steer is called", needsUnix, async () => {
   for (const type of ["futureState", "systemError"]) {
     const x = await codexBox({ "thread/read": threadOf(type) });
     try {
@@ -249,7 +252,7 @@ test("T3: an unknown thread status exits 8 and neither turn/start nor turn/steer
     }
   }
 });
-test("T3: a thread that no longer exists exits 7", async () => {
+test("T3: a thread that no longer exists exits 7", needsUnix, async () => {
   const x = await codexBox({
     "thread/read": (m, c) =>
       c.fail(m.id, realMissingError(THREAD_ID).code, realMissingError(THREAD_ID).message),
@@ -265,7 +268,7 @@ test("T3: a thread that no longer exists exits 7", async () => {
     await x.done();
   }
 });
-test("T3: with no socket send exits 7, and --via mailbox exits 7 without connecting", async () => {
+test("T3: with no socket send exits 7, and --via mailbox exits 7 without connecting", needsUnix, async () => {
   const x = await codexBox();
   try {
     saveOpenRecord(x.box.dir, codexRecord(), true);

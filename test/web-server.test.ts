@@ -31,6 +31,9 @@ import { macPeerOwner, peerUid } from "../src/project/web/peer.ts";
 import { createWebHandler, startWeb } from "../src/project/web/server.ts";
 import { projectBox } from "./project-helpers.ts";
 import { SoftAuthenticator } from "./soft-authenticator.ts";
+import { needs } from "./requirements.ts";
+
+const needsTcp = await needs("tcp-listen");
 
 const HOST = "hub.tail0000.ts.net";
 const OWNER = "me@example.com";
@@ -216,7 +219,7 @@ function seedCard(dir: string, extra: Record<string, unknown> = {}): string {
   return `c-${ask!.seq}`;
 }
 
-test("the window refuses requests that did not come through Serve as the owner", async () => {
+test("the window refuses requests that did not come through Serve as the owner", needsTcp, async () => {
   const w = await windowBox();
   try {
     assert.equal(
@@ -240,7 +243,7 @@ test("the window refuses requests that did not come through Serve as the owner",
   }
 });
 
-test("reads match the CLI views and the page ships a CSP", async () => {
+test("reads match the CLI views and the page ships a CSP", needsTcp, async () => {
   const w = await windowBox();
   try {
     seedCard(w.box.dir);
@@ -272,7 +275,7 @@ test("reads match the CLI views and the page ships a CSP", async () => {
   }
 });
 
-test("say from the web is the person's message, confirmed by the tailnet login", async () => {
+test("say from the web is the person's message, confirmed by the tailnet login", needsTcp, async () => {
   const w = await windowBox();
   try {
     const said = await w.call("POST", "/api/p/demo/say", { text: "hello" });
@@ -287,7 +290,7 @@ test("say from the web is the person's message, confirmed by the tailnet login",
   }
 });
 
-test("enrolling needs a live token, once", async () => {
+test("enrolling needs a live token, once", needsTcp, async () => {
   const w = await windowBox();
   try {
     const done = await w.enroll();
@@ -310,7 +313,7 @@ test("enrolling needs a live token, once", async () => {
   }
 });
 
-test("a card answer needs a passkey over a challenge bound to that option", async () => {
+test("a card answer needs a passkey over a challenge bound to that option", needsTcp, async () => {
   const w = await windowBox();
   try {
     await w.enroll();
@@ -352,7 +355,7 @@ test("a card answer needs a passkey over a challenge bound to that option", asyn
   }
 });
 
-test("a card about a step that can be undone is answered without a passkey", async () => {
+test("a card about a step that can be undone is answered without a passkey", needsTcp, async () => {
   const w = await windowBox();
   try {
     const card = seedCard(w.box.dir, { irreversible: false });
@@ -423,7 +426,7 @@ test("a card takes the person's own words, and the passkey covers them", async (
   }
 });
 
-test("a challenge for one card does not answer another, nor a close", async () => {
+test("a challenge for one card does not answer another, nor a close", needsTcp, async () => {
   const w = await windowBox();
   try {
     await w.enroll();
@@ -447,7 +450,7 @@ test("a challenge for one card does not answer another, nor a close", async () =
   }
 });
 
-test("of two answers racing on one card, one is recorded", async () => {
+test("of two answers racing on one card, one is recorded", needsTcp, async () => {
   const w = await windowBox();
   try {
     await w.enroll();
@@ -471,7 +474,7 @@ test("of two answers racing on one card, one is recorded", async () => {
   }
 });
 
-test("the events stream says when the ledger changed", async () => {
+test("the events stream says when the ledger changed", needsTcp, async () => {
   const w = await windowBox();
   try {
     const seen = await new Promise<string>((resolve, reject) => {
@@ -591,7 +594,7 @@ const getProjects = (port: number) =>
     req.end();
   });
 
-test("startWeb serves only connections the peer check lets in", async () => {
+test("startWeb serves only connections the peer check lets in", needsTcp, async () => {
   const box = projectBox();
   try {
     for (const [allow, expected] of [
@@ -629,7 +632,7 @@ test("the page marks the recommended option by its 0-based index, as the ledger 
   );
 });
 
-test("static UI assets satisfy CSP and hook invariants", async () => {
+test("static UI assets satisfy CSP and hook invariants", needsTcp, async () => {
   const html = readFileSync(join(outdir, "current", "index.html"), "utf8");
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
   assert.equal(scripts.length, 1);
@@ -687,7 +690,7 @@ test("the React client defines unified Japanese state labels, verdicts, and pass
   assert.match(client, /登録用の URL/);
 });
 
-test("memory and files endpoints return the shapes the library drawer reads", async () => {
+test("memory and files endpoints return the shapes the library drawer reads", needsTcp, async () => {
   const w = await windowBox();
   try {
     seedCard(w.box.dir);
@@ -702,7 +705,7 @@ test("memory and files endpoints return the shapes the library drawer reads", as
   }
 });
 
-test("the coordinator conversation is readable before and after the person speaks", async () => {
+test("the coordinator conversation is readable before and after the person speaks", needsTcp, async () => {
   const w = await windowBox();
   try {
     const before = await w.call("GET", "/api/p/demo/threads/coord");
@@ -725,7 +728,7 @@ test("the coordinator conversation is readable before and after the person speak
   }
 });
 
-test("a merge close is refused before signing when there is no branch, and binds merge", async () => {
+test("a merge close is refused before signing when there is no branch, and binds merge", needsTcp, async () => {
   const w = await windowBox();
   try {
     await w.enroll();

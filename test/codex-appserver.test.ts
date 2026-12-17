@@ -19,6 +19,9 @@ import { rpcBudget } from "../src/open-codex.ts";
 import { until } from "./helpers.ts";
 import { codexHome, listenOn, startFakeAppServer } from "./fake-appserver.ts";
 import type { FakeAppServer, Handler } from "./fake-appserver.ts";
+import { needs } from "./requirements.ts";
+
+const needsDaemon = await needs("/tmp", "unix-listen");
 
 // Under /tmp, not os.tmpdir(): on macOS tmpdir() is /var/folders/<..>/T/, and the sockets these
 // tests bind below it exceed the 104 byte unix socket path limit.
@@ -54,7 +57,7 @@ function asConnection(value: Connection | { failed: string }): Connection {
 }
 const options = { clientVersion: "9.9.9", budgetMs: 2000 };
 
-test("T1: initialize, initialized, then the request, and the result comes back", async () => {
+test("T1: initialize, initialized, then the request, and the result comes back", needsDaemon, async () => {
   await withDaemon(
     ({ socketPath }) => ({ socketPath, handlers: { "thread/read": echo } }),
     async (daemon) => {
@@ -70,7 +73,7 @@ test("T1: initialize, initialized, then the request, and the result comes back",
     },
   );
 });
-test("T1: a 70000 byte body is sent as one 64 bit length frame and arrives intact", async () => {
+test("T1: a 70000 byte body is sent as one 64 bit length frame and arrives intact", needsDaemon, async () => {
   await withDaemon(
     ({ socketPath }) => ({ socketPath, handlers: { "thread/read": echo } }),
     async (daemon) => {
@@ -84,7 +87,7 @@ test("T1: a 70000 byte body is sent as one 64 bit length frame and arrives intac
     },
   );
 });
-test("T1: a ping and a notification before the answer get a pong and are not mistaken for it", async () => {
+test("T1: a ping and a notification before the answer get a pong and are not mistaken for it", needsDaemon, async () => {
   await withDaemon(
     ({ socketPath }) => ({
       socketPath,
@@ -109,7 +112,7 @@ test("T1: a ping and a notification before the answer get a pong and are not mis
   );
 });
 let live: FakeAppServer | undefined;
-test("T1: a server request is refused with -32601 and the original request still completes", async () => {
+test("T1: a server request is refused with -32601 and the original request still completes", needsDaemon, async () => {
   await withDaemon(
     ({ socketPath }) => ({
       socketPath,
@@ -145,7 +148,7 @@ test("T1: a server request is refused with -32601 and the original request still
   );
 });
 
-test("T1: no Upgrade answer, or no answer to the request, fails within a second on a 200 ms budget", async () => {
+test("T1: no Upgrade answer, or no answer to the request, fails within a second on a 200 ms budget", needsDaemon, async () => {
   await withDaemon(
     ({ socketPath }) => ({ socketPath, upgrade: "silent" }),
     async (silent) => {
@@ -178,7 +181,7 @@ test("T1: no Upgrade answer, or no answer to the request, fails within a second 
     },
   );
 });
-test("T1: notifications every 50 ms do not extend a 300 ms budget", async () => {
+test("T1: notifications every 50 ms do not extend a 300 ms budget", needsDaemon, async () => {
   await withDaemon(
     ({ socketPath }) => ({
       socketPath,
@@ -202,7 +205,7 @@ test("T1: notifications every 50 ms do not extend a 300 ms budget", async () => 
     },
   );
 });
-test("T1: a disconnect right after the request is received gives closed", async () => {
+test("T1: a disconnect right after the request is received gives closed", needsDaemon, async () => {
   await withDaemon(
     ({ socketPath }) => ({ socketPath, handlers: { "thread/read": (_m, c) => c.destroy() } }),
     async (daemon) => {
@@ -222,7 +225,7 @@ test("T1: a disconnect right after the request is received gives closed", async 
     },
   );
 });
-test("T1: a frame header declaring 2^40 bytes fails at once without waiting for a body", async () => {
+test("T1: a frame header declaring 2^40 bytes fails at once without waiting for a body", needsDaemon, async () => {
   await withDaemon(
     ({ socketPath }) => ({
       socketPath,
@@ -246,7 +249,7 @@ test("T1: a frame header declaring 2^40 bytes fails at once without waiting for 
     },
   );
 });
-test("T1: continuation frames over 16 MiB in total fail, and a masked server frame fails", async () => {
+test("T1: continuation frames over 16 MiB in total fail, and a masked server frame fails", needsDaemon, async () => {
   await withDaemon(
     ({ socketPath }) => ({
       socketPath,
@@ -314,7 +317,7 @@ async function withLayout(
 }
 const kindOf = (env: NodeJS.ProcessEnv, uid?: number): string => checkCodexSocket(env, uid).kind;
 
-test("T1: socket check: a link to a private socket is ok and resolves to the target; direct sockets and missing ones too", async () => {
+test("T1: socket check: a link to a private socket is ok and resolves to the target; direct sockets and missing ones too", needsDaemon, async () => {
   await withLayout(async (make, root) => {
     const real = await make("a");
     assert.deepEqual(checkCodexSocket(real.env), { kind: "ok", path: real.target });
@@ -343,7 +346,7 @@ test("T1: socket check: a link to a private socket is ok and resolves to the tar
     }
   });
 });
-test("T1: socket check: the fake daemon behind a link is reached through check.path", async () => {
+test("T1: socket check: the fake daemon behind a link is reached through check.path", needsDaemon, async () => {
   await withDaemon(
     ({ socketPath }) => ({ socketPath, handlers: { "thread/read": echo } }),
     async (daemon, root) => {
@@ -356,7 +359,7 @@ test("T1: socket check: the fake daemon behind a link is reached through check.p
     },
   );
 });
-test("T1: socket check: unsafe and absent layouts", async () => {
+test("T1: socket check: unsafe and absent layouts", needsDaemon, async () => {
   await withLayout(async (make, root) => {
     // The directory holding the link is open to others, or is itself a symlink.
     const open = await make("open");
@@ -395,7 +398,7 @@ test("T1: socket check: unsafe and absent layouts", async () => {
     assert.equal(kindOf(narrow.env), "unsafe");
   });
 });
-test("T1: socket check: another uid is refused even in the real layout", async () => {
+test("T1: socket check: another uid is refused even in the real layout", needsDaemon, async () => {
   await withLayout(async (make) => {
     const real = await make("a");
     assert.equal(kindOf(real.env), "ok");
@@ -410,7 +413,7 @@ test("T1: socket check: another uid is refused even in the real layout", async (
     );
   });
 });
-test("T1: socket check: CODEX_HOME may be a symlink to a private directory", async () => {
+test("T1: socket check: CODEX_HOME may be a symlink to a private directory", needsDaemon, async () => {
   await withLayout(async (make, root) => {
     const real = await make("real");
     symlinkSync(join(root, "real"), join(root, "alias"));
@@ -420,7 +423,7 @@ test("T1: socket check: CODEX_HOME may be a symlink to a private directory", asy
     });
   });
 });
-test("T1: socket check: ENOTDIR, a root-owned sticky parent and an open ancestor are unsafe without throwing", async () => {
+test("T1: socket check: ENOTDIR, a root-owned sticky parent and an open ancestor are unsafe without throwing", needsDaemon, async () => {
   await withLayout(async (make, root) => {
     writeFileSync(join(root, "plain"), "");
     assert.equal(kindOf({ HOME: root, CODEX_HOME: join(root, "plain", "sub") }), "unsafe");
@@ -445,7 +448,7 @@ test("T1: socket check: ENOTDIR, a root-owned sticky parent and an open ancestor
     assert.ok(verdict.kind === "unsafe" && verdict.reason.includes(join(root, "open-t", "mid")));
   });
 });
-test("T1: socket check: relative CODEX_HOME is unsafe; empty or unset means ~/.codex", async () => {
+test("T1: socket check: relative CODEX_HOME is unsafe; empty or unset means ~/.codex", needsDaemon, async () => {
   await withLayout(async (_make, root) => {
     assert.equal(kindOf({ HOME: root, CODEX_HOME: "rel/dir" }), "unsafe");
     const dotCodex = join(root, ".codex", "app-server-control");
@@ -461,7 +464,7 @@ test("T1: socket check: relative CODEX_HOME is unsafe; empty or unset means ~/.c
     }
   });
 });
-test("T1: a non-101 answer or a wrong Sec-WebSocket-Accept fails the connection", async () => {
+test("T1: a non-101 answer or a wrong Sec-WebSocket-Accept fails the connection", needsDaemon, async () => {
   for (const upgrade of ["status-200", "bad-accept"] as const)
     await withDaemon(
       ({ socketPath }) => ({ socketPath, upgrade }),

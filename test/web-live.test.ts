@@ -23,6 +23,9 @@ import type { LiveSnapshot } from "../src/project/web/live.ts";
 import { createWebHandler } from "../src/project/web/server.ts";
 import { processStart, readRecord, saveRecord } from "../src/state.ts";
 import { parentRecord } from "./helpers.ts";
+import { needs } from "./requirements.ts";
+
+const needsPs = await needs("ps");
 
 const jsonl = (...events: object[]): string =>
   events.map((event) => JSON.stringify(event)).join("\n") + "\n";
@@ -263,7 +266,7 @@ function runningWorker(dir: string) {
   return worker;
 }
 
-test("readLiveSnapshot bounds stdout reads and ignores unsafe permissions and symlinks", (t) => {
+test("readLiveSnapshot bounds stdout reads and ignores unsafe permissions and symlinks", needsPs, (t) => {
   const dir = project(t);
   const worker = runningWorker(dir);
   const snapshot = () => readLiveSnapshot(dir, "demo", thread);
@@ -379,7 +382,7 @@ test(
 
 test(
   "live SSE pushes stdout changes before the worker ends and clears output at completion",
-  { timeout: 5000 },
+  { ...needsPs, timeout: 5000 },
   async (t) => {
     const dir = project(t);
     const worker = runningWorker(dir);

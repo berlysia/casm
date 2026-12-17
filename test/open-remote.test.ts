@@ -10,6 +10,9 @@ import { ensureState } from "../src/state.ts";
 import { startFakeTorifune } from "./fake-torifune.ts";
 import { codexBox } from "./fake-appserver.ts";
 import { cli, sandbox } from "./helpers.ts";
+import { needs } from "./requirements.ts";
+
+const needsUnix = await needs("unix-listen");
 
 // The peer's serve runs in this process: every RPC the CLI sends is pushed into the serve inbox
 // and polled once, so the whole request/response path is real except openSession.
@@ -115,7 +118,7 @@ async function fixture(t: TestContext, options: { deliver?: boolean; realOpen?: 
   return { box, requests, base: ["open", "codex", "--device", "devB"] };
 }
 
-test("open codex --device devB --cwd /remote/dir -- hi: the request carries op open, agent, unresolved cwd, prompt, depth 0", async (t) => {
+test("open codex --device devB --cwd /remote/dir -- hi: the request carries op open, agent, unresolved cwd, prompt, depth 0", needsUnix, async (t) => {
   const f = await fixture(t);
   await cli(f.box.env, [...f.base, "--cwd", "/remote/dir", "--", "hi"]);
   assert.deepEqual(
@@ -130,7 +133,7 @@ test("open codex --device devB --cwd /remote/dir -- hi: the request carries op o
   );
 });
 
-test("peer returns handle codex:id -> output handle devB/codex:id, exit 0", async (t) => {
+test("peer returns handle codex:id -> output handle devB/codex:id, exit 0", needsUnix, async (t) => {
   const f = await fixture(t);
   const result = await cli(f.box.env, [...f.base, "--cwd", f.box.root, "--", "hi"]);
   assert.equal(result.code, 0);
@@ -139,14 +142,14 @@ test("peer returns handle codex:id -> output handle devB/codex:id, exit 0", asyn
   assert.equal(output.displayName, "devB/codex:id");
 });
 
-test("no --cwd -> 2, no request is sent", async (t) => {
+test("no --cwd -> 2, no request is sent", needsUnix, async (t) => {
   const f = await fixture(t);
   const result = await cli(f.box.env, [...f.base, "--", "hi"]);
   assert.equal(result.code, 2);
   assert.equal(f.requests.length, 0);
 });
 
-test("no reply (--reply-timeout 0.05) -> 8, output has requestId", async (t) => {
+test("no reply (--reply-timeout 0.05) -> 8, output has requestId", needsUnix, async (t) => {
   const f = await fixture(t, { deliver: false });
   const result = await cli(f.box.env, [
     ...f.base,
@@ -163,14 +166,14 @@ test("no reply (--reply-timeout 0.05) -> 8, output has requestId", async (t) => 
   assert.equal(output.state, "unknown");
 });
 
-test("peer returns 5 -> exit 5 and the error text on stderr", async (t) => {
+test("peer returns 5 -> exit 5 and the error text on stderr", needsUnix, async (t) => {
   const f = await fixture(t);
   const result = await cli(f.box.env, [...f.base, "--cwd", "/remote/dir", "--", "hi"]);
   assert.equal(result.code, 5);
   assert.match(result.stderr, /cwd not in allowOpen\.cwdRoots: \/remote\/dir/);
 });
 
-test("CASM_DEPTH=1 -> 6, no request is sent", async (t) => {
+test("CASM_DEPTH=1 -> 6, no request is sent", needsUnix, async (t) => {
   const f = await fixture(t);
   const result = await cli({ ...f.box.env, CASM_DEPTH: "1" }, [
     ...f.base,
@@ -183,7 +186,7 @@ test("CASM_DEPTH=1 -> 6, no request is sent", async (t) => {
   assert.equal(f.requests.length, 0);
 });
 
-test("stdin prompt via -- -: the daemon's turn/start text has exactly one [casm] from= line, then the body", async (t) => {
+test("stdin prompt via -- -: the daemon's turn/start text has exactly one [casm] from= line, then the body", needsUnix, async (t) => {
   const f = await fixture(t, { realOpen: true });
   const x = await codexBox();
   t.after(() => x.done());

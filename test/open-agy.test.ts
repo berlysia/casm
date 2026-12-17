@@ -14,6 +14,11 @@ import {
   waitFor,
 } from "./fake-agy-stream.ts";
 import { cli } from "./helpers.ts";
+import { needs } from "./requirements.ts";
+
+const needsUnixAndList = await needs("unix-listen", "ps-list");
+const needsUnixAndPs = await needs("unix-listen", "ps");
+const needsUnix = await needs("unix-listen");
 
 const MARK = "[casm] from=local-agent（この機械の利用者の agent セッション・自己申告）\n";
 type Box = Awaited<ReturnType<typeof agyBox>>;
@@ -43,7 +48,7 @@ const gone = async (pids: number[], ms: number): Promise<void> =>
   await waitFor(() => pids.every((pid) => !alive(pid)), ms);
 
 describe("T1: open agy", { concurrency: true }, () => {
-  it("starts agy with the stream-json argv and one body line, and leaves a live host", async () => {
+  it("starts agy with the stream-json argv and one body line, and leaves a live host", needsUnixAndPs, async () => {
     const x = await agyBox();
     try {
       const body = 'a\nb {"event":"x"}';
@@ -86,7 +91,7 @@ describe("T1: open agy", { concurrency: true }, () => {
       await x.stop();
     }
   });
-  it("exits 12 and leaves nothing when no conversation id comes", async () => {
+  it("exits 12 and leaves nothing when no conversation id comes", needsUnixAndList, async () => {
     const x = await agyBox({ FAKE_AGY_NO_ID: "1", CASM_OPEN_AGY_TIMEOUT_MS: "1000" });
     try {
       const result = await cli(x.box.env, [...openArgs(x), "--", "hi"]);
@@ -98,7 +103,7 @@ describe("T1: open agy", { concurrency: true }, () => {
       await x.stop();
     }
   });
-  it("exits 12 with agy's stderr when agy dies before the id", async () => {
+  it("exits 12 with agy's stderr when agy dies before the id", needsUnix, async () => {
     const x = await agyBox({ FAKE_AGY_EXIT_EARLY: "1" });
     try {
       const result = await cli(x.box.env, [...openArgs(x), "--", "hi"]);
@@ -124,7 +129,7 @@ describe("T1: open agy", { concurrency: true }, () => {
       await x.stop();
     }
   });
-  it("keeps the log within 10 MiB and ends it with agy's last line", async () => {
+  it("keeps the log within 10 MiB and ends it with agy's last line", needsUnix, async () => {
     const x = await agyBox({ FAKE_AGY_FLOOD: String(12 * 1024 * 1024) });
     try {
       const result = await cli(x.box.env, [...openArgs(x), "--", "hi"]);
@@ -136,7 +141,7 @@ describe("T1: open agy", { concurrency: true }, () => {
       await x.stop();
     }
   });
-  it("stops agy and removes the socket on SIGTERM", async () => {
+  it("stops agy and removes the socket on SIGTERM", needsUnix, async () => {
     const x = await agyBox();
     try {
       const result = await cli(x.box.env, [...openArgs(x), "--", "hi"]);
@@ -150,7 +155,7 @@ describe("T1: open agy", { concurrency: true }, () => {
       await x.stop();
     }
   });
-  it("kills an agy that ignores SIGTERM", async () => {
+  it("kills an agy that ignores SIGTERM", needsUnix, async () => {
     const x = await agyBox({ FAKE_AGY_IGNORE_TERM: "1" });
     try {
       const result = await cli(x.box.env, [...openArgs(x), "--", "hi"]);
@@ -163,7 +168,7 @@ describe("T1: open agy", { concurrency: true }, () => {
       await x.stop();
     }
   });
-  it("survives 2 MiB of output without a newline and still times out with 12", async () => {
+  it("survives 2 MiB of output without a newline and still times out with 12", needsUnixAndList, async () => {
     const x = await agyBox({
       FAKE_AGY_NO_ID: "1",
       FAKE_AGY_NOLF: String(2 * 1024 * 1024),

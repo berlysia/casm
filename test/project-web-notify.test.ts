@@ -21,6 +21,9 @@ import type { WebConfig } from "../src/project/web/config.ts";
 import { GRACE_MS, noticeTag, notifyOnce, ntfySender, RATE_MS } from "../src/project/web/notify.ts";
 import type { Sender } from "../src/project/web/notify.ts";
 import { projectBox } from "./project-helpers.ts";
+import { needs } from "./requirements.ts";
+
+const needsTcp = await needs("tcp-listen");
 
 const config: WebConfig = {
   owner: "me@example.com",
@@ -515,7 +518,7 @@ test("a send that keeps failing is retried 3 times, logged, and the position sti
   }
 });
 
-test("ntfySender posts the body with a Click header", async () => {
+test("ntfySender posts the body with a Click header", needsTcp, async () => {
   const seen: { body: string; click: unknown }[] = [];
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];

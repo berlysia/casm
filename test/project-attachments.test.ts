@@ -298,7 +298,7 @@ const mounted = (args: string[], path: string) =>
 
 test(
   "agy starts with the shelf mounted and a later image in a turn-specific read-only mount",
-  { skip: process.platform !== "linux" },
+  { skip: process.platform !== "linux" && "Linux only" },
   async (t) => {
     const box = projectBox();
     t.after(box.cleanup);

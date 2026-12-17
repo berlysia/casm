@@ -7,6 +7,9 @@ import { start, wait } from "../src/run.ts";
 import { send } from "../src/send.ts";
 import type { SendOutput } from "../src/send.ts";
 import { cli, sandbox } from "./helpers.ts";
+import { needs } from "./requirements.ts";
+
+const needsTcp = await needs("tcp-listen");
 
 test("envelope preserves text and uses explicit sender before CASM_SELF", () => {
   assert.equal(sender(undefined, {}), "unknown");
@@ -157,7 +160,7 @@ test("whoami outputs CASM_SELF, agent clues, or exits 9", { timeout: 5000 }, asy
     box.cleanup();
   }
 });
-test("opencode live HTTP, grok live ACP and @participant send", { timeout: 5000 }, async (t) => {
+test("opencode live HTTP, grok live ACP and @participant send", { ...needsTcp, timeout: 5000 }, async (t) => {
   const box = sandbox({ CASM_SELF: "claude:caller" });
   let failHttp = false;
   let lastPath = "";

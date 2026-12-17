@@ -8,7 +8,7 @@
   },
   "type": "module",
   "scripts": {
-    "test": "node --test --test-timeout=60000 test/*.test.ts",
+    "test": "node --import ./test/setup.ts --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./test/skip-reporter.ts --test-reporter-destination=stdout --test-timeout=60000 test/*.test.ts",
     "test:web": "playwright test",
     "build:web": "node src/project/web/build.ts",
     "prepare": "node src/project/web/build.ts",

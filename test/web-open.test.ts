@@ -7,6 +7,9 @@ import { test } from "node:test";
 import type { WebConfig } from "../src/project/web/config.ts";
 import { browserOpener, listening, windowUrl } from "../src/project/web/open.ts";
 import { cli, sandbox } from "./helpers.ts";
+import { needs } from "./requirements.ts";
+
+const needsTcp = await needs("tcp-listen");
 
 const config: WebConfig = {
   owner: "me@example.com",
@@ -37,7 +40,7 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-test("web open prints the URL and says when nothing listens; web refuses a second start", async () => {
+test("web open prints the URL and says when nothing listens; web refuses a second start", needsTcp, async () => {
   const box = sandbox();
   try {
     const port = await freePort();

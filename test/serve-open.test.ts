@@ -14,6 +14,9 @@ import { ensurePrivateSubdir, ensureState } from "../src/state.ts";
 import { startFakeTorifune } from "./fake-torifune.ts";
 import { initGitRepo, sandbox } from "./helpers.ts";
 import { record } from "./open-helpers.ts";
+import { needs } from "./requirements.ts";
+
+const needsUnix = await needs("unix-listen");
 
 const basePolicy = {
   allowedDevices: ["devA", "devC"],
@@ -181,7 +184,7 @@ async function fixture(t: TestContext, overrides: Record<string, unknown> = {}) 
   };
 }
 
-test("op open without allowOpen in serve.json -> 5, openSession not called", async (t) => {
+test("op open without allowOpen in serve.json -> 5, openSession not called", needsUnix, async (t) => {
   const f = await fixture(t);
   const { allowOpen: _removed, ...withoutOpen } = f.policy;
   f.savePolicy(withoutOpen);
@@ -190,7 +193,7 @@ test("op open without allowOpen in serve.json -> 5, openSession not called", asy
   assert.equal(f.opens.length, 0);
 });
 
-test("requester in allowedDevices but not in allowOpen.devices -> 5, not called", async (t) => {
+test("requester in allowedDevices but not in allowOpen.devices -> 5, not called", needsUnix, async (t) => {
   const f = await fixture(t);
   f.savePolicy({
     ...f.policy,
@@ -201,20 +204,20 @@ test("requester in allowedDevices but not in allowOpen.devices -> 5, not called"
   assert.equal(f.opens.length, 0);
 });
 
-test("requester in allowOpen.devices but not in allowedDevices -> 0, called", async (t) => {
+test("requester in allowOpen.devices but not in allowedDevices -> 0, called", needsUnix, async (t) => {
   const f = await fixture(t);
   const response = await f.call(f.request(), "devB");
   assert.equal(response.exitCode, 0);
   assert.equal(f.opens.length, 1);
 });
 
-test("allowOpen.agents is [codex] and agent is claude -> 5", async (t) => {
+test("allowOpen.agents is [codex] and agent is claude -> 5", needsUnix, async (t) => {
   const f = await fixture(t);
   assert.equal((await f.call(f.request({ agent: "claude" }))).exitCode, 5);
   assert.equal(f.opens.length, 0);
 });
 
-test("cwd outside roots: sibling prefix / symlink escaping root / .. / missing -> 5, not called", async (t) => {
+test("cwd outside roots: sibling prefix / symlink escaping root / .. / missing -> 5, not called", needsUnix, async (t) => {
   const f = await fixture(t);
   mkdirSync(`${f.root}-escape`);
   symlinkSync(f.outside, join(f.root, "link"));
@@ -228,27 +231,27 @@ test("cwd outside roots: sibling prefix / symlink escaping root / .. / missing -
   assert.equal(f.opens.length, 0);
 });
 
-test("depth 1 / -1 / '0' -> 6", async (t) => {
+test("depth 1 / -1 / '0' -> 6", needsUnix, async (t) => {
   const f = await fixture(t);
   for (const depth of [1, -1, "0"])
     assert.equal((await f.call(f.request({ depth: depth as number }))).exitCode, 6, String(depth));
   assert.equal(f.opens.length, 0);
 });
 
-test("depth 0 open from a device outside allowOpen.devices -> 5 (refused by device, not depth)", async (t) => {
+test("depth 0 open from a device outside allowOpen.devices -> 5 (refused by device, not depth)", needsUnix, async (t) => {
   const f = await fixture(t);
   assert.equal((await f.call(f.request({ depth: 0 }), "devEvil")).exitCode, 5);
   assert.equal(f.opens.length, 0);
 });
 
-test("open without cwd -> 2", async (t) => {
+test("open without cwd -> 2", needsUnix, async (t) => {
   const f = await fixture(t);
   const { cwd: _dropped, ...req } = f.request();
   assert.equal((await f.call(req as ServeRequest)).exitCode, 2);
   assert.equal(f.opens.length, 0);
 });
 
-test("allowed open with from claude:abc -> origin {serve, devB}, from, resolved cwd; req.device is ignored", async (t) => {
+test("allowed open with from claude:abc -> origin {serve, devB}, from, resolved cwd; req.device is ignored", needsUnix, async (t) => {
   const f = await fixture(t);
   const req = f.request({ ...({ device: "devEvil" } as object) });
   assert.equal((await f.call(req)).exitCode, 0);
@@ -257,7 +260,7 @@ test("allowed open with from claude:abc -> origin {serve, devB}, from, resolved 
   assert.equal(f.opens[0]?.cwd, realpathSync(f.root));
 });
 
-test("maxPerDay 1 with two opens (different requestIds) -> first 0, second 5", async (t) => {
+test("maxPerDay 1 with two opens (different requestIds) -> first 0, second 5", needsUnix, async (t) => {
   const f = await fixture(t);
   f.savePolicy({ ...f.policy, maxPerDay: 1 });
   assert.equal((await f.call(f.request())).exitCode, 0);
@@ -265,7 +268,7 @@ test("maxPerDay 1 with two opens (different requestIds) -> first 0, second 5", a
   assert.equal(f.opens.length, 1);
 });
 
-test("maxPerDay 1 after a spawn already counted today -> op open is 5, openSession not called", async (t) => {
+test("maxPerDay 1 after a spawn already counted today -> op open is 5, openSession not called", needsUnix, async (t) => {
   const f = await fixture(t);
   initGitRepo(f.root, f.box.env);
   f.savePolicy({
@@ -282,7 +285,7 @@ test("maxPerDay 1 after a spawn already counted today -> op open is 5, openSessi
   assert.equal(f.opens.length, 0);
 });
 
-test("maxConcurrent 1 with activeSpawns 1 -> op open is 0 and openSession is called", async (t) => {
+test("maxConcurrent 1 with activeSpawns 1 -> op open is 0 and openSession is called", needsUnix, async (t) => {
   const f = await fixture(t);
   f.savePolicy({ ...f.policy, maxConcurrent: 1 });
   const req = f.request();
@@ -296,7 +299,7 @@ test("maxConcurrent 1 with activeSpawns 1 -> op open is 0 and openSession is cal
   assert.equal(f.opens.length, 1);
 });
 
-test("allowOpen: null in serve.json -> loadServePolicy gives null and op open is 5", async (t) => {
+test("allowOpen: null in serve.json -> loadServePolicy gives null and op open is 5", needsUnix, async (t) => {
   const f = await fixture(t);
   f.savePolicy({ ...f.policy, allowOpen: null });
   assert.equal(loadServePolicy(f.box.dir)!.allowOpen, null);
@@ -304,7 +307,7 @@ test("allowOpen: null in serve.json -> loadServePolicy gives null and op open is
   assert.equal(f.opens.length, 0);
 });
 
-test("same requestId handled twice at once with a 300 ms openSession -> one call, results 0 and 8", async (t) => {
+test("same requestId handled twice at once with a 300 ms openSession -> one call, results 0 and 8", needsUnix, async (t) => {
   const f = await fixture(t);
   const req = f.request({ requestId: "simultaneous" });
   const slow = async (options: OpenOptions): Promise<OpenResult> => {
@@ -333,7 +336,7 @@ test("same requestId handled twice at once with a 300 ms openSession -> one call
   );
 });
 
-test("a state:running mark in the store, then the same requestId send -> 8, send not called, mark stays", async (t) => {
+test("a state:running mark in the store, then the same requestId send -> 8, send not called, mark stays", needsUnix, async (t) => {
   const f = await fixture(t);
   f.seedOpen();
   const req = f.request({
@@ -348,19 +351,19 @@ test("a state:running mark in the store, then the same requestId send -> 8, send
   assert.match(readFileSync(path, "utf8"), /"state":"running"/);
 });
 
-test("allowedOps containing open -> loadServePolicy throws 3", async (t) => {
+test("allowedOps containing open -> loadServePolicy throws 3", needsUnix, async (t) => {
   const f = await fixture(t);
   f.savePolicy({ ...f.policy, allowedOps: ["open"] });
   assert.throws(() => loadServePolicy(f.box.dir), { exitCode: 3 });
 });
 
-test("allowOpen.agents containing opencode -> 3", async (t) => {
+test("allowOpen.agents containing opencode -> 3", needsUnix, async (t) => {
   const f = await fixture(t);
   f.savePolicy({ ...f.policy, allowOpen: { ...f.policy.allowOpen, agents: ["opencode"] } });
   assert.throws(() => loadServePolicy(f.box.dir), { exitCode: 3 });
 });
 
-test("serve.json with allowOpen keeps the existing keys readable", async (t) => {
+test("serve.json with allowOpen keeps the existing keys readable", needsUnix, async (t) => {
   const f = await fixture(t);
   const withOpen = loadServePolicy(f.box.dir);
   const { allowOpen: _removed, ...withoutOpen } = f.policy;
@@ -378,7 +381,7 @@ test("serve.json with allowOpen keeps the existing keys readable", async (t) => 
     assert.deepEqual(withOpen?.[key], before?.[key], key);
 });
 
-test("status on an open record -> kind open", async (t) => {
+test("status on an open record -> kind open", needsUnix, async (t) => {
   const f = await fixture(t);
   f.seedOpen();
   const response = await f.call(f.request({ op: "status", targetHandle: "codex:saved" }));
@@ -386,7 +389,7 @@ test("status on an open record -> kind open", async (t) => {
   assert.equal((response.result as { kind: string }).kind, "open");
 });
 
-test("wait on an open record -> 2", async (t) => {
+test("wait on an open record -> 2", needsUnix, async (t) => {
   const f = await fixture(t);
   f.seedOpen();
   assert.equal(
@@ -395,7 +398,7 @@ test("wait on an open record -> 2", async (t) => {
   );
 });
 
-test("list -> worker items followed by open items without a null handle", async (t) => {
+test("list -> worker items followed by open items without a null handle", needsUnix, async (t) => {
   const f = await fixture(t);
   initGitRepo(f.root, f.box.env);
   const worker = await start(
@@ -422,7 +425,7 @@ test("list -> worker items followed by open items without a null handle", async 
   assert.deepEqual(handles.slice(1), ["codex:saved"]);
 });
 
-test("send to an open record from a device only in allowedDevices -> 5, send not called", async (t) => {
+test("send to an open record from a device only in allowedDevices -> 5, send not called", needsUnix, async (t) => {
   const f = await fixture(t);
   f.seedOpen();
   const req = f.request({ op: "send", targetHandle: "codex:saved", message: "hello" });
@@ -430,7 +433,7 @@ test("send to an open record from a device only in allowedDevices -> 5, send not
   assert.equal(f.sends.length, 0);
 });
 
-test("send to an open record from a device in both lists -> send gets origin {serve, device}", async (t) => {
+test("send to an open record from a device in both lists -> send gets origin {serve, device}", needsUnix, async (t) => {
   const f = await fixture(t);
   f.seedOpen();
   const req = f.request({ op: "send", targetHandle: "codex:saved", message: "hello" });
@@ -439,7 +442,7 @@ test("send to an open record from a device in both lists -> send gets origin {se
   assert.deepEqual((f.sends[0] as { origin: unknown }).origin, { kind: "serve", device: "devC" });
 });
 
-test("allowOpen.devices-only devB: status and send on its open handle -> 0, list -> open items only, worker status -> 5", async (t) => {
+test("allowOpen.devices-only devB: status and send on its open handle -> 0, list -> open items only, worker status -> 5", needsUnix, async (t) => {
   const f = await fixture(t);
   initGitRepo(f.root, f.box.env);
   const worker = await start(
@@ -469,7 +472,7 @@ test("allowOpen.devices-only devB: status and send on its open handle -> 0, list
   );
 });
 
-test("allowedDevices-only device: list shows workers only, status on an open handle -> 5", async (t) => {
+test("allowedDevices-only device: list shows workers only, status on an open handle -> 5", needsUnix, async (t) => {
   const f = await fixture(t);
   initGitRepo(f.root, f.box.env);
   const worker = await start(
@@ -489,7 +492,7 @@ test("allowedDevices-only device: list shows workers only, status on an open han
   );
 });
 
-test("unlisted devEvil resends devB's r1 after its stored response -> 5, no handle or cwd leaked", async (t) => {
+test("unlisted devEvil resends devB's r1 after its stored response -> 5, no handle or cwd leaked", needsUnix, async (t) => {
   const f = await fixture(t);
   const req = f.request({ requestId: "r1" });
   assert.equal((await f.call(req, "devB")).exitCode, 0);
@@ -499,7 +502,7 @@ test("unlisted devEvil resends devB's r1 after its stored response -> 5, no hand
   assert.equal(JSON.stringify(evil).includes(f.root), false);
 });
 
-test("devC sends with r1 first, then devB opens with r1 -> devB runs (stores are per device)", async (t) => {
+test("devC sends with r1 first, then devB opens with r1 -> devB runs (stores are per device)", needsUnix, async (t) => {
   const f = await fixture(t);
   f.seedOpen();
   assert.equal(
@@ -515,7 +518,7 @@ test("devC sends with r1 first, then devB opens with r1 -> devB runs (stores are
   assert.equal(f.opens.length, 1);
 });
 
-test("same requestId reused for an open with another cwd -> 2, openSession not called again", async (t) => {
+test("same requestId reused for an open with another cwd -> 2, openSession not called again", needsUnix, async (t) => {
   const f = await fixture(t);
   const other = join(f.root, "sub");
   mkdirSync(other);
@@ -526,7 +529,7 @@ test("same requestId reused for an open with another cwd -> 2, openSession not c
   assert.equal(f.opens.length, 1);
 });
 
-test("empty / truncated store file then the same requestId send -> 8 with recovery, no throw, send not called, acked", async (t) => {
+test("empty / truncated store file then the same requestId send -> 8 with recovery, no throw, send not called, acked", needsUnix, async (t) => {
   const f = await fixture(t);
   f.seedOpen();
   ensurePrivateSubdir(f.box.dir, "serve-requests");
@@ -546,7 +549,7 @@ test("empty / truncated store file then the same requestId send -> 8 with recove
   }
 });
 
-test("a running mark for one requestId, then the same send with a new requestId -> 0, send called once", async (t) => {
+test("a running mark for one requestId, then the same send with a new requestId -> 0, send called once", needsUnix, async (t) => {
   const f = await fixture(t);
   f.seedOpen();
   const stuck = f.request({
@@ -562,7 +565,7 @@ test("a running mark for one requestId, then the same send with a new requestId 
   assert.equal(f.sends.length, 1);
 });
 
-test("no serve.json but a stored response for the requestId -> 3, stored response not returned", async (t) => {
+test("no serve.json but a stored response for the requestId -> 3, stored response not returned", needsUnix, async (t) => {
   const f = await fixture(t);
   const req = f.request({ requestId: "r1" });
   assert.equal((await f.call(req)).exitCode, 0);
@@ -572,7 +575,7 @@ test("no serve.json but a stored response for the requestId -> 3, stored respons
   assert.equal(response.result, undefined);
 });
 
-test("real openSession through a fake codex daemon: first line marks devB/claude:abc, record origin is stored", async (t) => {
+test("real openSession through a fake codex daemon: first line marks devB/claude:abc, record origin is stored", needsUnix, async (t) => {
   const { codexBox, THREAD_ID } = await import("./fake-appserver.ts");
   const { lookupOpen } = await import("../src/open.ts");
   const x = await codexBox();

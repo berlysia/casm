@@ -19,6 +19,9 @@ import { writeConfined } from "../src/proc.ts";
 import { agySandboxPlan, bwrapArgs, sandboxed } from "../src/sandbox.ts";
 import { ensureState, listRecords, saveRecord } from "../src/state.ts";
 import { parentRecord, sandbox } from "./helpers.ts";
+import { inSandbox, needs } from "./requirements.ts";
+
+const needsPty = await needs("pty");
 
 test("darwin agy keeps the gate closed and isolates HOME, temp, OAuth and quipu on resume", (t) => {
   assert.equal(writeConfined(agy, "darwin"), false);
@@ -235,7 +238,7 @@ test("worker wraps initial and resumed agy writes and keeps hidden targets behin
   }
 });
 
-test("PTY probe reads zsh output and mktemp uses private temp storage", (t) => {
+test("PTY probe reads zsh output and mktemp uses private temp storage", needsPty, (t) => {
   if (process.platform !== "darwin") return t.skip("macOS only");
   const box = sandbox({}, false, { ps: "optional" });
   t.after(box.cleanup);
@@ -289,8 +292,12 @@ test("Seatbelt protects the OAuth link and descriptors and allows zsh process su
     link,
   ]);
   const result = spawnSync(launch.command, launch.args, { cwd, env, encoding: "utf8" });
-  if (result.status === 71 && result.stderr.includes("sandbox_apply: Operation not permitted"))
-    return t.skip("the outer sandbox prevents applying a second Seatbelt profile");
+  if (
+    inSandbox(process.env) &&
+    result.status === 71 &&
+    result.stderr.includes("sandbox_apply: Operation not permitted")
+  )
+    return t.skip("needs seatbelt");
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readlinkSync(link), token);
   assert.equal(prepareDarwinAgy(hostEnv, dir, "one", cwd).env.HOME, env.HOME);

@@ -11,10 +11,13 @@ import type { ServeRequest } from "../src/serve.ts";
 import { startFakeTorifune } from "./fake-torifune.ts";
 import { ensureState } from "../src/state.ts";
 import { cli, initGitRepo, sandbox } from "./helpers.ts";
+import { needs } from "./requirements.ts";
+
+const needsUnix = await needs("unix-listen");
 
 test(
   "peers lists tf: handles and remote casm handles from live serve, ignoring stale serve",
-  { timeout: 8000 },
+  { ...needsUnix, timeout: 8000 },
   async (t) => {
     const box = sandbox();
     t.after(() => box.cleanup());
@@ -187,7 +190,7 @@ test(
 
 test(
   "remoteRpc returns timedOut on missing reply without retry, and --request-id retry is idempotent",
-  { timeout: 8000 },
+  { ...needsUnix, timeout: 8000 },
   async (t) => {
     const box = sandbox({ CASM_REMOTE_POLL_MS: "10" });
     t.after(() => box.cleanup());

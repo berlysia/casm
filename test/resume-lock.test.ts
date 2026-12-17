@@ -21,6 +21,10 @@ import {
 import { sleep } from "../src/proc.ts";
 import { startFakeTorifune } from "./fake-torifune.ts";
 import { sandbox, until } from "./helpers.ts";
+import { needs } from "./requirements.ts";
+
+const needsPs = await needs("ps");
+const needsUnixAndPs = await needs("unix-listen", "ps");
 
 type Box = ReturnType<typeof sandbox>;
 
@@ -101,7 +105,7 @@ function markRunning(t: TestContext, box: Box, first: SessionRecord, pid: number
   });
 }
 
-test("done record, owner exits after 200 ms: resume waits, then succeeds and the CLI starts only after the owner exited", async (t) => {
+test("done record, owner exits after 200 ms: resume waits, then succeeds and the CLI starts only after the owner exited", needsPs, async (t) => {
   const { box, alias } = await finished();
   const launched = box.logs().length;
   const owner = holdLock(t, box, alias, 0.2);
@@ -125,7 +129,7 @@ test("done record, owner exits after 200 ms: resume waits, then succeeds and the
   assert.equal(box.logs().length, launched + 1);
 });
 
-test("done record, owner never exits, CASM_LOCK_SETTLE_MS=100: Session locked (4) after about 100 ms", async (t) => {
+test("done record, owner never exits, CASM_LOCK_SETTLE_MS=100: Session locked (4) after about 100 ms", needsPs, async (t) => {
   const { box, alias } = await finished();
   const launched = box.logs().length;
   holdLock(t, box, alias, 30);
@@ -144,7 +148,7 @@ test("done record, owner never exits, CASM_LOCK_SETTLE_MS=100: Session locked (4
   assert.equal(box.logs().length, launched);
 });
 
-test("running record with a live owner: Session is running (4) without waiting", async (t) => {
+test("running record with a live owner: Session is running (4) without waiting", needsPs, async (t) => {
   const { box, first, alias } = await finished();
   const launched = box.logs().length;
   const owner = holdLock(t, box, alias, 30);
@@ -158,7 +162,7 @@ test("running record with a live owner: Session is running (4) without waiting",
   assert.equal(box.logs().length, launched);
 });
 
-test("a held lock whose record turns running during the wait: Session is running (4) before the settle limit", async (t) => {
+test("a held lock whose record turns running during the wait: Session is running (4) before the settle limit", needsPs, async (t) => {
   const { box, first, alias } = await finished();
   const owner = holdLock(t, box, alias, 30);
   const began = performance.now();
@@ -192,7 +196,7 @@ test("CASM_LOCK_SETTLE_MS of -1, 1.5, abc and 10001: Invalid CASM_LOCK_SETTLE_MS
   assert.equal(box.logs().length, launched);
 });
 
-test("CASM_LOCK_SETTLE_MS=0: a held lock fails at once", async (t) => {
+test("CASM_LOCK_SETTLE_MS=0: a held lock fails at once", needsPs, async (t) => {
   const { box, alias } = await finished();
   holdLock(t, box, alias, 30);
   const began = performance.now();
@@ -202,7 +206,7 @@ test("CASM_LOCK_SETTLE_MS=0: a held lock fails at once", async (t) => {
   assert.ok(performance.now() - began < 300);
 });
 
-test("notAfter 100 ms ahead, owner never exits: Session locked (4) after about 100 ms, no CLI start", async (t) => {
+test("notAfter 100 ms ahead, owner never exits: Session locked (4) after about 100 ms, no CLI start", needsPs, async (t) => {
   const { box, alias } = await finished();
   const launched = box.logs().length;
   holdLock(t, box, alias, 30);
@@ -228,7 +232,7 @@ test("notAfter 100 ms ahead, owner never exits: Session locked (4) after about 1
   assert.equal(box.logs().length, launched);
 });
 
-test("owner exits after 50 ms, notAfter 30 ms ahead: 4 or 5, no CLI start", async (t) => {
+test("owner exits after 50 ms, notAfter 30 ms ahead: 4 or 5, no CLI start", needsPs, async (t) => {
   const { box, alias } = await finished();
   const launched = box.logs().length;
   const owner = holdLock(t, box, alias, 0.05);
@@ -253,7 +257,7 @@ test("a lock acquired after notAfter is released and exits 5 (Request deadline e
   assert.equal(existsSync(join(box.dir, `lock-${handleKey(alias)}`)), false);
 });
 
-test("serve op resume with a deadline 100 ms ahead and a held lock: 4 or 5, no CLI start", async (t) => {
+test("serve op resume with a deadline 100 ms ahead and a held lock: 4 or 5, no CLI start", needsUnixAndPs, async (t) => {
   const { box, alias } = await finished();
   const launched = box.logs().length;
   holdLock(t, box, alias, 30);
@@ -320,7 +324,7 @@ test("serve op resume with a deadline 100 ms ahead and a held lock: 4 or 5, no C
   assert.equal(box.logs().length, launched);
 });
 
-test("acquireLock failures carry lock: held for a live owner, initializing for an empty lock file", async (t) => {
+test("acquireLock failures carry lock: held for a live owner, initializing for an empty lock file", needsPs, async (t) => {
   const box = sandbox();
   t.after(() => box.cleanup());
   const owner = holdLock(t, box, "codex:held", 30);
