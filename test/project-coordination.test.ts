@@ -17,7 +17,18 @@ async function waiting(box: ReturnType<typeof projectBox>, waitFor: string) {
   say(box.dir, "demo", "開始", {}, human, false);
   assert.equal(await cycle(), 1);
   box.setResult(
-    "@casm " + JSON.stringify({ kind: "state", state: "blocked", waitFor, reason: "検査設定待ち" }),
+    "@casm " +
+      JSON.stringify({
+        kind: "state",
+        state: "blocked",
+        waitFor,
+        reason: "検査設定待ち",
+        ...(waitFor === "human" && {
+          task: "撮影を有効にしてください",
+          steps: "プロジェクトの検査設定",
+          result: "撮影を有効にしたか知らせてください",
+        }),
+      }),
   );
   const { thread } = await newThread(box.dir, box.env, {
     project: "demo",
