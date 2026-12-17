@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { processSubstitution, ptyProbe, withPeerPty } from "../docs/agy-pty.ts";
 import { agy } from "../src/adapters/agy.ts";
-import { prepareDarwinAgy } from "../src/agy-darwin.ts";
+import { checkDarwinAgy, prepareDarwinAgy } from "../src/agy-darwin.ts";
 import { writeConfined } from "../src/proc.ts";
 import { agySandboxPlan, bwrapArgs, sandboxed } from "../src/sandbox.ts";
 import { ensureState, listRecords, saveRecord } from "../src/state.ts";
@@ -213,8 +213,19 @@ test("worker wraps initial and resumed agy writes and keeps hidden targets behin
         import { syncBuiltinESMExports } from "node:module";
         import { worker } from "./src/proc.ts";
         Object.defineProperty(process, "platform", {value: "darwin"});
+        const sync = childProcess.spawnSync;
+        let checks = 0;
+        let detectedMissingSeatbelt = false;
+        childProcess.spawnSync = (command, args, options) => {
+          if (command === "/usr/bin/sandbox-exec") {
+            checks++;
+            detectedMissingSeatbelt = sync(args[2], args.slice(3), options).status === 2;
+            return {status: 0, stdout: "confined\\n"};
+          }
+          return sync(command, args, options);
+        };
         childProcess.spawn = (command, args, options) => {
-          console.log(JSON.stringify({command, args, home: options.env.HOME}));
+          console.log(JSON.stringify({checks, detectedMissingSeatbelt, command, args, home: options.env.HOME}));
           process.exit(0);
         };
         syncBuiltinESMExports();
@@ -226,7 +237,9 @@ test("worker wraps initial and resumed agy writes and keeps hidden targets behin
       { env: box.env, encoding: "utf8", timeout: 10000 },
     );
     assert.equal(result.status, 0, result.stderr);
-    const { command, args, home } = JSON.parse(result.stdout);
+    const { checks, detectedMissingSeatbelt, command, args, home } = JSON.parse(result.stdout);
+    assert.equal(checks, 1);
+    assert.equal(detectedMissingSeatbelt, true);
     assert.equal(command, "/usr/bin/sandbox-exec");
     assert.equal(home, join(dir, "agy-state", id));
     assert.equal(args[0], "-p");
@@ -285,6 +298,16 @@ test("Seatbelt protects the OAuth link and descriptors and allows zsh process su
   const dir = ensureState(box.dir);
   const cwd = join(dir, "worktrees", "one");
   mkdirSync(cwd, { recursive: true });
+  const bin = join(home, ".local", "bin");
+  const active = join(home, ".local", "share", "quipu-active");
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(active, { recursive: true });
+  writeFileSync(
+    join(bin, "quipu"),
+    '#!/bin/sh\nexec node "$HOME/.local/share/quipu-active/cli.js" "$@"\n',
+    { mode: 0o700 },
+  );
+  writeFileSync(join(active, "cli.js"), 'console.log(process.argv[2])');
   const hostEnv = { ...box.env, HOME: home };
   const { env, plan } = prepareDarwinAgy(hostEnv, dir, "one", cwd);
   const link = plan.agyOAuth!.tokenLink;
@@ -320,6 +343,12 @@ test("Seatbelt protects the OAuth link and descriptors and allows zsh process su
   )
     return t.skip("needs seatbelt");
   assert.equal(result.status, 0, result.stderr);
+  assert.equal(checkDarwinAgy(plan, cwd), true);
+  assert.equal(checkDarwinAgy({ ...plan, exposedWritable: [env.HOME!] }, cwd), false);
+  const cli = sandboxed(plan, "quipu", ["lint"]);
+  const lint = spawnSync(cli.command, cli.args, { cwd, env, encoding: "utf8" });
+  assert.equal(lint.status, 0, lint.stderr);
+  assert.equal(lint.stdout.trim(), "lint");
   assert.equal(readFileSync(join(cwd, "inside"), "utf8"), "ok");
   assert.equal(readFileSync(outside, "utf8"), "unchanged");
   const fallback = prepareDarwinAgy(hostEnv, dir, "one", cwd, false);

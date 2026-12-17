@@ -6,7 +6,6 @@ import { ingestTurn } from "./project/ingest.ts";
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 import { getAdapter } from "./adapters/index.ts";
-import { darwinAgyCanWrite } from "./agy-darwin.ts";
 import { OPENCODE_MODEL_PREFIX } from "./adapters/opencode.ts";
 import { effectiveAccess, inheritedTaint, noBoard, readDigest, resolveBoard } from "./board.ts";
 import type { BoardAccess, BoardState } from "./board.ts";
@@ -338,7 +337,7 @@ export async function start(
     process.platform === "darwin" &&
     options.agent === "agy" &&
     requestedMode !== "read-only" &&
-    (requestedMode !== "worktree" || !darwinAgyCanWrite(env));
+    requestedMode !== "worktree";
   const mode = agyReadOnlyFallback ? "read-only" : requestedMode;
   const requested = resolve(options.cwd ?? process.cwd());
   if (mode === "in-place") verifyWrite(adapter, requested, env);
@@ -497,7 +496,7 @@ export async function resume(
       record.write &&
       record.agent === "agy" &&
       process.platform === "darwin" &&
-      (record.mode !== "worktree" || record.worktree?.path !== record.cwd || !darwinAgyCanWrite(env))
+      (record.mode !== "worktree" || record.worktree?.path !== record.cwd)
     ) {
       record.mode = "read-only";
       record.write = false;

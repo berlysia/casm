@@ -18,23 +18,31 @@ import { cli, initGitRepo, sandbox, until } from "./helpers.ts";
 import { projectBox, settle } from "./project-helpers.ts";
 import { inSandbox } from "./requirements.ts";
 
-function writeEnv(box: ReturnType<typeof sandbox>): NodeJS.ProcessEnv {
+function writeEnv(box: ReturnType<typeof sandbox>, failCheck = false): NodeJS.ProcessEnv {
   if (process.platform !== "darwin") return box.env;
   const auth = join(box.root, ".gemini", "antigravity-cli");
   mkdirSync(auth, { recursive: true });
   writeFileSync(join(auth, "antigravity-oauth-token-unified"), "fake");
   // The fake CLI's log must also stay in the worktree.
   const env: NodeJS.ProcessEnv = { ...box.env, FAKE_LOG: "worker.log" };
-  if (inSandbox(process.env)) {
+  if (inSandbox(process.env) || failCheck) {
     // Seatbelt cannot be nested. Stand in only for the wrapper of this box's fake agy.
     const mock = join(box.root, "fake-seatbelt.mjs");
     writeFileSync(
       mock,
       `import cp from "node:child_process";
        import { syncBuiltinESMExports } from "node:module";
+       const sync = cp.spawnSync;
+       cp.spawnSync = (command, args, options) => {
+         if (command === "/usr/bin/sandbox-exec" && args[2] === process.execPath) {
+           if (${failCheck}) return {status: 2, stdout: ""};
+           return {status: 0, stdout: "confined\\n"};
+         }
+         return sync(command, args, options);
+       };
        const spawn = cp.spawn;
        cp.spawn = (command, args, options) => {
-         if (command === "/usr/bin/sandbox-exec" && args[0] === "-p" && args[2] === "agy") {
+         if (${inSandbox(process.env)} && command === "/usr/bin/sandbox-exec" && args[0] === "-p" && args[2] === "agy") {
            return spawn(${JSON.stringify(join(box.root, "bin", "agy"))}, args.slice(3), options);
          }
          return spawn(command, args, options);
@@ -307,12 +315,7 @@ test(
           logs.push(JSON.parse(readFileSync(join(wrOut.cwd, "worker.log"), "utf8")));
         }
         assert.equal(logs.length, 2);
-        const versions = box.versionLogs();
-        assert.equal(versions.length, process.platform === "darwin" ? 1 : 0);
-        for (const entry of versions) {
-          assert.equal(entry.secret, undefined);
-          assert.deepEqual(entry.antigravityKeys, []);
-        }
+        assert.deepEqual(box.versionLogs(), []);
       } else {
         assert.equal(wrRun.code, 5, wrRun.stderr);
         assert.match(wrRun.stderr, /--read-only/);
@@ -521,7 +524,7 @@ test(
 );
 
 test(
-  "agy newer than the checked release is read-only on macOS and still writes on Linux",
+  "agy newer than the checked release can write on macOS and Linux",
   { timeout: 10000 },
   async () => {
     const box = sandbox({ ...GIT_IDENTITY, FAKE_VERSION: "1.5.99", FAKE_NATIVE_ID: "agy-v1" });
@@ -536,9 +539,9 @@ test(
       if (process.platform === "darwin") {
         assert.equal(newer.code, 0, newer.stderr);
         const output = JSON.parse(newer.stdout);
-        assert.equal(output.mode, "read-only");
-        assert.equal(output.worktree, null);
-        assert.match(output.reason, /読み取り専用/);
+        assert.equal(output.mode, "worktree");
+        assert.ok(output.worktree);
+        assert.deepEqual(box.versionLogs(), []);
       } else if (process.platform === "linux")
         assert.equal(newer.code, 0, newer.stderr);
       else assert.equal(newer.code, 5);
@@ -551,7 +554,7 @@ test(
   },
 );
 
-for (const scenario of ["in-place", "older", "version-error", "resume-upgrade"] as const) {
+for (const scenario of ["in-place", "failed-check", "resume-failed-check"] as const) {
   test(`macOS agy falls back to read-only on ${scenario}`, async (t) => {
     if (process.platform !== "darwin") return t.skip("macOS only");
     const box = sandbox({ ...GIT_IDENTITY, FAKE_VERSION: "1.5.32", FAKE_AGY_RESPONSE: "ok" });
@@ -559,13 +562,10 @@ for (const scenario of ["in-place", "older", "version-error", "resume-upgrade"] 
     const repo = join(box.root, "repo");
     mkdirSync(repo);
     initGitRepo(repo, box.env);
-    const env = writeEnv(box);
+    const env = writeEnv(box, scenario === "failed-check");
     const casmId = "11111111-2222-3333-4444-555555555555";
     const log = join(box.dir, "agy-state", casmId, "calls");
     env.FAKE_LOG = log;
-    if (scenario === "older") env.FAKE_VERSION = "1.5.31";
-    // Force the version command alone to exit nonzero before it can report a version.
-    if (scenario === "version-error") env.FAKE_VERSION_LOG = join(box.root, "missing", "log");
     let record = await start(
       {
         agent: "agy",
@@ -577,14 +577,14 @@ for (const scenario of ["in-place", "older", "version-error", "resume-upgrade"] 
       env,
       ensureState(box.dir),
     );
-    if (scenario === "resume-upgrade") {
+    if (scenario === "resume-failed-check") {
       assert.equal(record.mode, "worktree");
       assert.equal(record.status, "done", record.reason ?? "");
       writeFileSync(join(record.cwd, "pending"), "do not commit");
-      env.FAKE_VERSION = "1.5.33";
-      record = await resume(record.aliases[0]!, "continue", 30, env, box.dir);
+      const next = { ...writeEnv(box, true), FAKE_LOG: log };
+      record = await resume(record.aliases[0]!, "continue", 30, next, box.dir);
       assert.equal(record.worktree?.commits, 0);
-    } else {
+    } else if (scenario === "in-place") {
       assert.equal(record.worktree, null);
       assert.equal(record.cwd, repo);
     }
