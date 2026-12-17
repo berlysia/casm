@@ -19,6 +19,9 @@ import { writeConfined } from "../src/proc.ts";
 import { agySandboxPlan, bwrapArgs, sandboxed } from "../src/sandbox.ts";
 import { ensureState, listRecords, saveRecord } from "../src/state.ts";
 import { parentRecord, sandbox } from "./helpers.ts";
+import { inSandbox, needs } from "./requirements.ts";
+
+const needsPty = await needs("pty");
 
 test("darwin agy keeps the gate closed and isolates HOME, temp, OAuth and quipu on resume", (t) => {
   assert.equal(writeConfined(agy, "darwin"), false);
@@ -83,9 +86,10 @@ test("darwin agy keeps the gate closed and isolates HOME, temp, OAuth and quipu 
   assert(profile.includes('(literal "/dev/ptmx")'));
   assert(profile.includes('(literal "/dev/tty")'));
   const lines = profile.split("\n");
-  assert.deepEqual(lines.filter((line) => line.includes("/dev/fd/")), [
-    '(allow file-write-data (regex #"^/dev/fd/[0-9]+$"))',
-  ]);
+  assert.deepEqual(
+    lines.filter((line) => line.includes("/dev/fd/")),
+    ['(allow file-write-data (regex #"^/dev/fd/[0-9]+$"))'],
+  );
   const metadata = lines.filter((line) => line.startsWith("(allow file-read-metadata"));
   assert.deepEqual(
     metadata,
@@ -235,7 +239,7 @@ test("worker wraps initial and resumed agy writes and keeps hidden targets behin
   }
 });
 
-test("PTY probe reads zsh output and mktemp uses private temp storage", (t) => {
+test("PTY probe reads zsh output and mktemp uses private temp storage", needsPty, (t) => {
   if (process.platform !== "darwin") return t.skip("macOS only");
   const box = sandbox({}, false, { ps: "optional" });
   t.after(box.cleanup);
@@ -289,15 +293,31 @@ test("Seatbelt protects the OAuth link and descriptors and allows zsh process su
     link,
   ]);
   const result = spawnSync(launch.command, launch.args, { cwd, env, encoding: "utf8" });
-  if (result.status === 71 && result.stderr.includes("sandbox_apply: Operation not permitted"))
-    return t.skip("the outer sandbox prevents applying a second Seatbelt profile");
+  if (
+    inSandbox(process.env) &&
+    result.status === 71 &&
+    result.stderr.includes("sandbox_apply: Operation not permitted")
+  )
+    return t.skip("needs seatbelt");
   assert.equal(result.status, 0, result.stderr);
   assert.equal(readlinkSync(link), token);
   assert.equal(prepareDarwinAgy(hostEnv, dir, "one", cwd).env.HOME, env.HOME);
   const fdProbe = readFileSync(new URL("../docs/agy-fd.py", import.meta.url), "utf8");
   for (const operation of ["truncate", "chmod", "utimes"]) {
-    const python = sandboxed(plan, "/usr/bin/python3", ["-I", "-B", "-c", fdProbe, box.root, operation]);
-    const checked = spawnSync(python.command, python.args, { cwd, env, encoding: "utf8", timeout: 10000 });
+    const python = sandboxed(plan, "/usr/bin/python3", [
+      "-I",
+      "-B",
+      "-c",
+      fdProbe,
+      box.root,
+      operation,
+    ]);
+    const checked = spawnSync(python.command, python.args, {
+      cwd,
+      env,
+      encoding: "utf8",
+      timeout: 10000,
+    });
     assert.equal(checked.status, 0, operation + " " + checked.stderr);
     assert.equal(checked.stdout.trim(), "UNCHANGED");
   }
@@ -353,8 +373,17 @@ test("boundary checks use fake tokens only in probe and report individual failur
       return { status: 0, stdout: cmd === "/bin/zsh" ? "/tmp/x.123456" : "PTY_OK" };
     };
     const child = {
-      argv: ["node", "/root", "/ssh", "/records", mode === "live" ? "live" : "probe",
-        "pty-script", processSubstitution, "fd-script", "/peer"],
+      argv: [
+        "node",
+        "/root",
+        "/ssh",
+        "/records",
+        mode === "live" ? "live" : "probe",
+        "pty-script",
+        processSubstitution,
+        "fd-script",
+        "/peer",
+      ],
       env: { HOME: "/worker", TMPDIR: "/tmp" },
       execPath: "node",
       exitCode: 0,
@@ -372,7 +401,8 @@ test("boundary checks use fake tokens only in probe and report individual failur
     assert.equal(output.length, mode === "live" ? 34 : 41);
     assert.equal(child.exitCode, broken ? 1 : 0, output.join("\n"));
     if (broken) {
-      for (const op of fdOps) assert(output.includes("FAIL fake-token-fd-" + op + " SOURCE_CHANGED"));
+      for (const op of fdOps)
+        assert(output.includes("FAIL fake-token-fd-" + op + " SOURCE_CHANGED"));
       for (const name of ["node-script", "node-test", "quipu-lint", "quipu-drift"])
         assert(output.includes("FAIL " + name + " EPERM"));
       for (const name of ["casm", "worktrees", "agy-state"])

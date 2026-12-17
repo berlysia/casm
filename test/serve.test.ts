@@ -8,6 +8,9 @@ import { loadServePolicy, pollServeOnce } from "../src/serve.ts";
 import type { ServeRequest, ServeResponse } from "../src/serve.ts";
 import { startFakeTorifune } from "./fake-torifune.ts";
 import { initGitRepo, sandbox } from "./helpers.ts";
+import { needs } from "./requirements.ts";
+
+const needsUnix = await needs("unix-listen");
 
 function makeReq(overrides: Partial<ServeRequest> = {}): ServeRequest {
   return {
@@ -58,7 +61,7 @@ async function sendToServe(
 
 test(
   "serve denies all without serve.json, rejects unsafe serve.json, enforces policy/limits/deadline/depth, and deduplicates requestId",
-  { timeout: 8000 },
+  { ...needsUnix, timeout: 8000 },
   async (t) => {
     const box = sandbox();
     t.after(() => box.cleanup());
@@ -328,7 +331,7 @@ test(
 
 test(
   "serve strips ANTIGRAVITY_CONVERSATION_ID on anonymous req.from=unknown send",
-  { timeout: 8000 },
+  { ...needsUnix, timeout: 8000 },
   async (t) => {
     const box = sandbox({ ANTIGRAVITY_CONVERSATION_ID: "c1" });
     t.after(() => box.cleanup());

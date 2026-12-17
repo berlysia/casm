@@ -97,7 +97,7 @@ test("serviceRestart restarts a managed runtime through its service manager", as
 
 test(
   "serviceRestart restarts a launch agent loaded in the user domain there",
-  { skip: process.platform !== "darwin" },
+  { skip: process.platform !== "darwin" && "macOS only" },
   async () => {
     const b = sandbox();
     const started: ReturnType<typeof fakeRuntime>[] = [];
@@ -154,7 +154,7 @@ test("serviceRestart skips a stopped or current runtime and reports a failed man
 
 test(
   "serviceRestart restarts an active casm-<target>.service that left no runtime record",
-  { skip: process.platform !== "linux" },
+  { skip: process.platform !== "linux" && "Linux only" },
   async () => {
     const b = sandbox();
     const started: ReturnType<typeof fakeRuntime>[] = [];

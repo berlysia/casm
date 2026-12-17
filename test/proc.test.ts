@@ -8,8 +8,11 @@ import { milliseconds, signalGroup, verifyWrite } from "../src/proc.ts";
 import { start } from "../src/run.ts";
 import { processMatches, processStart } from "../src/state.ts";
 import { sandbox, until } from "./helpers.ts";
+import { needs } from "./requirements.ts";
 
-test("process identity and test duration validation", () => {
+const needsPs = await needs("ps");
+
+test("process identity and test duration validation", needsPs, () => {
   assert(processStart(process.pid));
   assert.equal(processStart(-1), null);
   assert.equal(milliseconds({}, "X", 5000), 5000);
@@ -47,7 +50,7 @@ test("write confinement rejects non-root, unverified OS/version and mismatch", (
 });
 test(
   "timeout kills a SIGTERM-ignoring grandchild in the worker group",
-  { timeout: 10_000 },
+  { ...needsPs, timeout: 10_000 },
   async () => {
     const box = sandbox({
       FAKE_MODE: "grandchild",

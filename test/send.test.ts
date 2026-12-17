@@ -7,6 +7,9 @@ import { start, wait } from "../src/run.ts";
 import { send } from "../src/send.ts";
 import type { SendOutput } from "../src/send.ts";
 import { cli, sandbox } from "./helpers.ts";
+import { needs } from "./requirements.ts";
+
+const needsTcp = await needs("tcp-listen");
 
 test("envelope preserves text and uses explicit sender before CASM_SELF", () => {
   assert.equal(sender(undefined, {}), "unknown");
@@ -157,72 +160,76 @@ test("whoami outputs CASM_SELF, agent clues, or exits 9", { timeout: 5000 }, asy
     box.cleanup();
   }
 });
-test("opencode live HTTP, grok live ACP and @participant send", { timeout: 5000 }, async (t) => {
-  const box = sandbox({ CASM_SELF: "claude:caller" });
-  let failHttp = false;
-  let lastPath = "";
-  let lastBody = "";
-  const server = createServer((req, res) => {
-    lastPath = req.url ?? "";
-    const chunks: Buffer[] = [];
-    req.on("data", (c: Buffer) => chunks.push(c));
-    req.on("end", () => {
-      lastBody = Buffer.concat(chunks).toString("utf8");
-      res.writeHead(failHttp ? 500 : 200);
-      res.end(failHttp ? "err" : "ok");
+test(
+  "opencode live HTTP, grok live ACP and @participant send",
+  { ...needsTcp, timeout: 5000 },
+  async (t) => {
+    const box = sandbox({ CASM_SELF: "claude:caller" });
+    let failHttp = false;
+    let lastPath = "";
+    let lastBody = "";
+    const server = createServer((req, res) => {
+      lastPath = req.url ?? "";
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        lastBody = Buffer.concat(chunks).toString("utf8");
+        res.writeHead(failHttp ? 500 : 200);
+        res.end(failHttp ? "err" : "ok");
+      });
     });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => server.close());
-  const addr = server.address() as { port: number };
-  const ocEnv = { ...box.env, CASM_OPENCODE_SERVER: `http://127.0.0.1:${addr.port}` };
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => server.close());
+    const addr = server.address() as { port: number };
+    const ocEnv = { ...box.env, CASM_OPENCODE_SERVER: `http://127.0.0.1:${addr.port}` };
 
-  try {
-    // OpenCode live HTTP
-    const oc = await send({ target: "opencode:ses-1", message: "hello oc" }, ocEnv, box.dir);
-    assert.equal(oc.exitCode, 0);
-    assert.equal(oc.output.route, "live");
-    assert.equal(oc.output.state, "accepted");
-    assert.equal(lastPath, "/api/session/ses-1/prompt");
-    assert.match(lastBody, /hello oc/);
+    try {
+      // OpenCode live HTTP
+      const oc = await send({ target: "opencode:ses-1", message: "hello oc" }, ocEnv, box.dir);
+      assert.equal(oc.exitCode, 0);
+      assert.equal(oc.output.route, "live");
+      assert.equal(oc.output.state, "accepted");
+      assert.equal(lastPath, "/api/session/ses-1/prompt");
+      assert.match(lastBody, /hello oc/);
 
-    failHttp = true;
-    const ocErr = await send({ target: "opencode:ses-1", message: "fail" }, ocEnv, box.dir);
-    assert.equal(ocErr.exitCode, 8);
-    assert.equal(ocErr.output.state, "unknown");
+      failHttp = true;
+      const ocErr = await send({ target: "opencode:ses-1", message: "fail" }, ocEnv, box.dir);
+      assert.equal(ocErr.exitCode, 8);
+      assert.equal(ocErr.output.state, "unknown");
 
-    // Grok live ACP stdio
-    const grokOk = await send({ target: "grok:g-1", message: "hello grok" }, box.env, box.dir);
-    assert.equal(grokOk.exitCode, 0);
-    assert.equal(grokOk.output.route, "live");
-    assert.equal(grokOk.output.state, "accepted");
-    assert.equal(box.logs()[0]!.command, "grok");
-    assert.equal(box.logs()[0]!.args.at(-2), "g-1");
+      // Grok live ACP stdio
+      const grokOk = await send({ target: "grok:g-1", message: "hello grok" }, box.env, box.dir);
+      assert.equal(grokOk.exitCode, 0);
+      assert.equal(grokOk.output.route, "live");
+      assert.equal(grokOk.output.state, "accepted");
+      assert.equal(box.logs()[0]!.command, "grok");
+      assert.equal(box.logs()[0]!.args.at(-2), "g-1");
 
-    const grokErr = await send(
-      { target: "grok:g-1", message: "fail" },
-      { ...box.env, FAKE_MODE: "acp-error" },
-      box.dir,
-    );
-    assert.equal(grokErr.exitCode, 8);
-    assert.equal(grokErr.output.state, "unknown");
+      const grokErr = await send(
+        { target: "grok:g-1", message: "fail" },
+        { ...box.env, FAKE_MODE: "acp-error" },
+        box.dir,
+      );
+      assert.equal(grokErr.exitCode, 8);
+      assert.equal(grokErr.output.state, "unknown");
 
-    // @participant send preserves ; and --wait inside body as 1 argument
-    const payload = "check; --wait 99 && echo pwned";
-    const part = await cli(box.env, ["send", "@grok-bot:tomo", "--wait", "3", "--", payload]);
-    assert.equal(part.code, 0, part.stderr);
-    const parsed = JSON.parse(part.stdout) as SendOutput;
-    assert.equal(parsed.route, "participant");
-    assert.equal(parsed.state, "accepted");
-    assert.equal(parsed.reply, "reply from participant");
-    assert.deepEqual(box.logs()[2]!.args, [
-      "send",
-      "--wait",
-      "3",
-      "grok-bot:tomo",
-      envelope(payload, "claude:caller"),
-    ]);
-  } finally {
-    box.cleanup();
-  }
-});
+      // @participant send preserves ; and --wait inside body as 1 argument
+      const payload = "check; --wait 99 && echo pwned";
+      const part = await cli(box.env, ["send", "@grok-bot:tomo", "--wait", "3", "--", payload]);
+      assert.equal(part.code, 0, part.stderr);
+      const parsed = JSON.parse(part.stdout) as SendOutput;
+      assert.equal(parsed.route, "participant");
+      assert.equal(parsed.state, "accepted");
+      assert.equal(parsed.reply, "reply from participant");
+      assert.deepEqual(box.logs()[2]!.args, [
+        "send",
+        "--wait",
+        "3",
+        "grok-bot:tomo",
+        envelope(payload, "claude:caller"),
+      ]);
+    } finally {
+      box.cleanup();
+    }
+  },
+);

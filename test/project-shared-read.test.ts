@@ -25,7 +25,7 @@ import { recordMessage } from "../src/project/human.ts";
 const thread = "t-abcdef01";
 const path = "notes.md";
 const reason = "比較資料の確認";
-const linux = { skip: process.platform !== "linux" };
+const linux = { skip: process.platform !== "linux" && "Linux only" };
 function setup(t: TestContext) {
   const box = projectBox();
   t.after(box.cleanup);
@@ -87,14 +87,23 @@ test("other platforms refuse as unsupported even when a root is configured", (t)
   const { dir, configure } = start(t);
   onPlatform(t, "darwin");
   const request = () =>
-    readOperation(dir, "demo", thread, { kind: "read.request", path, reason }, readEvents(dir, "demo"));
+    readOperation(
+      dir,
+      "demo",
+      thread,
+      { kind: "read.request", path, reason },
+      readEvents(dir, "demo"),
+    );
   for (const configured of [false, true]) {
     if (configured) configure("demo");
     const answer = request() as NewEvent;
     assert.equal(answer.readAction, "deny");
     assert.equal(answer.readCode, "unsupported");
     assert.match(String(answer.text), /この OS では資料の読み取り申請を使えません/);
-    assert.match(String(answer.text), /shared-tmp\/<sharedReadRoot>\/.*記憶や状態ディレクトリは対象外/);
+    assert.match(
+      String(answer.text),
+      /shared-tmp\/<sharedReadRoot>\/.*記憶や状態ディレクトリは対象外/,
+    );
     assert.doesNotMatch(String(answer.text), /project\.json|再申請/);
   }
 });

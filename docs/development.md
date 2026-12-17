@@ -26,6 +26,20 @@ pnpm run test
 
 `pnpm run test` は全件を対象に、CPUコア数に近い数のファイルを並行処理します。
 
+`CASM_TEST_ENV` が未指定なら、`CODEX_SANDBOX=seatbelt`、`SANDBOX_RUNTIME=1`、`CLAUDE_CODE_SANDBOX=1` のいずれかがあるときだけ隔離として扱います。
+
+判定を上書きするには、隔離の中では `CASM_TEST_ENV=sandbox pnpm run test`、ホストでは `CASM_TEST_ENV=host pnpm run test` を使います。空文字を含め、`sandbox` と `host` 以外の値を指定するとエラーになります。ホストでは必要な機能が使えなくてもテストを実行し、権限エラーを失敗として扱います。
+
+テストに必要な機能は `test/requirements.ts` の `needs` で指定します。たとえば `const needsTcp = await needs("tcp-listen")` をファイルの先頭で定義し、`test("名前", needsTcp, async () => { … })` と書きます。隔離の中で実際に待ち受けを試し、拒否されたときだけそのテストを飛ばします。複数指定すると、最初に使えなかった機能を理由に数えます。依存パッケージの不足やテスト本体の例外は失敗のままです。
+
+最後に理由別の件数と、機能不足で飛ばした合計を表示します。ホストでは `skipped for missing requirements: 0` を確認します。OSによるスキップは別に集計します。対象を絞って同じ集計を得るには、次のコマンドの末尾に対象ファイルを並べます。
+
+```sh
+node --import ./test/setup.ts --test --test-timeout=60000 \
+  --test-reporter=spec --test-reporter-destination=stdout \
+  --test-reporter=./test/skip-reporter.ts --test-reporter-destination=stdout test/proc.test.ts
+```
+
 - テストは `node:test` と偽のCLIを使い、`HOME`・`XDG_STATE_HOME`・`PATH` を一時ディレクトリに隔離します。実際のClaude CodeやCodex、利用者の設定や状態には触れません。
 - 出力の解析には合成データとCLI出力の記録を使います。CIはUbuntuとmacOSでlockfileを固定して依存を導入し、型検査・lint・テストを実行します。
 
@@ -54,7 +68,7 @@ node --import ./test/sandbox-process.ts --test --test-timeout=60000 test/project
 - hubの起動には時間がかかるので、`pnpm run test` と同じ `--test-timeout=60000` を付けます。
 - `/bin/ps` が拒まれているのにモックを読み込まずに走らせると、`test/helpers.ts` の `sandbox()` が `casm test: ps is denied in this sandbox; run with node --import ./test/sandbox-process.ts --test …` と1行出して、そのテストファイルを止めます。
 - モックなしで走らせるテストは `sandbox()` や `projectBox()` に `{ ps: "optional" }` を渡します。
-- `test/open-agy*.test.ts` はホストで走らせます。`test/fake-agy-stream.ts` の `processesMatching` が使う `ps -axo` はモックの対象外で、sandboxでは `--import` 付きでも失敗します。
+- `test/open-agy*.test.ts` でUnixソケットや `ps -axo` が必要なケースには印があります。全ケースの確認はホストで行います。
 
 ### 処理の進捗を標準エラーに出す
 

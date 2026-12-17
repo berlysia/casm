@@ -353,7 +353,7 @@ test("manual hub handoff confirms a different live generation and preserves star
 
 test(
   "systemd scope launch, failed scope fallback and explicit opt-out each spawn one worker",
-  { skip: process.platform !== "linux" },
+  { skip: process.platform !== "linux" && "Linux only" },
   async () => {
     const b = projectBox({ INVOCATION_ID: "test" });
     try {

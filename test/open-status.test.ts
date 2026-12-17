@@ -7,6 +7,9 @@ import { send } from "../src/send.ts";
 import { startFakeTorifune } from "./fake-torifune.ts";
 import { cli } from "./helpers.ts";
 import { SESSION, openBox, record } from "./open-helpers.ts";
+import { needs } from "./requirements.ts";
+
+const needsUnix = await needs("unix-listen");
 
 test("T3: claude status is live, gone or unknown", async () => {
   const { box, setAgents, agentCalls } = openBox();
@@ -75,27 +78,31 @@ test("T3: wait, resume and cancel refuse open handles with 2", async () => {
     box.cleanup();
   }
 });
-test("T3: send to an open claude refuses live (7) and routes through the mailbox", async (t) => {
-  const { box } = openBox();
-  t.after(() => box.cleanup());
-  saveOpenRecord(box.dir, record(), true);
-  const handle = `claude:${SESSION}`;
-  assert.equal((await cli(box.env, ["send", handle, "--via", "live", "--", "hi"])).code, 7);
-  const daemon = await startFakeTorifune(box.env.TORIFUNE_DEVICE_HOME!);
-  t.after(() => daemon.close());
-  await registerSession(
-    {
-      kind: "claude",
-      version: "2.1.322",
-      installationId: "inst-1",
-      nativeSessionId: SESSION,
-      instanceId: "i1",
-      displayName: "claude",
-      state: "running",
-    },
-    box.env,
-  );
-  const sent = await send({ target: handle, message: "hi" }, box.env, box.dir);
-  assert.equal(sent.exitCode, 0);
-  assert.equal(sent.output.route, "mailbox");
-});
+test(
+  "T3: send to an open claude refuses live (7) and routes through the mailbox",
+  needsUnix,
+  async (t) => {
+    const { box } = openBox();
+    t.after(() => box.cleanup());
+    saveOpenRecord(box.dir, record(), true);
+    const handle = `claude:${SESSION}`;
+    assert.equal((await cli(box.env, ["send", handle, "--via", "live", "--", "hi"])).code, 7);
+    const daemon = await startFakeTorifune(box.env.TORIFUNE_DEVICE_HOME!);
+    t.after(() => daemon.close());
+    await registerSession(
+      {
+        kind: "claude",
+        version: "2.1.322",
+        installationId: "inst-1",
+        nativeSessionId: SESSION,
+        instanceId: "i1",
+        displayName: "claude",
+        state: "running",
+      },
+      box.env,
+    );
+    const sent = await send({ target: handle, message: "hi" }, box.env, box.dir);
+    assert.equal(sent.exitCode, 0);
+    assert.equal(sent.output.route, "mailbox");
+  },
+);

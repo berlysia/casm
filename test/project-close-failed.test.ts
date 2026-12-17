@@ -373,7 +373,7 @@ function requestedRead(t: TestContext) {
     input: () => sharedInput(f.dir, "demo", thread),
   };
 }
-const linux = { skip: process.platform !== "linux" };
+const linux = { skip: process.platform !== "linux" && "Linux only" };
 test("coordinator closure expires an existing read grant", linux, (t) => {
   const f = requestedRead(t);
   assert.equal(f.run(f.grant).readAction, "grant");

@@ -21,6 +21,9 @@ import type { WebConfig } from "../src/project/web/config.ts";
 import { GRACE_MS, noticeTag, notifyOnce, ntfySender, RATE_MS } from "../src/project/web/notify.ts";
 import type { Sender } from "../src/project/web/notify.ts";
 import { projectBox } from "./project-helpers.ts";
+import { needs } from "./requirements.ts";
+
+const needsTcp = await needs("tcp-listen");
 
 const config: WebConfig = {
   owner: "me@example.com",
@@ -515,7 +518,7 @@ test("a send that keeps failing is retried 3 times, logged, and the position sti
   }
 });
 
-test("ntfySender posts the body with a Click header", async () => {
+test("ntfySender posts the body with a Click header", needsTcp, async () => {
   const seen: { body: string; click: unknown }[] = [];
   const server = createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -679,7 +682,14 @@ test("an approval that ends within the grace period is not sent", async (t) => {
   appendEvents(dir, "demo", () => [
     { ...turn, kind: "state", origin: "agent", state: "review_ready" },
     { ...turn, kind: "turn.finished", origin: "hub", status: "done" },
-    { kind: "thread.reviewed", origin: "agent", thread: T, from: COORD, head: "head", checks: "ok" },
+    {
+      kind: "thread.reviewed",
+      origin: "agent",
+      thread: T,
+      from: COORD,
+      head: "head",
+      checks: "ok",
+    },
   ]);
   await run();
   clock += GRACE_MS - 1;
@@ -715,7 +725,14 @@ test("an automatic delivery that stops being automatic is sent after the grace p
   appendEvents(dir, "demo", () => [
     { ...turn, kind: "state", origin: "agent", state: "review_ready" },
     { ...turn, kind: "turn.finished", origin: "hub", status: "done" },
-    { kind: "thread.reviewed", origin: "agent", thread: T, from: COORD, head: "head", checks: "ok" },
+    {
+      kind: "thread.reviewed",
+      origin: "agent",
+      thread: T,
+      from: COORD,
+      head: "head",
+      checks: "ok",
+    },
     {
       kind: "delivery.gate",
       origin: "hub",
@@ -747,7 +764,8 @@ test("a final automatic check failure notifies as a stop even while approval is 
   setVerify(dir, "demo", { command: ["false"], screenshot: true });
   const project = readConfig(dir, "demo");
   setPolicy(
-    dir, "demo",
+    dir,
+    "demo",
     { ...policyOf(project), delivery: { mode: "auto" } },
     { assurance: "tty" },
     { ...project, policyRevision: project.policyRevision ?? 0 },
@@ -757,19 +775,40 @@ test("a final automatic check failure notifies as a stop even while approval is 
   const run = (now: number) => notifyOnce(dir, config, r.send, { now: () => now });
   await run(0);
   const started = append(dir, "demo", {
-    kind: "verify.started", origin: "hub", about: T, commit: "head",
+    kind: "verify.started",
+    origin: "hub",
+    about: T,
+    commit: "head",
     commandKey: JSON.stringify({ command: ["false"], screenshot: true }),
   });
   appendEvents(dir, "demo", () => [
     { ...turn, kind: "state", origin: "agent", state: "review_ready" },
     { ...turn, kind: "turn.finished", origin: "hub", status: "done" },
-    { kind: "thread.reviewed", origin: "agent", thread: T, from: COORD, head: "head", checks: "ok" },
-    { kind: "delivery.gate", origin: "hub", thread: T, reason: "UI 変更のラスタ画像がスレッドの棚にありません" },
+    {
+      kind: "thread.reviewed",
+      origin: "agent",
+      thread: T,
+      from: COORD,
+      head: "head",
+      checks: "ok",
+    },
+    {
+      kind: "delivery.gate",
+      origin: "hub",
+      thread: T,
+      reason: "UI 変更のラスタ画像がスレッドの棚にありません",
+    },
   ]);
   await run(1);
   await run(GRACE_MS + 1);
   assert.equal(r.sent.length, 0);
-  append(dir, "demo", { kind: "verify.finished", origin: "hub", about: T, started: started.seq, ok: false });
+  append(dir, "demo", {
+    kind: "verify.finished",
+    origin: "hub",
+    about: T,
+    started: started.seq,
+    ok: false,
+  });
   await run(GRACE_MS + 2);
   await run(2 * GRACE_MS + 2);
   assert.equal(r.sent.length, 1);

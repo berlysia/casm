@@ -4,10 +4,13 @@ import { registerSession } from "../src/mailbox.ts";
 import { send } from "../src/send.ts";
 import { startFakeTorifune } from "./fake-torifune.ts";
 import { sandbox } from "./helpers.ts";
+import { needs } from "./requirements.ts";
+
+const needsUnix = await needs("unix-listen");
 
 test(
   "mailbox rejects protocol mismatch, 0/multiple root sessions, and delivers to single root",
-  { timeout: 5000 },
+  { ...needsUnix, timeout: 5000 },
   async (t) => {
     const box = sandbox();
     t.after(() => box.cleanup());
@@ -77,7 +80,7 @@ test(
 
 test(
   "remote tf: handle reports relayed before deviceSavedAt and stored after confirmation",
-  { timeout: 5000 },
+  { ...needsUnix, timeout: 5000 },
   async (t) => {
     const box = sandbox();
     t.after(() => box.cleanup());
