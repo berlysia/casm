@@ -193,6 +193,32 @@ export function putVerifyScreenshot(
   };
 }
 
+// A picture of one scene, beside the check's sheet: <thread>/verify-<seq>-<scene>.png. It names
+// its check (started) and scene; capture retention keeps to the sheet and leaves these alone.
+export function putVerifyScene(
+  dir: string,
+  project: string,
+  started: Event,
+  scene: string,
+  data: Buffer,
+): NewEvent {
+  const thread = checkThread(String(started.about), false);
+  if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(scene)) throw failure(2, "Invalid verify scene name");
+  const name = `verify-${started.seq}-${scene}.png`;
+  if (data.length > FILE_BYTES || !rasterMime(name, data))
+    throw failure(2, "場面ごとの画像に 8 MiB 以下の PNG が必要です");
+  return {
+    kind: "file.put",
+    origin: "hub",
+    thread,
+    path: `${thread}/${name}`,
+    started: started.seq,
+    scene,
+    commit: started.commit,
+    ...store(dir, project, thread, name, data),
+  };
+}
+
 // A preview is local to the requesting thread. Never replace a pre-existing shelf entry.
 export function putPreview(dir: string, project: string, started: Event, data: Buffer): NewEvent {
   const thread = checkThread(String(started.thread), false);
@@ -227,8 +253,10 @@ export function putFromBranch(
   const source = shelfPath(from);
   if (target === null || source === null) return "bad path";
   // Reserve the thread-root entry even before capture, including directory creation
-  // and case variants on case-insensitive filesystems.
-  if (/^verify-[0-9]+\.png(?:\/|$)/i.test(target)) return "reserved verify screenshot path";
+  // and case variants on case-insensitive filesystems. Pictures per scene
+  // (verify-<seq>-<scene>.png) are the hub's too.
+  if (/^verify-[0-9]+(?:-[^/]*)?\.png(?:\/|$)/i.test(target))
+    return "reserved verify screenshot path";
   if (/^preview-[0-9]+\.png(?:\/|$)/i.test(target)) return "reserved preview screenshot path";
   const { repo, branch } = record.worktree;
   const tree = git(repo, ["ls-tree", branch, "--", source]);
