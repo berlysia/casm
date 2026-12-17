@@ -8,6 +8,7 @@ import {
   type DeliveryPlan,
   type DeliveryStatus,
   type Resolution,
+  type ResolutionShots,
   type Preparing,
   type ThreadView,
 } from "../../types.ts";
@@ -29,6 +30,9 @@ import { describeWebPlan, deliveryText, recheckNote, resolutionScopes } from "./
 import { CardWords, cardWords } from "./CardWords.tsx";
 import { projectBase, projectHash, threadHash } from "./model/routes.ts";
 import { shelfName } from "./model/shelf.ts";
+import { shelfUrl } from "./Library.tsx";
+import { DifferenceMarks } from "./DifferenceMarks.tsx";
+import { type Difference, useDifference } from "./image-difference.ts";
 import { ShelfSlides, Thumbnail } from "./ShelfSlides.tsx";
 import { fetchPlan, planProblem, PlanProblemNote, type PlanProblem } from "./PlanProblem.tsx";
 import { Shell } from "./Shell.tsx";
@@ -353,6 +357,7 @@ function DecisionDetail({
           pending={pending}
           run={run}
           resolution={item.resolution}
+          shots={item.shots}
           reviewedHead={item.review?.head}
           delivering={hubDelivery}
           recheck={item.recheck && deliveryText(item.recheck)}
@@ -483,6 +488,210 @@ function DecisionShots({
   );
 }
 
+const shotTime = new Intl.DateTimeFormat("ja-JP", {
+  month: "numeric",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+function howToCompare(shots: ResolutionShots[]) {
+  if (!shots.length)
+    return "比べられる保存済みの画像がありません。下の「承認したときからの差分」で、変わった箇所を確かめます。";
+  if (shots.some((pair) => !pair.same && pair.before && pair.after))
+    return "左右は、承認したときと今の同じ画面です。印の付いた箇所に、困る違いがないかを見ます。押すと拡大し、前後を同じ位置で切り替えられます。";
+  if (shots.some((pair) => !pair.same))
+    return "前後のどちらかにしか画像がない画面があります。画像では比べられないので、下の「承認したときからの差分」で確かめます。";
+  return "撮影した画面は、どれも承認したときと同じ画像です。";
+}
+
+const shotName = (pair: ResolutionShots) => pair.scene ?? "検査の全体画像";
+type ShotSide = readonly ["before" | "after", label: string, head: string | undefined];
+
+// How to answer the question above it: the same screen at the approved commit and now, side by
+// side. Enlarging one opens the pair alone, so the arrows swap the two in the same place. A side
+// without a picture says so, since a screen nobody took cannot be judged from here.
+function ResolutionCompare({
+  project,
+  thread,
+  resolution,
+  shots,
+}: {
+  project: string;
+  thread: string;
+  resolution: Resolution;
+  shots: ResolutionShots[];
+}) {
+  const [open, setOpen] = useState<ResolutionShots | null>(null);
+  // The ledger is read as it is: a comparison without its commits still shows the rest.
+  const sides: ShotSide[] = [
+    ["before", "承認したとき", resolution.from?.slice(0, 8)],
+    ["after", "今", resolution.head?.slice(0, 8)],
+  ];
+  const same = shots.filter((pair) => pair.same);
+  return (
+    <section className="resolution-compare" aria-label="確かめ方">
+      <strong>確かめ方</strong>
+      <p>{howToCompare(shots)}</p>
+      {shots
+        .filter((pair) => !pair.same)
+        .map((pair) => (
+          <ShotPair
+            key={shotName(pair)}
+            project={project}
+            thread={thread}
+            pair={pair}
+            sides={sides}
+          />
+        ))}
+      {!!same.length && (
+        <p className="resolution-same">
+          承認したときと同じ画像（{same.length} 画面）
+          {same.map((pair) => (
+            <button
+              type="button"
+              key={shotName(pair)}
+              aria-haspopup="dialog"
+              onClick={() => setOpen(pair)}
+            >
+              {shotName(pair)}
+            </button>
+          ))}
+        </p>
+      )}
+      {!!shots.length && (
+        <p>
+          画像に写っていない画面は、ここでは確かめられません。見たい画面があれば「一言添えて直してもらう」で撮影を頼めます。
+        </p>
+      )}
+      {open && (
+        <PairSlides
+          project={project}
+          thread={thread}
+          pair={open}
+          sides={sides}
+          path={open.after!.path}
+          onClose={() => setOpen(null)}
+        />
+      )}
+    </section>
+  );
+}
+
+function PairSlides({
+  project,
+  thread,
+  pair,
+  sides,
+  path,
+  difference,
+  onClose,
+}: {
+  project: string;
+  thread: string;
+  pair: ResolutionShots;
+  sides: ShotSide[];
+  path: string;
+  difference?: Difference | undefined;
+  onClose: () => void;
+}) {
+  return (
+    <ShelfSlides
+      project={project}
+      thread={thread}
+      paths={sides.flatMap(([side]) => pair[side]?.path ?? [])}
+      labels={Object.fromEntries(
+        sides.flatMap(([side, label, head]) => {
+          const shot = pair[side];
+          return shot ? [[shot.path, head ? `${label}（${head}）` : label]] : [];
+        }),
+      )}
+      difference={difference}
+      initialPath={path}
+      onClose={onClose}
+    />
+  );
+}
+
+function differenceText(difference: ReturnType<typeof useDifference>) {
+  if (!difference) return "違う箇所を調べています…";
+  if (difference === "failed") return "違う箇所を調べられませんでした。拡大して見比べてください。";
+  const { bands, height } = difference;
+  if (!bands) return "画像の幅が違うため、印を付けられません。拡大して見比べてください。";
+  if (!bands.length) return "画素まで同じです。";
+  const places = bands
+    .slice(0, 3)
+    .map(({ top }) => "上から " + Math.round((top / height) * 100) + "%")
+    .join("、");
+  return `違いは印の ${bands.length} か所です（${places}${bands.length > 3 ? " ほか" : ""}）。ほかは画素まで同じです。`;
+}
+
+function ShotPair({
+  project,
+  thread,
+  pair,
+  sides,
+}: {
+  project: string;
+  thread: string;
+  pair: ResolutionShots;
+  sides: ShotSide[];
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  const comparable = !!pair.before && !!pair.after;
+  const difference = useDifference(
+    comparable ? shelfUrl(project, pair.before!.path) : undefined,
+    comparable ? shelfUrl(project, pair.after!.path) : undefined,
+  );
+  const found = difference && difference !== "failed" ? difference : undefined;
+  const name = shotName(pair);
+  return (
+    <div role="group" aria-label={name}>
+      <p className="resolution-scene">{name}</p>
+      {comparable && <p role="status">{differenceText(difference)}</p>}
+      <div className="resolution-shots">
+        {sides.map(([side, label, head]) => {
+          const shot = pair[side];
+          return (
+            <div key={side}>
+              <p>
+                <strong>{label}</strong>
+                {head && <code>{head}</code>}
+                {shot && <time dateTime={shot.at}>{shotTime.format(new Date(shot.at))}</time>}
+              </p>
+              {shot ? (
+                <button
+                  type="button"
+                  className="shot"
+                  aria-haspopup="dialog"
+                  aria-label={`${name}（${label}）を拡大`}
+                  onClick={() => setOpen(shot.path)}
+                >
+                  <img src={shelfUrl(project, shot.path)} alt="" />
+                  <DifferenceMarks difference={found} />
+                </button>
+              ) : (
+                <p className="resolution-no-shot">この画面の画像はありません</p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      {open && (
+        <PairSlides
+          project={project}
+          thread={thread}
+          pair={pair}
+          sides={sides}
+          path={open}
+          difference={found}
+          onClose={() => setOpen(null)}
+        />
+      )}
+    </div>
+  );
+}
+
 function DecisionDelivery({
   project,
   thread,
@@ -491,6 +700,7 @@ function DecisionDelivery({
   run,
   reviewedHead,
   resolution,
+  shots,
   delivering,
   recheck,
 }: Pick<ReturnType<typeof useDecisionAction>, "pending" | "run"> & {
@@ -499,6 +709,7 @@ function DecisionDelivery({
   disabled: boolean;
   reviewedHead: string | undefined;
   resolution: Resolution | undefined;
+  shots: ResolutionShots[] | undefined;
   delivering: DeliveryStatus | undefined;
   // Why the item cannot be approved now; the button stays, disabled, with this beside it.
   recheck: string | undefined;
@@ -587,18 +798,21 @@ function DecisionDelivery({
             {resolution.focus}
           </p>
         )}
+        <ResolutionCompare
+          project={project}
+          thread={thread}
+          resolution={resolution}
+          shots={shots ?? []}
+        />
         <div className="resolution-pair">
           {(
             [
-              ["承認したとき", resolution.before, resolution.beforeImage],
-              ["今", resolution.after, resolution.afterImage],
+              ["承認したとき", resolution.before],
+              ["今", resolution.after],
             ] as const
-          ).map(([label, text, path]) => (
+          ).map(([label, text]) => (
             <div key={label}>
               <strong>{label}</strong>
-              {path && resolution.reason === "appearance" && (
-                <Thumbnail path={path} project={project} />
-              )}
               {text}
             </div>
           ))}

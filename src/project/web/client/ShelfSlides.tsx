@@ -19,6 +19,8 @@ import { shelfQuery, threadQuery } from "./data.ts";
 import { diagnosticFor } from "./model/diagnostics.ts";
 import { shelfName as nameOf } from "./model/shelf.ts";
 import { threadTimeline } from "./model/timeline.ts";
+import { DifferenceMarks } from "./DifferenceMarks.tsx";
+import type { Difference } from "./image-difference.ts";
 import { SanitizedContent } from "./SanitizedContent.tsx";
 import { Button } from "./ui/index.tsx";
 import { useWorkspace, WorkspaceContext } from "./workspace-context.ts";
@@ -176,11 +178,11 @@ function DocumentSlide({ path }: { path: string }) {
   );
 }
 
-function ImageSlide({ path }: { path: string }) {
+function ImageSlide({ path, difference }: { path: string; difference: Difference | undefined }) {
   const project = useShelfProject();
   const stage = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<{ width: number; height: number }>();
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const [fit, setFit] = useState(1);
   const [zoom, setZoom] = useState<number | null>(null);
   useLayoutEffect(() => {
@@ -195,20 +197,23 @@ function ImageSlide({ path }: { path: string }) {
   }, [size]);
   const scale = zoom ?? fit;
   const minimum = Math.min(fit, 0.1);
-  if (failed)
+  if (failed === path)
     return <div className="slide-stage p-4">画像を表示できません。別タブで開いてください。</div>;
   return (
     <>
       <div className="slide-stage slide-image" ref={stage} tabIndex={0} aria-label="画像">
-        <img
-          src={shelfUrl(project, path)}
-          alt={nameOf(path)}
-          width={size ? Math.max(1, Math.floor(size.width * scale)) : undefined}
-          onLoad={({ currentTarget }) =>
-            setSize({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })
-          }
-          onError={() => setFailed(true)}
-        />
+        <div className="slide-picture">
+          <img
+            src={shelfUrl(project, path)}
+            alt={nameOf(path)}
+            width={size ? Math.max(1, Math.floor(size.width * scale)) : undefined}
+            onLoad={({ currentTarget }) =>
+              setSize({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })
+            }
+            onError={() => setFailed(path)}
+          />
+          <DifferenceMarks difference={difference} />
+        </div>
       </div>
       <div className="slide-zoom">
         <Button
@@ -248,6 +253,13 @@ export type ShelfSlidesProps = {
   onSelect?: (path: string) => void;
   onClose: () => void;
   /**
+   * The paths are versions of one screen: what each stands for, shown before its name. Moving
+   * between them keeps the zoom and the place.
+   */
+  labels?: Readonly<Record<string, string>>;
+  /** Where the versions differ, marked on each of them. */
+  difference?: Difference | undefined;
+  /**
    * Outside the workspace: the project to read the shelf from. The slides then leave out the
    * thread's conversation, which needs the workspace; the page around them gives the context.
    */
@@ -270,6 +282,8 @@ function Slides({
   initialPath,
   onSelect,
   onClose,
+  labels,
+  difference,
   conversation,
 }: ShelfSlidesProps & { conversation: boolean }) {
   const project = useShelfProject();
@@ -315,6 +329,7 @@ function Slides({
     >
       <header>
         <span className="truncate flex-1 font-semibold" aria-live="polite" title={nameOf(path)}>
+          {labels?.[path] && `${labels[path]}　`}
           {nameOf(path)}
         </span>
         <a
@@ -336,7 +351,8 @@ function Slides({
       </header>
       <section className="slide-view" aria-label="スライドショー">
         {IMAGE.test(path) ? (
-          <ImageSlide key={path} path={path} />
+          // Labelled pictures are versions of one screen: keep the zoom and place between them.
+          <ImageSlide key={labels ? "versions" : path} path={path} difference={difference} />
         ) : (
           <DocumentSlide key={path} path={path} />
         )}

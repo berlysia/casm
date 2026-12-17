@@ -29,7 +29,7 @@ import {
   pendingInputReason,
 } from "./delivery-state.ts";
 import { createHash } from "node:crypto";
-import { filesOf } from "./files.ts";
+import { filesOf, resolutionShots } from "./files.ts";
 import { directTaintReason, directTaints, taintClearedOf, taintMarkSeq } from "./taint-basis.ts";
 import type { SessionRecord } from "../state.ts";
 import { autoAuthorized, COORD, LEDGER_VERSION, policyOf } from "./store.ts";
@@ -1220,7 +1220,11 @@ export function decisionsOf(
       items.push({
         kind: "delivery",
         ...(delivery.review && { review: delivery.review }),
-        ...(resolution && { resolution }),
+        ...(prior &&
+          resolution && {
+            resolution,
+            shots: resolutionShots(events, thread, prior.approval, resolution),
+          }),
         ...(images.length > 0 && { images }),
         id: "delivery:" + thread,
         thread,

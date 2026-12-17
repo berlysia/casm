@@ -29,6 +29,14 @@ function card(
 ): Decision {
   return {
     kind: "delivery",
+    ...(reason === "appearance" && {
+      shots: [
+        {
+          before: { path: beforeImage, at: "2026-12-16T09:10:00+09:00" },
+          after: { path: afterImage, at: "2026-12-16T15:40:00+09:00" },
+        },
+      ],
+    }),
     thread: id,
     title,
     id: "delivery:" + id,
@@ -46,7 +54,6 @@ function card(
       from: "a".repeat(40),
       diff: "- " + before + "\n+ " + after,
       ...scope,
-      ...(reason === "appearance" && { beforeImage, afterImage }),
     },
   };
 }
@@ -246,7 +253,8 @@ export async function sceneSheet(browser: Browser): Promise<Buffer> {
           if (item.kind === "ask") await expect(row.locator(".decision-option")).toHaveCount(2);
           else {
             const panel = row.locator(".resolution");
-            await expect(panel.locator("button")).toHaveCount(3);
+            // The card with pictures also enlarges each side.
+            await expect(panel.locator("button")).toHaveCount(i === 2 ? 5 : 3);
             const accept = panel.getByRole("button", { name: "納品案を確認", exact: true });
             await expect(accept).toBeVisible();
             if (item.kind === "delivery" && item.resolution?.reason === "unknown") {
