@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
@@ -18,14 +18,17 @@ import { cli, initGitRepo, sandbox, until } from "./helpers.ts";
 import { projectBox, settle } from "./project-helpers.ts";
 import { inSandbox } from "./requirements.ts";
 
-function writeEnv(box: ReturnType<typeof sandbox>, failCheck = false): NodeJS.ProcessEnv {
+function writeEnv(
+  box: ReturnType<typeof sandbox>,
+  check: "normal" | "fail" | "unknown" = "normal",
+): NodeJS.ProcessEnv {
   if (process.platform !== "darwin") return box.env;
   const auth = join(box.root, ".gemini", "antigravity-cli");
   mkdirSync(auth, { recursive: true });
   writeFileSync(join(auth, "antigravity-oauth-token-unified"), "fake");
   // The fake CLI's log must also stay in the worktree.
   const env: NodeJS.ProcessEnv = { ...box.env, FAKE_LOG: "worker.log" };
-  if (inSandbox(process.env) || failCheck) {
+  if (inSandbox(process.env) || check !== "normal") {
     // Seatbelt cannot be nested. Stand in only for the wrapper of this box's fake agy.
     const mock = join(box.root, "fake-seatbelt.mjs");
     writeFileSync(
@@ -35,7 +38,8 @@ function writeEnv(box: ReturnType<typeof sandbox>, failCheck = false): NodeJS.Pr
        const sync = cp.spawnSync;
        cp.spawnSync = (command, args, options) => {
          if (command === "/usr/bin/sandbox-exec" && args[2] === process.execPath) {
-           if (${failCheck}) return {status: 2, stdout: ""};
+           if (${check === "unknown"}) return {status: 0, stdout: ""};
+           if (${check === "fail"}) return {status: 2, stdout: ""};
            return {status: 0, stdout: "confined\\n"};
          }
          return sync(command, args, options);
@@ -554,7 +558,7 @@ test(
   },
 );
 
-for (const scenario of ["in-place", "failed-check", "resume-failed-check"] as const) {
+for (const scenario of ["in-place", "failed-check", "unknown", "resume-failed-check"] as const) {
   test(`macOS agy falls back to read-only on ${scenario}`, async (t) => {
     if (process.platform !== "darwin") return t.skip("macOS only");
     const box = sandbox({ ...GIT_IDENTITY, FAKE_VERSION: "1.5.32", FAKE_AGY_RESPONSE: "ok" });
@@ -562,7 +566,8 @@ for (const scenario of ["in-place", "failed-check", "resume-failed-check"] as co
     const repo = join(box.root, "repo");
     mkdirSync(repo);
     initGitRepo(repo, box.env);
-    const env = writeEnv(box, scenario === "failed-check");
+    const check = scenario === "failed-check" ? "fail" : scenario === "unknown" ? "unknown" : "normal";
+    const env = writeEnv(box, check);
     const casmId = "11111111-2222-3333-4444-555555555555";
     const log = join(box.dir, "agy-state", casmId, "calls");
     env.FAKE_LOG = log;
@@ -581,7 +586,7 @@ for (const scenario of ["in-place", "failed-check", "resume-failed-check"] as co
       assert.equal(record.mode, "worktree");
       assert.equal(record.status, "done", record.reason ?? "");
       writeFileSync(join(record.cwd, "pending"), "do not commit");
-      const next = { ...writeEnv(box, true), FAKE_LOG: log };
+      const next = { ...writeEnv(box, "fail"), FAKE_LOG: log };
       record = await resume(record.aliases[0]!, "continue", 30, next, box.dir);
       assert.equal(record.worktree?.commits, 0);
     } else if (scenario === "in-place") {
@@ -599,3 +604,57 @@ for (const scenario of ["in-place", "failed-check", "resume-failed-check"] as co
     assert.doesNotMatch(args.at(-1), /BypassSandbox: true/);
   });
 }
+
+test("macOS agy runs git, node and pnpm in its worktree after preflight", async (t) => {
+  if (process.platform !== "darwin") return t.skip("macOS only");
+  const box = sandbox({ ...GIT_IDENTITY, FAKE_AGY_RESPONSE: "ok" });
+  t.after(box.cleanup);
+  const repo = join(box.root, "repo");
+  mkdirSync(repo);
+  initGitRepo(repo, box.env);
+  // Only the agent is a fixture. Run the real tools with the worker's HOME and
+  // PATH, without installing packages or using a registry or a remote repository.
+  const env = writeEnv(box);
+  env.PATH = [box.env.PATH, process.env.PATH].join(":");
+  env.npm_config_offline = "true";
+  const agent = join(box.root, "bin", "agy.ts");
+  env.FAKE_DRIVER = join(box.root, "bin", "agy-driver.ts");
+  copyFileSync(agent, env.FAKE_DRIVER);
+  const outside = join(repo, "outside");
+  writeFileSync(outside, "unchanged");
+  if (!inSandbox(process.env)) env.FAKE_OUTSIDE = outside;
+  writeFileSync(
+    agent,
+    `#!/bin/zsh -ef
+git --no-optional-locks status --porcelain >&2
+git archive --output=git.tar HEAD
+echo '{"private":true,"scripts":{"proof":"node mark.cjs pnpm"}}' > package.json
+cat > mark.cjs <<'JS_MARK'
+const fs = require("node:fs");
+if (process.env.FAKE_OUTSIDE) {
+  require("node:assert/strict").throws(
+    () => fs.closeSync(fs.openSync(process.env.FAKE_OUTSIDE, fs.constants.O_WRONLY)),
+    err => err.code === "EPERM" || err.code === "EACCES"
+  );
+}
+fs.writeFileSync(process.argv[2] + ".ok", "ok");
+JS_MARK
+node mark.cjs node
+pnpm run proof >&2
+exec node "$FAKE_DRIVER" "$@"
+`,
+  );
+  const record = await start(
+    { agent: "agy", mode: "worktree", cwd: repo, prompt: "exercise CLIs" },
+    env,
+    ensureState(box.dir),
+  );
+  assert.equal(record.status, "done", record.reason ?? "");
+  assert.equal(record.mode, "worktree");
+  assert.equal(record.worktree?.commits, 1);
+  assert.equal(readFileSync(outside, "utf8"), "unchanged");
+  for (const name of ["git.tar", "node.ok", "pnpm.ok"]) {
+    assert(statSync(join(record.cwd, name)).size > 0);
+    assert(!existsSync(join(repo, name)));
+  }
+});
