@@ -62,6 +62,20 @@ const INTERNAL_EVENTS = new Set([
 // The hub's own notes (derive.ts UNLISTED). The event they lead to has its line, so they never
 // show, not even in the detail log.
 const HUB_NOTES = new Set(["memory.deferred", "thread.handed", "capture.retention"]);
+// Internal events that can still give a conversation a line: a state worth telling, an answer,
+// words that were no reply, a refused instruction.
+const SOMETIMES_SHOWN = new Set([
+  "report",
+  "card.answered",
+  "card.withdrawn",
+  "turn.finished",
+  "protocol.rejected",
+]);
+// Where a conversation shows an event of this kind, for a link that is about to go there.
+export function shownIn(kind: string): "conversation" | "detail" | "nowhere" {
+  if (HUB_NOTES.has(kind)) return "nowhere";
+  return INTERNAL_EVENTS.has(kind) && !SOMETIMES_SHOWN.has(kind) ? "detail" : "conversation";
+}
 const listed = (events: Event[]) =>
   Array.isArray(events) ? events.filter((event) => !HUB_NOTES.has(event.kind)) : [];
 const REPORT_DIVIDER_STATES = new Set(["review_ready", "failed", "paused", "done"]);

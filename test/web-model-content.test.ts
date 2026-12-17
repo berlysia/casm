@@ -20,6 +20,7 @@ import {
   nameParts,
   phrases,
   splitIds,
+  splitRefs,
 } from "../src/project/web/client/model/text.ts";
 
 test("thread and card ids are separated from the text around them", () => {
@@ -32,6 +33,54 @@ test("thread and card ids are separated from the text around them", () => {
   ]);
   for (const text of ["", "at-0123abcd", "t-0123abcdef", "pnpm-12", "t-short"])
     assert.deepEqual(splitIds(text), [text]);
+});
+
+const refs = (text: string) => splitRefs(text).filter((_, i) => i % 2 === 1);
+
+test("a post's number in its text is a reference, beside thread and card ids", () => {
+  assert.deepEqual(splitRefs("t-0123abcd は #18190 と c-12 を見る"), [
+    "",
+    "t-0123abcd",
+    " は ",
+    "#18190",
+    " と ",
+    "c-12",
+    " を見る",
+  ]);
+  for (const [text, found] of [
+    ["投稿中のコメント番号 #18190 なども", ["#18190"]],
+    ["見た#18190。次は（#18191）", ["#18190", "#18191"]],
+    ["#18190、#18191 の順", ["#18190", "#18191"]],
+    // Short numbers are far more often something else, unless the text calls them a post.
+    ["投稿 #42 と発言 #7、#8 のとおり", ["#42", "#7", "#8"]],
+    ["返信（#120）", ["#120"]],
+  ] as const)
+    assert.deepEqual(refs(text), found, text);
+  const long = "あ".repeat(50_000) + " #18190";
+  assert.deepEqual(refs(long), ["#18190"]);
+});
+
+test("other uses of # in a post are not references", () => {
+  for (const text of [
+    "# 18190",
+    "見出し #設計",
+    "色は #333 と #1a2b3c と #1234ab",
+    "#889 を取り込み",
+    "PR #18190 を確認",
+    "PR #1889、#1890 と #1891",
+    "プルリクエスト #1889",
+    "issue #1889",
+    "Issues (#1889)",
+    "berlysia/casm#1889",
+    "https://example.org/a/#1889",
+    "##1889",
+    "#01889",
+    "&#12354;",
+    "#1889-fix",
+    "#1889.5",
+    "＃18190",
+  ])
+    assert.deepEqual(refs(text), [], text);
 });
 
 test("a project name wraps only after its separators", () => {

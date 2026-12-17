@@ -44,10 +44,13 @@ export function rememberRow(el: HTMLElement, position: ReadingPosition) {
 export function ChatScroll({
   children,
   position,
+  lead,
   footer,
 }: {
   children: ReactNode;
   position: ReadingPosition;
+  // Floats at the lower left, across from the way to the newest post.
+  lead?: ReactNode;
   // Kept outside the scroll frame, between the conversation and the composer.
   footer?: ReactNode;
 }) {
@@ -143,22 +146,25 @@ export function ChatScroll({
           if (!position.current) rememberRow(el, position);
         }}
       >
-        <div>{children}</div>
+        <div className={lead ? "chat-back-room" : undefined}>{children}</div>
       </div>
-      {away && (
+      {(away || lead) && (
         <div className="chat-jump-wrap">
-          <button
-            type="button"
-            className="btn-sm btn-primary chat-jump"
-            onClick={() => {
-              position.current = true;
-              ref.current?.focus({ preventScroll: true });
-              align(true);
-            }}
-          >
-            <ArrowDown className="size-4" aria-hidden="true" />
-            最新へ
-          </button>
+          {lead}
+          {away && (
+            <button
+              type="button"
+              className="btn-sm btn-primary chat-jump"
+              onClick={() => {
+                position.current = true;
+                ref.current?.focus({ preventScroll: true });
+                align(true);
+              }}
+            >
+              <ArrowDown className="size-4" aria-hidden="true" />
+              最新へ
+            </button>
+          )}
         </div>
       )}
       {footer}
