@@ -9,7 +9,7 @@ import type {
   UndeliveredCounts,
 } from "../../types.ts";
 import { awaitsPerson } from "./status.ts";
-import { threadDisplay } from "../../../thread-state.ts";
+import { rerouteWorktreeBlock, threadDisplay } from "../../../thread-state.ts";
 
 export type DeliveryDiagnostic = Pick<
   ThreadDiagnostic,
@@ -137,6 +137,8 @@ function fallbackBlock(
       resolution: "メッセージを送ると再開します。",
     };
   if (view.state === "waiting") {
+    const worktree = rerouteWorktreeBlock(view, inbox.threads);
+    if (worktree) return worktree;
     const dependencies = inbox.threads.filter(
       (t) => view.after.includes(t.thread) && t.state !== "done" && t.state !== "review_ready",
     );
@@ -242,6 +244,7 @@ export function needsAction(
   diagnostics?: DiagnosticsResponse | null,
 ) {
   if (block?.needsHuman) return true;
+  if (block?.kind === "waiting_after" && block.worktreeBlocked) return false;
   return (
     block?.action === "open_dependency" &&
     block.dependencies.some((dep) => {

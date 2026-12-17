@@ -15,7 +15,8 @@ import { readRecord, saveRecord } from "../src/state.ts";
 import { parentRecord } from "./helpers.ts";
 import { hubOnce, projectBox, settle } from "./project-helpers.ts";
 
-const READY = '@casm {"kind":"state","state":"review_ready","reason":"確認済み"}';
+const READY =
+  '@casm {"kind":"state","state":"review_ready","reason":"確認済み","finding":"修正済みです。変更は不要です。","evidence":"対象のテストが通りました。","unchecked":"実機は未確認です。","next":"追加作業はありません。"}';
 const PNG = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.from("image")]);
 
 function coordinator(dir: string) {
@@ -93,6 +94,7 @@ test("a review asked read-only starts in a worktree with the reviewed thread's o
   // Without a review kind the requested mode stays as written, with nothing attached.
   const plain = say({
     kind: "thread.new",
+    work: "impl",
     routeReason: "テスト",
     agent: "codex",
     title: "調査",
@@ -277,7 +279,7 @@ test("a review that changed nothing closes on its report; the hand-started work 
   assert.ok(!events.some((e) => e.kind === "verify.started" && e.about === created.thread));
   assert.match(threadText([closed[0]!]), /作業ブランチに変更がないため報告の受領で終了/);
   // Nothing waits on the reviewed thread any more, but it was started by hand with no kind of
-  // work recorded, so its empty branch still waits for a delivery approval.
+  // work recorded, so its empty branch still waits for the coordinator.
   assert.deepEqual(
     closedOf(await sweep()).map((e) => [e.thread, e.unchanged, e.auto]),
     [[created.thread, true, true]],

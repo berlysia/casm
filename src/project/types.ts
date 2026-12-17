@@ -53,6 +53,7 @@ export type Card = {
   cardSha256: string;
   origin: string;
   about: number | null;
+  spawnRequests?: number[];
   tainted: boolean;
   // The step the card is about cannot be undone (an outward send, a delete...): the thread waits
   // for the answer and the window asks for a passkey. Cards from before this flag count as
@@ -97,7 +98,16 @@ export type DeliveryStatus = {
   // coordinator checks again a branch it had reviewed at an earlier head.
   recheck?: string;
 };
+export type ResultReport = { finding: string; evidence: string; unchecked: string; next: string };
 export type ThreadView = {
+  unchanged?: {
+    report?: ResultReport;
+    first?: string;
+    automatic: boolean;
+    dirty?: boolean;
+    uncommitted?: boolean;
+    blocker?: string;
+  };
   waitFor?: string;
   waitTarget?: {
     thread: string;

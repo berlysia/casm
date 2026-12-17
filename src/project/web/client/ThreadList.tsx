@@ -1,4 +1,9 @@
-import { holdSource, othersHoldDelivery } from "../../thread-state.ts";
+import {
+  holdSource,
+  othersHoldDelivery,
+  unchangedLabel,
+  unchangedWait,
+} from "../../thread-state.ts";
 import { Fragment, useState } from "react";
 import { needsAction, shortReason } from "./model/diagnostics.ts";
 import { pendingAnswerNotice, pendingPreview } from "../../message-source.ts";
@@ -49,7 +54,9 @@ function ThreadRow({ t }: { t: ThreadView }) {
   // 「（作」 at the end of one line and 「業中）」 at the start of the next.
   const waits = block?.kind === "waiting_after" && (
     <>
-      {"先行スレッド待ち　"}
+      {block.worktreeBlocked
+        ? block.summary + "。" + block.resolution + "　"
+        : "先行スレッド待ち　"}
       {block.dependencies.map((d, i) => {
         const state = diagnosticByThread.get(d.thread)?.display.state ?? d.state;
         return (
@@ -138,6 +145,7 @@ function ThreadRow({ t }: { t: ThreadView }) {
           <div
             className="thread-row-hint"
             data-guidance={
+              (block?.kind === "waiting_after" && block.worktreeBlocked) ||
               !!t.undelivered.length ||
               !!display.passiveWait ||
               display.state === "no_question" ||
@@ -165,8 +173,18 @@ function ThreadRow({ t }: { t: ThreadView }) {
               ))}
           </div>
         )}
-        {t.lastPost && (
-          <div className="thread-row-preview">{clip(t.lastPost.replace(/\s+/g, " "), 90)}</div>
+        {t.unchanged ? (
+          <>
+            <div className="thread-row-hint" data-guidance={t.unchanged.dirty}>
+              {unchangedLabel(t.unchanged)}
+              {t.state !== "done" && " · " + unchangedWait(t.unchanged)}
+            </div>
+            {t.unchanged.first && <div className="thread-row-preview">{t.unchanged.first}</div>}
+          </>
+        ) : (
+          t.lastPost && (
+            <div className="thread-row-preview">{clip(t.lastPost.replace(/\s+/g, " "), 90)}</div>
+          )
         )}
       </a>
     </li>

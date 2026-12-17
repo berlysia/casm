@@ -71,9 +71,10 @@ export function awaitsPerson(display: Pick<ThreadDisplay, "state" | "action">): 
 
 // A finished worktree waits on the person only once the coordinator has checked its plan.
 export function awaitsPersonOn(
-  view: Pick<ThreadView, "delivery">,
+  view: Pick<ThreadView, "delivery" | "unchanged" | "deliveryHold">,
   display: Pick<ThreadDisplay, "state" | "action">,
 ): boolean {
+  if (display.state === "review_ready" && view.unchanged) return !!view.deliveryHold;
   return (
     awaitsPerson(display) &&
     !(display.state === "review_ready" && othersHoldDelivery(view.delivery))

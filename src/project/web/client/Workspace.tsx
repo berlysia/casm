@@ -519,7 +519,9 @@ export function Workspace({
                                 onClick={() =>
                                   openThread(
                                     t.thread,
-                                    displayOf(t).state === "review_ready" ? "diff" : "chat",
+                                    displayOf(t).state === "review_ready" && !t.unchanged
+                                      ? "diff"
+                                      : "chat",
                                   )
                                 }
                               >
