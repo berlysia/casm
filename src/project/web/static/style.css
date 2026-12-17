@@ -4286,7 +4286,12 @@ button[aria-busy="true"]:disabled {
   z-index: 1;
 }
 
-/* The way back from a link, across from 最新へ. It floats, so showing it moves no text. */
+/* Room under the last post, so the way back never covers it at the end of the conversation. */
+.chat-back-room {
+  padding-bottom: 3rem;
+}
+
+/* The way back from a link, across from 最新へ. */
 .chat-back {
   position: absolute;
   left: 0.75rem;
@@ -4317,6 +4322,10 @@ button[aria-busy="true"]:disabled {
 }
 
 @media (pointer: coarse) {
+  .chat-back-room {
+    padding-bottom: 3.75rem;
+  }
+
   .chat-back > .btn-sm {
     min-height: 2.75rem;
     min-width: 2.75rem;

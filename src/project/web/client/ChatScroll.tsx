@@ -146,7 +146,7 @@ export function ChatScroll({
           if (!position.current) rememberRow(el, position);
         }}
       >
-        <div>{children}</div>
+        <div className={lead ? "chat-back-room" : undefined}>{children}</div>
       </div>
       {(away || lead) && (
         <div className="chat-jump-wrap">

@@ -147,6 +147,13 @@ for (const width of [1440, 390]) {
     await sub.getByRole("button", { name: "最新へ" }).click();
     const second = row(sub, 18_000);
     await expect(second).toBeInViewport();
+    // At the end, the last post stands clear of the way back.
+    await expect
+      .poll(async () => {
+        const [post, button] = [await second.boundingBox(), await backIn(sub).boundingBox()];
+        return button!.y - (post!.y + post!.height);
+      })
+      .toBeGreaterThanOrEqual(0);
     const secondY = await offset(second);
     await link(second, 12_050).click();
     await expect(sub.getByRole("heading", { name: "配色の相談" })).toBeVisible();
