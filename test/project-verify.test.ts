@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -27,7 +35,7 @@ import {
   shelfBytes,
   stageAttachment,
 } from "../src/project/files.ts";
-import { findRecord, type SessionRecord } from "../src/state.ts";
+import { findRecord, saveRecord, type SessionRecord } from "../src/state.ts";
 import {
   readScenes,
   runVerifyCommand,
@@ -367,7 +375,12 @@ for (const prefix of ["casm", "pedum"])
     checkReviewConflict(t, prefix),
   );
 
-function checkReviewConflict(t: TestContext, prefix: string) {
+for (const mode of ["read-only", "worktree"] as const)
+  test("agy fallback reports a conflict without expanding it, stored mode=" + mode, (t) =>
+    checkReviewConflict(t, "casm", mode),
+  );
+
+function checkReviewConflict(t: TestContext, prefix: string, fallback?: "read-only" | "worktree") {
   const root = mkdtempSync(join(tmpdir(), "casm-conflict-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const main = repo(root);
@@ -396,6 +409,29 @@ function checkReviewConflict(t: TestContext, prefix: string) {
   let decision = check();
   assert.equal(decision.kind, "return");
   const report = { kind: "report", origin: "hub" } as const;
+  if (fallback) {
+    saveRecord(root, {
+      ...record,
+      agent: "agy",
+      project: { name: "demo", role: "thread", thread: "t" },
+      mode: fallback,
+      write: false,
+      agyReadOnlyFallback: true,
+    });
+    const current = recordLookup(root)(casmId);
+    assert.equal(current?.mode, "worktree");
+    assert.equal(current?.write, false);
+    const result = reviewEvents(decision, report, [], view, config, current, process.env);
+    assert.deepEqual(result.map((e) => e.kind), ["report"]);
+    assert.equal(result[0]?.conflictDeferred, true);
+    assert.match(String(result[0]?.reviewIssue), /衝突/);
+    snapshot(current!, process.env);
+    assert.equal(git(tree.path, "status", "--porcelain"), "");
+    assert.equal(git(tree.path, "rev-parse", "HEAD"), tree.head);
+    const merge = git(tree.path, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD");
+    assert.equal(existsSync(merge), false);
+    return;
+  }
   const finalize = (overrides: Partial<ThreadView> = {}, events: Event[] = []) =>
     reviewEvents(decision, report, events, { ...view, ...overrides }, config, record, process.env);
   for (const overrides of [{ directTainted: true }, { tainted: true }, { autonomousWakes: 2 }])
