@@ -41,6 +41,21 @@ export function workerInstructions(env: NodeJS.ProcessEnv): string {
 export function userCodexHome(env: NodeJS.ProcessEnv): string {
   return env.CODEX_HOME || join(env.HOME || homedir(), ".codex");
 }
+
+function createAuthLink(target: string, link: string): void {
+  try {
+    symlinkSync(target, link);
+  } catch (error) {
+    // Another worker sharing this home may have created or restored the link first.
+    if (
+      (error as NodeJS.ErrnoException).code !== "EEXIST" ||
+      !lstatSync(link, { throwIfNoEntry: false })?.isSymbolicLink() ||
+      readlinkSync(link) !== target
+    )
+      throw error;
+  }
+}
+
 // Returns the worker CODEX_HOME. auth.json is a symlink to the user's so a login is shared; if
 // codex replaced the link with a file (a token refresh written by rename), the link is restored
 // and the replacement is reported, so it is seen rather than silently diverging.
@@ -61,11 +76,11 @@ export function prepareCodexHome(
     if (!stat.isSymbolicLink() || readlinkSync(link) !== target) {
       unlinkSync(link);
       note = "worker auth.json was not a link to the user's; restored the link";
-      symlinkSync(target, link);
+      createAuthLink(target, link);
     }
   } catch (error) {
     if (!isMissing(error as NodeJS.ErrnoException)) rethrow(error as Error);
-    symlinkSync(target, link);
+    createAuthLink(target, link);
   }
   atomicWrite(join(home, "AGENTS.md"), `${instructions}\n`);
   return { home, note };
