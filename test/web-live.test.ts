@@ -23,9 +23,6 @@ import type { LiveSnapshot } from "../src/project/web/live.ts";
 import { createWebHandler } from "../src/project/web/server.ts";
 import { processStart, readRecord, saveRecord } from "../src/state.ts";
 import { parentRecord } from "./helpers.ts";
-import { needs } from "./requirements.ts";
-
-const needsPs = await needs("ps");
 
 const jsonl = (...events: object[]): string =>
   events.map((event) => JSON.stringify(event)).join("\n") + "\n";
@@ -272,38 +269,34 @@ function runningWorker(dir: string) {
   return worker;
 }
 
-test(
-  "readLiveSnapshot bounds stdout reads and ignores unsafe permissions and symlinks",
-  needsPs,
-  (t) => {
-    const dir = project(t);
-    const worker = runningWorker(dir);
-    const snapshot = () => readLiveSnapshot(dir, "demo", thread);
-    assert.deepEqual(snapshot(), {
-      running: true,
-      agent: "claude",
-      startedAt: worker.turnStartedAt,
-      lastOutputAt: null,
-      text: "",
-      steps: [],
-      truncated: false,
-    });
-    writeFileSync(
-      worker.outputFile,
-      jsonl(claudeText("old")) + "x".repeat(256 * 1024) + "\n" + jsonl(claudeText("tail")),
-      { mode: 0o600 },
-    );
-    assert.equal(snapshot().text, "tail");
-    assert.equal(snapshot().truncated, true);
-    chmodSync(worker.outputFile, 0o644);
-    assert.equal(snapshot().text, "");
-    const target = join(dir, "other.stdout");
-    writeFileSync(target, jsonl(claudeText("private")), { mode: 0o600 });
-    rmSync(worker.outputFile);
-    symlinkSync(target, worker.outputFile);
-    assert.equal(snapshot().text, "");
-  },
-);
+test("readLiveSnapshot bounds stdout reads and ignores unsafe permissions and symlinks", (t) => {
+  const dir = project(t);
+  const worker = runningWorker(dir);
+  const snapshot = () => readLiveSnapshot(dir, "demo", thread);
+  assert.deepEqual(snapshot(), {
+    running: true,
+    agent: "claude",
+    startedAt: worker.turnStartedAt,
+    lastOutputAt: null,
+    text: "",
+    steps: [],
+    truncated: false,
+  });
+  writeFileSync(
+    worker.outputFile,
+    jsonl(claudeText("old")) + "x".repeat(256 * 1024) + "\n" + jsonl(claudeText("tail")),
+    { mode: 0o600 },
+  );
+  assert.equal(snapshot().text, "tail");
+  assert.equal(snapshot().truncated, true);
+  chmodSync(worker.outputFile, 0o644);
+  assert.equal(snapshot().text, "");
+  const target = join(dir, "other.stdout");
+  writeFileSync(target, jsonl(claudeText("private")), { mode: 0o600 });
+  rmSync(worker.outputFile);
+  symlinkSync(target, worker.outputFile);
+  assert.equal(snapshot().text, "");
+});
 
 // Use the HTTP parser and ServerResponse without binding a port.
 async function connect(
@@ -392,7 +385,7 @@ test(
 
 test(
   "live SSE pushes stdout changes before the worker ends and clears output at completion",
-  { ...needsPs, timeout: 5000 },
+  { timeout: 5000 },
   async (t) => {
     const dir = project(t);
     const worker = runningWorker(dir);
