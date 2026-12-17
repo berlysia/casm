@@ -11,7 +11,7 @@ import {
   sentRelays,
 } from "./queue-control.ts";
 import { approvedDelivery, preparationWait } from "./delivery-state.ts";
-import { unchangedWorktree } from "./handoff.ts";
+import { checkUnchangedWorktree } from "./handoff.ts";
 // casm project: the hub. A deterministic loop, not an agent: it opens requested threads, reports
 // finished turns to the coordinator, and wakes threads that have undelivered events with one
 // resume each. The ledger reserves each prompt before launch so a restarted hub can reconcile
@@ -319,16 +319,8 @@ function reportAndClose(
           // The record alone is enough to skip delivery. Only Git can confirm a clean tree.
           // Keep a failed check visible without waking the person or repeating it every sweep.
           if (!result.automatic && !out.length && !result.dirty) return out;
-          const dirty = !unchangedWorktree(record);
-          if (dirty !== !!result.dirty)
-            out.push({
-              kind: "thread.unchanged",
-              origin: "hub",
-              thread: view.thread,
-              casmId: view.casmId,
-              turn: view.turns,
-              dirty,
-            });
+          const { dirty, event } = checkUnchangedWorktree(record, view);
+          if (event) out.push(event);
           if (dirty || !result.automatic) return out;
         }
         const auto = automaticClose(view, record, observed);

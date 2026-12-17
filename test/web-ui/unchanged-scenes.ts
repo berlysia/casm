@@ -9,7 +9,7 @@ import {
   workspace,
 } from "./shot-fixture.ts";
 
-async function capture(browser: Browser, width: number): Promise<Buffer> {
+async function capture(browser: Browser, width: number, blocked = false): Promise<Buffer> {
   const page = await browser.newPage({ viewport: { width, height: 844 }, locale: "ja-JP" });
   try {
     const coord = thread("coord", "調整役", "idle");
@@ -22,6 +22,13 @@ async function capture(browser: Browser, width: number): Promise<Buffer> {
       next: "再発時は操作手順を記録します。",
     };
     worker.unchanged = { automatic: false, report, first };
+    const target = thread("t-3dd39e42", "検索条件の引き継ぎを調べる", "waiting");
+    target.after = [worker.thread];
+    target.waitDelivery = true;
+    if (blocked) {
+      worker.unchanged.dirty = true;
+      worker.unchanged.uncommitted = true;
+    }
     const service = { running: true, generation: "a", gitHead: null, updateAvailable: false };
     await serveWorkspace(page, {
       "/api/system": { staticHash, web: service, hub: service },
@@ -34,11 +41,12 @@ async function capture(browser: Browser, width: number): Promise<Buffer> {
         cursor: 0,
       },
       [base + "/inbox"]: {
-        threads: [coord, worker],
+        threads: blocked ? [coord, worker, target] : [coord, worker],
         hub: service,
         replies: [],
         coordinator: { agent: "codex", model: null, effort: null },
       },
+      [base + "/threads/" + target.thread]: response(target, []),
       [base + "/threads/coord"]: response(coord, []),
       [base + "/threads/" + worker.thread]: response(worker, [
         event(1, "message", {
@@ -51,6 +59,21 @@ async function capture(browser: Browser, width: number): Promise<Buffer> {
     });
     await page.goto(workspace + "/t/" + worker.thread);
     const result = page.getByRole("region", { name: "結果報告" });
+    if (blocked) {
+      await expect(result).toContainText("未保存の変更があります");
+      await expect(result).toContainText("記録するか元に戻す");
+      const source = await page.screenshot();
+      await page.goto(workspace + "/t/" + target.thread);
+      const banner = page.getByRole("region", { name: "状態と届け待ち" });
+      await expect(banner).toContainText("移送元に未保存の変更があります");
+      await expect(banner).toContainText("記録するか元に戻す");
+      await expect(banner).not.toContainText(/条件がそろいました|次の巡回|待てば自動/);
+      const pictures = [source, await page.screenshot()];
+      if (width === 390) await page.getByRole("tab", { name: /スレッド一覧/ }).click();
+      await expect(page.locator(".pane-list")).toContainText("移送元に未保存の変更があります");
+      if (width === 390) pictures.push(await page.screenshot());
+      return await join(browser, width, pictures);
+    }
     await expect(result.getByText("変更なしで完了")).toBeVisible();
     await expect(result.getByText("調整役の確認待ち")).toBeVisible();
     for (const line of Object.values(report)) await expect(result.getByText(line)).toBeInViewport();
@@ -92,9 +115,11 @@ async function join(browser: Browser, width: number, pictures: Buffer[]) {
 
 let shots: Record<string, Buffer> | undefined;
 export async function extraShots(browser: Browser): Promise<Record<string, Buffer>> {
+  const scenes = async (width: number) =>
+    join(browser, width, [await capture(browser, width), await capture(browser, width, true)]);
   return (shots ??= {
-    "unchanged-1440.png": await capture(browser, 1440),
-    "unchanged-390.png": await capture(browser, 390),
+    "unchanged-1440.png": await scenes(1440),
+    "unchanged-390.png": await scenes(390),
   });
 }
 export async function sceneSheet(browser: Browser) {

@@ -12,6 +12,8 @@ import type { Event, ProjectConfig } from "./store.ts";
 import type { DiagnosticsResponse } from "./web/types.ts";
 import {
   holdLabel,
+  rerouteWorktreeBlock,
+  unchangedLabel,
   unchangedWait,
   holdSource,
   requestLabels,
@@ -58,11 +60,15 @@ export function replies(events: Event[], count = 5): Event[] {
     .filter((e) => e.kind === "reply")
     .slice(-count);
 }
-export function threadHint(view: ThreadView, project: string): string {
+export function threadHint(view: ThreadView, project: string, list: ThreadView[] = []): string {
+  if (view.state === "waiting") {
+    const wait = rerouteWorktreeBlock(view, list);
+    if (wait) return wait.summary + "。" + wait.resolution;
+  }
   if (view.unchanged)
     return line(
       [
-        "変更なしで完了",
+        unchangedLabel(view.unchanged),
         view.unchanged.first,
         view.state !== "done" && unchangedWait(view.unchanged),
       ]
@@ -181,7 +187,7 @@ export function inboxText(
       );
       if (view.reason !== null && (state === "failed" || state === "paused"))
         out.push(`    理由: ${line(view.reason)}`);
-      const hint = threadHint(view, project);
+      const hint = threadHint(view, project, list);
       if (hint) out.push("    " + hint);
       if (view.lastPost !== null) out.push(`    最後の post: ${line(view.lastPost).slice(0, 300)}`);
       for (const path of filesOf(events, view.thread)) out.push(`    ファイル: ${line(path)}`);
@@ -222,7 +228,7 @@ export function threadListText(list: ThreadView[], project = "<プロジェク�
         view.delivery
           ? line(view.delivery.label + (view.delivery.reason ? " " + view.delivery.reason : ""))
           : null,
-        threadHint(view, project),
+        threadHint(view, project, list),
         view.branch ? `ブランチ: ${line(view.branch)}` : null,
         openCards.length > 0
           ? `未回答カード: ${openCards.map((card) => card.card).join(", ")}`

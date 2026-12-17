@@ -33,7 +33,7 @@ import type {
 } from "./web/types.ts";
 
 import { activeSlots, deliveryBatch, priorityOf, selectSlot, type Priority } from "./scheduler.ts";
-import { threadDisplay } from "./thread-state.ts";
+import { rerouteWorktreeBlock, threadDisplay } from "./thread-state.ts";
 
 type Hub = DiagnosticsResponse["hub"];
 
@@ -405,6 +405,8 @@ function blockFor(
       resolution: "カードを開いて選択肢を選んでください。",
     };
   if (wake === "waiting") {
+    const worktree = rerouteWorktreeBlock(view, byThread.values());
+    if (worktree) return worktree;
     const deps = waitingDependencies(view, byThread, context.events);
     if (deps.length) {
       const failed = deps.find((dep) => dep.state === "failed");

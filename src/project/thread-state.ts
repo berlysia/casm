@@ -563,7 +563,42 @@ export function pendingSummary(view: ThreadView, block?: DiagnosticBlock | null)
   );
 }
 
+const restoreWorktree = "担当が変更を記録するか元に戻すと、起動条件を再確認します。";
+
+// Show the last probe without treating it as a scheduling dependency. The next sweep
+// must still reach startWaiting to notice a restored worktree.
+export function rerouteWorktreeBlock(
+  view: ThreadView,
+  threads: Iterable<ThreadView>,
+): DiagnosticBlock | null {
+  if (!view.waitDelivery) return null;
+  for (const dep of threads) {
+    if (!view.after.includes(dep.thread) || !dep.unchanged?.dirty || dep.state === "done") continue;
+    const { thread, title, state } = dep;
+    return {
+      kind: "waiting_after",
+      worktreeBlocked: true,
+      needsHuman: false,
+      action: "open_dependency",
+      dependencies: [{ thread, title, state }],
+      summary: dep.unchanged.uncommitted
+        ? "移送元に未保存の変更があります"
+        : "移送元の作業場所と起点の一致を確認できません",
+      resolution: dep.unchanged.uncommitted
+        ? restoreWorktree
+        : "移送元の作業場所とブランチの状態を再確認します。",
+    };
+  }
+  return null;
+}
+
+export function unchangedLabel(result: NonNullable<ThreadView["unchanged"]>) {
+  return result.dirty ? "作業場所の確認待ち" : "変更なしで完了";
+}
+
 export function unchangedWait(result: NonNullable<ThreadView["unchanged"]>) {
+  if (result.uncommitted)
+    return "未保存の変更があります。担当が変更を記録するか元に戻す必要があります。";
   if (result.dirty) return "作業場所に変更があるか、起点との一致を確認できません";
   return result.blocker ?? (result.automatic ? "自動終了待ち" : "調整役の確認待ち");
 }

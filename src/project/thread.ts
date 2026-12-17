@@ -23,7 +23,7 @@ import {
 import type { Failure, SessionRecord } from "../state.ts";
 import type { WorkerMode } from "../worktree.ts";
 import { clip, HANDED, POST_LIMIT, postLines, quote, resultLines } from "./body.ts";
-import { unchangedWorktree } from "./handoff.ts";
+import { checkUnchangedWorktree } from "./handoff.ts";
 import {
   cardsOf,
   deriveAll,
@@ -422,7 +422,14 @@ export async function startWaiting(
       deps.some((dep) => {
         if (dep.state === "done") return false;
         const record = dep.casmId && lookup(dep.casmId);
-        return !record || !unchangedWorktree(record);
+        if (!record) return true;
+        const { dirty, event } = checkUnchangedWorktree(record, dep);
+        if (event && dep.unchanged) {
+          append(dir, project, event);
+          // Other destinations in this pass may check the same source.
+          dep.unchanged = { ...dep.unchanged, dirty, uncommitted: event.uncommitted };
+        }
+        return dirty;
       })
     )
       continue;

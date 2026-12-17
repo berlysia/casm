@@ -104,6 +104,7 @@ export type ThreadView = {
     first?: string;
     automatic: boolean;
     dirty?: boolean;
+    uncommitted?: boolean;
     blocker?: string;
   };
   waitFor?: string;

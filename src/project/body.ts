@@ -19,7 +19,7 @@ import { filesOf, rasterMime, retiredShots, shelfBytes } from "./files.ts";
 import { handoffs } from "./handoff-links.ts";
 import { testLabel, type FailedTest } from "./failed-tests.ts";
 import { pendingProposals } from "./memory.ts";
-import { coordinatorRejection } from "./thread-state.ts";
+import { coordinatorRejection, unchangedLabel, unchangedWait } from "./thread-state.ts";
 import { splitLines } from "./protocol.ts";
 import { confirmsProceeding, isHumanInput, isOpen, visible } from "./derive.ts";
 import { queueIndex } from "./queue-state.ts";
@@ -665,9 +665,11 @@ export function eventBody(
       lines.push(...resultLines(about).map(quote));
       if (event.thread === COORD && about.state !== "done") {
         lines.push(
-          "[casm hub] 変更なしで完了。" +
+          "[casm hub] " +
+            unchangedLabel(about.unchanged) +
+            "。" +
             (dirty
-              ? "作業場所の変更を担当に確認する"
+              ? unchangedWait(about.unchanged)
               : (blocker ??
                 (automatic
                   ? "自動終了待ち"

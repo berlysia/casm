@@ -631,6 +631,7 @@ function unchangedResult(
     ...result,
     ...(blocker && { blocker }),
     ...(check?.dirty === true && { dirty: true }),
+    ...(check?.uncommitted === true && { uncommitted: true }),
   };
 }
 

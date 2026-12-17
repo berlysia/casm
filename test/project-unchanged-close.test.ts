@@ -7,8 +7,11 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { decisionsOf, decisionPolicy, deriveThread } from "../src/project/derive.ts";
-import { verifyCandidate } from "../src/project/diagnostics.ts";
+import { decisionsOf, decisionPolicy, deriveAll, deriveThread } from "../src/project/derive.ts";
+import { threadHint } from "../src/project/render.ts";
+import { needsAction } from "../src/project/web/client/model/diagnostics.ts";
+import { unchangedWait } from "../src/project/thread-state.ts";
+import { diagnoseProject, verifyCandidate } from "../src/project/diagnostics.ts";
 import { deliveryCandidate, runHub } from "../src/project/hub.ts";
 import { append, readConfig, readEvents, setVerify, type Event } from "../src/project/store.ts";
 import { newThread, recordLookup } from "../src/project/thread.ts";
@@ -442,7 +445,39 @@ test("a pending reroute rechecks the worktree when starting the destination", as
     (e) => e.kind === "thread.created" && e.requestSeq === moved.requestSeq,
   )!;
   const source = deriveThread(events, thread, recordLookup(box.dir));
-  writeFileSync(join(readRecord(box.dir, source.casmId!).worktree!.path, "note"), "未保存");
-  await sweep();
-  assert.equal(state(target.thread!), "waiting");
+  const path = join(readRecord(box.dir, source.casmId!).worktree!.path, ".gitkeep");
+  writeFileSync(path, "未保存");
+  for (let i = 0; i < 3; i++) {
+    const ledger = await sweep();
+    assert.equal(state(target.thread!), "waiting");
+    const views = deriveAll(ledger, recordLookup(box.dir));
+    const diagnostics = diagnoseProject(readConfig(box.dir, "demo"), ledger, views, {
+      running: true,
+      ssh: null,
+      maxConcurrent: 1,
+      activeCount: 0,
+      activeWorkers: [],
+    });
+    const block = diagnostics.threads[target.thread!]!.block;
+    assert.ok(block?.kind === "waiting_after");
+    assert.equal(needsAction(block, diagnostics), false);
+    const destination = views.find((v) => v.thread === target.thread)!;
+    assert.match(threadHint(destination, "demo", views), /移送元に未保存の変更.*記録するか元に戻す/);
+    assert.equal(block.needsHuman, false);
+    assert.match(block.summary, /移送元に未保存の変更/);
+    assert.match(block.resolution, /記録するか元に戻す/);
+    assert.doesNotMatch(block.summary + block.resolution, /条件がそろいました|次の巡回/);
+    const result = views.find((v) => v.thread === thread)!.unchanged!;
+    assert.match(unchangedWait(result), /未保存の変更.*記録するか元に戻す/);
+    assert.equal(
+      ledger.filter((e) => e.kind === "thread.unchanged" && e.thread === thread && e.dirty).length,
+      1,
+    );
+  }
+  writeFileSync(path, "");
+  const resumed = await sweep();
+  assert.equal(state(target.thread!), "review_ready");
+  const restored = deriveThread(resumed, thread, recordLookup(box.dir)).unchanged!;
+  assert.equal(restored.dirty, undefined);
+  assert.doesNotMatch(unchangedWait(restored), /未保存/);
 });
