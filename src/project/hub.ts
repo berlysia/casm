@@ -85,6 +85,7 @@ import { observedDelivery, resumeDeliveries } from "./delivery.ts";
 import { reviewEvents, reviewHook, returned } from "./review-hook.ts";
 import { coordinationCheck } from "./coordination.ts";
 import { stallSignals } from "./stall.ts";
+import { replyReminders } from "./unanswered.ts";
 import { missingRelays } from "./relay.ts";
 import { advanceRelease } from "./release.ts";
 import { startPreviews } from "./preview.ts";
@@ -882,7 +883,10 @@ async function prepare(
       await steerRunning(dir, env, project, running.list, running.events, recordLookup(dir));
     }
     recordClosed(dir, env, project, config);
-    appendEvents(dir, project, (events) => missingRelays(events, recordLookup(dir)));
+    appendEvents(dir, project, (events) => [
+      ...missingRelays(events, recordLookup(dir)),
+      ...replyReminders(events),
+    ]);
     let latest = views(dir, project);
     const check = coordinationCheck(latest.events, latest.list);
     if (check) {

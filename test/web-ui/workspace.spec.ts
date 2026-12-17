@@ -1,3 +1,4 @@
+// CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 import type { Page } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -5,6 +6,7 @@ import { acquireKeyedLock } from "../../src/state.ts";
 import { append, readEvents } from "../../src/project/store.ts";
 import { expect, test } from "./fixtures.ts";
 import { questions, review } from "./seed.ts";
+import { openStatusRuns } from "./shot-fixture.ts";
 
 const project = "/#/p/demo";
 const threadPath = (id: string) => `${project}/t/${id}`;
@@ -74,10 +76,14 @@ test("both sends are recorded and appear in their respective conversations", asy
   }
   await page.reload();
   await expect(
-    page.getByRole("region", { name: "調整役との会話" }).getByText("全体を確認してください"),
+    page
+      .getByRole("region", { name: "調整役との会話" })
+      .getByText("全体を確認してください", { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("region", { name: "スレッドの会話" }).getByText("青で進めてください"),
+    page
+      .getByRole("region", { name: "スレッドの会話" })
+      .getByText("青で進めてください", { exact: true }),
   ).toBeVisible();
 });
 
@@ -240,6 +246,7 @@ test("the stopped hub notice offers recovery and the question button scrolls to 
   const main = page.getByRole("region", { name: "調整役との会話" });
   await expect(main.getByText("Hub が停止しています")).toBeVisible();
   await expect(main.getByRole("button", { name: "hub を起動する" })).toBeVisible();
+  await openStatusRuns(main);
   await main
     .getByText("スレッド作成　配色の相談（codex）", { exact: true })
     .scrollIntoViewIfNeeded();

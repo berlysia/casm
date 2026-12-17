@@ -13,7 +13,7 @@ import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState }
 import type { ThreadResponse } from "../types.ts";
 import { Chat } from "./Chat.tsx";
 import { ChatScroll, type ReadingPosition } from "./ChatScroll.tsx";
-import { LiveMessageTarget, WorkingSlot } from "./LiveOutput.tsx";
+import { WorkingSlot } from "./LiveOutput.tsx";
 import { IMAGE, libraryContent, RetiredShot, shelfUrl } from "./Library.tsx";
 import { shelfQuery, threadQuery } from "./data.ts";
 import { diagnosticFor } from "./model/diagnostics.ts";
@@ -121,33 +121,29 @@ function ConversationPane({ data }: { data: ThreadResponse }) {
   const { view } = data;
   const conversation = useMemo(() => threadTimeline(data, detailShown), [data, detailShown]);
   const [position] = useState<ReadingPosition>({ current: true, top: 0, offset: 0 });
-  const [liveMessageTarget, setLiveMessageTarget] = useState<HTMLDivElement | null>(null);
   return (
     <section className="slide-thread" aria-label="スレッド">
       <h2 className="m-0 truncate font-semibold">{view.title || view.thread}</h2>
-      <LiveMessageTarget value={liveMessageTarget}>
-        <ChatScroll
-          position={position}
-          footer={
-            <WorkingSlot
-              working={conversation.working}
-              thread={view.thread}
-              turn={view.turns}
-              progress={conversation.progress}
-            />
-          }
-        >
-          <Chat
-            data={data}
+      <ChatScroll
+        position={position}
+        footer={
+          <WorkingSlot
+            working={conversation.working}
             thread={view.thread}
-            writable={false}
-            scrollPosition={position}
-            conversation={conversation}
-            diagnostic={diagnosticFor(project, inbox, view, diagnostics, data)}
+            turn={view.turns}
+            progress={conversation.progress}
           />
-          <div ref={setLiveMessageTarget} />
-        </ChatScroll>
-      </LiveMessageTarget>
+        }
+      >
+        <Chat
+          data={data}
+          thread={view.thread}
+          writable={false}
+          scrollPosition={position}
+          conversation={conversation}
+          diagnostic={diagnosticFor(project, inbox, view, diagnostics, data)}
+        />
+      </ChatScroll>
     </section>
   );
 }

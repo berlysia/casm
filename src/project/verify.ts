@@ -677,7 +677,11 @@ export function sceneBaseEnv(started: Event, source: string): Record<string, str
   if (started.approval === undefined) return {};
   return {
     CASM_VERIFY_REFS: source,
-    ...(typeof started.base === "string" && { CASM_VERIFY_BASE: started.base }),
+    PEDUM_VERIFY_REFS: source,
+    ...(typeof started.base === "string" && {
+      CASM_VERIFY_BASE: started.base,
+      PEDUM_VERIFY_BASE: started.base,
+    }),
   };
 }
 

@@ -6,12 +6,14 @@ import { expect, type Browser, type Page } from "@playwright/test";
 import {
   base,
   event,
+  openStatusRuns,
   response,
   serveWorkspace,
   staticHash,
   thread,
   workspace,
 } from "./shot-fixture.ts";
+import { expectRowFits } from "./status-row-fit.ts";
 
 const id = "t-7c31d0a2";
 const title = "一覧の絞り込みを保存する";
@@ -71,12 +73,15 @@ export async function showRetriedCheck(page: Page) {
   });
   await page.goto(workspace);
   const pane = page.locator(".pane-main");
+  await openStatusRuns(pane);
   for (const text of [
     title + " の検査 失敗: timed out after 1800s",
     `${title} の検査を、調整役が同じコミット（418c2660）でやり直します（前回は失敗）: ${reason}`,
     title + " の検査（やり直し） 通過",
   ])
     await expect(pane.getByText(text, { exact: true })).toBeVisible();
+  // The failure keeps its link and the whole title, and its reason stays clear of the time.
+  await expectRowFits(pane.locator(".sys-divider", { hasText: "timed out after 1800s" }), title);
   // The retry row: all of its text inside the frame, and the text and the time apart.
   const row = pane.locator(".sys-divider").filter({ hasText: "やり直します" });
   const body = row.locator(".sys-body");

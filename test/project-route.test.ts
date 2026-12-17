@@ -190,7 +190,8 @@ test("the coordinator may name a thread's model and effort; project.json names i
 test("switching the coordinator takes effect at its next wake, with the ledger digest", async () => {
   const box = projectBox({}, { agents: ["claude", "codex"] });
   try {
-    box.setResult("ok");
+    // The coordinator answers each message, so only new input has something to deliver.
+    box.setResult('@casm {"kind":"reply","text":"了解"}');
     say(box.dir, "demo", "はじめて", {}, human, false);
     await runHub(box.dir, box.env, hubOnce);
     await settle(box.dir);
@@ -253,7 +254,13 @@ test("auto uses the user router for allowed agents only, with project overrides 
   try {
     const dir = join(box.root, "config", "casm");
     mkdirSync(dir, { recursive: true });
-    const env = { ...box.env, XDG_CONFIG_HOME: join(box.root, "config") };
+    const env = {
+      ...box.env,
+      XDG_CONFIG_HOME: join(box.root, "config"),
+      PEDUM_SELF: "claude:old",
+      CASM_BOARD_ACCESS: "none",
+      PEDUM_PROJECT_TAINTED: "1",
+    };
     const config = readConfig(box.dir, "demo");
     const req = { kind: "impl", size: "S", title: "t" };
     assert.deepEqual(route(config, req, env), {
@@ -267,6 +274,7 @@ test("auto uses the user router for allowed agents only, with project overrides 
     writeFileSync(
       join(dir, "router"),
       `#!/bin/sh
+[ -z "$PEDUM_SELF$CASM_BOARD_ACCESS$PEDUM_PROJECT_TAINTED" ] || exit 1
 IFS= read -r input
 printf "%s" "$input" > "${log}"
 echo '{"v":1,"agent":"codex"}'

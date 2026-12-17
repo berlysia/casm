@@ -4,12 +4,14 @@ import { expect, type Browser, type Page } from "@playwright/test";
 import {
   base,
   event,
+  openStatusRuns,
   response,
   serveWorkspace,
   staticHash,
   thread,
   workspace,
 } from "./shot-fixture.ts";
+import { expectRowFits } from "./status-row-fit.ts";
 
 const id = "t-5e7a90c1";
 const title = "検索結果の選択色を見やすくする";
@@ -54,8 +56,12 @@ export async function showMovedCheck(page: Page) {
   });
   await page.goto(workspace);
   const pane = page.locator(".pane-main");
+  await openStatusRuns(pane);
   await expect(pane.getByText(title + " の検査 失敗（exit 0）: 検査中に作業ブランチが更新されました")).toBeVisible();
   await expect(pane.getByText(title + " の検査 通過")).toBeVisible();
+  // The long reason wraps beside the time; the title stays whole.
+  const failed = pane.locator(".sys-divider", { hasText: "検査中に作業ブランチが更新されました" });
+  await expectRowFits(failed, title);
 }
 
 export async function sceneSheet(browser: Browser): Promise<Buffer> {

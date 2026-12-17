@@ -193,6 +193,8 @@ export type HistoryPage = {
   events: Event[];
   olderBefore?: number | null;
   replySources?: Record<number, { thread: string; label: string }>;
+  // Words a finished turn left outside its @casm lines, by the seq of its turn.finished.
+  asides?: Record<number, string>;
 };
 
 export type ThreadResponse = HistoryPage & {

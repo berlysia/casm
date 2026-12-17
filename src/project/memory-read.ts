@@ -10,8 +10,8 @@ import { splitLines } from "./protocol.ts";
 import type { Event, NewEvent } from "./store.ts";
 
 export const MEMORY_READ_KIND = "memory.lookup";
-// The written header line stays out of the body; it may add to the file a little.
-const FILE_BYTES = TOPIC_BYTES + 1024;
+// The source header is separate from the topic body.
+const HEADER_BYTES = 1024;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const HEADER = /^<!-- source: [^\n]* -->\n/;
 
@@ -39,7 +39,8 @@ function readTopic(dir: string, project: string, topic: string): Found | string 
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) return "記憶の本文を安全に開けません";
-    if (stat.size > FILE_BYTES) return `本文が上限の ${TOPIC_BYTES} バイトを超えています`;
+    if (stat.size > TOPIC_BYTES + HEADER_BYTES)
+      return `本文が上限の ${TOPIC_BYTES} バイトを超えています`;
     const data = Buffer.alloc(stat.size);
     let offset = 0;
     while (offset < data.length) {

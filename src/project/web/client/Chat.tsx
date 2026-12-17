@@ -54,6 +54,8 @@ import { needsAction, shortReason, type DeliveryDiagnostic } from "./model/diagn
 import { postHash, postSeq, projectBase } from "./model/routes.ts";
 import { chatTime, clip, formatTime } from "./model/text.ts";
 import {
+  runCounts,
+  statusRuns,
   THREAD_CREATED_PREFIX,
   type Conversation,
   type ConversationItem,
@@ -99,6 +101,17 @@ function Time({ at }: { at: string | null }) {
       {chatTime(at)}
     </time>
   ) : null;
+}
+
+// The right end of every line between the messages. The time comes last, so it stands at the same
+// place whatever the text before it and whether or not the line has a number.
+function RowStamp({ at, permalink }: { at: string | null; permalink?: ReactNode }) {
+  return (
+    <span className="row-stamp">
+      {permalink}
+      <Time at={at} />
+    </span>
+  );
 }
 
 function OpenShelfFile({ path }: { path: string }) {
@@ -198,7 +211,7 @@ function ThreadCreated({
           <ThreadProcessingBadge id={action.thread} />
         </span>
         {state && !processing && <StateBadge state={state} />}
-        <Time at={item.at} />
+        <RowStamp at={item.at} />
       </div>
     </div>
   );
@@ -218,7 +231,7 @@ function ThreadRequested({
         <span className="thread-start-label">{wait ? "作成待ち" : "作成依頼"}</span>
         <span className="thread-start-title">{title}</span>
         {agent && <span className="thread-start-agent">{agent}</span>}
-        <Time at={at} />
+        <RowStamp at={at} />
         {wait && <span className="thread-start-wait">{wait}</span>}
       </summary>
       <p>{title}</p>
@@ -578,7 +591,7 @@ function HandoffNote({
   main,
   permalink,
 }: {
-  item: Extract<ConversationItem, { kind: "handoff" }>;
+  item: Extract<ConversationItem, { kind: "handoff" | "aside" }>;
   main: boolean;
   permalink?: ReactNode;
 }) {
@@ -591,12 +604,39 @@ function HandoffNote({
           <span className="sys-text" title={item.summary}>
             {item.summary}
           </span>
-          <Time at={item.at} />
-          {permalink && <span onClick={(e) => e.preventDefault()}>{permalink}</span>}
+          <RowStamp
+            at={item.at}
+            permalink={permalink && <span onClick={(e) => e.preventDefault()}>{permalink}</span>}
+          />
         </span>
       </summary>
       {item.text && <SanitizedContent className="handoff-text" text={item.text} linkId={linkId} />}
     </details>
+  );
+}
+
+// Inside an open run, words that were no reply are one of its lines: the run already folds them,
+// so they show whole under a quiet label instead of folding a second time.
+function RunAside({
+  item,
+  main,
+  permalink,
+}: {
+  item: Extract<ConversationItem, { kind: "aside" }>;
+  main: boolean;
+  permalink?: ReactNode;
+}) {
+  const linkId = useIdLinks(main);
+  return (
+    <div className="run-aside">
+      <div className="sys-divider run-aside-head">
+        <span className="sys-body">
+          <span className="sys-text">{item.summary}</span>
+          <RowStamp at={item.at} permalink={permalink} />
+        </span>
+      </div>
+      <SanitizedContent className="run-aside-text" text={item.text} linkId={linkId} />
+    </div>
   );
 }
 
@@ -607,6 +647,7 @@ function Row({
   controls,
   onReply,
   permalink,
+  inRun = false,
 }: {
   diagnostic: DeliveryDiagnostic;
   controls?: ReactNode;
@@ -614,6 +655,7 @@ function Row({
   main: boolean;
   onReply?: (() => void) | undefined;
   permalink?: ReactNode;
+  inRun?: boolean;
 }) {
   switch (item.kind) {
     case "message":
@@ -659,6 +701,9 @@ function Row({
           <div className="brief-text">{item.text}</div>
         </details>
       );
+    case "aside":
+      if (inRun) return <RunAside item={item} main={main} permalink={permalink} />;
+      return <HandoffNote item={item} main={main} permalink={permalink} />;
     case "handoff":
       return <HandoffNote item={item} main={main} permalink={permalink} />;
     case "log":
@@ -682,21 +727,106 @@ function Row({
         return <ThreadRequested action={item.action} at={item.at} />;
       return (
         <div role="separator" className={`sys-divider${item.tone ? " sys-" + item.tone : ""}`}>
-          <div className={item.action?.kind === "thread" ? "sys-body sys-thread-row" : "sys-body"}>
-            <DividerText text={item.text} action={item.action} />
-            <Time at={item.at} />
-            {permalink}
-            {item.action?.kind === "file" && <OpenShelfFile path={item.action.path} />}
-            {item.action?.kind === "diff" && (
-              <SectionButton variant="secondary" size="xs" section="diff">
-                <FileDiff className="size-3" aria-hidden="true" />
-                <span>変更差分を見る</span>
-              </SectionButton>
-            )}
+          <div
+            className={
+              item.action?.kind !== "thread"
+                ? "sys-body"
+                : item.action.wrap
+                  ? "sys-body sys-thread-wrap"
+                  : "sys-body sys-thread-row"
+            }
+          >
+            <span className="sys-main">
+              <DividerText text={item.text} action={item.action} />
+              {item.action?.kind === "file" && <OpenShelfFile path={item.action.path} />}
+              {item.action?.kind === "diff" && (
+                <SectionButton variant="secondary" size="xs" section="diff">
+                  <FileDiff className="size-3" aria-hidden="true" />
+                  <span>変更差分を見る</span>
+                </SectionButton>
+              )}
+            </span>
+            <RowStamp at={item.at} permalink={permalink} />
           </div>
         </div>
       );
   }
+}
+
+const rowKey = (item: ConversationItem) => `${item.seq}-${item.kind}`;
+
+// One line for neighbouring status lines. Open, it stays as their heading and the lines follow it.
+function StatusRun({
+  run,
+  open,
+  toggle,
+}: {
+  run: ConversationItem[];
+  open: boolean;
+  toggle: () => void;
+}) {
+  // Both states share the first names, so a reader's place survives folding and older history.
+  const names = run.map((item) => `run-${item.seq}`);
+  const rows = open ? names : [...names, ...run.map(rowKey)];
+  return (
+    <div className="status-run" data-row={rows.join(" ")}>
+      <button type="button" className="status-run-toggle" aria-expanded={open} onClick={toggle}>
+        <ChevronRight className="status-run-chevron size-3" aria-hidden="true" />
+        <span className="status-run-title">経過 {run.length} 件</span>
+        <span className="status-run-counts">
+          {runCounts(run).map(({ key, label, count }) => (
+            <span key={key} className="status-run-count" data-status={key}>
+              {label} {count}
+            </span>
+          ))}
+        </span>
+        <RowStamp at={run.findLast((item) => item.at)?.at ?? null} />
+      </button>
+    </div>
+  );
+}
+
+// How long a run takes to open or close (style.css .status-run-body).
+const RUN_MOTION_MS = 180;
+const reducedMotion = () =>
+  typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// A run's heading and, while open, its lines on a rail beneath it. Closing, the lines stay until
+// they have folded away, so a reader sees where they went.
+function StatusRunBlock({
+  run,
+  open,
+  toggle,
+  children,
+}: {
+  run: ConversationItem[];
+  open: boolean;
+  toggle: () => void;
+  children: ReactNode;
+}) {
+  const [closing, setClosing] = useState(false);
+  const [was, setWas] = useState(open);
+  if (was !== open) {
+    setWas(open);
+    setClosing(!open && !reducedMotion());
+  }
+  useEffect(() => {
+    if (!closing) return;
+    const timer = setTimeout(() => setClosing(false), RUN_MOTION_MS);
+    return () => clearTimeout(timer);
+  }, [closing]);
+  return (
+    <div className="status-run-block" data-open={open}>
+      <StatusRun run={run} open={open} toggle={toggle} />
+      {(open || closing) && (
+        <div className="status-run-body" data-closing={closing || undefined} inert={closing}>
+          <div className="status-run-clip">
+            <div className="status-run-rows">{children}</div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 const excerpt = (item: ConversationItem) =>
@@ -744,11 +874,17 @@ export function Chat({
   );
   const first = expanded ?? (position.current ? recent : (position.firstSeq ?? recent));
   const [loading, setLoading] = useState(false);
+  // The lines whose run is open. A run that grows, or joins older lines, stays as it was.
+  const [unfolded, setUnfolded] = useState<ReadonlySet<number>>(() => new Set());
   const say = useStatus();
   useLayoutEffect(() => {
     position.firstSeq = first;
     position.reveal = (seq) =>
-      flushSync(() => setFirst((current) => Math.min(current ?? first, seq)));
+      flushSync(() => {
+        setFirst((current) => Math.min(current ?? first, seq));
+        // A link can point at a line inside a folded run.
+        setUnfolded((current) => new Set(current).add(seq));
+      });
     return () => {
       delete position.reveal;
     };
@@ -757,10 +893,16 @@ export function Chat({
   const visible = start < 0 ? [] : conversation.items.slice(start);
   const earlier = start < 0 ? conversation.items.length : start;
   const hasOlder = earlier > 0 || !!data.olderBefore;
-  // A burst of internal events can fill the newest page while detail logs are hidden.
-  // Read backwards until a conversation row is available instead of showing an empty chat.
+  // Status lines fold to one, so a page of them shows as little as an empty one.
+  const readable = visible.some((item) => item.kind !== "divider" && item.kind !== "aside");
+  // A burst of internal events or status lines can fill the newest page. Read backwards until
+  // a message is available instead of showing a chat without one.
   useEffect(() => {
-    if (visible.length || !data.olderBefore) return;
+    if (readable) return;
+    if (!data.olderBefore) {
+      if (earlier) setFirst(0);
+      return;
+    }
     let active = true;
     void loadOlder(cache, project, id, detail)
       .then(() => {
@@ -773,7 +915,7 @@ export function Chat({
     return () => {
       active = false;
     };
-  }, [cache, project, id, detail, visible.length, data.olderBefore, say]);
+  }, [cache, project, id, detail, readable, earlier, data.olderBefore, say]);
   async function older(control: HTMLButtonElement) {
     const scroll = control.closest<HTMLElement>(".chat-scroll");
     if (scroll) {
@@ -902,6 +1044,17 @@ export function Chat({
   const queue = useQueueControl(thread, data);
   const outgoing = useOutgoingMessages(thread, data);
   const canReply = writable && !archived;
+  const toggleRun = (run: ConversationItem[], open: boolean) =>
+    setUnfolded((current) => {
+      const next = new Set(current);
+      for (const { seq } of run) {
+        if (open) next.add(seq);
+        else next.delete(seq);
+      }
+      return next;
+    });
+  // The detail log shows every line in its place.
+  const blocks = detail ? visible.map((item) => [item]) : statusRuns(visible);
 
   return (
     <div
@@ -921,63 +1074,73 @@ export function Chat({
           </button>
         </div>
       )}
-      {visible.map((item) => (
-        <div
-          key={`${item.seq}-${item.kind}`}
-          data-seq={item.seq}
-          data-row={`${item.seq}-${item.kind}`}
-          tabIndex={-1}
-        >
-          {item.kind === "message" && item.replyTo && quote(item.replyTo, item.side)}
-          <Row
-            diagnostic={diagnostic}
-            item={item}
-            main={main}
-            permalink={permalinkOf(item)}
-            controls={
-              item.kind === "message" &&
-              canReply &&
-              (item.queue?.canPromote || item.queue?.canWithdraw) && (
-                <div className="queue-actions" role="group" aria-label="届け待ちの投稿">
-                  {item.queue.canPromote && (
-                    <Button
-                      size="xs"
-                      disabled={queue.busy}
-                      pending={
-                        queue.pending?.seq === item.seq && queue.pending.action === "promote"
-                          ? "変更中…"
-                          : undefined
-                      }
-                      onClick={() => queue.change(item.seq, "promote")}
-                    >
-                      割り込みに変更
-                    </Button>
-                  )}
-                  {item.queue.canWithdraw && (
-                    <Button
-                      size="xs"
-                      disabled={queue.busy}
-                      pending={
-                        queue.pending?.seq === item.seq && queue.pending.action === "withdraw"
-                          ? "取り戻し中…"
-                          : undefined
-                      }
-                      onClick={() => queue.change(item.seq, "withdraw")}
-                    >
-                      編集欄に戻す
-                    </Button>
-                  )}
-                </div>
-              )
-            }
-            onReply={
-              item.kind === "message" && item.replyable && canReply
-                ? () => reply(item.seq, item.text)
-                : undefined
-            }
-          />
-        </div>
-      ))}
+      {blocks.map((run) => {
+        const row = (item: ConversationItem, inRun = false) => (
+          <div key={rowKey(item)} data-seq={item.seq} data-row={rowKey(item)} tabIndex={-1}>
+            {item.kind === "message" && item.replyTo && quote(item.replyTo, item.side)}
+            <Row
+              diagnostic={diagnostic}
+              item={item}
+              main={main}
+              inRun={inRun}
+              permalink={permalinkOf(item)}
+              controls={
+                item.kind === "message" &&
+                canReply &&
+                (item.queue?.canPromote || item.queue?.canWithdraw) && (
+                  <div className="queue-actions" role="group" aria-label="届け待ちの投稿">
+                    {item.queue.canPromote && (
+                      <Button
+                        size="xs"
+                        disabled={queue.busy}
+                        pending={
+                          queue.pending?.seq === item.seq && queue.pending.action === "promote"
+                            ? "変更中…"
+                            : undefined
+                        }
+                        onClick={() => queue.change(item.seq, "promote")}
+                      >
+                        割り込みに変更
+                      </Button>
+                    )}
+                    {item.queue.canWithdraw && (
+                      <Button
+                        size="xs"
+                        disabled={queue.busy}
+                        pending={
+                          queue.pending?.seq === item.seq && queue.pending.action === "withdraw"
+                            ? "取り戻し中…"
+                            : undefined
+                        }
+                        onClick={() => queue.change(item.seq, "withdraw")}
+                      >
+                        編集欄に戻す
+                      </Button>
+                    )}
+                  </div>
+                )
+              }
+              onReply={
+                item.kind === "message" && item.replyable && canReply
+                  ? () => reply(item.seq, item.text)
+                  : undefined
+              }
+            />
+          </div>
+        );
+        if (run.length === 1) return row(run[0]!);
+        const open = run.some((item) => unfolded.has(item.seq));
+        return (
+          <StatusRunBlock
+            key={`run-${run[0]!.seq}`}
+            run={run}
+            open={open}
+            toggle={() => toggleRun(run, !open)}
+          >
+            {run.map((item) => row(item, true))}
+          </StatusRunBlock>
+        );
+      })}
       {outgoing.map((item) => (
         <MessageBubble
           key={`sending-${item.attempt}`}

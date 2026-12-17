@@ -11,12 +11,12 @@ import {
 } from "lucide-react";
 import { Button, Icon, IdText, PendingContent } from "./ui/index.tsx";
 import { Composer } from "./Composer.tsx";
-import { Suspense, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import type { ThreadResponse } from "../types.ts";
 import { Chat, DetailToggle } from "./Chat.tsx";
 import { ChatScroll, readingPosition } from "./ChatScroll.tsx";
-import { LiveMessageTarget, WorkingSlot } from "./LiveOutput.tsx";
+import { WorkingSlot } from "./LiveOutput.tsx";
 import { errorText, hubPolling, threadQuery } from "./data.ts";
 import { canSendToThread, diagnosticFor } from "./model/diagnostics.ts";
 import { diffFiles } from "./model/diff.ts";
@@ -253,7 +253,6 @@ function SectionScroll({
 }
 
 function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
-  const [liveMessageTarget, setLiveMessageTarget] = useState<HTMLDivElement | null>(null);
   const {
     project,
     positions,
@@ -385,28 +384,25 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
       </div>
       <Suspense fallback={<div className="pane-scroll chat-scroll muted small">読み込み中…</div>}>
         {conversation ? (
-          <LiveMessageTarget value={liveMessageTarget}>
-            <ChatScroll
-              position={follow}
-              footer={
-                <WorkingSlot
-                  working={conversation.working}
-                  thread={id}
-                  turn={view.turns}
-                  progress={conversation.progress}
-                />
-              }
-            >
-              <Chat
-                diagnostic={diagnostic}
-                data={data}
-                conversation={conversation}
+          <ChatScroll
+            position={follow}
+            footer={
+              <WorkingSlot
+                working={conversation.working}
                 thread={id}
-                writable={!locked && canSend}
+                turn={view.turns}
+                progress={conversation.progress}
               />
-              <div ref={setLiveMessageTarget} />
-            </ChatScroll>
-          </LiveMessageTarget>
+            }
+          >
+            <Chat
+              diagnostic={diagnostic}
+              data={data}
+              conversation={conversation}
+              thread={id}
+              writable={!locked && canSend}
+            />
+          </ChatScroll>
         ) : (
           <SectionScroll key={section} id={id} section={section}>
             {section === "diff" ? (

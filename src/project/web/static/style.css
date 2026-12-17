@@ -831,8 +831,18 @@
   }
 
   @container (width < 39rem) {
+    /* Put Details beside the thread so both badges and the target fit below. */
     .delivery-thread {
-      flex-basis: 100%;
+      order: -2;
+      flex-basis: calc(100% - 5rem);
+    }
+
+    .delivery-row-toggle {
+      order: -1;
+    }
+
+    .delivery-row {
+      column-gap: 0.25rem;
     }
   }
 
@@ -849,10 +859,22 @@
   }
 
   .delivery-row > .delivery-row-action {
-    flex: 0 1 auto;
+    /* Reserve the approval label's space through preview and loading. */
+    flex: 1 1 11.5rem;
     min-width: 0;
-    max-width: 100%;
+    max-width: min(14rem, 100%);
     margin-inline-start: auto;
+    container-type: inline-size;
+  }
+
+  @container (width < 10rem) {
+    .delivery-row-action > svg {
+      display: none;
+    }
+
+    .delivery-row-action > span {
+      font-size: 0.6875rem;
+    }
   }
 
   .delivery-row-toggle[aria-expanded="true"] svg {
@@ -2376,62 +2398,58 @@
 
   /* System dividers & logs */
   .sys-divider {
-    display: flex;
-    align-items: center;
-    gap: 0.55rem;
     font-size: 0.76rem;
     color: var(--muted);
   }
 
-  .sys-divider::before,
-  .sys-divider::after {
-    content: "";
-    flex: 1 1 1rem;
-    border-top: 1px solid var(--border);
-  }
-
+  /* Every line spans the conversation: its text from the left, its number and time at the right
+     end, whatever the length of the text or the width of the window. */
   .sys-body {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: center;
-    gap: 0.32rem 0.45rem;
-    max-width: 88%;
-    padding: 0.2rem 0.65rem;
-    border-radius: 999px;
+    display: flex;
+    align-items: baseline;
+    gap: 0.4rem;
+    width: 100%;
+    min-width: 0;
+    padding: 0.15rem 0.5rem;
+    border-radius: 0.45rem;
     border: 1px solid var(--border);
     background-color: var(--bg-subtle);
-    text-align: center;
+    line-height: 1.5;
+    text-align: start;
   }
 
-  /* A row without a thread link wraps. As a pill it would grow into a large oval whose curve
-     meets the first and last lines, so its corners stay those of a single line and its sides
-     keep room for them. One line still reads as a pill. Failed rows keep their own box below. */
-  :where(.sys-divider[role="separator"]) > .sys-body:not(.sys-thread-row, .thread-start-row) {
-    border-radius: 0.8rem;
-    padding: 0.25rem 0.85rem;
-    line-height: 1.5;
+  .sys-main {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.2rem 0.45rem;
+    min-width: 0;
   }
 
   .sys-text {
+    min-width: 0;
     word-break: break-word;
   }
 
-  .sys-thread-row {
-    width: 100%;
-    max-width: 100%;
-    min-width: 0;
-    flex-wrap: nowrap;
-    justify-content: space-between;
-    gap: 0.4rem;
-    padding: 0.15rem 0.5rem;
-    border-radius: 0.45rem;
+  .row-stamp {
+    display: inline-flex;
+    flex: none;
+    align-items: baseline;
+    gap: 0.25rem;
+    margin-inline-start: auto;
     white-space: nowrap;
   }
 
-  .sys-divider:has(> .sys-thread-row)::before,
-  .sys-divider:has(> .sys-thread-row)::after {
-    content: none;
+  .sys-thread-row {
+    align-items: center;
+    justify-content: space-between;
+    white-space: nowrap;
+  }
+
+  .sys-thread-row .sys-main {
+    flex-wrap: nowrap;
+    align-items: center;
   }
 
   .sys-thread-row .sys-text {
@@ -2439,10 +2457,6 @@
     align-items: center;
     gap: 0.25rem;
     min-width: 0;
-  }
-
-  .sys-thread-row time {
-    flex: none;
   }
 
   .sys-thread-row .sys-thread-title,
@@ -2460,6 +2474,14 @@
 
   .sys-thread-row .pending-content {
     min-width: 0;
+  }
+
+  /* A linked line with a free-length reason wraps like a plain one: the whole title stays, and the
+     text flows on the next lines beside the time instead of under it. */
+  .sys-thread-wrap .sys-thread-title {
+    max-width: 100%;
+    text-align: start;
+    vertical-align: baseline;
   }
 
   .delivery-auto-label {
@@ -2505,13 +2527,6 @@
     color: var(--fg);
   }
 
-  .sys-failed .sys-body:not(.sys-thread-row) {
-    border-radius: 0.65rem;
-    padding: 0.55rem 0.8rem;
-    text-align: start;
-    line-height: 1.6;
-  }
-
   .sys-failed .sys-body {
     border-color: var(--red-border);
     background-color: var(--red-bg);
@@ -2529,6 +2544,154 @@
     border-color: var(--amber-border);
     background-color: var(--amber-bg);
     color: var(--fg);
+  }
+
+  /* Neighbouring status lines fold to one quiet line; only the counts keep a color. */
+  .status-run-toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    width: 100%;
+    min-height: 1.75rem;
+    padding: 0.2rem 0.5rem;
+    border: 1px solid var(--border);
+    border-radius: 0.45rem;
+    background-color: var(--bg-subtle);
+    color: var(--muted);
+    font-size: 0.76rem;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .status-run-toggle:hover {
+    background-color: var(--bg-hover);
+    color: var(--fg);
+  }
+
+  .status-run-toggle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .status-run-chevron,
+  .status-run-title {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .status-run-chevron {
+    transition: transform 180ms ease;
+  }
+
+  .status-run-toggle[aria-expanded="true"] .status-run-chevron {
+    transform: rotate(90deg);
+  }
+
+  /* An open run's lines hang from its heading on a rail, indented under the arrow, so they read
+     as its contents and not as lines of their own. They unfold and fold in height and opacity. */
+  .status-run-block {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  /* The column is the conversation's width, never the lines' one-line width: a line keeps its
+     ellipsis and the rail never widens the pane. */
+  .status-run-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transition:
+      grid-template-rows 180ms ease,
+      opacity 180ms ease;
+  }
+
+  @starting-style {
+    .status-run-body {
+      grid-template-rows: 0fr;
+      opacity: 0;
+    }
+  }
+
+  .status-run-body[data-closing] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+
+  /* The clip is what lets the height fold; its margin keeps a jump's outline in view. */
+  .status-run-clip {
+    min-width: 0;
+    min-height: 0;
+    overflow: clip;
+    overflow-clip-margin: 0.4rem;
+  }
+
+  .status-run-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin-inline-start: 0.55rem;
+    padding: 0.5rem 0 0 0.75rem;
+    border-inline-start: 2px solid var(--border-strong);
+  }
+
+  .status-run-rows > [data-seq] {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border-radius: 0.65rem;
+    transition: box-shadow 0.2s ease;
+  }
+
+  /* The label line keeps a line's padding and border width, so its time stands where the
+     others do; only the frame around the words shows. */
+  .run-aside {
+    min-width: 0;
+    padding-bottom: 0.45rem;
+    border: 1px solid var(--border);
+    border-radius: 0.45rem;
+    background-color: var(--bg-subtle);
+  }
+
+  .run-aside-head .sys-body {
+    border-color: transparent;
+    background: none;
+  }
+
+  .run-aside-text {
+    padding-inline: 0.5rem;
+    font-size: 0.8rem;
+    word-break: break-word;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .status-run-chevron,
+    .status-run-body {
+      transition: none;
+    }
+  }
+
+  .status-run-counts {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    gap: 0.1rem 0.6rem;
+    min-width: 0;
+  }
+
+  .status-run-count {
+    white-space: nowrap;
+  }
+
+  .status-run-count[data-status="failed"] {
+    color: var(--red-fg);
+    font-weight: 600;
+  }
+
+  .status-run-count[data-status="review_ready"] {
+    color: var(--accent-fg);
+    font-weight: 600;
   }
 
   .log-line {
@@ -2604,8 +2767,7 @@
 
   /* Folded, the note stays one line; a long writer's name gives way before the time and number. */
   .handoff-note > summary .sys-body {
-    flex-wrap: nowrap;
-    min-width: 0;
+    align-items: center;
     white-space: nowrap;
   }
 
@@ -4240,15 +4402,6 @@ button[aria-busy="true"]:disabled {
 .compact-progress summary {
   font-weight: 600;
   color: var(--teal-fg);
-}
-.live-progress {
-  margin-block-start: 0.75rem;
-  gap: 0.25rem;
-}
-.live-progress-label {
-  padding-inline: 0.1rem;
-  font-size: 0.72rem;
-  color: var(--muted);
 }
 .composer[data-compact="true"] {
   display: grid;

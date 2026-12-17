@@ -2,7 +2,7 @@ import { whoami } from "./envelope.ts";
 import { checkHealth, listRemotePeers, listRemoteSessions } from "./mailbox.ts";
 import { buildRequestId, findLiveRemoteServe, remoteRpc } from "./remote.ts";
 import type { SessionOutput } from "./run.ts";
-import { failure } from "./state.ts";
+import { currentDepth, failure } from "./state.ts";
 
 export type PeerSessionEntry = {
   handle: string;
@@ -63,8 +63,7 @@ export async function peers(
   }
 
   const from = whoami(env) ?? "unknown";
-  const depth = Number(env.CASM_DEPTH ?? "0");
-  const safeDepth = Number.isSafeInteger(depth) && depth >= 0 ? depth : 0;
+  const depth = currentDepth(env);
 
   for (const entry of byDevice.values()) {
     const liveServe = await findLiveRemoteServe(entry.deviceId, env, timeoutMs).catch(() => null);
@@ -78,7 +77,7 @@ export async function peers(
           op: "list",
           deadline: Date.now() + 5000,
           from,
-          depth: safeDepth,
+          depth,
         },
         5,
         env,

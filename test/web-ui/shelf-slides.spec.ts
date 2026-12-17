@@ -1,3 +1,4 @@
+// CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 import { expect, test } from "./fixtures.ts";
 import {
   base,
@@ -54,6 +55,8 @@ for (const [width, height] of [
       }),
     ];
     await serveWorkspace(page, {
+      "/api/models": { agents: [] },
+      [base + "/diagnostics"]: null,
       "/api/projects": [{ name: project, cards: 0, threads: 1, open: 1, outstanding: [] }],
       "/api/system": { staticHash, web: service, hub: service },
       [base + "/inbox"]: {

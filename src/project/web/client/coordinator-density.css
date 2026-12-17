@@ -155,17 +155,13 @@
     text-decoration: underline;
   }
 
-  .thread-start::before,
-  .thread-start::after {
-    content: none;
-  }
-
   .thread-start .thread-start-row,
   .thread-start-request .thread-start-row {
     width: 100%;
     max-width: 100%;
     min-width: 0;
     flex-wrap: nowrap;
+    align-items: center;
     justify-content: flex-start;
     gap: 0.4rem;
     padding-inline: 0.5rem;
@@ -182,8 +178,7 @@
     min-width: 0;
   }
 
-  .thread-start-label,
-  .thread-start-row time {
+  .thread-start-label {
     flex: none;
     white-space: nowrap;
   }

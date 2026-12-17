@@ -38,10 +38,11 @@ export function DeliveryApproval({ owner }: { owner: DeliveryOwner }) {
     useDeliveryPlan(owner);
   const previewScroll = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    if (pending) return;
+    // Opening the details grows the card before the plan arrives.
     const scroll = previewScroll.current;
-    previewScroll.current = null;
-    if (!plan || !scroll?.clientHeight || scroll.scrollHeight <= scroll.clientHeight) return;
+    if (!pending) previewScroll.current = null;
+    if (!pending && !plan) return;
+    if (!scroll?.clientHeight || scroll.scrollHeight <= scroll.clientHeight) return;
     // Preserve the reader's current row before the chat follows the expanded card to the bottom.
     const position = readingPosition(positions, "coord");
     position.current = false;

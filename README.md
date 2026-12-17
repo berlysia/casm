@@ -75,7 +75,7 @@ node src/cli.ts spawn claude --read-only --cwd "$path" -- "git diff $base $head 
 | 並行作業を調整し、質問に答えて変更の取り込みを承認する | [プロジェクトの使い方](docs/project.md)                                      |
 | casm を開発する                                        | [開発と実機確認](docs/development.md)・[画面の検査と撮影](docs/verify-ui.md) |
 
-ローカルの worker には Claude Code（`claude`）、Codex（`codex`）、Antigravity（`agy`）、OpenCode（`opencode`、Go モデル限定）、Grok（`grok`）を使えます。書き込みに対応する OS は [worker ごとの一覧](docs/workers.md) で確認できます。[Claude Code のクラウドセッション](docs/usage.md#claude-cloudclaude-code-のクラウドセッション) はクラウド上のブランチで作業します。
+ローカルの worker には Claude Code（`claude`）、Codex（`codex`）、Antigravity（`agy`）、OpenCode（`opencode`、Go モデル限定）、Grok（`grok`）を使えます。書き込みに対応する OS は [worker ごとの一覧](docs/workers.md) で確認できます。[Claude Code のクラウドセッション](docs/usage.md#claude-cloudclaude-codeのクラウドセッション) はクラウド上のブランチで作業します。
 
 ## 複数の依頼をまとめて進める
 
@@ -99,4 +99,4 @@ casm は依頼や回答をイベントログに追記します。`hub` がこの
 
 テストの実行方法などを [プロジェクトの記憶](docs/project.md#記憶とファイルを共有し作業の順序を決める) に残しておくと、別のスレッドの worker も参照できます。
 
-質問への回答、スレッドの終了、調整役のセッション更新は本人が行います。ローカル端末では、本人の操作と、同じ OS ユーザーの権限で動くプログラムの操作を完全には区別できません。質問への回答とスレッドの終了は、Tailscale 内の [Web UI](docs/project.md#web-uitailscale-の中だけ) からもパスキーで署名して操作できます。
+質問への回答、スレッドの終了、調整役のセッション更新は本人が行います。ローカル端末では、本人の操作と、同じ OS ユーザーの権限で動くプログラムの操作を完全には区別できません。質問への回答とスレッドの終了は、Tailscale 内の [Web UI](docs/project.md#web-uitailscaleの中だけ) からもパスキーで署名して操作できます。

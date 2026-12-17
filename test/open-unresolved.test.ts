@@ -46,6 +46,9 @@ test("T2: worker variables are removed from claude's environment, user variables
         ...box.env,
         CASM_DEPTH: "0",
         CASM_SELF: "claude:x",
+        PEDUM_PARENT: "codex:other",
+        PEDUM_PROJECT_TAINTED: "1",
+        PEDUM_BOARD_ACCESS: "none",
         CASM_TORIFUNE_BIN: "/x",
         CASM_OPEN_POLL_MS: "20",
       },
@@ -55,6 +58,8 @@ test("T2: worker variables are removed from claude's environment, user variables
     const log = launches()[0]!;
     assert.equal(log.depth, undefined);
     assert.equal(log.self, undefined);
+    assert.deepEqual(log.pedum, {});
+    assert.equal(log.casmTainted, undefined);
     assert.equal(log.torifuneBin, "/x");
   } finally {
     box.cleanup();

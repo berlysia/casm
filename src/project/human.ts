@@ -1,3 +1,4 @@
+import { workerMarkers } from "../env.ts";
 import { attachmentIds, snapshotAttachments } from "./files.ts";
 import { queueIndex } from "./queue-state.ts";
 import { approvedDelivery, pendingInputReason } from "./delivery-state.ts";
@@ -18,7 +19,7 @@ import type { Event, NewEvent, Origin } from "./store.ts";
 import { branchRef, failedTurnProblem, recordLookup, threadView } from "./thread.ts";
 
 export type Tty = { stdin: boolean; stderr: boolean };
-const AGENT_MARKERS = ["CASM_DEPTH", "CASM_SELF", "CASM_PARENT", ...AGENT_HINTS];
+const AGENT_MARKERS = [...workerMarkers, ...AGENT_HINTS];
 export function agentMarked(env: NodeJS.ProcessEnv): boolean {
   return AGENT_MARKERS.some((key) => env[key] !== undefined && env[key] !== "");
 }
@@ -27,12 +28,11 @@ export function isHuman(env: NodeJS.ProcessEnv, tty: Tty, bodyOnStdin = false): 
   if (agentMarked(env)) return false;
   return tty.stderr && (bodyOnStdin || tty.stdin);
 }
-const WORKER_MARKERS = ["CASM_DEPTH", "CASM_SELF", "CASM_PARENT"];
 // The person's own interactive session (Claude Code, Codex, ...) speaks for them: any agent
 // session that is not a casm worker. The person chose this over gating on agent-board's taint.
 export function vouchedBySession(env: NodeJS.ProcessEnv): boolean {
   return (
-    agentMarked(env) && !WORKER_MARKERS.some((key) => env[key] !== undefined && env[key] !== "")
+    agentMarked(env) && !workerMarkers.some((key) => env[key] !== undefined && env[key] !== "")
   );
 }
 // Who sent a message that did not pass the person check: an agent session when its marks show,
