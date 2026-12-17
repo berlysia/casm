@@ -48,6 +48,29 @@ test("lines are taken while the turn runs, and not twice at the end", async () =
   }
 });
 
+test("Claude live post and ask with trailing spaces are not repeated by the final answer", async (t) => {
+  const post = line({ kind: "post", text: "途中" });
+  const ask = line({
+    kind: "ask",
+    question: "どちらですか",
+    options: [
+      { label: "A", consequence: "進む" },
+      { label: "B", consequence: "止まる" },
+    ],
+    recommended: 0,
+  });
+  const box = projectBox({
+    FAKE_EVENTS: JSON.stringify([assistant(text(post + "  \n" + ask + " \t"))]),
+  });
+  t.after(box.cleanup);
+  box.setResult(post + "\n" + ask.replace("@casm ", "@pedum  "));
+  await start(box);
+  await settle(box.dir);
+  assert.equal(kinds(box, "post").length, 1);
+  assert.equal(kinds(box, "ask").length, 1);
+  assert.equal(kinds(box, "protocol.rejected").length, 0);
+});
+
 test("the line budget counts live and final lines together", async () => {
   const live = Array.from({ length: 15 }, (_, i) => line({ kind: "post", text: `live ${i}` }));
   const final = Array.from({ length: 10 }, (_, i) => line({ kind: "post", text: `end ${i}` }));

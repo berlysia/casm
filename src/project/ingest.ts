@@ -30,7 +30,7 @@ import {
 } from "./derive.ts";
 import { putFromBranch, reviewImages, snapshotAttachments } from "./files.ts";
 import { MAX_ATTACHMENTS } from "./types.ts";
-import { payloadOf, unpaired } from "./control.ts";
+import { matchKey, payloadOf, unpaired } from "./control.ts";
 import { receivedBytes, readLines, splitLines } from "./protocol.ts";
 import type { Budget, Proto } from "./protocol.ts";
 import { holdEvents, holdReason } from "./hold.ts";
@@ -922,7 +922,7 @@ function contextOf(
   };
 }
 
-// A failed append can be recovered only if the final answer repeats the line.
+// Only successful live writes reserve occurrences against the final answer.
 export function ingestLive(
   dir: string,
   record: SessionRecord,
@@ -933,7 +933,10 @@ export function ingestLive(
   direct = tainted,
 ): boolean {
   const balance = new Map(live.balance);
-  const candidates = unpaired(splitLines(text).filter((line) => payloadOf(line) !== null), balance);
+  const lines = splitLines(text).filter((line) =>
+    record.project!.role === "thread" ? matchKey(line) !== null : payloadOf(line) !== null,
+  );
+  const candidates = unpaired(lines, balance);
   if (candidates.length === 0) {
     live.balance = balance;
     return true;
@@ -949,12 +952,14 @@ export function ingestLive(
     budget.bytes = trial.bytes;
     live.balance = balance;
     for (const line of candidates) {
-      const payload = payloadOf(line)!;
+      const payload = matchKey(line)!;
       live.set(payload, (live.get(payload) ?? 0) + 1);
     }
     return true;
   } catch {
-    for (const line of candidates) (live.failed ??= []).push(line);
+    // Retain the original occurrences. A later successful spelling may cover
+    // one of them, so pairing failed lines now would count the pair twice.
+    for (const line of lines) (live.failed ??= []).push(line);
     return false;
   }
 }
@@ -964,11 +969,11 @@ export function ingestLive(
 function failedLiveLines(failed: string[], remaining: string[]) {
   const echoes = new Map<string, number>();
   for (const raw of remaining) {
-    const payload = payloadOf(raw);
+    const payload = matchKey(raw);
     if (payload !== null) echoes.set(payload, (echoes.get(payload) ?? 0) + 1);
   }
   return failed.flatMap((line) => {
-    const payload = payloadOf(line)!;
+    const payload = matchKey(line)!;
     const count = echoes.get(payload) ?? 0;
     if (count) {
       echoes.set(payload, count - 1);
@@ -976,7 +981,8 @@ function failedLiveLines(failed: string[], remaining: string[]) {
     }
     let ask = false;
     try {
-      ask = JSON.parse(payload)?.kind === "ask";
+      const raw = payloadOf(line);
+      ask = raw !== null && JSON.parse(raw)?.kind === "ask";
     } catch {
       // Invalid JSON was also lost before validation.
     }
@@ -989,7 +995,7 @@ function failedLiveLines(failed: string[], remaining: string[]) {
 function withoutLive(text: string, live: LiveLines): string[] {
   const left = new Map(live);
   return unpaired(splitLines(text)).filter((raw) => {
-    const payload = payloadOf(raw);
+    const payload = matchKey(raw);
     if (payload === null) return true;
     const count = left.get(payload) ?? 0;
     if (count === 0) return true;
@@ -1081,7 +1087,9 @@ export function ingestTurn(
     status === "interrupted" ? [] : withoutLive(text ?? "", options.live ?? new Map());
   const parsed = readLines(remaining, binding.role, options.budget ?? { lines: 0, bytes: 0 });
   if (options.live?.failed)
-    parsed.rejected.push(...failedLiveLines(options.live.failed, remaining));
+    parsed.rejected.push(
+      ...failedLiveLines(unpaired(options.live.failed, new Map(options.live.balance)), remaining),
+    );
   // After snapshot, replay deferred operations with the final taint and session checks.
   // withoutLive removed any echoes, and read already charged the live budget.
   const interrupted = status === "interrupted";

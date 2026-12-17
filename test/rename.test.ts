@@ -80,6 +80,11 @@ test("control markers are exact, paired by payload and charged at received size"
       "",
     );
     const raw = name + " " + body;
+    const twin = name === "@casm" ? next : old;
+    const padded = name + "  " + body + " \t";
+    const budget = { lines: 0, bytes: 0 };
+    assert.equal(read(padded + "\n" + twin, "thread", budget).events.length, 1);
+    assert.deepEqual(budget, { lines: 1, bytes: Buffer.byteLength(padded) });
     const full = raw + " ".repeat(BYTE_LIMIT - Buffer.byteLength(raw));
     assert.equal(read(full, "thread").events.length, 1);
     assert.equal(read(full + " ", "thread").rejected[0]?.bytes, BYTE_LIMIT + 1);
@@ -131,14 +136,18 @@ for (const name of ["casm", "pedum"]) {
       for (const bad of [
         branch + "x",
         branch + "/other",
+        name + "/" + (branch.endsWith("00000000") ? "11111111" : "00000000"),
         name + "/ABCDEFGH",
         "other/" + branch.slice(-8),
       ]) {
+        git(tree.path, "branch", "-m", bad);
+        assert.equal(git(tree.path, "rev-parse", "refs/heads/" + bad), resumed.worktree!.head);
         resumed.worktree!.branch = bad;
         saveRecord(w.dir, resumed);
         assert.equal(await threadDiff(w.dir, w.view()), null);
-        assert.throws(w.plan);
+        assert.throws(w.plan, /作業ブランチの確定した head/);
       }
+      git(tree.path, "branch", "-m", branch);
       resumed.worktree!.branch = branch;
       saveRecord(w.dir, resumed);
       const inbox = await cli(w.env, ["inbox", "demo", "--json"]);

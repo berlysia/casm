@@ -518,6 +518,10 @@ export function readLines(lines: string[], role: Role, budget: Budget): Read {
   for (const line of lines) {
     const payload = payloadOf(line);
     if (payload === null) {
+      if (role === "thread" && payloadOf(line.trimStart()) !== null) {
+        rejected.push({ reason: "misplaced prefix", bytes: Buffer.byteLength(line) });
+        continue;
+      }
       // A misplaced dispatch must never become executable. Diagnose only the
       // protocol marker and structured kind, never prose in a reply.
       if (role === "coordinator" && !misplacedReported) {
