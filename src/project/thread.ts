@@ -22,7 +22,8 @@ import {
 } from "../state.ts";
 import type { Failure, SessionRecord } from "../state.ts";
 import type { WorkerMode } from "../worktree.ts";
-import { clip, HANDED, POST_LIMIT, postLines, quote } from "./body.ts";
+import { clip, HANDED, POST_LIMIT, postLines, quote, resultLines } from "./body.ts";
+import { unchangedWorktree } from "./handoff.ts";
 import {
   cardsOf,
   deriveAll,
@@ -30,6 +31,7 @@ import {
   dependencyView,
   deriveThread,
   standsReady,
+  waitsForDelivery,
 } from "./derive.ts";
 import { filesOf } from "./files.ts";
 import type { RecordLookup, ThreadView } from "./derive.ts";
@@ -393,7 +395,8 @@ export async function startWaiting(
       .filter((dep): dep is ThreadView => dep !== undefined);
     const failedDep = deps.find(
       (dep) =>
-        dep.state === "failed" || (view.waitDelivery && dep.state === "done" && !dep.adopted),
+        dep.state === "failed" ||
+        (waitsForDelivery(view, dep) && dep.state === "done" && !dep.adopted),
     );
     if (failedDep !== undefined) {
       appendEvents(dir, project, (latest) =>
@@ -411,8 +414,18 @@ export async function startWaiting(
       continue;
     }
     // A dependency that went back to idle after only answering messages still counts as ready.
-    const ready = (dep: ThreadView) => !view.waitDelivery && standsReady(events, dep);
+    const ready = (dep: ThreadView) => !waitsForDelivery(view, dep) && standsReady(events, dep);
     if (!deps.every((dep) => dep.state === "done" || ready(dep))) continue;
+    // The recorded head alone cannot rule out uncommitted work on a still-open source.
+    if (
+      view.waitDelivery &&
+      deps.some((dep) => {
+        if (dep.state === "done") return false;
+        const record = dep.casmId && lookup(dep.casmId);
+        return !record || !unchangedWorktree(record);
+      })
+    )
+      continue;
 
     const deferred = events.find((e) => e.kind === "thread.deferred" && e.thread === view.thread);
     const input = created.brief === undefined && deferred ? deferred : created;
@@ -426,6 +439,7 @@ export async function startWaiting(
         ...(record?.worktree ? [`ブランチ: ${record.worktree.branch}`] : []),
         ...filesOf(events, dep.thread).map((path) => `ファイル一覧のファイル: ${path}`),
         ...(dep.reason ? [`状態の理由: ${clip(dep.reason, POST_LIMIT)}`] : []),
+        ...resultLines(dep),
         ...postLines(events, dep.thread, 0, dep.lastPost, "最後の post", "前の post"),
       ];
       parts.push(

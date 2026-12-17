@@ -46,6 +46,16 @@ export function quote(text: string): string {
     .map((line) => `> ${line}`)
     .join("\n");
 }
+export function resultLines(view: ThreadView): string[] {
+  const report = view.unchanged?.report;
+  if (!report) return [];
+  return [
+    "何が分かったか　" + report.finding,
+    "根拠　" + report.evidence,
+    "未確認　" + report.unchecked,
+    "次にすること　" + report.next,
+  ];
+}
 export function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}…`;
 }
@@ -652,14 +662,7 @@ export function eventBody(
       lines.push(quote(`作業ブランチ: ${about.branch}`));
     if (about?.unchanged) {
       const { report, blocker, automatic, dirty } = about.unchanged;
-      if (report) {
-        lines.push(
-          quote("何が分かったか　" + report.finding),
-          quote("根拠　" + report.evidence),
-          quote("未確認　" + report.unchecked),
-          quote("次にすること　" + report.next),
-        );
-      }
+      lines.push(...resultLines(about).map(quote));
       if (event.thread === COORD && about.state !== "done") {
         lines.push(
           "[casm hub] 変更なしで完了。" +

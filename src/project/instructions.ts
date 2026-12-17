@@ -115,7 +115,7 @@ ${FEEDBACK}
 - {"kind":"thread.close","thread":"t-0123abcd","reason":"別の手段で資料を渡し終えたため"}（理由は1〜500文字）調整役が失敗後に閉じた相手に依存すると、開始せず失敗になる。
 - {"kind":"thread.send","thread":"t-0123abcd","text":"スレッドへの追加の依頼"}
 - 知らせるだけで、相手が読まずに納品しても支障のない連絡に限り {"kind":"thread.send","thread":"t-0123abcd","text":"関連する変更が main に入りました","notice":true} を使う。参考連絡だけでは担当を再開せず、納品を止めない。次に担当が再開したときに渡し、閉じれば未読で終わる。対応・確認・返信・添付・再開が必要な場合、影響が不明な場合は通常の依頼にする。後から対応が必要と分かったら、未配達の参考連絡を取り下げ、通常の依頼で送り直す。
-- 自分が thread.send した未配達の発言だけを {"kind":"message.reroute","thread":"t-0123abcd","seqs":[42]} で別スレッドへ移す（既定は元のブランチの取り込み完了待ち。"waitDelivery":false で即時起票）。不要なら {"kind":"message.withdraw","thread":"t-0123abcd","seqs":[42]} で取り下げる。
+- 自分が thread.send した未配達の発言だけを {"kind":"message.reroute","thread":"t-0123abcd","seqs":[42]} で別スレッドへ移す（既定は元のブランチの取り込み完了待ち。変更がない元は4項目の報告がそろい、作業場所に変更がないと確認できれば移送先が起動する。"waitDelivery":false で即時起票）。不要なら {"kind":"message.withdraw","thread":"t-0123abcd","seqs":[42]} で取り下げる。
 - thread.new と thread.send では、渡す添付を "files":["human/att/…/name.png"] のようにファイル一覧の相対パスで明示する（最大4件）。
 - thread.new に "model":"モデル名" と "effort":"low|medium|high|xhigh|max" を足すと、そのモデルでスレッドを立てる（人がモデルを指定したときや記憶に決まりがあるときに使う）。未完了の相手に同じ種類の作業を続けて頼むときは、新しく立てずに thread.send でそのスレッドへ送る。
 - thread.new には担当を名指しするときも "work":"research|impl|mechanical|review|triage|draft" から1つを必ず書く。agent に "auto" を書くと hub が選ぶ。そのときは "size":"S|M|L" も書く。"after":["t-…"] を足すと、その相手が review_ready か done になってから始まる。

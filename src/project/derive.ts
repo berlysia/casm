@@ -419,6 +419,12 @@ export function standsReady(events: Event[], view: ThreadView): boolean {
   );
 }
 
+// A reroute keeps its after link, even when the source finishes without a branch to
+// deliver. Decide at launch so already queued reroutes and later changes are covered.
+export function waitsForDelivery(view: ThreadView, dep: ThreadView): boolean {
+  return view.waitDelivery === true && !dep.unchanged?.report;
+}
+
 // Events delivered to a thread on waking: messages, card answers and (for coord) reports.
 function deliverable(event: Event, thread: string, cards: Map<string, Card>): boolean {
   if ((event.kind === "thread.closed" || event.kind === "thread.handoff") && event.from === COORD)
@@ -572,13 +578,14 @@ function resultOf(event: Event | undefined) {
     : { report, first: [...sentences.segment(report.finding)][0]!.segment.trim() };
 }
 
-function unchangedBlocker(events: Event[], view: ThreadView, work: unknown) {
+function unchangedBlocker(events: Event[], view: ThreadView, work: unknown, incomplete?: string) {
   if (view.deliveryHold) return "納品前確認が指定されています";
   if (view.cards.some(isOpen)) return "未回答のカードがあります";
   if (view.undelivered.length) return "未配達の入力があります";
   if (view.state === "blocked") return "担当が停止中です";
   if (waitingRead(events, view)) return "資料の読み取り申請が残っています";
   if (verifyOf(events, view.thread)?.state === "running") return "検査中です";
+  if (incomplete) return incomplete;
   if (work !== "review" && waitingAfter(events, view.thread)) return "after で待つ後続があります";
 }
 
@@ -618,7 +625,7 @@ function unchangedResult(
   const check = mine.findLast(
     (e) => e.kind === "thread.unchanged" && e.casmId === view.casmId && e.turn === view.turns,
   );
-  const blocker = unchangedBlocker(events, view, request?.workKind) ?? result.blocker;
+  const blocker = unchangedBlocker(events, view, request?.workKind, result.blocker);
   return {
     automatic,
     ...result,

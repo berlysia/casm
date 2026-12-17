@@ -1,3 +1,4 @@
+import { controlQueue } from "../src/project/reroute.ts";
 import { IDENTITY, parentRecord } from "./helpers.ts";
 import { requireRecord } from "../src/run.ts";
 import { ingestTurn } from "../src/project/ingest.ts";
@@ -238,7 +239,7 @@ test("unchanged research stays open while another thread waits on it with after"
   assert.equal(closed(events, first)?.unchanged, true);
 });
 
-function coordinatorClose(dir: string, thread: string) {
+function makeCoordinator(dir: string) {
   const record = requireRecord(dir, parentRecord(dir, null));
   record.project = { name: "demo", role: "coordinator", thread: "coord" };
   saveRecord(dir, record);
@@ -251,6 +252,10 @@ function coordinatorClose(dir: string, thread: string) {
     role: "coordinator",
     mode: "read-only",
   });
+  return record;
+}
+
+function coordinatorClose(dir: string, thread: string, record = makeCoordinator(dir)) {
   const close = { kind: "thread.close", thread, unchanged: true, reason: "修正済みと確認" };
   assert.ok(ingestTurn(dir, record, "@casm " + JSON.stringify(close), "done", null, false).ok);
   return readEvents(dir, "demo").at(-2)!;
@@ -354,4 +359,90 @@ test("an incomplete research report needs correction before automatic closure", 
   box.setResult(READY);
   await sweep();
   assert.equal(closed(await sweep(), thread)?.unchanged, true);
+});
+
+function checkInitialReport(prompt: string) {
+  assert.match(prompt, /^> 何が分かったか　修正済みです。変更は不要です。$/m);
+  assert.match(prompt, /^> 根拠　対象のテストが通りました。$/m);
+  assert.match(prompt, /^> 未確認　実機は未確認です。$/m);
+  assert.match(prompt, /^> 次にすること　追加作業はありません。$/m);
+}
+
+test("default reroute starts on a clean impl report without waiting for adoption", async (t) => {
+  const { box, start, sweep, state } = setup(t);
+  const thread = await start({ work: "impl" });
+  const message = append(box.dir, "demo", {
+    kind: "message",
+    origin: "agent",
+    from: "coord",
+    thread,
+    text: "移送する追加の依頼",
+  });
+  const moved = controlQueue(
+    box.dir,
+    "demo",
+    thread,
+    { action: "reroute", seqs: [message.seq] },
+    { assurance: "tty" },
+  );
+  assert.equal(moved.waitDelivery, true);
+  await sweep();
+  const events = await sweep();
+  const target = events.find(
+    (e) => e.kind === "thread.created" && e.requestSeq === moved.requestSeq,
+  )!;
+  assert.deepEqual(target.after, [thread]);
+  const record = readRecord(box.dir, String(target.casmId));
+  assert.equal(record.turns.length, 1);
+  assert.match(record.prompt, /移送する追加の依頼/);
+  checkInitialReport(record.prompt);
+  assert.equal(state(thread), "review_ready");
+  assert.equal(state(target.thread!), "review_ready");
+  assert.match(
+    deriveThread(events, thread, recordLookup(box.dir)).unchanged?.blocker ?? "",
+    /after/,
+  );
+  const coord = makeCoordinator(box.dir);
+  assert.equal(coordinatorClose(box.dir, target.thread!, coord).kind, "thread.closed");
+  const source = deriveThread(readEvents(box.dir, "demo"), thread, recordLookup(box.dir));
+  assert.equal(source.unchanged?.blocker, undefined);
+  assert.equal(coordinatorClose(box.dir, thread, coord).kind, "thread.closed");
+});
+
+test("an after worker receives all four fields even if the source already closed", async (t) => {
+  const { box, start, sweep, state } = setup(t);
+  const source = await start();
+  await sweep();
+  assert.equal(state(source), "done");
+  const target = await start({ after: [source] });
+  const events = await sweep();
+  const view = deriveThread(events, target, recordLookup(box.dir));
+  checkInitialReport(readRecord(box.dir, view.casmId!).prompt);
+});
+
+test("a pending reroute rechecks the worktree when starting the destination", async (t) => {
+  const { box, start, sweep, state } = setup(t);
+  const thread = await start({ work: "impl" });
+  const message = append(box.dir, "demo", {
+    kind: "message",
+    origin: "agent",
+    from: "coord",
+    thread,
+    text: "別の依頼",
+  });
+  const moved = controlQueue(
+    box.dir,
+    "demo",
+    thread,
+    { action: "reroute", seqs: [message.seq] },
+    { assurance: "tty" },
+  );
+  const events = await sweep();
+  const target = events.find(
+    (e) => e.kind === "thread.created" && e.requestSeq === moved.requestSeq,
+  )!;
+  const source = deriveThread(events, thread, recordLookup(box.dir));
+  writeFileSync(join(readRecord(box.dir, source.casmId!).worktree!.path, "note"), "未保存");
+  await sweep();
+  assert.equal(state(target.thread!), "waiting");
 });

@@ -13,7 +13,9 @@ import {
   isOpen,
   isPersonMessage,
   isStallSignal,
+  standsReady,
   visible,
+  waitsForDelivery,
 } from "./derive.ts";
 import { hubRuntime } from "./runtime.ts";
 import { COORD, listProjects, readConfig, readEvents } from "./store.ts";
@@ -263,10 +265,14 @@ function pendingRequests(events: Event[], hub: Hub, operations: string[]): Pendi
   });
 }
 
-export function waitingDependencies(view: ThreadView, byThread: Map<string, ThreadView>) {
+export function waitingDependencies(
+  view: ThreadView,
+  byThread: Map<string, ThreadView>,
+  events: Event[] = [],
+) {
   return view.after.flatMap((id) => {
     const dep = byThread.get(id);
-    return dep && dep.state !== "done" && (view.waitDelivery || dep.state !== "review_ready")
+    return dep && dep.state !== "done" && (waitsForDelivery(view, dep) || !standsReady(events, dep))
       ? [dep]
       : [];
   });
@@ -399,7 +405,7 @@ function blockFor(
       resolution: "カードを開いて選択肢を選んでください。",
     };
   if (wake === "waiting") {
-    const deps = waitingDependencies(view, byThread);
+    const deps = waitingDependencies(view, byThread, context.events);
     if (deps.length) {
       const failed = deps.find((dep) => dep.state === "failed");
       const attention = deps.filter((dep) => {
@@ -417,7 +423,9 @@ function blockFor(
           : attention.length
             ? `先行スレッド（${attention.map((d) => d.thread).join("、")}）を開いて対応状況を確認してください。`
             : view.waitDelivery
-              ? "元のブランチが取り込まれると自動で起動します。"
+              ? deps.some((dep) => dep.unchanged && !dep.unchanged.report)
+                ? "移送元の担当が変更なしの結果報告をそろえると起動します。"
+                : "元のブランチが取り込まれると自動で起動します。"
               : "先行スレッドがレビュー待ちか完了になると自動で起動します。",
       };
     }

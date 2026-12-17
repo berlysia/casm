@@ -778,7 +778,7 @@ async function prepare(
     const byThread = dependencyIndex(snapshot.list);
     const startable = snapshot.list.some((view) => {
       if (view.state !== "waiting") return false;
-      const deps = waitingDependencies(view, byThread);
+      const deps = waitingDependencies(view, byThread, snapshot.events);
       return deps.length === 0 || deps.some((dep) => dep.state === "failed");
     });
     if (startable) await startWaiting(dir, env, project, collect, ssh);
