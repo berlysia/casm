@@ -11,7 +11,7 @@ import {
   sentRelays,
 } from "./queue-control.ts";
 import { approvedDelivery, preparationWait } from "./delivery-state.ts";
-import { unchangedWorktree, waitingAfter } from "./handoff.ts";
+import { checkUnchangedWorktree } from "./handoff.ts";
 // casm project: the hub. A deterministic loop, not an agent: it opens requested threads, reports
 // finished turns to the coordinator, and wakes threads that have undelivered events with one
 // resume each. The ledger reserves each prompt before launch so a restarted hub can reconcile
@@ -193,91 +193,11 @@ function automaticClose(
   return { kind: "thread.closed", origin: "hub", thread: view.thread, auto: true };
 }
 
-// A thread that declared review_ready in this session and has only finished turns since without a
-// new declaration (for example a turn that just took a later message) still stands on that report.
-function readyAgain(events: Event[], view: ThreadView): boolean {
-  if (view.state !== "idle" || view.turns === 0) return false;
-  const mine = events.filter((e) => e.thread === view.thread && e.casmId === view.casmId);
-  const last = mine.findLast((e) => e.kind === "turn.finished");
-  const declared = mine.findLast((e) => e.kind === "state");
-  return (
-    last?.status === "done" &&
-    last.turn === view.turns &&
-    declared?.state === "review_ready" &&
-    !mine.some((e) => e.kind === "turn.finished" && e.seq > declared.seq && e.status !== "done")
-  );
-}
-
-// A read request this session sent to the coordinator that no grant, denial, revocation or
-// withdrawal has answered yet.
-function waitingRead(events: Event[], view: ThreadView): boolean {
-  const withdrawn = queueIndex(events).withdrawn;
-  return events.some(
-    (request) =>
-      request.kind === "message" &&
-      request.readAction === "request" &&
-      request.thread === COORD &&
-      request.from === view.thread &&
-      request.casmId === view.casmId &&
-      !withdrawn.has(request.seq) &&
-      !events.some(
-        (d) =>
-          d.thread === view.thread &&
-          d.readAction !== undefined &&
-          (d.readRequest === request.seq ||
-            (d.readAction === "revoke" && d.seq > request.seq && d.readPath === request.readPath)),
-      ),
-  );
-}
-
-// What the ledger alone must show before an unchanged branch closes on its report. Checked again
-// under the project lock, so a hold or approval written in between keeps the thread open.
-// Only reviews and research close this way. Other kinds of work, and threads whose request names
-// no kind (started by a person or before kinds were recorded), keep the delivery approval: an
-// empty branch there may mean the work was not done.
-// Not here: a hold, an approved delivery, a running verify, a read request still waiting for the
-// coordinator, or research while another thread waits on it with after (that one may expect code).
-// Open cards and undelivered input stop automaticClose.
-function closesUnchanged(events: Event[], view: ThreadView): boolean {
-  if (view.thread === COORD || !view.casmId) return false;
-  if (view.state !== "review_ready" && !readyAgain(events, view)) return false;
-  const created = events.find((e) => e.kind === "thread.created" && e.thread === view.thread);
-  if (created?.mode !== "worktree" || view.handedTo || view.closedFailed) return false;
-  if (approvedDelivery(events, view.thread) || view.deliveryHold) return false;
-  if (verifyOf(events, view.thread)?.state === "running" || waitingRead(events, view)) return false;
-  const request =
-    typeof created.requestSeq === "number"
-      ? events.find((e) => e.seq === created.requestSeq && isThreadRequest(e))
-      : undefined;
-  if (request?.workKind === "review") return true;
-  return request?.workKind === "research" && !waitingAfter(events, view.thread);
-}
-
-// Worktree threads that reported without changing their branch: nothing is left to deliver, so
-// their report is the whole result and they close on it without a delivery approval.
-function unchangedThreads(
-  dir: string,
-  events: Event[],
-  list: ThreadView[],
-  ssh?: SshGate,
-): Set<string> {
-  const found = new Set<string>();
-  for (const view of list) {
-    if (ssh?.blocked(view.thread) || !closesUnchanged(events, view)) continue;
-    const record = recordLookup(dir)(view.casmId!);
-    const tree = record?.worktree;
-    // Skip the git checks for a branch whose record already shows its own commits.
-    if (!record || record.reason === "interrupted" || !tree || tree.removed) continue;
-    if (tree.head !== tree.base || tree.commits !== 0) continue;
-    if (unchangedWorktree(record)) found.add(view.thread);
-  }
-  return found;
-}
-
 // A speculative preview can expand a conflict and wake both recipients, so manual delivery
 // prepares only once the review passed. A report flagged by the review is released by a retry
 // that passed for the failure it rests on. Never delay an approved or ongoing delivery.
 export function deliveryCandidate(view: ThreadView, events: Event[], config: ProjectConfig) {
+  if (view.unchanged) return false;
   if (
     view.state !== "review_ready" ||
     view.delivery?.stage !== "review" ||
@@ -297,7 +217,6 @@ function reportAndClose(
   config: ProjectConfig,
   env: NodeJS.ProcessEnv,
   ssh?: SshGate,
-  unchanged: Set<string> = new Set(),
 ): void {
   // Use only turns seen by startVerifies. Newly finished turns wait for the next sweep.
   const initialEvents = readEvents(dir, project);
@@ -322,9 +241,9 @@ function reportAndClose(
     const observed =
       candidate.state !== "done" &&
       candidate.casmId &&
-      !ssh?.blocked(candidate.thread) &&
+      (candidate.unchanged || !ssh?.blocked(candidate.thread)) &&
       !approvedDelivery(initialEvents, candidate.thread)
-        ? unchanged.has(candidate.thread) && snapshot?.worktree
+        ? candidate.unchanged && snapshot?.worktree
           ? {
               kind: "thread.closed",
               origin: "hub" as const,
@@ -385,17 +304,33 @@ function reportAndClose(
           if (result?.state !== "passed" || result.commit !== record.worktree.head) return out;
         }
         const unchanged = observed?.unchanged === true;
-        const auto =
-          unchanged && !closesUnchanged(events, view)
-            ? null
-            : automaticClose(view, record, observed);
+        if (unchanged) {
+          const result = view.unchanged;
+          if (
+            !result ||
+            !record ||
+            !candidate.handle ||
+            candidate.handle !== view.handle ||
+            candidate.casmId !== view.casmId ||
+            candidate.turns !== view.turns
+          )
+            return [];
+          if (!result.report || result.blocker) return out;
+          // The record alone is enough to skip delivery. Only Git can confirm a clean tree.
+          // Manual edits can arrive after the report while the coordinator is reviewing it.
+          // Probe again, but append only transitions and never wake the person for a probe.
+          const { dirty, event } = checkUnchangedWorktree(record, view);
+          if (event) out.push(event);
+          if (dirty || !result.automatic) return out;
+        }
+        const auto = automaticClose(view, record, observed);
         if (!auto) return out;
         // A thread back at idle after its report needs only the done report.
         if (!REPORTED.has(view.state) && !unchanged) out.push(...reports(events, view));
         out.push(auto);
         closed = auto;
       }
-      // A coordinator closure is delivered directly, never as a successful completion.
+      // A coordinator closure is delivered directly.
       if (closed.from === COORD) return [];
       const recipients = new Set([COORD]);
       for (const link of events) {
@@ -419,7 +354,11 @@ function reportAndClose(
       return out;
     };
     let release;
-    if (decision?.kind === "return" && decision.conflict && candidate.handle) {
+    if (
+      candidate.handle &&
+      ((decision?.kind === "return" && decision.conflict) ||
+        (candidate.unchanged && candidate.state !== "done"))
+    ) {
       try {
         release = acquireLock(dir, candidate.handle, true);
       } catch (error) {
@@ -831,7 +770,7 @@ async function prepare(
     const byThread = dependencyIndex(snapshot.list);
     const startable = snapshot.list.some((view) => {
       if (view.state !== "waiting") return false;
-      const deps = waitingDependencies(view, byThread);
+      const deps = waitingDependencies(view, byThread, snapshot.events);
       return deps.length === 0 || deps.some((dep) => dep.state === "failed");
     });
     if (startable) await startWaiting(dir, env, project, collect, ssh);
@@ -850,7 +789,6 @@ async function prepare(
     );
     resumeDeliveries(dir, project, candidates, env, ssh);
     const review = views(dir, project);
-    const unchanged = unchangedThreads(dir, review.events, review.list, ssh);
     startVerifies(
       dir,
       env,
@@ -858,7 +796,7 @@ async function prepare(
       config,
       review.list.filter(
         (view) =>
-          !unchanged.has(view.thread) &&
+          !view.unchanged &&
           (verifyCandidate(view, review.events) || retryAsked(view, review.events)),
       ),
     );
@@ -876,7 +814,7 @@ async function prepare(
       // A preview queue error must not strand delivery reports or other workers.
       options.report?.(project + " 途中検査: " + errorMessage(error as Error));
     }
-    reportAndClose(review.list, dir, project, config, env, ssh, unchanged);
+    reportAndClose(review.list, dir, project, config, env, ssh);
     await interruptCoordinator(dir, project, env);
     {
       const running = views(dir, project);

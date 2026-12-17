@@ -337,9 +337,11 @@ export function DeliveryStatusBanner({
           `${display.label} · `}
         {attention
           ? "あなたの操作が必要"
-          : display.passiveWait
-            ? "操作は不要です"
-            : "待てば自動で進みます"}
+          : block?.kind === "waiting_after" && block.worktreeBlocked
+            ? "移送元の確認待ち"
+            : display.passiveWait
+              ? "操作は不要です"
+              : "待てば自動で進みます"}
       </strong>
       {!coordinator && undelivered.total > 0 && (
         <span className="queue-total">

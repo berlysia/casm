@@ -19,7 +19,7 @@ import { filesOf, rasterMime, retiredShots, shelfBytes } from "./files.ts";
 import { handoffs } from "./handoff-links.ts";
 import { testLabel, type FailedTest } from "./failed-tests.ts";
 import { pendingProposals } from "./memory.ts";
-import { coordinatorRejection } from "./thread-state.ts";
+import { coordinatorRejection, unchangedLabel, unchangedWait } from "./thread-state.ts";
 import { splitLines } from "./protocol.ts";
 import { confirmsProceeding, isHumanInput, isOpen, visible } from "./derive.ts";
 import { queueIndex } from "./queue-state.ts";
@@ -45,6 +45,16 @@ export function quote(text: string): string {
   return splitLines(text)
     .map((line) => `> ${line}`)
     .join("\n");
+}
+export function resultLines(view: ThreadView): string[] {
+  const report = view.unchanged?.report;
+  if (!report) return [];
+  return [
+    "何が分かったか　" + report.finding,
+    "根拠　" + report.evidence,
+    "未確認　" + report.unchecked,
+    "次にすること　" + report.next,
+  ];
 }
 export function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}…`;
@@ -661,6 +671,25 @@ export function eventBody(
       if (stop?.state === "blocked")
         lines.push(quote(`停止時の待ち先 ${stop.waitFor ?? "不明"}、理由 ${stop.reason ?? "記載なし"}`));
     }
+    if (about?.unchanged) {
+      const { report, blocker, automatic, dirty } = about.unchanged;
+      lines.push(...resultLines(about).map(quote));
+      if (event.thread === COORD && about.state !== "done") {
+        lines.push(
+          "[casm hub] " +
+            unchangedLabel(about.unchanged) +
+            "。" +
+            (dirty
+              ? unchangedWait(about.unchanged)
+              : (blocker ??
+                (automatic
+                  ? "自動終了待ち"
+                  : "報告を確認し thread.close に unchanged:true と理由を付けて閉じる"))),
+        );
+        if (!report)
+          lines.push("[casm hub] thread.send で担当に4項目を添えた review_ready の再提出を頼む。");
+      }
+    }
     if (about?.reason) lines.push(quote(`理由: ${about.reason}`));
     if (about?.lastPost)
       for (const line of postLines(
@@ -692,7 +721,12 @@ export function eventBody(
       );
     for (const path of shelf(event.about as string))
       lines.push(quote(`ファイル一覧のファイル: ${path}`));
-    if (verify !== null && event.state === "review_ready" && !about?.directTainted)
+    if (
+      !about?.unchanged &&
+      verify !== null &&
+      event.state === "review_ready" &&
+      !about?.directTainted
+    )
       lines.push(
         `[casm hub] このあと hub がこのスレッドのブランチで確認（${verify}）を走らせる。結果が届くまで人には渡さない`,
       );
@@ -775,7 +809,9 @@ export function eventBody(
     return {
       text:
         head +
-        " [casm hub] 調整役が失敗したスレッド " +
+        (event.unchanged
+          ? " [casm hub] 調整役が変更なしで完了したスレッド "
+          : " [casm hub] 調整役が失敗したスレッド ") +
         event.thread +
         " を閉じました。\n" +
         quote(String(event.reason)) +

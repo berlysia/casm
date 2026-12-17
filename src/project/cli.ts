@@ -302,6 +302,7 @@ ${START}
       adopted は納品案を表示。--plan <id> で承認すると hub がデフォルトブランチへ納品し、作業ブランチと worktree を削除する
 
   <thread> は t- と 16 進 8 桁（例: t-0123abcd）。casm thread list <project> で確かめる。
+  調整役は変更なしの結果報告を確認し、thread.close に unchanged:true と理由を指定して閉じられる。
   調整役は失敗したスレッドを @casm {"kind":"thread.close","thread":"t-0123abcd","reason":"別の手段に引き継いだため"} で閉じられる。
   調整役待ちで変更のない元は thread.new の handoffFrom または thread.handoff で対応を記録し、
   先の完了後に thread.close に handedTo と理由を指定すると「引き継ぎ済み」で閉じられる。

@@ -799,7 +799,14 @@ test("worker hold requires a reason and thread.hold remains coordinator-only", a
   assert.equal(typeof check(request, "thread"), "string");
   assert.equal(typeof check({ ...request, hold: false }, "coordinator"), "string");
   assert.equal(typeof check({ ...request, off: true }, "coordinator"), "string");
-  const create = { kind: "thread.new", agent: "codex", title: "件", brief: "作業", hold: true };
+  const create = {
+    kind: "thread.new",
+    work: "impl",
+    agent: "codex",
+    title: "件",
+    brief: "作業",
+    hold: true,
+  };
   assert.deepEqual(check(create, "coordinator"), create);
   assert.equal(typeof check(create, "thread"), "string");
 });

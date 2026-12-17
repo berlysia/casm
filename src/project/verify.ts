@@ -202,6 +202,7 @@ export function retryProblem(
   config: ProjectConfig,
 ): string | { failed: Event; commandKey: string } {
   const verify = verifyConfig(config);
+  if (view.unchanged) return "変更なしで完了したため検査は不要です";
   if (!verify) return "verify not configured";
   if (["working", "waiting", "done", "failed"].includes(view.state)) return "thread busy";
   if (worktreeHead === null || worktreeHead !== head) return "stale verify head";
@@ -509,7 +510,7 @@ export function startVerifies(
     } catch {
       continue;
     }
-    if (worktree === null || worktree.removed) continue;
+    if (worktree === null || worktree.removed || view.unchanged) continue;
     const commit = headOf(worktree.path);
     if (commit === null) continue;
     const latest = readEvents(dir, project);

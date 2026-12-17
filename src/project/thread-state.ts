@@ -129,6 +129,8 @@ export function explainRejection(reason: string): string | null {
       ? `${where}に使えない文字（制御文字・ゼロ幅文字・双方向の書式制御文字など）が含まれています。取り除いてください。`
       : `${where}には改行を入れられません。1 行にしてください。`;
   }
+  if (code === "missing work")
+    return '変更なしで終了する条件を判定するため、名指しでも "work" が必須です。research・impl・mechanical・review・triage・draft から選んでください。';
   m = /^missing ([\w.]+)$/.exec(code);
   if (m) return `必須の "${m[1]}" がありません。`;
   m = /^unknown key (.*)$/.exec(code);
@@ -561,6 +563,46 @@ export function pendingSummary(view: ThreadView, block?: DiagnosticBlock | null)
     " · " +
     (why ?? "担当の再開待ちです。")
   );
+}
+
+const restoreWorktree = "担当が変更を記録するか元に戻すと、起動条件を再確認します。";
+
+// Show the last probe without treating it as a scheduling dependency. The next sweep
+// must still reach startWaiting to notice a restored worktree.
+export function rerouteWorktreeBlock(
+  view: ThreadView,
+  threads: Iterable<ThreadView>,
+): DiagnosticBlock | null {
+  if (!view.waitDelivery) return null;
+  for (const dep of threads) {
+    if (!view.after.includes(dep.thread) || !dep.unchanged?.dirty || dep.state === "done") continue;
+    const { thread, title, state } = dep;
+    return {
+      kind: "waiting_after",
+      worktreeBlocked: true,
+      needsHuman: false,
+      action: "open_dependency",
+      dependencies: [{ thread, title, state }],
+      summary: dep.unchanged.uncommitted
+        ? "移送元に未保存の変更があります"
+        : "移送元の作業場所と起点の一致を確認できません",
+      resolution: dep.unchanged.uncommitted
+        ? restoreWorktree
+        : "移送元の作業場所とブランチの状態を再確認します。",
+    };
+  }
+  return null;
+}
+
+export function unchangedLabel(result: NonNullable<ThreadView["unchanged"]>) {
+  return result.dirty ? "作業場所の確認待ち" : "変更なしで完了";
+}
+
+export function unchangedWait(result: NonNullable<ThreadView["unchanged"]>) {
+  if (result.uncommitted)
+    return "未保存の変更があります。担当が変更を記録するか元に戻す必要があります。";
+  if (result.dirty) return "作業場所に変更があるか、起点との一致を確認できません";
+  return result.blocker ?? (result.automatic ? "自動終了待ち" : "調整役の確認待ち");
 }
 
 export function threadDisplay(

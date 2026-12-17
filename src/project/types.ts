@@ -99,8 +99,17 @@ export type DeliveryStatus = {
   recheck?: string;
 };
 export type HumanWork = { start: number; seq: number; task: string; steps: string; result: string };
+export type ResultReport = { finding: string; evidence: string; unchecked: string; next: string };
 export type ThreadView = {
   humanWork?: HumanWork;
+  unchanged?: {
+    report?: ResultReport;
+    first?: string;
+    automatic: boolean;
+    dirty?: boolean;
+    uncommitted?: boolean;
+    blocker?: string;
+  };
   waitFor?: string;
   waitTarget?: {
     thread: string;

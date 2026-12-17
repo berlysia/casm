@@ -129,6 +129,7 @@ test("a failed launch stays failed for waiting dependents", async (t) => {
   assert.equal(
     f.run({
       kind: "thread.new",
+      work: "impl",
       routeReason: "テスト",
       agent: "claude",
       title: "次",
@@ -410,7 +411,13 @@ for (const [name, input] of [
   ["misplaced prefix", '- @casm {"kind":"thread.new","agent":"codex"}'],
   [
     "invalid request",
-    line({ kind: "thread.new", agent: "codex", brief: "作業", title: "長".repeat(81) }),
+    line({
+      kind: "thread.new",
+      work: "impl",
+      agent: "codex",
+      brief: "作業",
+      title: "長".repeat(81),
+    }),
   ],
 ] as const)
   test("dispatch feedback: " + name, (t) => {
@@ -435,7 +442,14 @@ for (const [name, input] of [
 test("dispatch feedback: accepted requests do not warn", (t) => {
   const f = fixture(t, "done");
   f.run(
-    { kind: "thread.new", routeReason: "テスト", agent: "codex", title: "確認", brief: "作業" },
+    {
+      kind: "thread.new",
+      work: "impl",
+      routeReason: "テスト",
+      agent: "codex",
+      title: "確認",
+      brief: "作業",
+    },
     { kind: "thread.send", thread, text: "追加" },
   );
   assert.equal(
@@ -449,7 +463,14 @@ test("dispatch feedback: a partial failure is delivered once without replaying o
   const f = fixture(t, "done");
   f.add({ kind: "protocol.rejected", thread: "coord", origin: "agent", reason: "not JSON" });
   const denied = f.run(
-    { kind: "thread.new", routeReason: "テスト", agent: "codex", title: "調査", brief: "確認" },
+    {
+      kind: "thread.new",
+      work: "impl",
+      routeReason: "テスト",
+      agent: "codex",
+      title: "調査",
+      brief: "確認",
+    },
     { kind: "thread.send", thread: "t-99999999", text: "追加" },
   );
   const coord = f.view("coord");

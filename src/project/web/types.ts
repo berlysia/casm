@@ -79,6 +79,7 @@ export type DiagnosticBlock = {
   | { kind: "blocked_card"; action: "answer_card"; cardId: string }
   | {
       kind: "waiting_after";
+      worktreeBlocked?: boolean;
       action: "open_dependency";
       dependencies: Pick<ThreadView, "thread" | "title" | "state">[];
     }
