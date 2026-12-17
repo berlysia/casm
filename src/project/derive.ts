@@ -224,7 +224,13 @@ export function cardsOf(events: Event[]): Map<string, Card> {
       const irreversible = event.irreversible !== false;
       if (event.thread && event.origin === "agent" && (irreversible || recommended === null))
         blocking.set(event.thread, event);
+      const batch = event.origin === "hub" && Array.isArray(event.spawnRequests);
+      if (batch && typeof event.replaces === "string") {
+        const previous = cards.get(event.replaces);
+        if (previous?.spawnRequests && isOpen(previous)) previous.withdrawn = event.seq;
+      }
       cards.set(`c-${event.seq}`, {
+        ...(batch && { spawnRequests: event.spawnRequests as number[] }),
         card: `c-${event.seq}`,
         seq: event.seq,
         thread: event.thread!,

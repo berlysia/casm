@@ -22,7 +22,7 @@ import { COORD, listProjects, readConfig, readEvents } from "./store.ts";
 import type { ProjectConfig } from "./store.ts";
 import type { RecordLookup } from "./derive.ts";
 import { failedTurnProblem, recordLookup } from "./thread.ts";
-import type { Event, ThreadView } from "./types.ts";
+import type { Card, Event, ThreadView } from "./types.ts";
 import { verifyKey, verifyOf, verifyWaitOf } from "./verify.ts";
 import type {
   DiagnosticBlock,
@@ -220,17 +220,17 @@ export function unhandledRequests(events: Event[]) {
     if (e.kind === "thread.refused" && typeof e.about === "number") handled.add(e.about);
   }
   const requests = events.filter((e) => isThreadRequest(e) && !handled.has(e.seq));
-  const gates = new Map<number, string>();
+  const gates = new Map<number, Card>();
   if (requests.length) {
     for (const card of cardsOf(events).values()) {
-      if (card.about !== null && card.origin === "hub" && isOpen(card))
-        gates.set(card.about, card.card);
+      if (card.about !== null && card.origin === "hub" && card.withdrawn === null)
+        for (const seq of card.spawnRequests ?? [card.about]) gates.set(seq, card);
     }
   }
-  return requests.map((request) => ({
-    request,
-    cardId: gates.get(request.seq) ?? null,
-  }));
+  return requests.map((request) => {
+    const card = gates.get(request.seq);
+    return { request, card, cardId: card && isOpen(card) ? card.card : null };
+  });
 }
 
 function sshBlock(command: string) {

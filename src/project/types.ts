@@ -53,6 +53,7 @@ export type Card = {
   cardSha256: string;
   origin: string;
   about: number | null;
+  spawnRequests?: number[];
   tainted: boolean;
   // The step the card is about cannot be undone (an outward send, a delete...): the thread waits
   // for the answer and the window asks for a passkey. Cards from before this flag count as
