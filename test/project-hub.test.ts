@@ -99,7 +99,16 @@ test("a worker explicitly waiting for the person gets the recommendation exactly
     box.setResult(
       [
         askLine,
-        line({ kind: "state", state: "blocked", waitFor: "human", reason: "回答待ち" }),
+        line({
+          kind: "state",
+          state: "blocked",
+          waitFor: "human",
+          reason: "回答待ち",
+          task: "選択",
+          steps: "カード",
+          result: "回答",
+          cardOnly: true,
+        }),
       ].join("\n"),
     );
     const created = await thread(box);

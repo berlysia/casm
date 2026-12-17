@@ -288,7 +288,16 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
   },
 };
 const extras: Record<string, (value: Record<string, unknown>) => string | null> = {
-  state: ({ state, waitFor }) => {
+  state: ({ state, waitFor, task, steps, result, cardOnly }) => {
+    if (waitFor === "human" && state === "blocked") {
+      for (const [key, value] of Object.entries({ task, steps, result })) {
+        if (typeof value !== "string" || !value.trim() || value.length > 500 || textProblem(value, false))
+          return "human wait: " + key;
+      }
+      if (cardOnly !== undefined && typeof cardOnly !== "boolean") return "human wait: cardOnly";
+    } else if ([task, steps, result, cardOnly].some((v) => v !== undefined)) {
+      return "bad waitFor";
+    }
     if (waitFor === undefined) return null;
     return state === "blocked" &&
       typeof waitFor === "string" &&
@@ -376,7 +385,7 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
   },
 };
 const fieldsWithExtra: Record<string, string[]> = {
-  state: ["waitFor"],
+  state: ["waitFor", "task", "steps", "result", "cardOnly"],
   progress: ["items"],
   ask: ["options", "recommended"],
 };

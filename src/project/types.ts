@@ -98,8 +98,10 @@ export type DeliveryStatus = {
   // coordinator checks again a branch it had reviewed at an earlier head.
   recheck?: string;
 };
+export type HumanWork = { start: number; seq: number; task: string; steps: string; result: string };
 export type ResultReport = { finding: string; evidence: string; unchecked: string; next: string };
 export type ThreadView = {
+  humanWork?: HumanWork;
   unchanged?: {
     report?: ResultReport;
     first?: string;
@@ -395,7 +397,7 @@ export type Decision =
       // Present while the coordinator checks the branch again: the item stays, not approvable.
       recheck?: string;
     })
-  | (DecisionBase & { kind: "stop"; stage: string });
+  | (DecisionBase & { kind: "stop"; stage: string; humanWork?: HumanWork });
 // An approval held back until the checks before it are done (decision-ready.ts).
 export type Preparing = {
   thread: string;

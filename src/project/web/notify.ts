@@ -84,6 +84,7 @@ function writeState(dir: string, state: NotifyState): void {
 const ACTIONS: Record<string, string> = {
   ssh_locked: "端末で SSH 鍵を解錠してください",
   card: "カードに答えてください",
+  human_work: "あなたの作業待ち",
   no_question: "止まった担当に返事をしてください",
   failed: "失敗した案件を確かめてください",
   delivery: "納品を承認してください",
@@ -106,7 +107,14 @@ export function pick(project: string, events: Event[], after: number): Notice[] 
     const key = `${thread}\n${kind}`;
     if (!notices.has(key)) notices.set(key, { project, thread, kind, title: titleOf(thread) });
   };
-  const fresh = visible(events).filter((e) => e.seq > after);
+  const all = visible(events);
+  // Reports may arrive on a later poll, even after the result has already been sent.
+  const workTurns = new Set(
+    all
+      .filter((e) => e.kind === "state" && e.waitFor === "human" && typeof e.task === "string" && !e.cardOnly)
+      .map((e) => JSON.stringify([e.thread, e.casmId, e.turn])),
+  );
+  const fresh = all.filter((e) => e.seq > after);
   for (const e of fresh) {
     if (e.kind === "ask" && typeof e.thread === "string") add(e.thread, "card");
     else if (
@@ -114,6 +122,7 @@ export function pick(project: string, events: Event[], after: number): Notice[] 
       e.state === "blocked" &&
       !e.card &&
       e.displayState === "no_question" &&
+      !workTurns.has(JSON.stringify([e.about, e.casmId, e.turn])) &&
       typeof e.about === "string"
     )
       add(e.about, "no_question");
@@ -144,11 +153,12 @@ export function newDecisions(
     if (item.kind === "ask" || item.thread === null) continue;
     if (seen.has(item.id) || seen.has(decisionKey(item))) continue;
     if (item.kind === "stop" && item.stage === "ssh_locked") continue;
-    if (noticed.has(item.thread)) continue;
+    const work = item.kind === "stop" && item.humanWork;
+    if (!work && noticed.has(item.thread)) continue;
     notices.push({
       project,
       thread: item.thread,
-      kind: item.kind,
+      kind: work ? "human_work" : item.kind,
       title: item.title,
       id: decisionKey(item),
     });
@@ -224,7 +234,7 @@ function stillHolds(held: Held, view: ThreadView | undefined, ids: readonly stri
   if (held.id !== undefined) return ids.includes(held.id);
   if (held.kind === "failed") return view?.state === "failed";
   if (held.kind === "no_question")
-    return view?.state === "blocked" && threadDisplay(view).state === "no_question";
+    return view?.state === "blocked" && !view.humanWork && threadDisplay(view).state === "no_question";
   return false;
 }
 
@@ -235,6 +245,8 @@ export function noticeBody(notice: Notice): string {
 }
 export function noticeClick(config: WebConfig, notice: Notice): string {
   const p = encodeURIComponent(notice.project);
+  if (notice.kind === "human_work")
+    return `${publicOrigin(config)}/#/p/${p}/decisions?work=${encodeURIComponent(notice.thread)}`;
   return notice.thread === COORD
     ? `${publicOrigin(config)}/#/p/${p}`
     : `${publicOrigin(config)}/#/p/${p}/t/${encodeURIComponent(notice.thread)}`;
@@ -457,7 +469,11 @@ function takeNotices(dir: string, project: string, now: number): Notice[] {
       const sent = position.causes;
       for (const [thread, previous] of Object.entries(sent))
         if (causes.get(thread) !== previous.hash) delete sent[thread];
+      const work = new Set(added.filter((n) => n.kind === "human_work").map((n) => n.thread));
       const fresh = [...picked, ...added].filter((notice) => {
+        if (notice.kind === "human_work") return true;
+        if (work.has(notice.thread) && notice.kind === "card") return false;
+        if (byThread.get(notice.thread)?.humanWork && notice.kind === "no_question") return false;
         const key = `${notice.thread}\n${notice.kind}`;
         if (now - (position.last[key] ?? -Infinity) < RATE_MS) return false;
         const hash = causeOf(notice);
@@ -470,11 +486,11 @@ function takeNotices(dir: string, project: string, now: number): Notice[] {
         position.last[key] = now;
         return true;
       });
-      // A card goes out at once. Anything else waits GRACE_MS and goes out only if it still asks
+      // Cards and work requests go out at once. Other notices wait GRACE_MS and must still ask
       // something of the person then; a newer notice for the thread takes the older one's place.
       const held = (position.held ??= {});
       for (const notice of fresh) {
-        if (notice.kind === "card") {
+        if (notice.kind === "card" || notice.kind === "human_work") {
           notices.push(notice);
           continue;
         }

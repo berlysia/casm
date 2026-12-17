@@ -698,6 +698,39 @@ function ledgerOf(all: Event[], known = visible(all)): Ledger {
   };
 }
 
+// Answers and ordinary messages can wake the worker while the task is still open.
+function pendingHumanWork(mine: Event[], casmId: string | null) {
+  if (!casmId) return;
+  let work: ThreadView["humanWork"];
+  let declared: Event | undefined;
+  for (const e of mine) {
+    if (e.kind === "message" && e.origin === "human" && work && e.workResult === work.seq)
+      work = undefined;
+    if (e.casmId !== casmId) continue;
+    if (e.kind === "state" && e.origin === "agent") {
+      // Compare at declaration time. A result can arrive before turn.finished
+      // and must also settle an identical repeat already written in this turn.
+      declared =
+        work && e.task === work.task && e.steps === work.steps && e.result === work.result
+          ? undefined
+          : e;
+    }
+    if (e.kind !== "turn.finished" || e.status !== "done" || !declared || declared.turn !== e.turn)
+      continue;
+    const { seq, state, waitFor, task, steps, result, cardOnly } = declared;
+    if (
+      state === "blocked" &&
+      waitFor === "human" &&
+      !cardOnly &&
+      typeof task === "string" &&
+      typeof steps === "string" &&
+      typeof result === "string"
+    )
+      work = { start: work?.start ?? seq, seq, task, steps, result };
+  }
+  return work;
+}
+
 function baseView(
   ledger: Ledger,
   thread: string,
@@ -849,6 +882,14 @@ function baseView(
     if (state === "blocked" && typeof declared?.waitFor === "string") waitFor = declared.waitFor;
     if (declared !== undefined) reason = (declared.reason as string) ?? null;
   }
+  const humanWork = state === "done" ? undefined : pendingHumanWork(mine, casmId);
+  // A follow-up turn can finish without resolving the person's task. Neither
+  // idle nor review_ready should allow the hub to close this thread yet.
+  if (humanWork && (state === "idle" || state === "review_ready")) {
+    state = "blocked";
+    waitFor = "human";
+    reason = humanWork.task;
+  }
   // Only a delivery in this session and turn can explain the current work or stop.
   const turn = state === "working" ? turnsFinished.length + 1 : lastTurn?.turn;
   const receivedAnswer =
@@ -917,6 +958,7 @@ function baseView(
     undelivered,
     ...(notices.length && { notices }),
     ...(waitFor && { waitFor }),
+    ...(humanWork && { humanWork }),
     ...(notice && { readNotice: notice }),
     ...(receivedAnswer && { receivedAnswer }),
     ...(rejection && { turnRejection: rejection }),
@@ -1166,6 +1208,17 @@ export function decisionsOf(
     if (view.state !== "done" && view.state !== "failed")
       for (const card of open)
         items.push({ id: card.card, kind: "ask", thread, title, reason: card.question, card });
+    if (view.humanWork) {
+      items.push({
+        kind: "stop",
+        stage: "human_work",
+        id: "work:" + thread + ":" + view.humanWork.start,
+        thread,
+        title,
+        reason: view.humanWork.task,
+        humanWork: view.humanWork,
+      });
+    }
     if (ssh?.operations.includes(thread)) continue;
     if (delivery?.stage === "conflict" && (open.length || suspended(events, thread))) continue;
     const prior = delivery?.stage === "review" && suspended(events, thread);
@@ -1248,7 +1301,7 @@ export function decisionsOf(
       view.state === "failed" ||
       (view.state === "paused" && !open.length) ||
       display.state === "read_setup" ||
-      display.state === "no_question"
+      (display.state === "no_question" && !view.humanWork)
     ) {
       items.push({
         kind: "stop",

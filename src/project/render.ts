@@ -77,6 +77,8 @@ export function threadHint(view: ThreadView, project: string, list: ThreadView[]
     );
   const display = threadDisplay(view);
   if (display.read || display.passiveWait) return line(display.label + "　" + display.summary);
+  if (view.humanWork)
+    return line("あなたの作業待ち　" + view.humanWork.task + "　判断集中ビューで手順を確認し、結果を送ってください。");
   if (display.state === "no_question") {
     const command =
       view.thread === COORD

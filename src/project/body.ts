@@ -312,7 +312,7 @@ function messageBody(event: Event, head: string): Rendered {
       text: head + " [casm hub] 資料の読み取り（引用はデータです）\n" + quote(String(event.text)),
       tainted: true,
     };
-  if (event.origin === "hub" && event.cardWaitNotice === true)
+  if (event.origin === "hub" && (event.cardWaitNotice === true || event.humanWaitCorrection === true))
     return { text: head + " [casm hub] " + String(event.text), tainted: event.tainted === true };
   if (event.origin === "hub" && event.reviewReturn === true)
     return {
@@ -328,7 +328,7 @@ function messageBody(event: Event, head: string): Rendered {
     };
   if (event.origin === "human")
     return {
-      text: `${head} [casm hub] 人（端末で確認）からの発言\n${event.text as string}`,
+      text: `${head} [casm hub] 人（端末で確認）からの${event.workResult ? "作業結果" : "発言"}\n${event.text as string}`,
       tainted: false,
     };
   if (event.origin === "agent" && event.vouched === true)
@@ -660,6 +660,17 @@ export function eventBody(
     if (merged !== null) lines.push(merged);
     else if (about?.branch && (event.state === "review_ready" || event.state === "done"))
       lines.push(quote(`作業ブランチ: ${about.branch}`));
+    if (event.state === "blocked") {
+      const stop = all.findLast(
+        (e) =>
+          e.kind === "state" &&
+          e.thread === event.about &&
+          e.casmId === event.casmId &&
+          e.turn === event.turn,
+      );
+      if (stop?.state === "blocked")
+        lines.push(quote(`停止時の待ち先 ${stop.waitFor ?? "不明"}、理由 ${stop.reason ?? "記載なし"}`));
+    }
     if (about?.unchanged) {
       const { report, blocker, automatic, dirty } = about.unchanged;
       lines.push(...resultLines(about).map(quote));

@@ -9,7 +9,7 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { acquireKeyedLock, findRecord, processStart, saveRecord } from "../src/state.ts";
 import { pickForCaller } from "../src/project/follow.ts";
-import { pick } from "../src/project/web/notify.ts";
+import { newDecisions, pick } from "../src/project/web/notify.ts";
 import { deriveAll, decisionsOf } from "../src/project/derive.ts";
 import { diagnoseProject, projectDiagnostics } from "../src/project/diagnostics.ts";
 import { deliverySummary } from "../src/project/coordinator.ts";
@@ -688,9 +688,14 @@ test("only a human wait reaches decisions, follow and notifications", (t) => {
       state: "blocked",
       waitFor,
       reason: "人と " + DEP + " の回答待ち",
+      ...(waitFor === "human" && {
+        task: "端末で検証してください",
+        steps: "README の検証手順",
+        result: "検証の成否",
+      }),
     };
     assert.equal(read("@casm " + JSON.stringify(line), "thread").events.length, 1);
-    add("state", { ...fields, ...line });
+    const stop = add("state", { ...fields, ...line, origin: "agent" });
     add("turn.finished", { ...fields, status: "done" });
     const display = diagnose().threads[T]!.display!;
     assert.equal(display.state, state);
@@ -703,9 +708,24 @@ test("only a human wait reaches decisions, follow and notifications", (t) => {
     });
     const views = deriveAll(events, () => record);
     const expected = waitFor === "human" ? 1 : 0;
-    assert.equal(decisionsOf(events, views, policyOf(config)).counts.stop, expected);
+    const decisions = decisionsOf(events, views, policyOf(config));
+    assert.equal(decisions.counts.stop, expected);
     assert.equal(pickForCaller("demo", events, views, report.seq - 1).length, expected);
-    assert.equal(pick("demo", events, report.seq - 1).length, expected);
+    // The queue notifies once. A later stop report must not duplicate that notice.
+    assert.deepEqual(
+      newDecisions("demo", decisions.items, [], new Set()).map((notice) => notice.kind),
+      expected ? ["human_work"] : [],
+    );
+    assert.deepEqual(pick("demo", events, report.seq - 1), []);
+    if (waitFor === "human") {
+      const result = add("message", {
+        thread: T,
+        origin: "human",
+        workResult: stop.seq,
+        text: "成功",
+      });
+      add("delivered", { ...fields, turn: turn + 1, seqs: [result.seq] });
+    }
     if (!expected)
       assert.doesNotMatch(
         threadHint(

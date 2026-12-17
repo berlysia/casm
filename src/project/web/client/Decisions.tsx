@@ -110,10 +110,16 @@ function DecisionList({
   data: DecisionsResponse;
 }) {
   const [selection, setSelection] = useState(() => {
-    const target = new URLSearchParams(window.location.hash.split("?")[1]).get("thread");
+    const params = new URLSearchParams(window.location.hash.split("?")[1]);
+    const target = params.get("thread");
+    const work = params.get("work");
     const index = Math.max(
       0,
-      items.findIndex((item) => item.kind === "delivery" && item.thread === target),
+      items.findIndex((item) =>
+        work
+          ? item.kind === "stop" && item.humanWork && item.thread === work
+          : item.kind === "delivery" && item.thread === target,
+      ),
     );
     return { id: items[index]?.id, index };
   });
@@ -192,7 +198,9 @@ function DecisionList({
                             : "accent"
                       }
                     >
-                      {item.kind === "ask" && item.card.origin === "hub" ? "確認カード" : labels[item.kind]}
+                      {item.kind === "stop" && item.humanWork
+                        ? "あなたの作業待ち"
+                        : item.kind === "ask" && item.card.origin === "hub" ? "確認カード" : labels[item.kind]}
                     </Badge>
                     <span className="decision-title">{item.title}</span>
                     {/* The same id badges as the cards in the conversation. */}
@@ -253,6 +261,7 @@ function DecisionList({
                     item.kind === "ask"
                       ? item.card.cardSha256
                       : item.id +
+                        (item.kind === "stop" ? item.humanWork?.seq ?? "" : "") +
                         item.stage +
                         item.reason +
                         (item.kind === "delivery"
@@ -325,11 +334,48 @@ function DecisionDetail({
   readOnly: boolean;
   hubDelivery: DeliveryStatus | undefined;
 }) {
+  const [result, setResult] = useState("");
+  const work = item.kind === "stop" ? item.humanWork : undefined;
   const thread = item.thread;
   const disabled = readOnly || !!pending;
   const href = thread && thread !== "coord" ? threadHash(project, thread) : projectHash(project);
   return (
     <div className="decision-detail">
+      {work && thread && (
+        <>
+          <p className="decision-reason">
+            <strong>手順</strong>　{work.steps}
+          </p>
+          <label className="grid min-w-0 w-full gap-2">
+            <span>
+              <strong>作業結果</strong>　{work.result}
+            </span>
+            <textarea
+              className="min-w-0 w-full rounded-md border p-2"
+              rows={4}
+              maxLength={8000}
+              disabled={disabled}
+              value={result}
+              onChange={(e) => setResult(e.target.value)}
+            />
+          </label>
+          <Button
+            variant="primary"
+            disabled={disabled || !result.trim()}
+            onClick={() =>
+              void run("result", async (signal) => {
+                await api(
+                  threadBase(project, thread) + "/send",
+                  { text: result.trim(), workResult: work.seq },
+                  signal,
+                );
+              })
+            }
+          >
+            {pending ? "送信中…" : "結果を担当に送る"}
+          </Button>
+        </>
+      )}
       {item.kind === "ask" && (
         <DecisionAnswer
           project={project}

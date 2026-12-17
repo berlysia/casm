@@ -146,7 +146,7 @@ test("a human task still blocked after a report prevents unchanged closure", asy
     text: "実機での確認も必要です",
   });
   box.setResult(
-    '@casm {"kind":"state","state":"blocked","waitFor":"human","reason":"実機での確認待ち"}',
+    '@casm {"kind":"state","state":"blocked","waitFor":"human","reason":"実機での確認待ち","task":"実機で起動してください","steps":"README の起動手順","result":"起動できたか知らせてください"}',
   );
   await sweep();
   for (let i = 0; i < 2; i++) {
@@ -156,6 +156,22 @@ test("a human task still blocked after a report prevents unchanged closure", asy
     assert.equal(view.waitFor, "human");
     assert.equal(closed(events, thread), undefined);
   }
+  // A follow-up report can be complete while the person's task is outstanding.
+  append(box.dir, "demo", {
+    kind: "message",
+    origin: "agent",
+    from: "coord",
+    thread,
+    text: "現時点の調査結果を報告してください",
+  });
+  box.setResult(READY);
+  await sweep();
+  const events = await sweep();
+  const view = deriveThread(events, thread, recordLookup(box.dir));
+  assert.equal(view.humanWork?.task, "実機で起動してください");
+  assert.equal(view.unchanged?.report?.finding, "修正済みです。変更は不要です。");
+  assert.equal(view.unchanged?.blocker, "本人の作業が残っています");
+  assert.equal(closed(events, thread), undefined);
 });
 
 test("quoted punctuation and list numbers preserve the first sentence of a two-sentence report", async (t) => {
