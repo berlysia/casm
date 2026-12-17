@@ -263,6 +263,7 @@ function DividerText({ text, action }: { text: string; action: DividerAction | n
 // larger number is something else.
 function useIdLinks(main: boolean, seq: number | undefined): LinkId {
   const { inbox, diagnosticByThread, openThread, jumpCard, postJump, thread } = useWorkspace();
+  const say = useStatus();
   // The workspace makes new functions on each render, and the inbox on each refresh. A post
   // renders its text again only when a link in it would show something else.
   const conversation = main ? "coord" : (thread ?? "coord");
@@ -283,7 +284,7 @@ function useIdLinks(main: boolean, seq: number | undefined): LinkId {
         if (seq === undefined || to >= seq) return null;
         return {
           label: "この番号の投稿へ移動",
-          go: () => void actions.current.postJump.jumpPost(to, source),
+          go: () => void actions.current.postJump.jumpPost(to, source, say),
         };
       }
       const target = Object.hasOwn(targets, id) ? targets[id]! : null;
@@ -300,7 +301,7 @@ function useIdLinks(main: boolean, seq: number | undefined): LinkId {
         },
       };
     },
-    [targets, main, conversation, seq],
+    [targets, main, conversation, seq, say],
   );
 }
 
@@ -964,10 +965,10 @@ export function Chat({
     delete position.restored;
     if (!linked || !addressed || arrived.current === `${id}:${linked}`) return;
     arrived.current = `${id}:${linked}`;
-    void postJump.revealPost(id, linked, true, "投稿");
+    void postJump.revealPost(id, linked, { older: true, what: "投稿", say });
   });
   // A link in another conversation can lead here, or a reader can be on the way back.
-  useEffect(() => postJump.arrive(id));
+  useEffect(() => postJump.arrive(id, say));
   // Posts and the hub's notices; cards carry their c- number instead.
   const permalinkOf = (item: ConversationItem) =>
     (item.kind === "message" || item.kind === "divider" || item.kind === "handoff") &&
@@ -997,6 +998,7 @@ export function Chat({
           void postJump.jumpPost(
             seq,
             { conversation: id, seq: from },
+            say,
             { owner, older: !target, what: "返信元" },
           )
         }

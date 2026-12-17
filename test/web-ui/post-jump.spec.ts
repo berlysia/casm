@@ -87,6 +87,9 @@ const offset = (row: Locator) =>
     (el) =>
       el.getBoundingClientRect().top - el.closest(".chat-scroll")!.getBoundingClientRect().top,
   );
+// Scroll offsets round to device pixels, so a place kept can differ by a fraction.
+const expectAt = (target: Locator, y: number) =>
+  expect.poll(async () => Math.abs((await offset(target)) - y)).toBeLessThanOrEqual(1);
 const row = (pane: Locator, seq: number) => pane.locator(`[data-seq="${seq}"]`);
 const link = (pane: Locator, seq: number) =>
   pane.getByRole("button", { name: new RegExp(`^#${seq}`) });
@@ -119,7 +122,7 @@ for (const width of [1440, 390]) {
     ).toBeLessThanOrEqual(0);
     await back.click();
     await expect(source).toBeInViewport();
-    await expect.poll(() => offset(source)).toBeCloseTo(y, 0);
+    await expectAt(source, y);
     await expect(back).toHaveCount(0);
     // Back at the end, the conversation follows new posts again.
     await expect(latest).toHaveCount(0);
@@ -151,10 +154,10 @@ for (const width of [1440, 390]) {
 
     await backIn(sub).click();
     await expect(sub.getByRole("heading", { name: "表示の確認" })).toBeVisible();
-    await expect.poll(() => offset(second)).toBeCloseTo(secondY, 0);
+    await expectAt(second, secondY);
     await backIn(sub).click();
     await expect(source).toBeInViewport();
-    await expect.poll(() => offset(source)).toBeCloseTo(y, 0);
+    await expectAt(source, y);
     // No thread was open before the first link, so none is now.
     await expect(page).not.toHaveURL(/\/t\//);
     await expect(backIn(page.locator(".workspace"))).toHaveCount(0);
@@ -174,7 +177,7 @@ test("a thread's number leads to the coordinator and back to the thread", async 
   await expect(row(main, 10_200)).toBeInViewport();
   await backIn(main).click();
   await expect(sub).toBeVisible();
-  await expect.poll(() => offset(source)).toBeCloseTo(y, 0);
+  await expectAt(source, y);
   expect(errors).toEqual([]);
 });
 
@@ -190,7 +193,7 @@ test("a number without a post to show says why and stays in place", async ({ pag
   await page.locator("#status-close").click();
   await link(source, 10_010).click();
   await expect(status).toContainText("#10010 は詳細ログだけに出る記録です");
-  expect(await offset(source)).toBeCloseTo(y, 0);
+  await expectAt(source, y);
   await expect(backIn(main)).toHaveCount(0);
   expect(errors).toEqual([]);
 });

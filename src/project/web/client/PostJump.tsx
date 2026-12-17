@@ -7,9 +7,12 @@ import { readingPosition, rememberRow, type ReadingPosition } from "./ChatScroll
 import { api, errorText, HttpError, loadOlder, threadQuery } from "./data.ts";
 import { projectBase } from "./model/routes.ts";
 import { shownIn } from "./model/timeline.ts";
-import { useStatus } from "./Shell.tsx";
+import type { useStatus } from "./Shell.tsx";
 import type { Pane, Section } from "./workspace-context.ts";
 
+// The workspace renders the Shell that shows messages, so a caller inside it hands over the way to
+// say one; the context is not there for this hook itself.
+type Say = ReturnType<typeof useStatus>;
 // The post a link was pressed in.
 export type JumpSource = { conversation: string; seq: number };
 // What the window showed before a link moved it, so one press brings all of it back.
@@ -63,7 +66,6 @@ export function usePostJump({
   restoreView: (view: View) => Promise<void>;
 }) {
   const cache = useQueryClient();
-  const say = useStatus();
   const [trail, setTrail] = useState<TrailEntry[]>(() => initialTrail ?? []);
   // A jump waits for the network, and the window can change meanwhile.
   const now = useRef({ view, switching, detailOf, setTab, setSection, openThread, restoreView });
@@ -93,7 +95,11 @@ export function usePostJump({
 
   // Brings a post of a conversation on the screen into view and lights it up, reading older pages
   // first when it is not loaded yet.
-  async function revealPost(owner: string, seq: number, older: boolean, what: string) {
+  async function revealPost(
+    owner: string,
+    seq: number,
+    { older, what, say }: { older: boolean; what: string; say: Say },
+  ) {
     if (older) {
       try {
         await loadThrough(owner, seq);
@@ -107,7 +113,12 @@ export function usePostJump({
       if (owner !== "coord") now.current.setSection("chat");
     });
     positions.get(owner)?.reveal?.(seq);
-    const row = rowOf(owner, seq);
+    let row = rowOf(owner, seq);
+    // The pages just read reach the screen a moment after the cache has them.
+    for (let wait = 0; older && !row && wait < 25; wait++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      row = rowOf(owner, seq);
+    }
     if (!row) {
       say(`${what} #${seq} はこの会話に見つかりませんでした`, "error");
       return false;
@@ -157,7 +168,7 @@ export function usePostJump({
   const push = (entry: TrailEntry) =>
     setTrail((current) => [...current, entry].slice(-TRAIL_LIMIT));
 
-  async function findPost(seq: number, source: JumpSource): Promise<string | null> {
+  async function findPost(seq: number, source: JumpSource, say: Say): Promise<string | null> {
     if (rowOf(source.conversation, seq)) return source.conversation;
     let place: PostPlace;
     try {
@@ -193,17 +204,18 @@ export function usePostJump({
   async function jumpPost(
     seq: number,
     source: JumpSource,
+    say: Say,
     known?: { owner: string; older: boolean; what: string },
   ) {
     const run = ++turn.current;
     arrival.current = null;
-    const owner = known?.owner ?? (await findPost(seq, source));
+    const owner = known?.owner ?? (await findPost(seq, source, say));
     if (!owner || run !== turn.current) return;
     const entry = placeNow(source, owner);
     const { view: shown, switching: busy } = now.current;
     if (owner === "coord" || (owner === shown.thread && !busy)) {
       const older = known?.older ?? !rowOf(owner, seq);
-      if (await revealPost(owner, seq, older, known?.what ?? "投稿")) push(entry);
+      if (await revealPost(owner, seq, { older, what: known?.what ?? "投稿", say })) push(entry);
       return;
     }
     push(entry);
@@ -236,12 +248,12 @@ export function usePostJump({
   // On a narrow screen the conversation can still be behind another tab.
   const rowsReady = (owner: string) => !!frameOf(owner)?.clientHeight;
   // Each Chat calls this after it renders.
-  function arrive(owner: string) {
+  function arrive(owner: string, say: Say) {
     const target = arrival.current;
     if (target?.owner !== owner || !rowsReady(owner)) return;
     arrival.current = null;
     if (!target.back) {
-      void revealPost(owner, target.seq, true, "投稿");
+      void revealPost(owner, target.seq, { older: true, what: "投稿", say });
       return;
     }
     // After the frame in which a pane that was hidden gets its place back (ChatScroll).
