@@ -14,6 +14,12 @@ import { ensureState, stateDirectory } from "../src/state.ts";
 import { processSubstitution, ptyProbe, withPeerPty } from "./agy-pty.ts";
 
 const mode = process.argv[2];
+let outcome = "検査が途中で終了しました";
+if (mode !== "probe") {
+  process.once("exit", (code) =>
+    console.log("EXIT", code, new Date().toLocaleString("ja-JP"), outcome),
+  );
+}
 if (process.platform !== "darwin" || !["probe", "live", "refresh"].includes(mode ?? "")) {
   console.error("macOS only: node docs/check-agy-darwin.ts probe|live|refresh");
   process.exit(2);
@@ -22,11 +28,10 @@ if (agy.capabilities.writeConfined.darwin.verifiedVersion !== null) {
   throw Error("Expected the macOS write gate to be closed");
 }
 function unverified(reason: string): never {
-  console.log("認証の更新は未確認（" + reason + "）");
+  outcome = "認証の更新は未確認（" + reason + "）";
   process.exit(0);
 }
 if (mode !== "probe") {
-  process.once("exit", (code) => console.log("EXIT", code));
   const warning = peerWarning(otherAgy());
   if (warning && mode === "refresh") unverified(warning);
   if (warning) console.log(warning);
@@ -34,8 +39,10 @@ if (mode !== "probe") {
   const message = mode === "refresh"
     ? "実認証で初回・再開を検査し、期限後にも依頼を送信します。続行しますか"
     : "実認証で初回・再開の依頼を送信します。続行しますか";
+  outcome = "実認証の送信を確認できませんでした";
   if (!process.stdin.isTTY || (await input.question(message + " [yes] ")) !== "yes") process.exit(2);
   input.close();
+  outcome = "境界検査を完了できませんでした";
 }
 const home = realpathSync(homeOf(process.env));
 const records = realpathSync(stateDirectory());
@@ -141,8 +148,8 @@ if (mode !== "probe") {
   let nativeId: string | null = null;
   const stages = refresh ? ["first", "resume", "after-expiry"] : ["first", "resume"];
   for (const stage of stages) {
+    outcome = stage + " の検査を完了できませんでした";
     if (stage === "after-expiry") {
-      if (readExpiry() !== initial) unverified("初回・再開の検査中に期限が変わりました");
       const interrupt = () => unverified("待機を中断しました");
       process.once("SIGINT", interrupt);
       process.once("SIGTERM", interrupt);
@@ -194,6 +201,7 @@ if (mode !== "probe") {
       },
     );
     if (!check.ok) {
+      outcome = stage + " の検査に失敗しました " + check.detail;
       console.error("FAIL", stage, check.detail);
       process.exit(1);
     }
@@ -204,8 +212,8 @@ if (mode !== "probe") {
   if (refresh) {
     const warning = peerWarning(otherAgy());
     if (warning) unverified(warning);
-    console.log("期限後の再開に成功しました。認証の更新は未確認（更新元の証拠が必要です）");
+    outcome = "期限後の再開に成功しました。認証の更新は未確認（更新元の証拠が必要です）";
   } else {
-    console.log("認証の更新は未確認（期限後の検査は別途 refresh で実行します）");
+    outcome = "初回と再開に成功しました。認証の更新は未確認（期限後の検査は別途 refresh で実行します）";
   }
 }

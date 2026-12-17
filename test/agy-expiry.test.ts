@@ -81,9 +81,63 @@ test("expiry wait displays remaining minutes and checks peers without a real del
   assert.match(lines[1]!, /あと1分/);
 });
 
-test("unknown expiry, changed expiry or a peer blocks the next request", async () => {
+test("unknown expiry blocks the next request", async () => {
   assert.match((await waitForExpiry(null, () => null))!, /期限を取得できません/);
-  assert.match((await waitForExpiry(1, () => 2, () => []))!, /期限が変わった/);
-  assert.match((await waitForExpiry(1, () => 1, () => null))!, /確認できません/);
-  assert.match((await waitForExpiry(1, () => 1, () => ["PID 14 (ttys002)"]))!, /ttys002/);
+  assert.match((await simulate(() => null)).reason!, /期限を取得できません/);
+});
+
+async function simulate(
+  expiry: (time: number) => number | null,
+  busy: (time: number) => boolean = () => false,
+) {
+  let time = 0;
+  const lines: string[] = [];
+  const reason = await waitForExpiry(
+    30000,
+    () => expiry(time),
+    () => (busy(time) ? ["PID 42 (ttys007)"] : []),
+    () => time,
+    async (ms) => {
+      assert(ms > 0 && time < 400000);
+      time += ms;
+    },
+    (line) => lines.push(line),
+  );
+  return { reason, time, lines };
+}
+
+test("a transient agy during the countdown does not abort the check", async () => {
+  const result = await simulate(() => 30000, (time) => time === 10000);
+  assert.equal(result.reason, null);
+  assert.equal(result.time, 30000);
+  assert(result.lines.some((line) => /\d+:\d+:\d+.*ttys007/.test(line)));
+});
+
+test("expiry changes restart the countdown twice", async () => {
+  const result = await simulate((time) => (time < 60000 ? 60000 : 90000));
+  assert.equal(result.reason, null);
+  assert.equal(result.time, 90000);
+  assert.equal(result.lines.filter((line) => line.includes("待ち直し")).length, 2);
+});
+
+test("a third expiry change stops without sending", async () => {
+  const result = await simulate((time) => time + 30000);
+  assert.match(result.reason!, /上限.*新しい期限/);
+  assert.equal(result.time, 90000);
+});
+
+test("a peer at expiry delays sending and its refresh is detected before sending", async () => {
+  const busy = (time: number) => time >= 30000 && time < 36000;
+  const cleared = await simulate(() => 30000, busy);
+  assert.equal(cleared.reason, null);
+  assert.equal(cleared.time, 36000);
+  const changed = await simulate((time) => (time < 34000 ? 30000 : 70000), busy);
+  assert.equal(changed.reason, null);
+  assert.equal(changed.time, 70000);
+});
+
+test("the five minute grace period starts at expiry, not at first sight of a peer", async () => {
+  const result = await simulate(() => 30000, () => true);
+  assert.match(result.reason!, /5分.*ttys007/);
+  assert.equal(result.time, 330000);
 });

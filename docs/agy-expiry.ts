@@ -81,19 +81,55 @@ export async function waitForExpiry(
   report: (line: string) => void = console.log,
 ) {
   if (initial === null) return "期限を取得できません";
-  let last = -1;
-  for (;;) {
+  let target = initial;
+  let retries = 0;
+  let lastWarning: string | null = null;
+  function observe() {
     const warning = peerWarning(peers());
-    if (warning) return warning;
-    const remaining = initial - now();
-    if (remaining <= 0) break;
-    const minutes = Math.ceil(remaining / 60000);
-    if (minutes !== last) {
-      report(`期限 ${new Date(initial).toLocaleString("ja-JP")}（あと${minutes}分）。Ctrl+C で中断できます。`);
-      last = minutes;
-    }
-    await pause(Math.min(remaining, 10000));
+    if (warning && warning !== lastWarning)
+      report(new Date(now()).toLocaleString("ja-JP") + " " + warning);
+    lastWarning = warning;
+    return warning;
   }
-  if (readExpiry() !== initial) return "検査中に認証の期限が変わったか、確認できなくなりました";
-  return null;
+
+  for (;;) {
+    let last = -1;
+    while (now() < target) {
+      observe();
+      const remaining = target - now();
+      if (remaining <= 0) break;
+      const minutes = Math.ceil(remaining / 60000);
+      if (minutes !== last) {
+        report(`期限 ${new Date(target).toLocaleString("ja-JP")}（あと${minutes}分）。Ctrl+C で中断できます。`);
+        last = minutes;
+      }
+      await pause(Math.min(remaining, 10000));
+    }
+
+    // A peer can refresh the token while we wait for it to exit. Check the
+    // timestamp again once it is gone, then sample peers just before sending.
+    let current = readExpiry();
+    let deadline: number | undefined;
+    while (current === target) {
+      const warning = observe();
+      if (!warning) {
+        if (deadline === undefined) return null;
+        current = readExpiry();
+        if (current !== target) break;
+        if (!observe()) return null;
+      }
+      if (deadline === undefined) {
+        deadline = now() + 300000;
+        report("期限後の送信を最大5分待ちます。");
+      }
+      const remaining = deadline - now();
+      if (remaining <= 0) return "5分待っても他の agy の終了を確認できません（" + lastWarning + "）";
+      await pause(Math.min(remaining, 2000));
+    }
+    if (current === null) return "期限を取得できません";
+    const date = new Date(current).toLocaleString("ja-JP");
+    if (retries === 2) return "待ち直し2回の上限に達しました。新しい期限 " + date;
+    target = current;
+    report(`新しい期限 ${date}（待ち直し ${++retries}/2）`);
+  }
 }
