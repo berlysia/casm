@@ -30,7 +30,7 @@ import {
 } from "./derive.ts";
 import { putFromBranch, reviewImages, snapshotAttachments } from "./files.ts";
 import { MAX_ATTACHMENTS } from "./types.ts";
-import { matchKey, payloadOf, unpaired } from "./control.ts";
+import { matcher, payloadOf } from "./control.ts";
 import { receivedBytes, readLines, splitLines } from "./protocol.ts";
 import type { Budget, Proto } from "./protocol.ts";
 import { holdEvents, holdReason } from "./hold.ts";
@@ -934,25 +934,24 @@ export function ingestLive(
 ): boolean {
   const balance = new Map(live.balance);
   const lines = splitLines(text).filter((line) =>
-    record.project!.role === "thread" ? matchKey(line) !== null : payloadOf(line) !== null,
+    payloadOf(record.project!.role === "thread" ? line.trimStart() : line) !== null,
   );
-  const candidates = unpaired(lines, balance);
-  if (candidates.length === 0) {
-    live.balance = balance;
-    return true;
-  }
   try {
-    const context = contextOf(dir, record, tainted, direct);
+    const taken: string[] = [];
     const trial = { ...budget };
-    const parsed = readLines(candidates, record.project!.role, trial);
+    const parsed = readLines(lines, record.project!.role, trial, { balance, taken });
+    if (!taken.length) {
+      live.balance = balance;
+      return true;
+    }
+    const context = contextOf(dir, record, tainted, direct);
     const defer = [...(live.deferred ?? [])];
     appendTurn(context, (events) => eventsFor(context, events, parsed, { defer }));
     if (defer.length) live.deferred = defer;
     budget.lines = trial.lines;
     budget.bytes = trial.bytes;
     live.balance = balance;
-    for (const line of candidates) {
-      const payload = matchKey(line)!;
+    for (const payload of taken) {
       live.set(payload, (live.get(payload) ?? 0) + 1);
     }
     return true;
@@ -966,19 +965,12 @@ export function ingestLive(
 
 // Match echoes by occurrence, after successful live writes have had first claim.
 // Never replay a missing action: the failed write may already have had side effects.
-function failedLiveLines(failed: string[], remaining: string[]) {
+function failedLiveLines(live: LiveLines, remaining: string[]) {
   const echoes = new Map<string, number>();
-  for (const raw of remaining) {
-    const payload = matchKey(raw);
-    if (payload !== null) echoes.set(payload, (echoes.get(payload) ?? 0) + 1);
-  }
-  return failed.flatMap((line) => {
-    const payload = matchKey(line)!;
-    const count = echoes.get(payload) ?? 0;
-    if (count) {
-      echoes.set(payload, count - 1);
-      return [];
-    }
+  for (const key of remaining) echoes.set(key, (echoes.get(key) ?? 0) + 1);
+  const take = matcher({ balance: new Map(live.balance), echoes });
+  return (live.failed ?? []).flatMap((line) => {
+    if (!take(line)) return [];
     let ask = false;
     try {
       const raw = payloadOf(line);
@@ -991,22 +983,11 @@ function failedLiveLines(failed: string[], remaining: string[]) {
   });
 }
 
-// Removes the candidate lines already taken live (each occurrence once).
-function withoutLive(text: string, live: LiveLines): string[] {
-  const left = new Map(live);
-  return unpaired(splitLines(text)).filter((raw) => {
-    const payload = matchKey(raw);
-    if (payload === null) return true;
-    const count = left.get(payload) ?? 0;
-    if (count === 0) return true;
-    left.set(payload, count - 1);
-    return false;
-  });
-}
-
 // Preview before snapshot. Final ingest owns the budget and runs afterwards for file.put.
 export function snapshotLines(text: string | null, budget: Budget, live: LiveLines) {
-  const final = readLines(withoutLive(text ?? "", live), "thread", { ...budget });
+  const final = readLines(splitLines(text ?? ""), "thread", { ...budget }, {
+    echoes: new Map(live),
+  });
   return [...(live.deferred ?? []), ...final.events].filter(
     (p) => p.kind === "commit" || p.kind === "pr",
   );
@@ -1083,16 +1064,16 @@ export function ingestTurn(
   } = {},
 ): IngestResult {
   const binding = record.project!;
-  const remaining =
-    status === "interrupted" ? [] : withoutLive(text ?? "", options.live ?? new Map());
-  const parsed = readLines(remaining, binding.role, options.budget ?? { lines: 0, bytes: 0 });
-  if (options.live?.failed)
-    parsed.rejected.push(
-      ...failedLiveLines(unpaired(options.live.failed, new Map(options.live.balance)), remaining),
-    );
-  // After snapshot, replay deferred operations with the final taint and session checks.
-  // withoutLive removed any echoes, and read already charged the live budget.
   const interrupted = status === "interrupted";
+  const remaining: string[] = [];
+  const parsed = readLines(
+    interrupted ? [] : splitLines(text ?? ""),
+    binding.role,
+    options.budget ?? { lines: 0, bytes: 0 },
+    { echoes: new Map(options.live), taken: remaining },
+  );
+  if (options.live?.failed) parsed.rejected.push(...failedLiveLines(options.live, remaining));
+  // After snapshot, replay deferred operations with the final taint and session checks.
   const deferred = interrupted ? undefined : options.live?.deferred;
   if (deferred) {
     parsed.events.unshift(...deferred);

@@ -3,7 +3,7 @@
 
 import { MAX_ATTACHMENTS } from "./types.ts";
 import { validShelfPath } from "./files.ts";
-import { payloadOf, unpaired } from "./control.ts";
+import { matcher, payloadOf, type Matching } from "./control.ts";
 
 export { PREFIX } from "./control.ts";
 export const LINE_LIMIT = 20;
@@ -502,12 +502,12 @@ export type Read = {
 };
 // Reads the candidates in text. budget is shared across calls in one turn (live and final reads).
 export function read(text: string, role: Role, budget: Budget = { lines: 0, bytes: 0 }): Read {
-  return readLines(unpaired(splitLines(text)), role, budget);
+  return readLines(splitLines(text), role, budget);
 }
 
-// Ingest has already paired markers across chunks. Pairing a second time would
-// lose repetitions such as old, new, new, old.
-export function readLines(lines: string[], role: Role, budget: Budget): Read {
+// Pair as we read so each new occurrence sees the remaining byte budget.
+export function readLines(lines: string[], role: Role, budget: Budget, matching?: Matching): Read {
+  const take = matcher(matching);
   const dispatch = /@(?:casm|pedum)\s*\{\s*"kind"\s*:\s*"(thread\.(?:new|send))"/;
   let misplacedReported = false;
   const events: Proto[] = [];
@@ -519,6 +519,7 @@ export function readLines(lines: string[], role: Role, budget: Budget): Read {
     const payload = payloadOf(line);
     if (payload === null) {
       if (role === "thread" && payloadOf(line.trimStart()) !== null) {
+        if (!take(line)) continue;
         rejected.push({ reason: "misplaced prefix", bytes: Buffer.byteLength(line) });
         continue;
       }
@@ -539,19 +540,21 @@ export function readLines(lines: string[], role: Role, budget: Budget): Read {
       continue;
     }
     const candidate = feedbackLine(line, payload, role);
+    const bytes = Buffer.byteLength(line, "utf8");
+    const overBudget = (candidate === null ? budget.bytes : 0) + bytes > BYTE_LIMIT;
+    if (!take(line, overBudget)) continue;
     if (candidate !== null) {
       if (feedback) feedback.extra = true;
       else feedback = { first: candidate, extra: false };
       continue;
     }
-    const bytes = Buffer.byteLength(line, "utf8");
     seen.push(bytes);
     budget.lines += 1;
     if (budget.lines > LINE_LIMIT) {
       rejected.push({ reason: `more than ${LINE_LIMIT} lines in one turn`, bytes });
       continue;
     }
-    if (budget.bytes + bytes > BYTE_LIMIT) {
+    if (overBudget) {
       rejected.push({ reason: `more than ${BYTE_LIMIT} bytes in one turn`, bytes });
       continue;
     }
