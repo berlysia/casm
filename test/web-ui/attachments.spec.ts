@@ -74,6 +74,7 @@ async function forward(server: Server, route: Route) {
 // Chromium can fetch a download outside page.route. Give shelf reads a real
 // same-origin endpoint while keeping the other requests on the in-memory handler.
 const test = baseTest.extend<{ shelf: Server }>({
+  // eslint-disable-next-line no-empty-pattern -- Playwright requires destructuring even without fixture dependencies.
   shelf: async ({}, use) => {
     const shelf = createServer();
     shelf.listen(0, "127.0.0.1");
