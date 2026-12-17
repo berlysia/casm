@@ -1,5 +1,8 @@
 import { failure } from "../../state.ts";
+import { queueIndex } from "../queue-state.ts";
 import type { Event } from "../types.ts";
+import { detailOnly } from "./queue.ts";
+import type { PostPlace } from "./types.ts";
 
 function integer(query: URLSearchParams, key: string) {
   const raw = query.get(key);
@@ -28,4 +31,20 @@ export function eventPage(events: Event[], query: URLSearchParams) {
   const stop = end < 0 ? events.length : end;
   const page = events.slice(Math.max(0, stop - limit), stop);
   return { events: page, olderBefore: stop > limit ? page[0]!.seq : null };
+}
+
+// Where the event a #number names can be read: its own conversation first, then the thread a
+// report is about. Null when the ledger holds no such event.
+export function postPlace(events: Event[], seq: number): PostPlace | null {
+  const event = events.find((e) => e.seq === seq);
+  if (!event) return null;
+  const threads = [event.thread, event.kind === "report" ? event.about : undefined].filter(
+    (id): id is string => typeof id === "string",
+  );
+  return {
+    seq,
+    kind: event.kind,
+    threads: [...new Set(threads)],
+    detail: detailOnly(event) || queueIndex(events).withdrawn.has(seq),
+  };
 }

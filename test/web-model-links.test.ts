@@ -4,7 +4,8 @@ import type { Card, ThreadView } from "../src/project/derive.ts";
 import type { Event } from "../src/project/store.ts";
 import { idTarget, idTargets } from "../src/project/web/client/model/links.ts";
 import { postHash, postSeq } from "../src/project/web/client/model/routes.ts";
-import { coordinatorTimeline } from "../src/project/web/client/model/timeline.ts";
+import { coordinatorTimeline, shownIn } from "../src/project/web/client/model/timeline.ts";
+import { postPlace } from "../src/project/web/history.ts";
 
 const at = "2026-12-07T08:00:00Z";
 
@@ -152,4 +153,44 @@ test("the coordinator's own question waits in its conversation until answered", 
     notice.kind === "divider" && notice.text,
     "調整役が質問 c-39 を取り下げました: 返信で届いた",
   );
+});
+
+test("a post's number names the conversations that hold it", () => {
+  const worker = "t-0be1d0c3";
+  const log = (seq: number, kind: string, data: Partial<Event> = {}): Event => ({
+    seq,
+    at,
+    kind,
+    origin: "agent",
+    thread: "coord",
+    v: 1,
+    ...data,
+  });
+  const events = [
+    log(1, "reply", { text: "始めます" }),
+    log(2, "post", { thread: worker, text: "途中です" }),
+    log(3, "report", { about: worker, state: "review_ready" }),
+    log(4, "message", { origin: "human", text: "やめます" }),
+    log(5, "message.withdrawn", { origin: "human", about: 4 }),
+  ];
+  assert.deepEqual(postPlace(events, 1), {
+    seq: 1,
+    kind: "reply",
+    threads: ["coord"],
+    detail: false,
+  });
+  assert.deepEqual(postPlace(events, 2)?.threads, [worker]);
+  // A report is a line in both conversations, the coordinator's first.
+  assert.deepEqual(postPlace(events, 3)?.threads, ["coord", worker]);
+  assert.equal(postPlace(events, 4)?.detail, true);
+  assert.equal(postPlace(events, 5)?.detail, true);
+  assert.equal(postPlace(events, 6), null);
+});
+
+test("a link knows whether a conversation shows the event it names", () => {
+  for (const kind of ["reply", "post", "message", "report", "card.answered", "file.put"])
+    assert.equal(shownIn(kind), "conversation", kind);
+  for (const kind of ["delivered", "progress", "queue.claimed"])
+    assert.equal(shownIn(kind), "detail", kind);
+  assert.equal(shownIn("thread.handed"), "nowhere");
 });

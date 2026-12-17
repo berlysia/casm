@@ -1,8 +1,9 @@
-import { createContext, useContext, type RefObject } from "react";
+import { createContext, useContext, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 
 import type { DiagnosticsResponse, InboxResponse } from "../types.ts";
 import type { ReadingPosition } from "./ChatScroll.tsx";
+import type { usePostJump } from "./PostJump.tsx";
 import type { HubDelivery } from "./model/delivery.ts";
 import type { DeliveryDiagnostic } from "./model/diagnostics.ts";
 
@@ -28,6 +29,10 @@ export type WorkspaceState = {
   diagnosticByThread: ReadonlyMap<string, DeliveryDiagnostic>;
   inbox: InboxResponse;
   jumpCard: (id: string, inThread?: boolean) => void;
+  // Links to posts and the way back from them.
+  postJump: Pick<ReturnType<typeof usePostJump>, "jumpPost" | "revealPost" | "arrive" | "leave">;
+  // Set while the thread pane is the one that shows the way back.
+  threadBack: ReactNode;
   archived: boolean;
   openThread: (id: string, section?: Section) => Promise<void>;
   setTab: (tab: Pane) => void;

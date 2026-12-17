@@ -120,7 +120,7 @@ import {
   vapidKeys,
   vapidPublicKey,
 } from "./push.ts";
-import { eventPage } from "./history.ts";
+import { eventPage, postPlace } from "./history.ts";
 import { streamLive } from "./live.ts";
 import { macPeerOwner, peerUid } from "./peer.ts";
 import type { Runner } from "./peer.ts";
@@ -856,6 +856,15 @@ export async function createWebHandler(
             readyDecisions(p, events, settings, list),
           );
         return threadListJson(list);
+      },
+    },
+    {
+      method: "GET",
+      pattern: /^\/api\/p\/([^/]+)\/posts\/([1-9]\d{0,14})$/,
+      run: ([name, seq]) => {
+        const place = postPlace(readEvents(dir, project(name!)), Number(seq));
+        if (!place) throw new NotFound(seq);
+        return place;
       },
     },
     {

@@ -265,6 +265,7 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
     setDetail,
     expanded,
     setExpanded,
+    threadBack,
   } = useWorkspace();
   const { locked, label } = useThreadOperation(id);
   const { view, diff } = data;
@@ -386,6 +387,7 @@ function ThreadContent({ id, data }: { id: string; data: ThreadResponse }) {
         {conversation ? (
           <ChatScroll
             position={follow}
+            lead={threadBack}
             footer={
               <WorkingSlot
                 working={conversation.working}
