@@ -10,10 +10,41 @@ import {
 } from "../src/adapters/agy.ts";
 import { alwaysTainted, taints } from "../src/board.ts";
 import { agyEnv, prepareAgyStateDir } from "../src/profile.ts";
+import { newThread } from "../src/project/thread.ts";
 import { cancel, sessionOutput, start } from "../src/run.ts";
 import { agySandboxPlan, bwrapArgs } from "../src/sandbox.ts";
 import { ensureState, readRecord } from "../src/state.ts";
 import { cli, initGitRepo, sandbox, until } from "./helpers.ts";
+import { projectBox, settle } from "./project-helpers.ts";
+import { inSandbox } from "./requirements.ts";
+
+function writeEnv(box: ReturnType<typeof sandbox>): NodeJS.ProcessEnv {
+  if (process.platform !== "darwin") return box.env;
+  const auth = join(box.root, ".gemini", "antigravity-cli");
+  mkdirSync(auth, { recursive: true });
+  writeFileSync(join(auth, "antigravity-oauth-token-unified"), "fake");
+  // The fake CLI's log must also stay in the worktree.
+  const env: NodeJS.ProcessEnv = { ...box.env, FAKE_LOG: "worker.log" };
+  if (inSandbox(process.env)) {
+    // Seatbelt cannot be nested. Stand in only for the wrapper of this box's fake agy.
+    const mock = join(box.root, "fake-seatbelt.mjs");
+    writeFileSync(
+      mock,
+      `import cp from "node:child_process";
+       import { syncBuiltinESMExports } from "node:module";
+       const spawn = cp.spawn;
+       cp.spawn = (command, args, options) => {
+         if (command === "/usr/bin/sandbox-exec" && args[0] === "-p" && args[2] === "agy") {
+           return spawn(${JSON.stringify(join(box.root, "bin", "agy"))}, args.slice(3), options);
+         }
+         return spawn(command, args, options);
+       };
+       syncBuiltinESMExports();`,
+    );
+    env.NODE_OPTIONS = [env.NODE_OPTIONS, "--import=" + mock].filter(Boolean).join(" ");
+  }
+  return env;
+}
 
 const GIT_IDENTITY = {
   GIT_AUTHOR_NAME: "casm-test",
@@ -257,8 +288,8 @@ test(
       assert.equal(roOut.status, "done");
       assert.equal(roOut.handle, "agy:agy-env-1");
 
-      // 2. Write (default worktree) run: executes on verified Linux, refuses with exit 5 on unverified OS (macOS)
-      const wrRun = await cli({ ...box.env, FAKE_WRITE: "out.txt" }, [
+      // 2. Write (default worktree) run on both verified platforms.
+      const wrRun = await cli({ ...writeEnv(box), FAKE_WRITE: "out.txt" }, [
         "spawn",
         "agy",
         "--cwd",
@@ -266,12 +297,16 @@ test(
         "--",
         "write task",
       ]);
-      if (process.platform === "linux") {
+      const logs = box.logs();
+      if (process.platform === "linux" || process.platform === "darwin") {
         assert.equal(wrRun.code, 0, wrRun.stderr);
         const wrOut = JSON.parse(wrRun.stdout) as ReturnType<typeof sessionOutput>;
         assert.equal(wrOut.status, "done");
         assert.equal(wrOut.worktree?.commits, 1);
-        assert.equal(box.logs().length, 2);
+        if (process.platform === "darwin") {
+          logs.push(JSON.parse(readFileSync(join(wrOut.cwd, "worker.log"), "utf8")));
+        }
+        assert.equal(logs.length, 2);
         // Writing does not run `agy --version`: the CLI version is not pinned.
         assert.equal(box.versionLogs().length, 0);
       } else {
@@ -281,7 +316,7 @@ test(
       }
 
       // All executed worker runs received zero secrets and zero ANTIGRAVITY_* keys
-      for (const entry of box.logs()) {
+      for (const entry of logs) {
         assert.equal(entry.secret, undefined);
         assert.equal(entry.casmApiToken, undefined);
         assert.equal(entry.pedum.apiToken, undefined);
@@ -296,6 +331,27 @@ test(
     }
   },
 );
+
+test("agy project thread writes to its own worktree on macOS", async (t) => {
+  if (process.platform !== "darwin") return t.skip("macOS only");
+  const box = projectBox({ ...GIT_IDENTITY, FAKE_WRITE: "draft.md", FAKE_AGY_RESPONSE: "ok" });
+  t.after(box.cleanup);
+  box.setResult("ok");
+  const thread = await newThread(box.dir, writeEnv(box), {
+    project: "demo",
+    agent: "agy",
+    origin: "human",
+    brief: "write a draft",
+    mode: "worktree",
+  });
+  await settle(box.dir);
+  const record = readRecord(box.dir, thread.casmId);
+  assert.equal(record.status, "done", record.reason ?? "");
+  assert.equal(record.cwd, join(box.dir, "worktrees", thread.casmId));
+  assert.equal(record.worktree?.commits, 1);
+  assert.equal(readFileSync(join(record.cwd, "draft.md"), "utf8"), "ok\n");
+  assert(!existsSync(join(box.repo, "draft.md")));
+});
 
 test(
   "agySandboxPlan and Linux bwrap ordering isolate home, mount agy-state, overlay OAuth ro-bind, and share state across resume",
@@ -465,8 +521,9 @@ test(
       mkdirSync(repo);
       initGitRepo(repo, box.env);
 
-      const newer = await cli(box.env, ["spawn", "agy", "--cwd", repo, "--", "edit"]);
-      if (process.platform === "linux") assert.equal(newer.code, 0, newer.stderr);
+      const newer = await cli(writeEnv(box), ["spawn", "agy", "--cwd", repo, "--", "edit"]);
+      if (process.platform === "linux" || process.platform === "darwin")
+        assert.equal(newer.code, 0, newer.stderr);
       else assert.equal(newer.code, 5);
 
       const sent = await cli(box.env, ["send", "agy:abc", "--", "hi"]);

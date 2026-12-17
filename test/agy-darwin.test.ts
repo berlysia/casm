@@ -23,8 +23,8 @@ import { inSandbox, needs } from "./requirements.ts";
 
 const needsPty = await needs("pty");
 
-test("darwin agy keeps the gate closed and isolates HOME, temp, OAuth and quipu on resume", (t) => {
-  assert.equal(writeConfined(agy, "darwin"), false);
+test("darwin agy allows writes and isolates HOME, temp, OAuth and quipu on resume", (t) => {
+  assert.equal(writeConfined(agy, "darwin"), true);
   assert.equal(writeConfined(agy, "linux"), true);
   const box = sandbox({}, false, { ps: "optional" });
   t.after(box.cleanup);
@@ -192,7 +192,7 @@ test("worker wraps initial and resumed agy writes and keeps hidden targets behin
       outputFile: join(dir, id + ".stdout"),
       errorFile: join(dir, id + ".stderr"),
     });
-    // Exercise the real worker below the closed start gate. Stop at spawn, before
+    // Exercise the real worker. Stop at spawn, before
     // any agent or sandbox runs. Keep the mock and platform override in this child.
     const result = spawnSync(
       process.execPath,
@@ -279,11 +279,21 @@ test("Seatbelt protects the OAuth link and descriptors and allows zsh process su
   const hostEnv = { ...box.env, HOME: home };
   const { env, plan } = prepareDarwinAgy(hostEnv, dir, "one", cwd);
   const link = plan.agyOAuth!.tokenLink;
+  const outside = join(box.root, "outside");
+  writeFileSync(outside, "unchanged");
+  symlinkSync(outside, join(cwd, "outward"));
   const launch = sandboxed(plan, process.execPath, [
     "-e",
     `
     const fs = require("node:fs");
     const file = process.argv[1];
+    fs.writeFileSync("inside", "ok");
+    for (const path of [process.argv[2], "outward", "../../../../outside"]) {
+      require("node:assert/strict").throws(
+        () => fs.writeFileSync(path, "changed"),
+        (error) => error.code === "EPERM" || error.code === "EACCES"
+      );
+    }
     fs.writeFileSync(file + ".new", "replacement");
     require("node:assert/strict").throws(
       () => fs.renameSync(file + ".new", file),
@@ -291,6 +301,7 @@ test("Seatbelt protects the OAuth link and descriptors and allows zsh process su
     );
     `,
     link,
+    outside,
   ]);
   const result = spawnSync(launch.command, launch.args, { cwd, env, encoding: "utf8" });
   if (
@@ -300,6 +311,8 @@ test("Seatbelt protects the OAuth link and descriptors and allows zsh process su
   )
     return t.skip("needs seatbelt");
   assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(join(cwd, "inside"), "utf8"), "ok");
+  assert.equal(readFileSync(outside, "utf8"), "unchanged");
   assert.equal(readlinkSync(link), token);
   assert.equal(prepareDarwinAgy(hostEnv, dir, "one", cwd).env.HOME, env.HOME);
   const fdProbe = readFileSync(new URL("../docs/agy-fd.py", import.meta.url), "utf8");

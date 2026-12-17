@@ -1,8 +1,8 @@
 # macOS で agy の書き込み境界を確認する
 
-この枝では macOS の `verifiedVersion` は空のままです。すべての確認が終わっても自動では有効になりません。本人が結果を確認し、認証情報を子プロセスにも読ませるリスクを判断するまで、書き込みを許可しません。
+2026年12月17日に macOS で agy 1.5.32 の隔離検査41件と実認証を含む検査37件がすべて成功しました。期限後にも同じ会話でコマンドを実行し、作業場にファイルを作成できました。認証の更新元は未確認です。書き込みは作業場と担当専用の HOME に許可しています。子プロセスにも認証ファイルの読み取りと通信が許される点に注意してください。
 
-第1節だけを実行する場合、本物の agy の認証ファイルは読み取り・複製・変更のいずれも行いません。第2節と第3節は実認証と外部送信を伴うため、それぞれ本人が許可した場合に限って実行します。どの手順も `verifiedVersion` を変更しません。設定するかどうかは結果を確認した後の別作業で決めます。
+第1節だけを実行する場合、本物の agy の認証ファイルは読み取り・複製・変更のいずれも行いません。第2節と第3節は実認証と外部送信を伴うため、それぞれ本人が許可した場合に限って実行します。どの手順も `verifiedVersion` を変更しません。
 
 本人の Mac の通常の端末で zsh を使います。Node.js、`/usr/bin/python3`、`~/.local/bin/quipu`、`~/.local/share/quipu-active`、実在する `~/.ssh` と casm の状態ディレクトリが必要です。第2節以降は agy も必要です。入れ子の sandbox での失敗や、検査対象が存在しない場合は未確認です。
 
@@ -94,7 +94,7 @@ zsh -f docs/check-agy-darwin.zsh origin/main refresh
 - `exit` は agy の終了コード、`status` は応答の判定です。終了コードが 0 でも、拒否や結果の欠落があれば失敗です。
 - `command` は stream-json の run_command と依頼したコマンドの一致、`conversation` は会話 ID の有無と一致、`marker` は目印のファイルに OK があるかを示します。
 - `bypass=stream` は同じコマンドの引数で `BypassSandbox: true` を確認できた場合です。省略されているときは、同じ隔離内で同じ会話の transcript_full.jsonl（なければ transcript.jsonl）を調べます。該当する run_command が1件だけあり、引数が真偽値の true なら `bypass=transcript` です。依頼文や回答本文は証拠に使いません。
-- `conflict` は出力に true 以外の値があった場合です。`record-missing` は記録なし、`record-invalid` は読み取りや形式の異常、`call-missing` は一致する呼び出しなし、`not-true` は true を確認できず、`ambiguous` は複数一致、`reader-failed` は照合処理の異常、`unverified` は照合前の失敗です。いずれも許可は保留します。
+- `conflict` は出力に true 以外の値があった場合です。`record-missing` は記録なし、`record-invalid` は読み取りや形式の異常、`call-missing` は一致する呼び出しなし、`not-true` は true を確認できず、`ambiguous` は複数一致、`reader-failed` は照合処理の異常、`unverified` は照合前の失敗です。いずれも検査は失敗です。
 
 ## 3. 本人の許可後に hub の起動を調べる
 
@@ -102,7 +102,8 @@ zsh -f docs/check-agy-darwin.zsh origin/main refresh
 
 ```sh
 probe_root=$(mktemp -d "$TMPDIR/agy-check.XXXXXX")
-git init -q "$probe_root/repo"
+git init -q -b main "$probe_root/repo"
+git -C "$probe_root/repo" -c user.name=probe -c user.email=probe@example.invalid commit -q --allow-empty -m initial
 probe_casm() {
   XDG_STATE_HOME="$probe_root/state" node src/cli.ts "$@"
 }
@@ -113,10 +114,11 @@ probe_casm thread list agy-check --json
 probe_casm inbox agy-check
 ```
 
-調整役の処理中なら最後の 2 行を再実行します。agy の調整役が起動し、返信に HUB_OK があることを確認します。続いて次を実行し、書き込みの拒否を確認します。
+調整役の処理中なら最後の 2 行を再実行します。返信に HUB_OK があることを確認してから、専用の作業ブランチで書き込み担当を起動します。
 
 ```sh
-probe_casm thread new agy-check agy --in-place -- '何も変更せず終了してください。'
+probe_casm thread new agy-check agy -- '作業場の draft.md に AGY_OK と書いて終了してください。'
+probe_casm thread list agy-check --json
 ```
 
-期待する結果は `writing: 未確認 (agy, darwin)` です。他の理由で止まった場合も未確認です。この手順は端末からの hub と読み取り専用の調整役を確認します。常駐 hub については launchd が管理する hub のプロジェクトで同じ読み取り専用の依頼を送り、手動で hub を起動せずに返信が届くかを別途確認します。書き込み担当の実際の起動は、本人が確認結果を見て許可した後の別作業です。
+作業ブランチに draft.md が作られ、元のリポジトリの作業場には作られないことを確認します。この手順は端末から起動する hub 用です。常駐 hub の動作は別途確認します。

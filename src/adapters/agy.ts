@@ -111,10 +111,10 @@ export const agy: Adapter = {
     supports: { live: false, mailbox: false },
     enabled: { live: false, mailbox: false },
     // Linux runs both write=false and write=true inside minimal bwrap (bubblewrap 0.9.0);
-    // verified empirically with agy 1.5.21 on Linux. darwin write confinement remains unverified.
+    // macOS write runs use Seatbelt and a private HOME (see docs/agy-darwin.md).
     writeConfined: {
       linux: { verifiedVersion: "1.5.21" },
-      darwin: { verifiedVersion: null },
+      darwin: { verifiedVersion: "1.5.32" },
     },
     efforts: ["low", "medium", "high", "xhigh", "max"],
   },

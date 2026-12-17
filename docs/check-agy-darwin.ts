@@ -24,9 +24,6 @@ if (process.platform !== "darwin" || !["probe", "live", "refresh"].includes(mode
   console.error("macOS only: node docs/check-agy-darwin.ts probe|live|refresh");
   process.exit(2);
 }
-if (agy.capabilities.writeConfined.darwin.verifiedVersion !== null) {
-  throw Error("Expected the macOS write gate to be closed");
-}
 function unverified(reason: string): never {
   outcome = "認証の更新は未確認（" + reason + "）";
   process.exit(0);

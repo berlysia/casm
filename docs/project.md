@@ -594,7 +594,7 @@ worktreeのスレッドは作成・更新したターンに `@casm {"kind":"file
   - どちらもシェルを介さずに起動します。標準入力には `{"v":1,"kind":"impl","size":"S","title":"例","agents":["claude","codex"]}` のようなJSONが1行届きます。
   - 作業場所あり（`mode` が `read-only` でない）の依頼では、hubは `agents` を、その端末で書き込みを許せる担当に絞ってから渡します。
   - 判定にはworkerの起動時と同じ表（各adapterの `writeConfined` のうち、そのOSの `verifiedVersion` が入っているもの）を使います。`claude-cloud` はクラウド側のブランチに書くので候補に残します。
-  - たとえばmacOSではagyが外れます。絞った結果が空なら、ルーターを呼ばずに `defaultAgent` を使います。
+  - たとえばmacOSでは `agy` は候補に残り、`opencode` は外れます。絞った結果が空なら、ルーターを呼ばずに `defaultAgent` を使います。
   - 標準出力の先頭行に `{"v":1,"agent":"claude"}` のように候補から選んだ担当を返します。`model` と `effort` は省略できます。`{"v":1,"wait":true}` を返すと、hubは依頼を断ります。
   - ルーターがない場合、実行に失敗した場合、候補にない担当が返った場合は `defaultAgent` を使います。未指定なら候補の先頭を使います。hubは選択を `thread.routed` に記録します。
   - `recorder.command` はverdict付きで閉じたスレッドごとに1回呼ばれます。
