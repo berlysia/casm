@@ -106,6 +106,14 @@ test("the 21st line and the 256 KiB budget are rejected", () => {
   assert.match(sized.rejected[0]!.reason, /bytes in one turn/);
 });
 
+test("coordinator replies preserve both indented spellings", () => {
+  const old = "  " + line({ kind: "post", text: "例" });
+  const text = [old, old.replace("@casm", "@pedum")].join("\n");
+  const result = read(text, "coordinator");
+  assert.equal(result.rest, text);
+  assert.deepEqual(result.events, []);
+});
+
 test("a candidate must start the line", () => {
   const result = read(`see ${line({ kind: "post", text: "y" })}`, "thread");
   assert.equal(result.events.length, 0);

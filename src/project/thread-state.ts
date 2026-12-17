@@ -140,6 +140,7 @@ export function explainRejection(reason: string): string | null {
       ? `1 ターンに書ける @casm 行は ${m[1]} 行までです。超えた行は受理していません。必要な行だけを次のターンで出し直してください。`
       : `1 ターンの @casm 行は合計 ${m[1]} バイトまでです。超えた行は受理していません。次のターンで出し直してください。`;
   const fixed: Record<string, string> = {
+    "misplaced prefix": "行頭に @casm と半角空白を置いてください。",
     "live ingest failed":
       "途中の発言の記録に失敗し、最終回答にも同じ行がありませんでした。必要な行を最終回答に書き直してください。",
     "not JSON":
@@ -227,7 +228,6 @@ export function coordinatorRejection(
           : "調整役の指示";
   const hints: Record<string, string> = {
     "not JSON": "JSON を読み取れません。引用符や改行を確認し、1 行に収めてください。",
-    "misplaced prefix": "行頭に @casm と半角空白を置いてください。",
     "bad title": "題は 1〜80 文字にしてください。",
     "bad brief": "依頼文は 1〜16000 文字にしてください。",
     "thread is done or failed": "終了または失敗した宛先です。別の依頼先を選んでください。",

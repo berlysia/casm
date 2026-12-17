@@ -8,13 +8,22 @@ export function payloadOf(line: string): string | null {
   return prefix ? line.slice(prefix.length) : null;
 }
 
+// Only spaces and tabs are JSON whitespace within a split line.
+function trimPayload(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (text[start] === " " || text[start] === "\t") start++;
+  while (end > start && (text[end - 1] === " " || text[end - 1] === "\t")) end--;
+  return text.slice(start, end);
+}
+
 // Normalize only for matching. A rejected indentation must never consume an
 // executable line with the same payload. A split line cannot contain a newline.
-export function matchKey(line: string): string | null {
+function matchKey(line: string): string | null {
   const payload = payloadOf(line);
-  if (payload !== null) return payload.trim();
+  if (payload !== null) return trimPayload(payload);
   const indented = payloadOf(line.trimStart());
-  return indented === null ? null : "\n" + indented.trim();
+  return indented === null ? null : "\n" + trimPayload(indented);
 }
 
 export function hiddenControl(line: string, partial = false): boolean {
@@ -28,15 +37,36 @@ export function hiddenControl(line: string, partial = false): boolean {
   });
 }
 
-// Signed counts of unpaired occurrences. Keep max(old, new) for each matching payload.
-// The first occurrence owns the byte charge, even when its twin comes later.
-export function unpaired(lines: string[], balance = new Map<string, number>()): string[] {
-  return lines.filter((line) => {
-    const payload = matchKey(line);
-    if (payload === null) return true;
+// Signed counts keep max(old, new). A twin or live echo has already paid
+// its byte charge. A new over-budget line can only match its exact replay.
+export type Matching = {
+  balance?: Map<string, number>;
+  echoes?: Map<string, number>;
+  taken?: string[];
+};
+
+export function matcher({ balance = new Map(), echoes = new Map(), taken }: Matching = {}) {
+  function consumeEcho(key: string): boolean {
+    const left = echoes.get(key) ?? 0;
+    if (!left) return false;
+    echoes.set(key, left - 1);
+    return true;
+  }
+
+  return (line: string, overBudget = false): boolean => {
+    const key = matchKey(line)!;
     const sign = line.trimStart().startsWith(PREFIX) ? 1 : -1;
-    const count = balance.get(payload) ?? 0;
-    balance.set(payload, count + sign);
-    return count * sign >= 0;
-  });
+    const count = balance.get(key) ?? 0;
+    // A rejected live line and its shorter correction may both be echoed.
+    const exact = "\n\n" + line;
+    if (echoes.size && consumeEcho(exact)) return false;
+    if (overBudget && count * sign >= 0 && !echoes.get(key)) {
+      taken?.push(exact);
+      return true;
+    }
+    balance.set(key, count + sign);
+    if (count * sign < 0 || consumeEcho(key)) return false;
+    taken?.push(key);
+    return true;
+  };
 }

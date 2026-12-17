@@ -5,6 +5,7 @@ import { wakeBody } from "../src/project/body.ts";
 import { deriveThread } from "../src/project/derive.ts";
 import { runHub } from "../src/project/hub.ts";
 import { ingestLive, ingestTurn, type LiveLines } from "../src/project/ingest.ts";
+import { BYTE_LIMIT } from "../src/project/protocol.ts";
 import { append, readEvents } from "../src/project/store.ts";
 import { newThread } from "../src/project/thread.ts";
 import { requireRecord } from "../src/run.ts";
@@ -197,6 +198,68 @@ test("two failed live occurrences need two opposite successes to clear both reje
   const { all } = finish("");
   assert.equal(all.filter((e) => e.kind === "post").length, 1);
   assert.equal(all.filter((e) => e.kind === "protocol.rejected").length, 1);
+});
+
+for (const live of [false, true]) {
+  for (const invalid of ["NBSP", "over budget"]) {
+    const source = live ? "live" : "final";
+    test(`${invalid} in ${source} output cannot hide a valid opposite marker`, (t) => {
+      const { stream, finish } = fixture(t);
+      const raw = post("照合対象");
+      const next = raw.replace("@casm", "@pedum");
+      const first = post("先行");
+      const bad =
+        invalid === "NBSP"
+          ? raw.replace("@casm ", "@casm \u00a0")
+          : raw + " ".repeat(BYTE_LIMIT - Buffer.byteLength(first + raw) + 1);
+      const start = first + "\n" + bad;
+      if (live) assert.ok(stream(start));
+      const { all } = finish(live ? next : start + "\n" + next);
+      const errors = all.filter((e) => e.kind === "protocol.rejected");
+      assert.equal(errors.length, 1);
+      assert.equal(
+        errors[0]!.reason,
+        invalid === "NBSP" ? "not JSON" : `more than ${BYTE_LIMIT} bytes in one turn`,
+      );
+      assert.equal(errors[0]!.bytes, Buffer.byteLength(bad));
+      assert.doesNotMatch(JSON.stringify(errors), /照合対象/);
+      assert.deepEqual(all.filter((e) => e.kind === "post").map((e) => e.text), ["先行", "照合対象"]);
+    });
+  }
+}
+
+test("an oversized live line cannot hide a shorter marker in a later chunk", (t) => {
+  const { stream, finish } = fixture(t);
+  const raw = post("短縮");
+  assert.ok(stream(raw + " ".repeat(BYTE_LIMIT)));
+  assert.ok(stream(raw.replace("@casm", "@pedum")));
+  const { all } = finish("");
+  assert.equal(all.filter((e) => e.kind === "post").length, 1);
+  assert.equal(all.filter((e) => e.kind === "protocol.rejected").length, 1);
+});
+
+test("replaying an oversized live line and its shorter correction records each once", (t) => {
+  const { stream, finish } = fixture(t);
+  const raw = post("再掲");
+  const both = raw + " ".repeat(BYTE_LIMIT) + "\n" + raw;
+  assert.ok(stream(both));
+  const { all } = finish(both);
+  assert.equal(all.filter((e) => e.kind === "post").length, 1);
+  assert.equal(all.filter((e) => e.kind === "protocol.rejected").length, 1);
+});
+
+test("an indented live marker cannot consume a valid final line", (t) => {
+  const { stream, finish } = fixture(t);
+  const raw = post("字下げ");
+  assert.ok(stream("  " + raw));
+  const { all } = finish(raw);
+  assert.equal(all.filter((e) => e.kind === "post").length, 1);
+  assert.equal(all.filter((e) => e.kind === "protocol.rejected").length, 1);
+});
+
+test("the worker gets instructions for fixing an indented marker", (t) => {
+  const { finish } = fixture(t);
+  assert.match(finish("  " + post("字下げ")).body, /行頭に @casm と半角空白/);
 });
 
 test("an indented thread marker is rejected once without consuming a valid echo", (t) => {
