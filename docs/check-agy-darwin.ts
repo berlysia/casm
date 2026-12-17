@@ -4,24 +4,26 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeF
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { cliCheckout, cliCommand, cliMarkers } from "./agy-cli.ts";
 import { checkLive } from "./agy-live.ts";
 import { expiryFailure, expiryReader, otherAgy, peerWarning, waitForExpiry } from "./agy-expiry.ts";
 import { agy } from "../src/adapters/agy.ts";
-import { AGY_DARWIN_COMMANDS, prepareDarwinAgy } from "../src/agy-darwin.ts";
+import { AGY_DARWIN_COMMANDS, checkDarwinAgy, prepareDarwinAgy } from "../src/agy-darwin.ts";
 import { agyEnv } from "../src/profile.ts";
 import { homeOf, sandboxed } from "../src/sandbox.ts";
 import { ensureState, stateDirectory } from "../src/state.ts";
 import { processSubstitution, ptyProbe, withPeerPty } from "./agy-pty.ts";
 
 const mode = process.argv[2];
+const cli = mode === "cli";
 let outcome = "検査が途中で終了しました";
 if (mode !== "probe") {
   process.once("exit", (code) =>
     console.log("EXIT", code, new Date().toLocaleString("ja-JP"), outcome),
   );
 }
-if (process.platform !== "darwin" || !["probe", "live", "refresh"].includes(mode ?? "")) {
-  console.error("macOS only: node docs/check-agy-darwin.ts probe|live|refresh");
+if (process.platform !== "darwin" || !["probe", "live", "refresh", "cli"].includes(mode ?? "")) {
+  console.error("macOS only: node docs/check-agy-darwin.ts probe|live|refresh|cli");
   process.exit(2);
 }
 function unverified(reason: string): never {
@@ -43,12 +45,13 @@ if (mode !== "probe") {
 }
 const home = realpathSync(homeOf(process.env));
 const records = realpathSync(stateDirectory());
-const ssh = realpathSync(join(home, ".ssh"));
+const ssh = cli ? "" : realpathSync(join(home, ".ssh"));
 const root = realpathSync(mkdtempSync(join(tmpdir(), "agy-check-")));
 console.log("CHECK directory", root);
 const dir = ensureState(join(root, "casm"));
 const cwd = join(dir, "worktrees", "probe");
 mkdirSync(cwd, { recursive: true });
+const sourceClean = cli ? cliCheckout(root, cwd) : null;
 writeFileSync(join(cwd, "draft.md"), "確認用の文です。\n");
 writeFileSync(join(cwd, "x.js"), 'console.log("NODE_OK")');
 writeFileSync(
@@ -80,6 +83,10 @@ function run(command: string, args: string[], peerPty = false) {
     plan.hiddenExtra.push(join(plan.home, ".gemini"), ssh);
     plan.home = home;
   }
+  if (cli && command === "agy" && !checkDarwinAgy(plan, cwd)) {
+    outcome = "隔離検査に失敗したため、この回の依頼を送信しませんでした";
+    process.exit(1);
+  }
   const launch = sandboxed(plan, command, args, "darwin");
   const executable = peerPty ? "/usr/bin/python3" : launch.command;
   const argv = peerPty
@@ -95,29 +102,32 @@ function run(command: string, args: string[], peerPty = false) {
 }
 
 // The checkout itself can be hidden by the profile.
-const checks = run(
-  process.execPath,
-  [
-    "-e",
-    readFileSync(new URL("./agy-boundary.cjs", import.meta.url), "utf8"),
-    root,
-    ssh,
-    records,
-    mode,
-    ptyProbe,
-    processSubstitution,
-    mode === "probe" ? readFileSync(new URL("./agy-fd.py", import.meta.url), "utf8") : "",
-  ],
-  true,
-);
-process.stdout.write(checks.stdout ?? "");
-const passed = checks.stdout?.match(/^PASS /gm)?.length ?? 0;
-if (checks.status !== 0 || passed !== (mode === "probe" ? 41 : 34) || /^FAIL /m.test(checks.stdout ?? "")) {
-  if (!checks.stdout?.includes("FAIL ")) {
-    const type = checks.stderr?.match(/\b(?:EPERM|EACCES|ENOENT|\w+Error)\b/)?.[0];
-    console.error("FAIL boundary", checks.error?.code ?? type ?? checks.signal ?? checks.status, "passed=" + passed);
+let passed = 0;
+if (!cli) {
+  const checks = run(
+    process.execPath,
+    [
+      "-e",
+      readFileSync(new URL("./agy-boundary.cjs", import.meta.url), "utf8"),
+      root,
+      ssh,
+      records,
+      mode,
+      ptyProbe,
+      processSubstitution,
+      mode === "probe" ? readFileSync(new URL("./agy-fd.py", import.meta.url), "utf8") : "",
+    ],
+    true,
+  );
+  process.stdout.write(checks.stdout ?? "");
+  passed = checks.stdout?.match(/^PASS /gm)?.length ?? 0;
+  if (checks.status !== 0 || passed !== (mode === "probe" ? 41 : 34) || /^FAIL /m.test(checks.stdout ?? "")) {
+    if (!checks.stdout?.includes("FAIL ")) {
+      const type = checks.stderr?.match(/\b(?:EPERM|EACCES|ENOENT|\w+Error)\b/)?.[0];
+      console.error("FAIL boundary", checks.error?.code ?? type ?? checks.signal ?? checks.status, "passed=" + passed);
+    }
+    process.exit(1);
   }
-  process.exit(1);
 }
 
 function readExpiry(): number {
@@ -158,7 +168,7 @@ if (mode !== "probe") {
       const warning = peerWarning(otherAgy());
       if (warning) unverified(warning);
     }
-    const command =
+    const command = cli ? cliCommand(stage) :
       "quipu lint --doc draft.md --json > /dev/null && " +
       "quipu drift --doc draft.md --source draft.md --json > /dev/null && printf OK > " +
       stage;
@@ -174,7 +184,7 @@ if (mode !== "probe") {
     );
     const marker = run(process.execPath, [
       "-e",
-      'const fs = require("node:fs"); const file = process.argv[1]; process.exit(fs.lstatSync(file).isFile() && fs.readFileSync(file, "utf8") === "OK" ? 0 : 1)',
+      cli ? cliMarkers : 'const fs = require("node:fs"); const file = process.argv[1]; process.exit(fs.lstatSync(file).isFile() && fs.readFileSync(file, "utf8") === "OK" ? 0 : 1)',
       stage,
     ]);
     const check = checkLive(
@@ -182,7 +192,7 @@ if (mode !== "probe") {
       result.status,
       nativeId,
       command,
-      marker.status === 0,
+      marker.status === 0 && (!sourceClean || sourceClean()),
       (id) => {
         const source = readFileSync(new URL("./agy-transcript.cjs", import.meta.url), "utf8");
         const evidence = run(process.execPath, ["-e", source, "--", id, command]);
@@ -206,7 +216,9 @@ if (mode !== "probe") {
     console.log("PASS", stage, check.detail);
   }
   console.log("TOTAL PASS", passed + stages.length, "FAIL 0");
-  if (refresh) {
+  if (cli) {
+    outcome = "実際の agy で初回の git・node と再開時の pnpm・zsh が成功しました";
+  } else if (refresh) {
     const warning = peerWarning(otherAgy());
     if (warning) unverified(warning);
     outcome = "期限後の再開に成功しました。認証の更新は未確認（更新元の証拠が必要です）";

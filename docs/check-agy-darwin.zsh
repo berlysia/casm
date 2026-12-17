@@ -16,6 +16,9 @@ check_revision() {
 }
 check_revision
 echo "HEAD $revision"
+if [[ ${2:-} == cli ]]; then
+  exec node docs/check-agy-darwin.ts cli "${@:3}"
+fi
 node docs/check-agy-darwin.ts probe || finish $? '隔離検査を完了できませんでした'
 echo 'TOTAL PASS 41 FAIL 0'
 if [[ ${2:-} == live || ${2:-} == refresh ]]; then
