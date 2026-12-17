@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { checkLive } from "./agy-live.ts";
+import { expiryReader, otherAgy, peerWarning, waitForExpiry } from "./agy-expiry.ts";
 import { agy } from "../src/adapters/agy.ts";
 import { AGY_DARWIN_COMMANDS, prepareDarwinAgy } from "../src/agy-darwin.ts";
 import { agyEnv } from "../src/profile.ts";
@@ -13,19 +14,28 @@ import { ensureState, stateDirectory } from "../src/state.ts";
 import { processSubstitution, ptyProbe, withPeerPty } from "./agy-pty.ts";
 
 const mode = process.argv[2];
-if (process.platform !== "darwin" || !["probe", "live"].includes(mode ?? "")) {
-  console.error("macOS only: node docs/check-agy-darwin.ts probe|live");
+if (process.platform !== "darwin" || !["probe", "live", "refresh"].includes(mode ?? "")) {
+  console.error("macOS only: node docs/check-agy-darwin.ts probe|live|refresh");
   process.exit(2);
 }
 if (agy.capabilities.writeConfined.darwin.verifiedVersion !== null) {
   throw Error("Expected the macOS write gate to be closed");
 }
-const input = createInterface({ input: process.stdin, output: process.stdout });
-async function confirm(message: string) {
-  if (!process.stdin.isTTY || (await input.question(message + " [yes] ")) !== "yes") process.exit(2);
+function unverified(reason: string): never {
+  console.log("認証の更新は未確認（" + reason + "）");
+  process.exit(0);
 }
-if (mode === "live") {
-  await confirm("実認証を使用し、agy に確認用の依頼を送信します。続行しますか");
+if (mode !== "probe") {
+  process.once("exit", (code) => console.log("EXIT", code));
+  const warning = peerWarning(otherAgy());
+  if (warning && mode === "refresh") unverified(warning);
+  if (warning) console.log(warning);
+  const input = createInterface({ input: process.stdin, output: process.stdout });
+  const message = mode === "refresh"
+    ? "実認証で初回・再開を検査し、期限後にも依頼を送信します。続行しますか"
+    : "実認証で初回・再開の依頼を送信します。続行しますか";
+  if (!process.stdin.isTTY || (await input.question(message + " [yes] ")) !== "yes") process.exit(2);
+  input.close();
 }
 const home = realpathSync(homeOf(process.env));
 const records = realpathSync(stateDirectory());
@@ -106,11 +116,37 @@ if (checks.status !== 0 || passed !== (mode === "probe" ? 41 : 34) || /^FAIL /m.
   process.exit(1);
 }
 
-if (mode === "live") {
+function readExpiry(): number | null {
+  try {
+    const token = prepareDarwinAgy(env, dir, "probe", cwd).plan.agyOAuth!.token;
+    const result = run(process.execPath, ["-e", expiryReader, "--", token]);
+    if (result.status !== 0 || !/^\d{1,16}\n$/.test(result.stdout)) return null;
+    const value = Number(result.stdout);
+    return Number.isFinite(new Date(value).getTime()) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+if (mode !== "probe") {
+  const refresh = mode === "refresh";
+  const initial = refresh ? readExpiry() : null;
+  if (refresh && initial === null) unverified("期限を取得できません");
+  if (initial !== null && initial <= Date.now()) unverified("開始時点ですでに期限切れです");
   let nativeId: string | null = null;
-  for (const stage of ["first", "resume", "after-expiry"]) {
+  const stages = refresh ? ["first", "resume", "after-expiry"] : ["first", "resume"];
+  for (const stage of stages) {
     if (stage === "after-expiry") {
-      await confirm("元のアクセストークンの期限を過ぎ、他のクライアントが更新していませんか");
+      const interrupt = () => unverified("待機を中断しました");
+      process.once("SIGINT", interrupt);
+      process.once("SIGTERM", interrupt);
+      const reason = await waitForExpiry(initial, readExpiry);
+      process.off("SIGINT", interrupt);
+      process.off("SIGTERM", interrupt);
+      if (reason) unverified(reason);
+    } else if (refresh) {
+      const warning = peerWarning(otherAgy());
+      if (warning) unverified(warning);
     }
     const command =
       "quipu lint --doc draft.md --json > /dev/null && " +
@@ -158,6 +194,12 @@ if (mode === "live") {
     nativeId = check.nativeId;
     console.log("PASS", stage, check.detail);
   }
-  console.log("CHECK refresh evidence required");
+  console.log("TOTAL PASS", passed + stages.length, "FAIL 0");
+  if (refresh) {
+    const warning = peerWarning(otherAgy());
+    if (warning) unverified(warning);
+    console.log("期限後の再開に成功しました。認証の更新は未確認（更新元の証拠が必要です）");
+  } else {
+    console.log("認証の更新は未確認（期限後の検査は別途 refresh で実行します）");
+  }
 }
-input.close();

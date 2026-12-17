@@ -13,10 +13,9 @@ check_revision
 echo "HEAD $revision"
 node docs/check-agy-darwin.ts probe || { code=$?; echo "EXIT $code"; exit "$code"; }
 echo 'TOTAL PASS 41 FAIL 0'
-if [[ ${2:-} == live ]]; then
+if [[ ${2:-} == live || ${2:-} == refresh ]]; then
   check_revision
   agy --version
-  node docs/check-agy-darwin.ts live "${@:3}" || { code=$?; echo "EXIT $code"; exit "$code"; }
-  echo 'TOTAL PASS 37 FAIL 0'
+  exec node docs/check-agy-darwin.ts "$2" "${@:3}"
 fi
 echo 'EXIT 0'
