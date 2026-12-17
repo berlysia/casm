@@ -1,6 +1,7 @@
 // CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 import { expect, test } from "@playwright/test";
 import { base } from "./shot-fixture.ts";
+import { expectPageFits } from "./page-width.ts";
 import {
   ask,
   challenge,
@@ -66,7 +67,7 @@ for (const [width, height] of [
       .locator(".decision-shot-grid")
       .evaluate((grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length);
     expect(columns).toBe(width > 640 ? 4 : 2);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await expectPageFits(page);
 
     // Each row names its thread and card with the conversation's id badges, kept on one line.
     const rows = page.locator(".decision-list > li");

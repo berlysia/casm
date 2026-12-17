@@ -1,3 +1,4 @@
+// CASM_TEST_CHROMIUM: included in the worktree host check (docs/verify-ui.md).
 import type { Page } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -75,10 +76,14 @@ test("both sends are recorded and appear in their respective conversations", asy
   }
   await page.reload();
   await expect(
-    page.getByRole("region", { name: "調整役との会話" }).getByText("全体を確認してください"),
+    page
+      .getByRole("region", { name: "調整役との会話" })
+      .getByText("全体を確認してください", { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("region", { name: "スレッドの会話" }).getByText("青で進めてください"),
+    page
+      .getByRole("region", { name: "スレッドの会話" })
+      .getByText("青で進めてください", { exact: true }),
   ).toBeVisible();
 });
 
