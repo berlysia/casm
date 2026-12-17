@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { projectDiagnostics } from "../src/project/diagnostics.ts";
 import { advanceRelease } from "../src/project/release.ts";
 import {
   append,
@@ -138,7 +139,10 @@ test("publication finishes the running commit then checks only the newest delive
   configure(w);
   const first = w.advance("first");
   receipt(w, first);
+  const pending = () => projectDiagnostics(w.dir, "demo").originChange?.releasePending;
+  assert.equal(pending(), true);
   sweep(w);
+  assert.equal(pending(), true);
   receipt(w, w.advance("second"));
   const last = w.advance("third");
   receipt(w, last);
@@ -149,6 +153,7 @@ test("publication finishes the running commit then checks only the newest delive
   sweep(w);
   sweep(w);
   assert.equal(published(w), last);
+  assert.equal(pending(), false);
   assert.deepEqual(
     w
       .events()

@@ -30,7 +30,8 @@ import {
 } from "./derive.ts";
 import { putFromBranch, reviewImages, snapshotAttachments } from "./files.ts";
 import { MAX_ATTACHMENTS } from "./types.ts";
-import { PREFIX, read, splitLines } from "./protocol.ts";
+import { payloadOf, unpaired } from "./control.ts";
+import { receivedBytes, readLines, splitLines } from "./protocol.ts";
 import type { Budget, Proto } from "./protocol.ts";
 import { holdEvents, holdReason } from "./hold.ts";
 import { requireHoldSupport } from "./runtime.ts";
@@ -39,9 +40,13 @@ import type { Event, NewEvent } from "./store.ts";
 import { ledgerBasis, type TaintBasisInput } from "./taint-basis.ts";
 
 export type IngestResult = { result: string | null; note: string | null; ok: boolean };
-// Lines (trimmed) already taken during the turn, with how many times each was seen.
+// Payloads already taken during the turn, with how many times each was seen.
 // Valid puts reserve their budget live, even when absent from the final result.
-export type LiveLines = Map<string, number> & { deferred?: Proto[]; failed?: string[] };
+export type LiveLines = Map<string, number> & {
+  balance?: Map<string, number>;
+  deferred?: Proto[];
+  failed?: string[];
+};
 type Context = {
   dir: string;
   record: SessionRecord;
@@ -532,7 +537,7 @@ function rejection(context: Context, reason: string, bytes: number): NewEvent {
   };
 }
 function rejectOperation(context: Context, proto: Proto, reason: string): NewEvent {
-  const event = rejection(context, reason, Buffer.byteLength(PREFIX + JSON.stringify(proto)));
+  const event = rejection(context, reason, receivedBytes(proto));
   return proto.kind === "thread.close"
     ? { ...event, action: proto.kind, reason: proto.thread + "　" + reason }
     : {
@@ -630,13 +635,11 @@ export function recoverDeferredMemory(dir: string, project: string, events: Even
 function eventsFor(
   context: Context,
   events: Event[],
-  parsed: ReturnType<typeof read>,
+  parsed: ReturnType<typeof readLines>,
   { defer, interrupted }: { defer?: Proto[]; interrupted?: boolean } = {},
 ): NewEvent[] {
   if (stale(events, context.record))
-    return parsed.seen.map((line) =>
-      rejection(context, "stale session", Buffer.byteLength(line, "utf8")),
-    );
+    return parsed.seen.map((bytes) => rejection(context, "stale session", bytes));
   inheritHook(context, events);
   const receipts =
     context.record.project!.role === "coordinator"
@@ -818,7 +821,7 @@ function eventsFor(
           rejection(
             context,
             errorMessage(error as Error),
-            Buffer.byteLength(PREFIX + JSON.stringify(proto)),
+            receivedBytes(proto),
           ),
         );
       }
@@ -929,20 +932,26 @@ export function ingestLive(
   live: LiveLines,
   direct = tainted,
 ): boolean {
-  const candidates = splitLines(text)
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith(PREFIX));
-  if (candidates.length === 0) return true;
+  const balance = new Map(live.balance);
+  const candidates = unpaired(splitLines(text).filter((line) => payloadOf(line) !== null), balance);
+  if (candidates.length === 0) {
+    live.balance = balance;
+    return true;
+  }
   try {
     const context = contextOf(dir, record, tainted, direct);
     const trial = { ...budget };
-    const parsed = read(candidates.join("\n"), record.project!.role, trial);
+    const parsed = readLines(candidates, record.project!.role, trial);
     const defer = [...(live.deferred ?? [])];
     appendTurn(context, (events) => eventsFor(context, events, parsed, { defer }));
     if (defer.length) live.deferred = defer;
     budget.lines = trial.lines;
     budget.bytes = trial.bytes;
-    for (const line of candidates) live.set(line, (live.get(line) ?? 0) + 1);
+    live.balance = balance;
+    for (const line of candidates) {
+      const payload = payloadOf(line)!;
+      live.set(payload, (live.get(payload) ?? 0) + 1);
+    }
     return true;
   } catch {
     for (const line of candidates) (live.failed ??= []).push(line);
@@ -952,21 +961,22 @@ export function ingestLive(
 
 // Match echoes by occurrence, after successful live writes have had first claim.
 // Never replay a missing action: the failed write may already have had side effects.
-function failedLiveLines(failed: string[], remaining: string) {
+function failedLiveLines(failed: string[], remaining: string[]) {
   const echoes = new Map<string, number>();
-  for (const raw of splitLines(remaining)) {
-    const line = raw.trim();
-    if (line.startsWith(PREFIX)) echoes.set(line, (echoes.get(line) ?? 0) + 1);
+  for (const raw of remaining) {
+    const payload = payloadOf(raw);
+    if (payload !== null) echoes.set(payload, (echoes.get(payload) ?? 0) + 1);
   }
   return failed.flatMap((line) => {
-    const count = echoes.get(line) ?? 0;
+    const payload = payloadOf(line)!;
+    const count = echoes.get(payload) ?? 0;
     if (count) {
-      echoes.set(line, count - 1);
+      echoes.set(payload, count - 1);
       return [];
     }
     let ask = false;
     try {
-      ask = JSON.parse(line.slice(PREFIX.length))?.kind === "ask";
+      ask = JSON.parse(payload)?.kind === "ask";
     } catch {
       // Invalid JSON was also lost before validation.
     }
@@ -976,22 +986,21 @@ function failedLiveLines(failed: string[], remaining: string) {
 }
 
 // Removes the candidate lines already taken live (each occurrence once).
-function withoutLive(text: string, live: LiveLines): string {
+function withoutLive(text: string, live: LiveLines): string[] {
   const left = new Map(live);
-  return splitLines(text)
-    .filter((raw) => {
-      const line = raw.trim();
-      const count = left.get(line) ?? 0;
-      if (!line.startsWith(PREFIX) || count === 0) return true;
-      left.set(line, count - 1);
-      return false;
-    })
-    .join("\n");
+  return unpaired(splitLines(text)).filter((raw) => {
+    const payload = payloadOf(raw);
+    if (payload === null) return true;
+    const count = left.get(payload) ?? 0;
+    if (count === 0) return true;
+    left.set(payload, count - 1);
+    return false;
+  });
 }
 
 // Preview before snapshot. Final ingest owns the budget and runs afterwards for file.put.
 export function snapshotLines(text: string | null, budget: Budget, live: LiveLines) {
-  const final = read(withoutLive(text ?? "", live), "thread", { ...budget });
+  const final = readLines(withoutLive(text ?? "", live), "thread", { ...budget });
   return [...(live.deferred ?? []), ...final.events].filter(
     (p) => p.kind === "commit" || p.kind === "pr",
   );
@@ -1069,8 +1078,8 @@ export function ingestTurn(
 ): IngestResult {
   const binding = record.project!;
   const remaining =
-    status === "interrupted" ? "" : withoutLive(text ?? "", options.live ?? new Map());
-  const parsed = read(remaining, binding.role, options.budget ?? { lines: 0, bytes: 0 });
+    status === "interrupted" ? [] : withoutLive(text ?? "", options.live ?? new Map());
+  const parsed = readLines(remaining, binding.role, options.budget ?? { lines: 0, bytes: 0 });
   if (options.live?.failed)
     parsed.rejected.push(...failedLiveLines(options.live.failed, remaining));
   // After snapshot, replay deferred operations with the final taint and session checks.
@@ -1079,7 +1088,7 @@ export function ingestTurn(
   const deferred = interrupted ? undefined : options.live?.deferred;
   if (deferred) {
     parsed.events.unshift(...deferred);
-    parsed.seen.unshift(...deferred.map((proto) => PREFIX + JSON.stringify(proto)));
+    parsed.seen.unshift(...deferred.map(receivedBytes));
   }
   try {
     const context = contextOf(dir, record, tainted, options.direct);

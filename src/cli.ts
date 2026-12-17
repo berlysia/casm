@@ -28,7 +28,15 @@ import { send } from "./send.ts";
 import { runServe } from "./serve.ts";
 import { CLOUD_AGENT, cloudTurn } from "./cloud.ts";
 import { runVerify } from "./project/verify.ts";
-import { SCHEMA_VERSION, currentDepth, ensureState, errorMessage, failure } from "./state.ts";
+import {
+  stateDirectory,
+  configDirectory,
+  SCHEMA_VERSION,
+  currentDepth,
+  ensureState,
+  errorMessage,
+  failure,
+} from "./state.ts";
 import { prune } from "./worktree.ts";
 import { PROJECT_USAGE, projectCommands } from "./project/cli.ts";
 import type { WorkerMode } from "./worktree.ts";
@@ -756,6 +764,9 @@ export async function main(argv: string[]): Promise<number> {
     }
   }
   try {
+    // Reject ambiguous roots before even a read-only command can initialize state.
+    stateDirectory();
+    configDirectory();
     return await run(rest);
   } catch (error) {
     const code =

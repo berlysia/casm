@@ -16,7 +16,8 @@ test("handle forms round trip and reserved IDs", () => {
   for (const value of [
     "codex:019a-xyz",
     "dev123/tf:5f2c-abc",
-    "dev/claude:casm-123",
+    "dev/claude:casm-00000000-0000-4000-8000-000000000001",
+    "codex:pedum-00000000-0000-4000-8000-000000000001",
     "agy:a",
     "grok:b",
     "opencode:c",
@@ -27,6 +28,8 @@ test("handle forms round trip and reserved IDs", () => {
 test("invalid and traversal handles are rejected", () => {
   for (const value of [
     "gemini:abc",
+    "dev/claude:casm-123",
+    "codex:pedum-123",
     "codex:",
     "codex:a b",
     "codex:../x",

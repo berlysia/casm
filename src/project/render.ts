@@ -79,6 +79,8 @@ export function inboxText(
 ): string {
   project = line(project);
   const out: string[] = [`プロジェクト ${project}`];
+  const roots = options?.diagnostics?.roots;
+  if (roots) out.push("状態 " + line(roots.state), "設定 " + line(roots.config));
   const hubCommand = `casm hub run --project ${project}`;
   if (options?.hubRunning === false)
     out.push(`hub が動いていません。別端末で ${hubCommand} を起動してください`);

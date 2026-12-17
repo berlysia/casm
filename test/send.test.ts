@@ -65,7 +65,11 @@ test(
         /mailbox: not supported by grok/,
       );
       await assert.rejects(
-        send({ target: "codex:casm-123", message: "hi", via: "live" }, box.env, box.dir),
+        send(
+          { target: "codex:casm-00000000-0000-4000-8000-000000000001", message: "hi", via: "live" },
+          box.env,
+          box.dir,
+        ),
         /nativeId/,
       );
       await assert.rejects(send({ target: "dev/codex:abc", message: "hi" }, box.env, box.dir), {

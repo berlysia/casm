@@ -4,7 +4,7 @@
 import { stripWorkerEnv } from "../env.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { configDirectory } from "../state.ts";
 import { isAbsolute, join } from "node:path";
 import { getAdapter } from "../adapters/index.ts";
 import { writeConfined } from "../proc.ts";
@@ -62,8 +62,7 @@ function run(
 }
 // Only look in the hub user's config directory, never in the project checkout.
 function userRouter(env: NodeJS.ProcessEnv): ProjectConfig["router"] {
-  const dir = env.XDG_CONFIG_HOME || join(env.HOME || homedir(), ".config");
-  const path = join(dir, "casm", "router");
+  const path = join(configDirectory(env), "router");
   return isAbsolute(path) && existsSync(path) ? { command: [path] } : undefined;
 }
 

@@ -2,6 +2,7 @@ import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { refreshRecord } from "../../run.ts";
 import { isMissing, readRecord } from "../../state.ts";
+import { hiddenControl } from "../control.ts";
 import { sanitize, splitLines } from "../protocol.ts";
 import { threadView } from "../thread.ts";
 
@@ -62,11 +63,7 @@ function visibleText(raw: string): string {
   const lines = splitLines(raw).map((line) => sanitize(line, true));
   const visible: string[] = [];
   for (const [index, line] of lines.entries()) {
-    const trimmed = line.trimStart();
-    if (
-      /^@casm(?:\s|$)/.test(trimmed) ||
-      (index === lines.length - 1 && trimmed.startsWith("@") && "@casm".startsWith(trimmed))
-    ) {
+    if (hiddenControl(line, index === lines.length - 1)) {
       continue;
     } else {
       visible.push(line);

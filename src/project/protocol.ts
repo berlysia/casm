@@ -3,8 +3,9 @@
 
 import { MAX_ATTACHMENTS } from "./types.ts";
 import { validShelfPath } from "./files.ts";
+import { payloadOf, unpaired } from "./control.ts";
 
-export const PREFIX = "@casm ";
+export { PREFIX } from "./control.ts";
 export const LINE_LIMIT = 20;
 export const BYTE_LIMIT = 256 * 1024;
 export type Role = "thread" | "coordinator";
@@ -467,9 +468,8 @@ function checkFields(record: Record<string, unknown>, kind: string, role: Role):
 
 // Keep feedback outside the action budget. Only a leading kind identifies
 // broken JSON reliably. Never interpret a second kind as an executable action.
-function feedbackLine(line: string, role: Role): Proto | string | null {
+function feedbackLine(line: string, payload: string, role: Role): Proto | string | null {
   if (!line.includes("feedback") && !line.includes("\\u")) return null;
-  const payload = line.slice(PREFIX.length);
   const marker = /^\s*\{\s*"kind"\s*:\s*"feedback"/.test(payload);
   if (Buffer.byteLength(line) > BYTE_LIMIT) return marker ? "行が長すぎます" : null;
   let value: unknown;
@@ -486,26 +486,38 @@ function feedbackLine(line: string, role: Role): Proto | string | null {
   return result;
 }
 
+// Keep wire length for later rejections, including deferred operations, without
+// putting private wire data into the protocol objects written to the ledger.
+const received = new WeakMap<Proto, number>();
+export function receivedBytes(proto: Proto): number {
+  return received.get(proto) ?? 0;
+}
 export type FeedbackInput = { first: Proto | string; extra: boolean };
 export type Read = {
   feedback?: FeedbackInput;
   events: Proto[];
   rejected: Rejection[];
   rest: string;
-  seen: string[];
+  seen: number[];
 };
 // Reads the candidates in text. budget is shared across calls in one turn (live and final reads).
 export function read(text: string, role: Role, budget: Budget = { lines: 0, bytes: 0 }): Read {
-  const dispatch = /@casm\s*\{\s*"kind"\s*:\s*"(thread\.(?:new|send))"/;
+  return readLines(unpaired(splitLines(text)), role, budget);
+}
+
+// Ingest has already paired markers across chunks. Pairing a second time would
+// lose repetitions such as old, new, new, old.
+export function readLines(lines: string[], role: Role, budget: Budget): Read {
+  const dispatch = /@(?:casm|pedum)\s*\{\s*"kind"\s*:\s*"(thread\.(?:new|send))"/;
   let misplacedReported = false;
   const events: Proto[] = [];
   const rejected: Rejection[] = [];
   const kept: string[] = [];
-  const seen: string[] = [];
+  const seen: number[] = [];
   let feedback: FeedbackInput | undefined;
-  for (const raw of splitLines(text)) {
-    const line = raw.trim();
-    if (!line.startsWith(PREFIX)) {
+  for (const line of lines) {
+    const payload = payloadOf(line);
+    if (payload === null) {
       // A misplaced dispatch must never become executable. Diagnose only the
       // protocol marker and structured kind, never prose in a reply.
       if (role === "coordinator" && !misplacedReported) {
@@ -519,17 +531,17 @@ export function read(text: string, role: Role, budget: Budget = { lines: 0, byte
           });
         }
       }
-      kept.push(raw);
+      kept.push(line);
       continue;
     }
-    const candidate = feedbackLine(line, role);
+    const candidate = feedbackLine(line, payload, role);
     if (candidate !== null) {
       if (feedback) feedback.extra = true;
       else feedback = { first: candidate, extra: false };
       continue;
     }
-    seen.push(line);
     const bytes = Buffer.byteLength(line, "utf8");
+    seen.push(bytes);
     budget.lines += 1;
     if (budget.lines > LINE_LIMIT) {
       rejected.push({ reason: `more than ${LINE_LIMIT} lines in one turn`, bytes });
@@ -542,7 +554,7 @@ export function read(text: string, role: Role, budget: Budget = { lines: 0, byte
     budget.bytes += bytes;
     let value: unknown;
     try {
-      value = JSON.parse(line.slice(PREFIX.length));
+      value = JSON.parse(payload);
     } catch {
       const action = role === "coordinator" ? dispatch.exec(line)?.[1] : undefined;
       rejected.push({ reason: "not JSON", bytes, ...(action && { action }) });
@@ -558,7 +570,10 @@ export function read(text: string, role: Role, budget: Budget = { lines: 0, byte
         reason: kind === "ask" ? "ask: " + checked : checked,
         bytes,
       });
-    } else events.push(checked);
+    } else {
+      received.set(checked, bytes);
+      events.push(checked);
+    }
   }
   return {
     ...(feedback && { feedback }),

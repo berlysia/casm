@@ -199,7 +199,8 @@ test("live text omits protocol internals, malformed JSONL and control characters
     ) +
     '{"type":"assistant"';
   assert.equal(parseLiveOutput("claude", raw).text, "hello");
-  assert.equal(parseLiveOutput("claude", jsonl(claudeText("   \n@casm"))).text, "");
+  for (const marker of ["@casm", "@pedum", "@ped", " @pedum {}"])
+    assert.equal(parseLiveOutput("claude", jsonl(claudeText("   \n" + marker))).text, "");
 });
 
 test("the parser keeps the latest 200 steps, 120-character tool summaries and a UTF-8 text tail", () => {

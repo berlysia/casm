@@ -148,6 +148,13 @@ export type ThreadDiagnostic = {
   deliveredAt: Record<string, string>;
 };
 export type DiagnosticsResponse = {
+  roots?: { state: string; config: string };
+  originChange?: {
+    cleanup: number;
+    undeliveredCloud: number;
+    releasePending: boolean;
+    pendingApprovals: number;
+  };
   hub: {
     ssh: SshState | null;
     running: boolean;
