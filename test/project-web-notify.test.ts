@@ -821,3 +821,40 @@ test("notices for one thread share a tag, so a newer one replaces the older", ()
   assert.equal(noticeTag({ ...notice, kind: "delivery" }), `demo/${T}`);
   assert.equal(noticeTag({ ...notice, thread: COORD, kind: "ssh_locked" }), "demo/ssh");
 });
+
+test("human work notifies once across a delayed report, a card answer and another turn", async (t) => {
+  const box = projectBox();
+  t.after(box.cleanup);
+  const turn = worker(box.dir);
+  const r = recorder();
+  const run = (now: number) => notifyOnce(box.dir, config, r.send, { now: () => now });
+  await run(0);
+  const state = {
+    ...turn, kind: "state", origin: "agent" as const, state: "blocked", waitFor: "human",
+    task: "確認", steps: "手順書", result: "成否",
+  };
+  const done = { ...turn, kind: "turn.finished", origin: "hub" as const, status: "done" };
+  const [card, request] = appendEvents(box.dir, "demo", () => [{ ...ask, ...turn }, state, done]);
+  await run(1);
+  assert.equal(r.sent.length, 1);
+  assert.match(r.sent[0]!.body, /^あなたの作業待ち/);
+  assert.match(r.sent[0]!.click, /decisions\?work=t-0123abcd/);
+  appendEvents(box.dir, "demo", () => [
+    { kind: "card.answered", origin: "human", thread: T, card: "c-" + card!.seq, option: 1 },
+    { ...report("blocked"), casmId: turn.casmId, displayState: "no_question" },
+  ]);
+  await run(GRACE_MS);
+  appendEvents(box.dir, "demo", () => [{ ...state, turn: 2 }, { ...done, turn: 2 }]);
+  await run(2 * GRACE_MS);
+  await run(3 * GRACE_MS);
+  assert.equal(r.sent.length, 1);
+  // A result and a new task in the same poll start a distinct wait.
+  appendEvents(box.dir, "demo", () => [
+    { kind: "message", origin: "human", thread: T, workResult: request!.seq, text: "完了" },
+    { ...state, turn: 3, task: "別の端末で確認" },
+    { ...done, turn: 3 },
+  ]);
+  await run(3 * GRACE_MS + 1);
+  assert.equal(r.sent.length, 2);
+  assert.match(r.sent[1]!.body, /^あなたの作業待ち/);
+});

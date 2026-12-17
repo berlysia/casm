@@ -225,11 +225,14 @@ export type WebOptions = {
 };
 
 function messageOptions(body: Json, coord = false) {
+  if (body.workResult !== undefined && (coord || typeof body.workResult !== "number"))
+    throw failure(2, "Expected a numeric workResult for a worker");
   if (body.replyTo != null && typeof body.replyTo !== "number")
     throw failure(2, "Expected a numeric replyTo");
   if (coord && body.interrupt !== undefined && typeof body.interrupt !== "boolean")
     throw failure(2, "Expected a boolean interrupt");
   return {
+    ...(body.workResult === undefined ? {} : { workResult: body.workResult }),
     ...(body.replyTo == null ? {} : { replyTo: body.replyTo }),
     ...(body.attachments === undefined ? {} : { attachments: attachmentIds(body.attachments) }),
     interrupt: coord && body.interrupt === true,

@@ -1,3 +1,4 @@
+import { decisionHash } from "./decision-data.ts";
 import { deliveryText } from "./model/delivery.ts";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, ArrowUpRight, ChevronDown, Clock3, Inbox, Layers, Zap } from "lucide-react";
@@ -393,7 +394,10 @@ export function DeliveryStatusBanner({
   const blockActions = (
     <>
       {unanswered && <AnswerButton onClick={() => jumpCard(unanswered, !coordinator)} />}
-      {noQuestion && (
+      {noQuestion && view.humanWork && (
+        <a href={decisionHash(project) + "?work=" + view.thread}>手順を見て結果を送る</a>
+      )}
+      {noQuestion && !view.humanWork && (
         <Button size="xs" disabled={controls.disabled} onClick={() => controls.focus()}>
           メッセージを入力して再開
         </Button>

@@ -201,7 +201,12 @@ function closedOrFailed(events: Event[], thread: string): boolean {
 export function originOf(env: NodeJS.ProcessEnv, tty: Tty, bodyOnStdin: boolean): Origin {
   return isHuman(env, tty, bodyOnStdin) ? "human" : "agent";
 }
-export type MessageOptions = { replyTo?: number; interrupt?: boolean; attachments?: string[] };
+export type MessageOptions = {
+  workResult?: number;
+  replyTo?: number;
+  interrupt?: boolean;
+  attachments?: string[];
+};
 
 function writeMessage(
   dir: string,
@@ -233,7 +238,14 @@ function writeMessage(
       if (author.origin !== "human" && !author.vouched && author.from !== COORD)
         throw failure(2, "再開には人または調整役からの追送が必要です");
     }
+    const { workResult } = options;
+    if (workResult !== undefined) {
+      if (author.origin !== "human" || !text.trim()) throw failure(2, "作業結果を入力してください");
+      if (view.humanWork?.seq !== workResult)
+        throw failure(4, "作業依頼が更新されたか、すでに結果が届いています。一覧を確認してください");
+    }
     const message: NewEvent = {
+      ...(workResult === undefined ? {} : { workResult }),
       kind: "message",
       ...author,
       thread,

@@ -82,6 +82,8 @@ export function explainRejection(reason: string): string | null {
   const code = reason
     .replace(/^(?:ask|thread\.close): /, "")
     .replace(/^question length (\d+) /, "bad question: length $1 ");
+  if (code.startsWith("human wait: "))
+    return `「${code.slice(12)}」を直してください。本人待ちには task（本人がすること）、steps（手順の場所）、result（返す結果）を各1〜500文字の空白だけでない1行で書きます。カードの回答だけで済む場合は cardOnly に true を指定します。state を書き直してください。`;
   const ask = askErrors.get(code);
   if (ask) return ask;
   let m = /^bad ([\w.]+): (?:length (\d+)|(\d+) bytes) \((\d+)-(\d+)\)$/.exec(code);
@@ -587,6 +589,14 @@ export function threadDisplay(
       summary: "カードの回答を待っています",
       action: "answer_card",
       cardId: card.card,
+    };
+  if (view.humanWork)
+    return {
+      ...base,
+      state: "no_question",
+      label: "あなたの作業待ち",
+      action: "send_to_resume",
+      summary: view.humanWork.task,
     };
   const readStatus = view.readNotice;
   if (readStatus && !delivering && (view.state === "blocked" || view.state === "working")) {

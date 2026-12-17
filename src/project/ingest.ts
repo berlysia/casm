@@ -1089,6 +1089,25 @@ export function ingestTurn(
         context.taintSource = "direct";
       }
       const pending = eventsFor(context, events, parsed, { interrupted });
+      // Include live rejections. Don't loop if the correction is itself rejected.
+      if (status === "done" && binding.role === "thread") {
+        const mine = (e: NewEvent) => e.thread === binding.thread && e.casmId === record.casmId;
+        const current = [...events, ...pending].filter((e) => mine(e) && e.turn === context.turn);
+        if (
+          current.some((e) => e.kind === "protocol.rejected" && String(e.reason).startsWith("human wait: ")) &&
+          !current.some((e) => e.kind === "state") &&
+          !events.some((e) => mine(e) && e.humanWaitCorrection && e.turn === context.turn - 1)
+        )
+          pending.push({
+            kind: "message",
+            origin: "hub",
+            ...base(context),
+            from: "hub",
+            humanWaitCorrection: true,
+            tainted: context.tainted,
+            text: "本人待ちの報告を受理できませんでした。拒否理由に沿って state を書き直してください。",
+          });
+      }
       return [
         ...pending,
         ...(status === "done" ? missingCardNotice(context, events, pending) : []),
