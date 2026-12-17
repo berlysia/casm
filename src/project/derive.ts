@@ -555,7 +555,14 @@ function pendingHumanWork(mine: Event[], casmId: string | null) {
     if (e.kind === "message" && e.origin === "human" && work && e.workResult === work.seq)
       work = undefined;
     if (e.casmId !== casmId) continue;
-    if (e.kind === "state" && e.origin === "agent") declared = e;
+    if (e.kind === "state" && e.origin === "agent") {
+      // Compare at declaration time. A result can arrive before turn.finished
+      // and must also settle an identical repeat already written in this turn.
+      declared =
+        work && e.task === work.task && e.steps === work.steps && e.result === work.result
+          ? undefined
+          : e;
+    }
     if (e.kind !== "turn.finished" || e.status !== "done" || !declared || declared.turn !== e.turn)
       continue;
     const { seq, state, waitFor, task, steps, result, cardOnly } = declared;
@@ -565,8 +572,7 @@ function pendingHumanWork(mine: Event[], casmId: string | null) {
       !cardOnly &&
       typeof task === "string" &&
       typeof steps === "string" &&
-      typeof result === "string" &&
-      (work?.task !== task || work.steps !== steps || work.result !== result)
+      typeof result === "string"
     )
       work = { start: work?.start ?? seq, seq, task, steps, result };
   }
@@ -724,6 +730,14 @@ function baseView(
     if (state === "blocked" && typeof declared?.waitFor === "string") waitFor = declared.waitFor;
     if (declared !== undefined) reason = (declared.reason as string) ?? null;
   }
+  const humanWork = state === "done" ? undefined : pendingHumanWork(mine, casmId);
+  // A follow-up turn can finish without resolving the person's task. Neither
+  // idle nor review_ready should allow the hub to close this thread yet.
+  if (humanWork && (state === "idle" || state === "review_ready")) {
+    state = "blocked";
+    waitFor = "human";
+    reason = humanWork.task;
+  }
   // Only a delivery in this session and turn can explain the current work or stop.
   const turn = state === "working" ? turnsFinished.length + 1 : lastTurn?.turn;
   const receivedAnswer =
@@ -738,7 +752,6 @@ function baseView(
         ),
     );
   const notice = readNotice(events, thread, casmId, turn, state, undelivered, delivered);
-  const humanWork = state === "done" ? undefined : pendingHumanWork(mine, casmId);
   const rejection = state === "blocked" && lastTurn && turnRejection(mine, thread, casmId, turn);
   // Coordinator provenance belongs to individual inputs and outputs, never to the session.
   // Older handoff notices carried the coordinator's context on the source thread.

@@ -63,12 +63,15 @@ function fixture(t: TestContext) {
     const wake = wakeBody("demo", thread, view.undelivered, new Map(), views, all);
     return { all, view, body: wake.text };
   }
+  function current(all = readEvents(dir, "demo")) {
+    return deriveThread(all, thread, () => record);
+  }
   function queue() {
     const all = readEvents(dir, "demo");
-    const view = deriveThread(all, thread, () => record);
-    return decisionsOf(all, [view], decisionPolicy(readConfig(dir, "demo"), all)).items;
+    const views = [current(all), deriveThread(all, "coord", () => null)];
+    return decisionsOf(all, views, decisionPolicy(readConfig(dir, "demo"), all)).items;
   }
-  return { stream, finish, dir, thread, queue };
+  return { stream, finish, dir, thread, queue, current };
 }
 
 test("a live wait report followed by review_ready prompts the worker without rejection", (t) => {
@@ -353,6 +356,69 @@ test("human work stays in decisions across card answers and messages until its r
   assert.equal(send().text, "成功");
   assert.deepEqual(queue(), []);
   assert.throws(send, /すでに結果/);
+});
+
+function resumedWork(t: TestContext) {
+  const f = fixture(t);
+  const { dir, thread, finish } = f;
+  const { view } = finish(line(work));
+  const turn = { thread, casmId: view.casmId, turn: view.turns + 1 };
+  const proof = { assurance: "tty" } as const;
+  const question = recordMessage(dir, "demo", thread, "手順について質問", proof);
+  append(dir, "demo", { ...turn, kind: "delivered", origin: "hub", seqs: [question.seq] });
+  return {
+    ...f,
+    declare: (fields: object) =>
+      append(dir, "demo", { ...turn, kind: "state", origin: "agent", ...fields }),
+    result: () =>
+      recordMessage(dir, "demo", thread, "成功", proof, { workResult: view.humanWork!.seq }),
+    end: () => append(dir, "demo", { ...turn, kind: "turn.finished", origin: "hub", status: "done" }),
+  };
+}
+
+test("human work repeated before the result stays resolved when the turn finishes", (t) => {
+  const { queue, declare, result, end } = resumedWork(t);
+  assert.equal(queue().length, 1);
+  declare(work);
+  assert.equal(queue().length, 1);
+  result();
+  assert.deepEqual(queue(), []);
+  end();
+  assert.deepEqual(queue(), []);
+});
+
+test("human work declared after the result starts a new wait", (t) => {
+  const { current, declare, result, end } = resumedWork(t);
+  result();
+  const next = declare(work);
+  end();
+  assert.equal(current().humanWork?.start, next.seq);
+});
+
+for (const state of ["review_ready", "idle"])
+  test("human work blocks automatic closure after " + state, (t) => {
+    const { current, declare, end, result } = resumedWork(t);
+    if (state === "review_ready") declare({ state });
+    end();
+    assert.equal(current().state, "blocked");
+    assert.equal(current().waitFor, "human");
+    result();
+    assert.equal(current().state, state);
+  });
+
+test("human work coexists with a spawn limit card", (t) => {
+  const { dir, queue, result } = resumedWork(t);
+  append(dir, "demo", {
+    ...JSON.parse(ask.slice(6)),
+    thread: "coord",
+    origin: "hub",
+    spawnRequests: [1, 2],
+    recommended: null,
+    irreversible: false,
+  });
+  assert.deepEqual(queue().map((item) => item.kind), ["stop", "ask"]);
+  result();
+  assert.deepEqual(queue().map((item) => item.kind), ["ask"]);
 });
 
 test("card-only human wait does not add a separate task", (t) => {
