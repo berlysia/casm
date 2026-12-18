@@ -48,7 +48,7 @@ export function withHostCheckLock<T>(dir: string, run: () => T): T {
   }
 }
 
-function hostCheckRunning(dir: string) {
+export function hostCheckRunning(dir: string) {
   return listProjects(dir).some((name) => {
     try {
       return runningHostCheck(readEvents(dir, name));

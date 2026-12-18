@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { stripWorkerEnv } from "../env.ts";
@@ -50,24 +50,51 @@ function current(
   builtIn: boolean,
 ): Promise<{ stdout: string; partial: boolean }> {
   return new Promise((resolve) => {
-    const child = execFile(
-      command[0]!,
-      command.slice(1),
-      {
-        cwd,
-        env: stripWorkerEnv(env),
-        timeout: 5000,
-        killSignal: "SIGKILL",
-        maxBuffer: 64 * 1024,
-        encoding: "utf8",
-      },
-      (error, stdout) => {
-        // ai-usage exits 1 if even one provider failed. Keep the other providers' readings.
-        const partial = builtIn && error?.code === 1;
-        resolve({ stdout: !error || partial ? stdout : "", partial });
-      },
-    );
-    child.stdin?.end();
+    const child = spawn(command[0]!, command.slice(1), {
+      cwd,
+      env: stripWorkerEnv(env),
+      detached: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const chunks: Buffer[] = [];
+    const limit = 64 * 1024;
+    let bytes = 0;
+    let errorBytes = 0;
+    let stopped = false;
+    // A helper may still hold the pipes open after the group leader exits.
+    function stop() {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(timer);
+      if (child.pid !== undefined) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          child.kill("SIGKILL");
+        }
+      }
+      child.stdout.destroy();
+      child.stderr.destroy();
+      resolve({ stdout: "", partial: false });
+    }
+    const timer = setTimeout(stop, 5000);
+    child.once("error", stop);
+    child.stdout.on("error", stop).on("data", (chunk: Buffer) => {
+      bytes += chunk.length;
+      if (bytes > limit) stop();
+      else chunks.push(chunk);
+    });
+    child.stderr.on("error", stop).on("data", (chunk: Buffer) => {
+      errorBytes += chunk.length;
+      if (errorBytes > limit) stop();
+    });
+    child.once("close", (code) => {
+      clearTimeout(timer);
+      if (stopped) return;
+      // ai-usage exits 1 if even one provider failed. Keep the other providers' readings.
+      const partial = builtIn && code === 1;
+      resolve({ stdout: code === 0 || partial ? Buffer.concat(chunks).toString() : "", partial });
+    });
   });
 }
 
