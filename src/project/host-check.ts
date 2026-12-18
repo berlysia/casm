@@ -32,6 +32,13 @@ export function hostCheckKey(dir: string, project: string, thread: string, kind:
 }
 const dirOf = (key: string) => key.slice(0, key.indexOf("\0"));
 
+export function waitingHostChecks(dir: string, now = Date.now()): number {
+  let count = 0;
+  for (const [key, waiter] of waiters)
+    if (dirOf(key) === dir && now - waiter.seen <= STALE_MS) count++;
+  return count;
+}
+
 export function withHostCheckLock<T>(dir: string, run: () => T): T {
   const release = acquireKeyedLock(dir, "host-check");
   try {
