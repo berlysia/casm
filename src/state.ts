@@ -57,6 +57,8 @@ export type SessionRecord = {
   outputFile: string;
   errorFile: string;
   write: boolean;
+  // Keep the isolated HOME and a read-only Seatbelt profile on later turns too.
+  agyReadOnlyFallback?: boolean;
   model: string | null;
   effort: string | null;
   // The model the CLI reported for the last finished turn; absent when it did not say.

@@ -202,6 +202,7 @@ function expandConflict(conflict: Conflict, record: SessionRecord, env: NodeJS.P
   const current = record.worktree;
   if (
     record.mode !== "worktree" ||
+    !record.write ||
     record.cloud ||
     record.status !== "done" ||
     !current ||

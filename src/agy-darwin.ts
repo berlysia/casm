@@ -1,8 +1,60 @@
-import { lstatSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
-import { homeOf, HIDDEN_HOME_PATHS, hiddenStateDir } from "./sandbox.ts";
+import { spawnSync } from "node:child_process";
+import {
+  lstatSync,
+  mkdtempDisposableSync,
+  readlinkSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, isAbsolute, join } from "node:path";
+import { tmpdir } from "node:os";
+import { sandboxed, homeOf, HIDDEN_HOME_PATHS, hiddenStateDir } from "./sandbox.ts";
 import type { SandboxPlan } from "./sandbox.ts";
 import { ensurePrivateSubdir, failure } from "./state.ts";
+
+// Keep relative PATH entries from selecting a CLI in the checkout.
+function searchPath(home: string, env: NodeJS.ProcessEnv): string {
+  return [join(home, ".local", "bin"), ...(env.PATH ?? "").split(":").filter(isAbsolute)].join(":");
+}
+
+// Exercise the same write rules with a dummy protected file inside the writable
+// tree. Never open the host credential or pass agent-controlled Node options.
+const probe = `
+  const fs = require("node:fs");
+  const open = path => fs.closeSync(fs.openSync(path, fs.constants.O_WRONLY));
+  open(process.argv[1]);
+  for (const path of process.argv.slice(2)) {
+    try { open(path); process.exit(2); }
+    catch (err) { if (!["EPERM", "EACCES"].includes(err.code)) throw err; }
+  }
+  console.log("confined");
+`;
+
+export function checkDarwinAgy(plan: SandboxPlan, cwd: string): boolean {
+  if (!plan.agyOAuth) return false;
+  try {
+    using work = mkdtempDisposableSync(join(cwd, ".casm-probe-"));
+    using temp = mkdtempDisposableSync(join(realpathSync(tmpdir()), "casm-probe-"));
+    const inside = join(work.path, "inside");
+    const outside = join(temp.path, "outside");
+    const token = join(work.path, "protected");
+    for (const file of [inside, outside, token]) writeFileSync(file, "", { flag: "wx" });
+    const check = { ...plan, agyOAuth: { ...plan.agyOAuth, token } };
+    const launch = sandboxed(check, process.execPath, ["-e", probe, inside, outside, token]);
+    const result = spawnSync(launch.command, launch.args, {
+      cwd,
+      env: { PATH: "/usr/bin:/bin" },
+      encoding: "utf8",
+      timeout: 2000,
+      killSignal: "SIGKILL",
+      maxBuffer: 4096,
+    });
+    return !result.error && result.status === 0 && result.stdout === "confined\n";
+  } catch {
+    return false;
+  }
+}
 
 // Repeat on resume too. Only the inner sandbox is skipped. The outer profile covers descendants.
 export const AGY_DARWIN_COMMANDS =
@@ -26,6 +78,7 @@ export function prepareDarwinAgy(
   dir: string,
   casmId: string,
   cwd: string,
+  write = true,
 ): { env: NodeJS.ProcessEnv; plan: SandboxPlan } {
   const home = realpathSync(homeOf(env));
   const state = realpathSync(dir);
@@ -43,7 +96,8 @@ export function prepareDarwinAgy(
   if (
     work === "/" ||
     hidden.some((path) => inside(path, work)) ||
-    (hidden.some((path) => inside(work, path)) && work !== join(state, "worktrees", casmId))
+    ((write || hidden.some((path) => inside(work, path))) &&
+      work !== join(state, "worktrees", casmId))
   )
     throw failure(5, "Unsafe agy working directory");
 
@@ -87,13 +141,13 @@ export function prepareDarwinAgy(
       XDG_STATE_HOME: join(worker, ".local", "state"),
       XDG_DATA_HOME: join(worker, ".local", "share"),
       XDG_CACHE_HOME: join(worker, ".cache"),
-      PATH: [join(home, ".local", "bin"), env.PATH].filter(Boolean).join(":"),
+      PATH: searchPath(home, env),
     },
     plan: {
       home,
       writable: [],
-      exposedWritable: [work, worker],
-      exposedReadOnly: [],
+      exposedWritable: write ? [work, worker] : [worker],
+      exposedReadOnly: write ? [] : [work],
       hiddenExtra: extra,
       agyOAuth: { token, tokenLink, state },
     },

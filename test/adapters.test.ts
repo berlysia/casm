@@ -195,7 +195,7 @@ test("capabilities separate supported paths from enabled paths; write is allowed
   assert.deepEqual(agy.capabilities.supports, { live: false, mailbox: false });
   assert.deepEqual(agy.capabilities.enabled, { live: false, mailbox: false });
   assert.equal(agy.capabilities.writeConfined.linux.verifiedVersion, "1.5.21");
-  assert.equal(agy.capabilities.writeConfined.darwin.verifiedVersion, null);
+  assert.equal(agy.capabilities.writeConfined.darwin.verifiedVersion, "1.5.32");
   assert.equal(getAdapter("claude"), claude);
   assert.equal(getAdapter("codex"), codex);
   assert.equal(getAdapter("opencode"), opencode);

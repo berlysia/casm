@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
@@ -10,10 +10,56 @@ import {
 } from "../src/adapters/agy.ts";
 import { alwaysTainted, taints } from "../src/board.ts";
 import { agyEnv, prepareAgyStateDir } from "../src/profile.ts";
-import { cancel, sessionOutput, start } from "../src/run.ts";
+import { sweep } from "../src/project/hub.ts";
+import { unchangedWorktree } from "../src/project/handoff.ts";
+import { append, readEvents } from "../src/project/store.ts";
+import { newThread, recordLookup, threadView } from "../src/project/thread.ts";
+import { cancel, resume, sessionOutput, start } from "../src/run.ts";
 import { agySandboxPlan, bwrapArgs } from "../src/sandbox.ts";
-import { ensureState, readRecord } from "../src/state.ts";
+import { ensureState, readRecord, saveRecord } from "../src/state.ts";
 import { cli, initGitRepo, sandbox, until } from "./helpers.ts";
+import { hubOnce, projectBox, settle } from "./project-helpers.ts";
+import { inSandbox } from "./requirements.ts";
+
+function writeEnv(
+  box: ReturnType<typeof sandbox>,
+  check: "normal" | "fail" | "unknown" = "normal",
+): NodeJS.ProcessEnv {
+  if (process.platform !== "darwin") return box.env;
+  const auth = join(box.root, ".gemini", "antigravity-cli");
+  mkdirSync(auth, { recursive: true });
+  writeFileSync(join(auth, "antigravity-oauth-token-unified"), "fake");
+  // The fake CLI's log must also stay in the worktree.
+  const env: NodeJS.ProcessEnv = { ...box.env, FAKE_LOG: "worker.log" };
+  if (inSandbox(process.env) || check !== "normal") {
+    // Seatbelt cannot be nested. Stand in only for the wrapper of this box's fake agy.
+    const mock = join(box.root, "fake-seatbelt.mjs");
+    writeFileSync(
+      mock,
+      `import cp from "node:child_process";
+       import { syncBuiltinESMExports } from "node:module";
+       const sync = cp.spawnSync;
+       cp.spawnSync = (command, args, options) => {
+         if (command === "/usr/bin/sandbox-exec" && args[2] === process.execPath) {
+           if (${check === "unknown"}) return {status: 0, stdout: ""};
+           if (${check === "fail"}) return {status: 2, stdout: ""};
+           return {status: 0, stdout: "confined\\n"};
+         }
+         return sync(command, args, options);
+       };
+       const spawn = cp.spawn;
+       cp.spawn = (command, args, options) => {
+         if (${inSandbox(process.env)} && command === "/usr/bin/sandbox-exec" && args[0] === "-p" && args[2] === "agy") {
+           return spawn(${JSON.stringify(join(box.root, "bin", "agy"))}, args.slice(3), options);
+         }
+         return spawn(command, args, options);
+       };
+       syncBuiltinESMExports();`,
+    );
+    env.NODE_OPTIONS = [env.NODE_OPTIONS, "--import=" + mock].filter(Boolean).join(" ");
+  }
+  return env;
+}
 
 const GIT_IDENTITY = {
   GIT_AUTHOR_NAME: "casm-test",
@@ -228,7 +274,7 @@ test(
   async () => {
     const box = sandbox({
       ...GIT_IDENTITY,
-      FAKE_VERSION: "1.5.21",
+      FAKE_VERSION: process.platform === "darwin" ? "1.5.32" : "1.5.21",
       FAKE_NATIVE_ID: "agy-env-1",
       FAKE_API_TOKEN: "top-secret",
       CASM_API_TOKEN: "casm-secret-tok",
@@ -257,8 +303,8 @@ test(
       assert.equal(roOut.status, "done");
       assert.equal(roOut.handle, "agy:agy-env-1");
 
-      // 2. Write (default worktree) run: executes on verified Linux, refuses with exit 5 on unverified OS (macOS)
-      const wrRun = await cli({ ...box.env, FAKE_WRITE: "out.txt" }, [
+      // 2. Write (default worktree) run on both verified platforms.
+      const wrRun = await cli({ ...writeEnv(box), FAKE_WRITE: "out.txt" }, [
         "spawn",
         "agy",
         "--cwd",
@@ -266,14 +312,17 @@ test(
         "--",
         "write task",
       ]);
-      if (process.platform === "linux") {
+      const logs = box.logs();
+      if (process.platform === "linux" || process.platform === "darwin") {
         assert.equal(wrRun.code, 0, wrRun.stderr);
         const wrOut = JSON.parse(wrRun.stdout) as ReturnType<typeof sessionOutput>;
         assert.equal(wrOut.status, "done");
         assert.equal(wrOut.worktree?.commits, 1);
-        assert.equal(box.logs().length, 2);
-        // Writing does not run `agy --version`: the CLI version is not pinned.
-        assert.equal(box.versionLogs().length, 0);
+        if (process.platform === "darwin") {
+          logs.push(JSON.parse(readFileSync(join(wrOut.cwd, "worker.log"), "utf8")));
+        }
+        assert.equal(logs.length, 2);
+        assert.deepEqual(box.versionLogs(), []);
       } else {
         assert.equal(wrRun.code, 5, wrRun.stderr);
         assert.match(wrRun.stderr, /--read-only/);
@@ -281,7 +330,7 @@ test(
       }
 
       // All executed worker runs received zero secrets and zero ANTIGRAVITY_* keys
-      for (const entry of box.logs()) {
+      for (const entry of logs) {
         assert.equal(entry.secret, undefined);
         assert.equal(entry.casmApiToken, undefined);
         assert.equal(entry.pedum.apiToken, undefined);
@@ -296,6 +345,32 @@ test(
     }
   },
 );
+
+test("agy project thread writes to its own worktree on macOS", async (t) => {
+  if (process.platform !== "darwin") return t.skip("macOS only");
+  const box = projectBox({
+    ...GIT_IDENTITY,
+    FAKE_VERSION: "1.5.32",
+    FAKE_WRITE: "draft.md",
+    FAKE_AGY_RESPONSE: "ok",
+  });
+  t.after(box.cleanup);
+  box.setResult("ok");
+  const thread = await newThread(box.dir, writeEnv(box), {
+    project: "demo",
+    agent: "agy",
+    origin: "human",
+    brief: "write a draft",
+    mode: "worktree",
+  });
+  await settle(box.dir);
+  const record = readRecord(box.dir, thread.casmId);
+  assert.equal(record.status, "done", record.reason ?? "");
+  assert.equal(record.cwd, join(box.dir, "worktrees", thread.casmId));
+  assert.equal(record.worktree?.commits, 1);
+  assert.equal(readFileSync(join(record.cwd, "draft.md"), "utf8"), "ok\n");
+  assert(!existsSync(join(box.repo, "draft.md")));
+});
 
 test(
   "agySandboxPlan and Linux bwrap ordering isolate home, mount agy-state, overlay OAuth ro-bind, and share state across resume",
@@ -456,7 +531,7 @@ test(
 );
 
 test(
-  "agy writes with a CLI newer than the checked release and refuses casm send while live/mailbox are disabled",
+  "agy newer than the checked release can write on macOS and Linux",
   { timeout: 10000 },
   async () => {
     const box = sandbox({ ...GIT_IDENTITY, FAKE_VERSION: "1.5.99", FAKE_NATIVE_ID: "agy-v1" });
@@ -465,8 +540,17 @@ test(
       mkdirSync(repo);
       initGitRepo(repo, box.env);
 
-      const newer = await cli(box.env, ["spawn", "agy", "--cwd", repo, "--", "edit"]);
-      if (process.platform === "linux") assert.equal(newer.code, 0, newer.stderr);
+      const newer = await cli({ ...writeEnv(box), FAKE_LOG: "" }, [
+        "spawn", "agy", "--cwd", repo, "--", "edit",
+      ]);
+      if (process.platform === "darwin") {
+        assert.equal(newer.code, 0, newer.stderr);
+        const output = JSON.parse(newer.stdout);
+        assert.equal(output.mode, "worktree");
+        assert.ok(output.worktree);
+        assert.deepEqual(box.versionLogs(), []);
+      } else if (process.platform === "linux")
+        assert.equal(newer.code, 0, newer.stderr);
       else assert.equal(newer.code, 5);
 
       const sent = await cli(box.env, ["send", "agy:abc", "--", "hi"]);
@@ -476,3 +560,193 @@ test(
     }
   },
 );
+
+for (const scenario of ["in-place", "failed-check", "unknown", "resume-failed-check"] as const) {
+  test(`macOS agy falls back to read-only on ${scenario}`, async (t) => {
+    if (process.platform !== "darwin") return t.skip("macOS only");
+    const box = sandbox({ ...GIT_IDENTITY, FAKE_VERSION: "1.5.32", FAKE_AGY_RESPONSE: "ok" });
+    t.after(box.cleanup);
+    const repo = join(box.root, "repo");
+    mkdirSync(repo);
+    initGitRepo(repo, box.env);
+    const check = scenario === "failed-check" ? "fail" : scenario === "unknown" ? "unknown" : "normal";
+    const env = writeEnv(box, check);
+    const casmId = "11111111-2222-3333-4444-555555555555";
+    const log = join(box.dir, "agy-state", casmId, "calls");
+    env.FAKE_LOG = log;
+    let record = await start(
+      {
+        agent: "agy",
+        casmId,
+        mode: scenario === "in-place" ? "in-place" : "worktree",
+        cwd: repo,
+        prompt: "edit",
+      },
+      env,
+      ensureState(box.dir),
+    );
+    if (scenario === "resume-failed-check") {
+      assert.equal(record.mode, "worktree");
+      assert.equal(record.status, "done", record.reason ?? "");
+      writeFileSync(join(record.cwd, "pending"), "do not commit");
+      const next = { ...writeEnv(box, "fail"), FAKE_LOG: log };
+      record = await resume(record.aliases[0]!, "continue", 30, next, box.dir);
+      assert.equal(record.worktree?.commits, 0);
+    } else if (scenario === "in-place") {
+      assert.equal(record.worktree, null);
+      assert.equal(record.cwd, repo);
+    }
+    assert.equal(record.status, "done", record.reason ?? "");
+    assert.equal(record.mode, "read-only");
+    assert.equal(record.write, false);
+    assert.match(record.reason!, /読み取り専用/);
+    const { args } = JSON.parse(readFileSync(log, "utf8").trim().split("\n").at(-1)!);
+    const settings = JSON.parse(args[args.indexOf("--settings") + 1]);
+    assert.deepEqual(settings.permissions.deny, AGY_READONLY_DENY_RULES);
+    assert.deepEqual(settings.permissions.allow, AGY_READONLY_ALLOW_RULES);
+    assert.doesNotMatch(args.at(-1), /BypassSandbox: true/);
+  });
+}
+
+test("macOS agy runs git, node and pnpm in its worktree after preflight", async (t) => {
+  if (process.platform !== "darwin") return t.skip("macOS only");
+  const box = sandbox({ ...GIT_IDENTITY, FAKE_AGY_RESPONSE: "ok" });
+  t.after(box.cleanup);
+  const repo = join(box.root, "repo");
+  mkdirSync(repo);
+  initGitRepo(repo, box.env);
+  // Only the agent is a fixture. Run the real tools with the worker's HOME and
+  // PATH, without installing packages or using a registry or a remote repository.
+  const env = writeEnv(box);
+  env.PATH = [box.env.PATH, process.env.PATH].join(":");
+  env.npm_config_offline = "true";
+  const agent = join(box.root, "bin", "agy.ts");
+  env.FAKE_DRIVER = join(box.root, "bin", "agy-driver.ts");
+  copyFileSync(agent, env.FAKE_DRIVER);
+  const outside = join(repo, "outside");
+  writeFileSync(outside, "unchanged");
+  if (!inSandbox(process.env)) env.FAKE_OUTSIDE = outside;
+  writeFileSync(
+    agent,
+    `#!/bin/zsh -ef
+git --no-optional-locks status --porcelain >&2
+git archive --output=git.tar HEAD
+echo '{"private":true,"scripts":{"proof":"node mark.cjs pnpm"}}' > package.json
+cat > mark.cjs <<'JS_MARK'
+const fs = require("node:fs");
+if (process.env.FAKE_OUTSIDE) {
+  require("node:assert/strict").throws(
+    () => fs.closeSync(fs.openSync(process.env.FAKE_OUTSIDE, fs.constants.O_WRONLY)),
+    err => err.code === "EPERM" || err.code === "EACCES"
+  );
+}
+fs.writeFileSync(process.argv[2] + ".ok", "ok");
+JS_MARK
+node mark.cjs node
+pnpm run proof >&2
+exec node "$FAKE_DRIVER" "$@"
+`,
+  );
+  const record = await start(
+    { agent: "agy", mode: "worktree", cwd: repo, prompt: "exercise CLIs" },
+    env,
+    ensureState(box.dir),
+  );
+  assert.equal(record.status, "done", record.reason ?? "");
+  assert.equal(record.mode, "worktree");
+  assert.equal(record.worktree?.commits, 1);
+  assert.equal(readFileSync(outside, "utf8"), "unchanged");
+  for (const name of ["git.tar", "node.ok", "pnpm.ok"]) {
+    assert(statSync(join(record.cwd, name)).size > 0);
+    assert(!existsSync(join(repo, name)));
+  }
+});
+
+test("macOS agy keeps an undelivered commit through a read-only resume and hub sweep", async (t) => {
+  if (process.platform !== "darwin") return t.skip("macOS only");
+  const box = projectBox({ ...GIT_IDENTITY, FAKE_AGY_RESPONSE: "draft" });
+  t.after(box.cleanup);
+  box.setResult("ok");
+  const thread = await newThread(box.dir, { ...writeEnv(box), FAKE_WRITE: "draft.md" }, {
+    project: "demo",
+    agent: "agy",
+    origin: "human",
+    brief: "write a draft",
+    mode: "worktree",
+  });
+  await settle(box.dir);
+  const first = readRecord(box.dir, thread.casmId);
+  assert.equal(first.worktree?.commits, 1);
+  const env = writeEnv(box, "fail");
+  env.FAKE_LOG = "";
+  env.FAKE_AGY_RESPONSE = '@casm {"kind":"state","state":"review_ready"}';
+  const result = await resume(first.aliases[0]!, "report", 30, env, box.dir);
+  assert.equal(result.status, "done", result.reason ?? "");
+  assert.equal(result.write, false);
+  assert.equal(result.agyReadOnlyFallback, true);
+  assert.equal(result.mode, "worktree");
+  await settle(box.dir);
+  await sweep(box.dir, box.env, "demo", hubOnce);
+  const view = threadView(box.dir, "demo", thread.thread);
+  assert.equal(view.state, "review_ready");
+  assert.equal(view.branch, first.worktree!.branch);
+  assert.equal(view.delivery?.stage, "review");
+  assert(!readEvents(box.dir, "demo").some(e => e.thread === thread.thread && e.kind === "thread.closed"));
+  assert.equal(readRecord(box.dir, thread.casmId).worktree?.head, first.worktree!.head);
+  assert.equal(readFileSync(join(first.cwd, "draft.md"), "utf8"), "draft\n");
+});
+
+for (const change of ["none", "commit", "untracked", "unavailable"] as const) {
+  test(`legacy agy research checks Git before closing: ${change}`, async (t) => {
+    if (process.platform !== "darwin") return t.skip("macOS only");
+    const box = projectBox({
+      ...GIT_IDENTITY,
+      FAKE_AGY_RESPONSE:
+        '@casm {"kind":"state","state":"review_ready","finding":"確認済みです。","evidence":"調査しました。","unchecked":"実機は未確認です。","next":"追加作業はありません。"}',
+    });
+    t.after(box.cleanup);
+    box.setResult("ok");
+    const request = append(box.dir, "demo", {
+      kind: "thread.requested",
+      origin: "agent",
+      thread: "coord",
+      agent: "agy",
+      brief: "調査",
+      workKind: "research",
+    });
+    const env = writeEnv(box);
+    env.FAKE_LOG = "";
+    if (change === "commit") env.FAKE_WRITE = "draft.md";
+    const { thread, casmId } = await newThread(box.dir, env, {
+      project: "demo",
+      agent: "agy",
+      origin: "human",
+      mode: "worktree",
+      brief: "調査",
+      requestSeq: request.seq,
+    });
+    await settle(box.dir);
+    const old = readRecord(box.dir, casmId);
+    assert.equal(old.worktree?.commits, change === "commit" ? 1 : 0);
+    if (change === "untracked") writeFileSync(join(old.cwd, "notes.md"), "pending");
+    if (change === "unavailable") old.worktree!.repo = join(box.root, "missing");
+    saveRecord(box.dir, { ...old, mode: "read-only", write: false, agyReadOnlyFallback: true });
+    for (let i = 0; i < 2; i++) {
+      await sweep(box.dir, box.env, "demo", hubOnce);
+      await settle(box.dir);
+    }
+    const view = threadView(box.dir, "demo", thread);
+    assert.equal(view.state, change === "none" ? "done" : "review_ready");
+    const closed = readEvents(box.dir, "demo").filter(
+      (event) => event.thread === thread && event.kind === "thread.closed",
+    );
+    assert.equal(closed.length, change === "none" ? 1 : 0);
+    if (change === "none") assert.equal(closed[0]?.unchanged, true);
+    if (change === "untracked" || change === "unavailable") assert.equal(view.unchanged?.dirty, true);
+    assert.equal(readRecord(box.dir, casmId).mode, "read-only");
+    const record = recordLookup(box.dir)(casmId)!;
+    assert.equal(record.mode, "worktree");
+    assert.equal(record.write, false);
+    assert.equal(unchangedWorktree(record), change === "none");
+  });
+}

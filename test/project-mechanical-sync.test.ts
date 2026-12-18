@@ -461,6 +461,34 @@ test("BEHIND verification failure releases approval before the next push", async
   assert.equal(approvedDelivery(w.events(), w.thread), undefined);
 });
 
+test("agy fallback still allows the hub to integrate a clean base", async (t) => {
+  const w = await fixture(t);
+  const record = readRecord(w.dir, w.casmId);
+  saveRecord(w.dir, { ...record, agent: "agy", write: false, agyReadOnlyFallback: true });
+  const old = w.plan();
+  const base = w.advance("independent.txt");
+  const next = hubSync(w, base);
+  assert.equal(git(w.tree.path, "show", "-s", "--format=%P", next.head), old.head + " " + base);
+  assert.equal(readRecord(w.dir, w.casmId).write, false);
+});
+
+test("agy fallback reports a BEHIND conflict without changing the worktree", async (t) => {
+  const w = await fixture(t);
+  const record = readRecord(w.dir, w.casmId);
+  saveRecord(w.dir, { ...record, agent: "agy", write: false, agyReadOnlyFallback: true });
+  const p = w.plan();
+  w.approve(p.id);
+  w.run({ WAIT_CHECKS: "1" });
+  w.advance("out.txt");
+  w.run({ PR_BEHIND: "1" });
+  assert.equal(w.view().delivery?.stage, "stopped");
+  assert.match(String(w.view().delivery?.reason), /衝突/);
+  assert.equal(git(w.tree.path, "status", "--porcelain"), "");
+  const merge = git(w.tree.path, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD");
+  assert.equal(existsSync(merge), false);
+  assert.ok(!w.events().some((e) => e.deliveryConflict));
+});
+
 test("BEHIND conflict expands in the worktree and stops delivery", async (t) => {
   const w = await fixture(t);
   const p = w.plan();

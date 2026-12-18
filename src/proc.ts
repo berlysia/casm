@@ -56,7 +56,7 @@ import {
 import { codexRolloutModel } from "./models.ts";
 import { agySandboxPlan, hiddenStateDir, homeOf, opencodeStateDirs, sandboxed } from "./sandbox.ts";
 import type { Launch, SandboxPlan } from "./sandbox.ts";
-import { AGY_DARWIN_COMMANDS, prepareDarwinAgy } from "./agy-darwin.ts";
+import { AGY_DARWIN_COMMANDS, checkDarwinAgy, prepareDarwinAgy } from "./agy-darwin.ts";
 import { snapshot } from "./worktree.ts";
 import { snapshotLines, ingestLive, ingestTurn } from "./project/ingest.ts";
 import type { LiveLines } from "./project/ingest.ts";
@@ -119,8 +119,7 @@ export function verifyWrite(adapter: Adapter, cwd: string, env: NodeJS.ProcessEn
   verifyWriteConfined(adapter);
 }
 // Writing is allowed only for an agent/OS pair whose sandbox has been checked.
-// The CLI version is not compared: agents update every few days, and an exact match
-// blocked every write after each update. verifiedVersion records which release was checked.
+// macOS agy also probes Seatbelt in the worker before each writing turn.
 export function writeConfined(adapter: Adapter, platform: string = process.platform): boolean {
   return platform === "linux" || platform === "darwin"
     ? adapter.capabilities.writeConfined[platform].verifiedVersion !== null
@@ -329,6 +328,27 @@ export async function worker(dir: string, id: string): Promise<void> {
           : "timeout";
   const board = record.board;
   const boardActive = board !== null && board.access !== "none" && board.id !== null;
+  let env = workerEnv(process.env, board);
+  let darwinPlan: SandboxPlan | undefined;
+  if (
+    process.platform === "darwin" &&
+    record.agent === "agy" &&
+    (record.write || record.agyReadOnlyFallback)
+  ) {
+    const host = agyEnv(env);
+    let prepared = prepareDarwinAgy(host, dir, record.casmId, record.cwd, record.write);
+    if (record.write && !checkDarwinAgy(prepared.plan, record.cwd)) {
+      record.write = false;
+      // A project still owns its branch for review, handoff and delivery.
+      // write controls the agent's permissions independently of that lifecycle.
+      if (record.project?.role !== "thread" || !record.worktree) record.mode = "read-only";
+      record.agyReadOnlyFallback = true;
+      saveRecord(dir, record);
+      prepared = prepareDarwinAgy(host, dir, record.casmId, record.cwd, false);
+    }
+    env = prepared.env;
+    darwinPlan = prepared.plan;
+  }
   const projectInstructions = await readProjectInstructions(dir, record);
   let prompt = composePrompt(record, process.env);
   if (record.project?.role === "thread" && record.write && record.worktree) {
@@ -342,7 +362,7 @@ export async function worker(dir: string, id: string): Promise<void> {
   }
   const instructions = withAppendix(
     workerInstructions(process.env) +
-      (!record.project && record.worktree ? "\n\n" + COMMIT_INSTRUCTIONS : ""),
+      (!record.project && record.write && record.worktree ? "\n\n" + COMMIT_INSTRUCTIONS : ""),
     record.project,
     projectInstructions,
   );
@@ -357,8 +377,9 @@ export async function worker(dir: string, id: string): Promise<void> {
     saveRecord(dir, record);
     prompt = `${instructions}\n\n${prompt}`;
   }
-  let env = workerEnv(process.env, board);
-  let profileNote: string | null = null;
+  let profileNote: string | null = record.agyReadOnlyFallback
+    ? "macOS の agy は専用の作業ブランチと隔離検査の成功が必要なため、読み取り専用で起動しました"
+    : null;
   if (record.workerHome !== null) {
     const prepared = prepareCodexHome(dir, process.env, instructions, record.workerHome);
     env.CODEX_HOME = prepared.home;
@@ -441,11 +462,9 @@ export async function worker(dir: string, id: string): Promise<void> {
         argv,
       );
   } else if (record.agent === "agy") {
-    env = agyEnv(env);
-    let plan: SandboxPlan | undefined;
-    if (darwinAgy) {
-      ({ env, plan } = prepareDarwinAgy(env, dir, record.casmId, record.cwd));
-    } else if (process.platform === "linux") {
+    if (!darwinPlan) env = agyEnv(env);
+    let plan = darwinPlan;
+    if (process.platform === "linux") {
       plan = agySandboxPlan(
         homeOf(process.env),
         dir,

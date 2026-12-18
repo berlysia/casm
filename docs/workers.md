@@ -5,7 +5,8 @@
 | ローカルのworker         | Linuxでの編集 | macOSでの編集 |
 | ------------------------ | ------------- | ------------- |
 | Claude Code・Codex       | 可            | 可            |
-| Antigravity・OpenCode Go | 可            | 不可          |
+| Antigravity              | 可            | 隔離検査に通った専用 worktree のみ |
+| OpenCode Go              | 可            | 不可          |
 | Grok                     | 不可          | 不可          |
 
 編集できない組み合わせで調査を頼むときは、明示的に `--read-only` を付けます。読み取りや外部との通信には別の制約があります。[権限と制約](#権限と制約) も確認してください。
@@ -17,7 +18,7 @@
 | 指定          | 書く場所                                                             | 使いどころ                                                       |
 | ------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------- |
 | なし（既定）  | workerごとのgit worktreeとブランチ `casm/<casmId の先頭 8 桁>`       | 通常の分担。手元の未コミットの変更を分けて作業します             |
-| `--read-only` | `--cwd` で編集を禁止する設定を使います。macOSのagyでは動作未確認です | 調査・レビュー。複数のworkerで同じ場所を共有できます             |
+| `--read-only` | `--cwd` で編集を禁止する設定を使います。 | 調査・レビュー。複数のworkerで同じ場所を共有できます             |
 | `--in-place`  | `--cwd`（git worktreeの最上位）に直接書きます                        | 書き手が1人と分かっているときだけ。旧名 `--write` も受け付けます |
 
 既定では `--cwd` のリポジトリの `HEAD` から `$XDG_STATE_HOME/casm/worktrees/<casmId>` にworktreeを作ります。呼び出し元の未コミットの変更は見えません。
@@ -68,13 +69,15 @@ OpenCodeのworkerが受け付けるのは、OpenCode Goのモデル（`--model o
 
 - 起動は `agy --output-format stream-json --disable-slash-commands --settings ... -p=<本文>` です。再開時は `--conversation <id>` を付け、役割文の付加は初回ターンのみ行います。
 - `--read-only` では `permissions.deny` に11種（`write_file(*)`・`command(*)`・`unsandboxed(*)` 等）を置きます。
-- 書込み時は `permissions.allow` に3規則を許し、`--dangerously-skip-permissions` は使いません。
-- `agy --version` の確認と起動の両方で、秘密変数と `ANTIGRAVITY_*` 変数を環境から除きます。`CASM_*` も制御用6変数（`CASM_SELF` 等）だけを残します。
+- 書き込み時は `permissions.allow` に3規則を渡し、`--dangerously-skip-permissions` は使いません。
+- agy の起動時に、秘密変数と `ANTIGRAVITY_*` 変数を環境から除きます。`CASM_*` も制御用6変数（`CASM_SELF` 等）だけを残します。
 - Linuxでは両モードを `bwrap` で隔離します。対象は `~/.gemini`・`~/.agents`・`HIDDEN_HOME_PATHS`・`XDG_RUNTIME_DIR` です。
 - worker状態は `~/.gemini/antigravity-cli` へbindし、`antigravity-oauth-token` を読取専用で重ねる構成です。
 - `/` は読取専用bindとなるため、隠蔽対象外のホストファイルは読めます。また `antigravity-oauth-token` は両モードで読取専用bindされます。通信も可能なので、書き込みは信頼できる依頼に限ります。[共有掲示板の判定条件](usage.md#投稿が段階2になる条件)はツールごとに異なります。
-- macOSでは書き込み先の制限を未確認（`writeConfined.darwin.verifiedVersion = null`）のため書込みモードは終了コード5で拒否します。
-- macOSの `--read-only` はOS sandboxなしで実行され、ホーム隔離とdeny動作は未検証です。
+- macOS で編集できるのは専用 worktree だけです。書き込みを伴う起動・再開のたびに Seatbelt で作業場内の書き込み許可と、外部・模擬認証ファイルへの書き込み拒否を検査します。`--in-place`（旧名 `--write`）、検査失敗、判定不能では読み取り専用に切り替え、その会話では編集を再開しません。
+- macOS で書き込みを依頼した場合、子プロセスも Seatbelt で隔離します。読み取り専用に切り替わると、作業場への書き込みを禁止します。担当専用の HOME とその中の一時領域には、会話の保存などのために書き込めます。
+- 元の agy 認証ファイルは書き換えられませんが、子プロセスもその内容を読み取れます。読み取った値を出力に含めたり、書き込める通常のファイルに複製したり、外部に送信したりできるため、信頼できる依頼に限ります。
+- macOSの `--read-only` はOS sandboxなしで実行され、ホームは隔離されません。
 
 ## 権限と制約
 
@@ -91,12 +94,12 @@ Claude Code（2.1.332）は `--restricted`、`--strict-mcp-config`、`--permissi
 Codexは読み取り専用では `read-only`、書き込みでは `workspace-write` のsandboxで起動します。
 
 - 既定と `--in-place` ではagent・OSごとに `writeConfined.verifiedVersion` が必要です。未設定なら終了コード5で止め、`--read-only` を案内します。`--in-place` はcwdのrealpathとgit worktreeの最上位の一致も必要です。
-- `verifiedVersion` は境界を確かめた版です。数日おきのCLI更新で書き込みが止まらないよう、実行時の版とは照合しません。
+- `verifiedVersion` は境界を確かめた版です。実行時の版とは照合しません。
 - CLIごとにworktree外への書き込みと設定・hookの保護を確認します。LinuxのOpenCodeは `/tmp` と専用のデータ・キャッシュ・状態ディレクトリにも書き込めます。
 
 Linuxで確認した版は `codex-cli 0.172.0`・`2.1.332 (Claude Code)`・`agy 1.5.21`・`opencode v2.2.5` です。
 
-macOSは `codex-cli 0.167.1` と `2.1.332 (Claude Code)` です。
+macOSは `codex-cli 0.167.1`・`2.1.332 (Claude Code)`・`agy 1.5.32` です。
 
 ### OSごとに確認した書き込み範囲
 
@@ -134,7 +137,7 @@ Linuxでは `/tmp/claude` で始まるパス（`/tmp/claude-0/...` など）を�
 - `spawn --read-only` では `write_file` と `command` が `TOOL_ERROR` で拒否され、ファイルも作られません。
 - 書込み時は3規則で作成・編集・`git`・`rm` とTurn 2 `resume` が通り、worktreeへcommitが記録されました。
 - ホスト側の `.ssh`・`history.jsonl`・`conversation_summaries.db`・`settings.json`・`hooks.json` は `bwrap` 内から不可視です。worktree外への書き込みもOSに拒否されました。
-- macOSは `--read-only` を含め実機未確認です。
+- Antigravity（macOS、`1.5.32`）では、[隔離と実認証の検査](agy-darwin.md)で作業場の外への書き込み拒否、quipu の実行、初回と再開、認証期限後の再開を確認しました。認証の更新元は未確認です。
 
 ### 読み取りと外部通信の制約
 

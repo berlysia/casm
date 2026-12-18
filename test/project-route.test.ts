@@ -307,15 +307,18 @@ echo '{"v":1,"agent":"codex"}'
 });
 
 test("a writing request offers the router only agents that can write on this OS", () => {
-  const box = projectBox({}, { agents: ["agy", "claude", "codex"] });
+  const box = projectBox({ FAKE_VERSION: "1.5.32" }, { agents: ["agy", "claude", "codex"] });
   try {
     const config = readConfig(box.dir, "demo");
     const req = { kind: "impl", size: "S", title: "t" };
     const log = join(box.root, "pick.log");
-    const router = { command: script(box, "pick", '{"v":1,"agent":"agy"}\n') };
     const sent = () => readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-    // agy's write sandbox is unchecked on macOS, so a worktree request there cannot go to agy.
-    assert.deepEqual(route({ ...config, router }, req, box.env, true, "darwin"), {
+    const unsupported: typeof config = {
+      ...config,
+      agents: ["opencode", "claude", "codex"],
+      router: { command: script(box, "pick", '{"v":1,"agent":"opencode"}\n') },
+    };
+    assert.deepEqual(route(unsupported, req, box.env, true, "darwin"), {
       by: "default",
       agent: "claude",
       model: null,
@@ -325,14 +328,25 @@ test("a writing request offers the router only agents that can write on this OS"
     assert.deepEqual(sent().at(-1).agents, ["claude", "codex"]);
     // The default agent is also taken from the writers.
     assert.equal(
-      (route({ ...config, router, defaultAgent: "agy" }, req, box.env, true, "darwin") as {
+      (route({ ...unsupported, defaultAgent: "opencode" }, req, box.env, true, "darwin") as {
         agent: string;
       }).agent,
       "claude",
     );
-    // Read-only requests and a host where agy's sandbox was checked keep agy.
+    assert.deepEqual(route(unsupported, req, box.env, false, "darwin"), {
+      by: "router",
+      agent: "opencode",
+      model: null,
+      effort: null,
+    });
+    assert.deepEqual(sent().at(-1).agents, ["opencode", "claude", "codex"]);
+    const router = { command: script(box, "pick", '{"v":1,"agent":"agy"}\n') };
+    const newer = { ...box.env, FAKE_VERSION: "1.5.33" };
+    route({ ...config, router }, req, newer, true, "darwin");
+    assert.deepEqual(sent().at(-1).agents, ["agy", "claude", "codex"]);
     for (const [write, platform] of [
       [false, "darwin"],
+      [true, "darwin"],
       [true, "linux"],
     ] as const) {
       assert.deepEqual(route({ ...config, router }, req, box.env, write, platform), {
@@ -358,7 +372,7 @@ test("a writing request offers the router only agents that can write on this OS"
     assert.deepEqual(sent().at(-1).agents, ["claude-cloud"]);
     // With no writer the router is not asked and the default agent stays (its start fails as before).
     assert.deepEqual(
-      route({ ...config, router, agents: ["grok", "agy"] }, req, box.env, true, "darwin"),
+      route({ ...config, router, agents: ["grok", "opencode"] }, req, box.env, true, "darwin"),
       {
         by: "default",
         agent: "grok",

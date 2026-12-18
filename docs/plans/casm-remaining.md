@@ -30,7 +30,7 @@ casm は、Claude Code・Codex・Antigravity（`agy`）・OpenCode・Grok Build 
 
 - **torifune 導入と 2 台端末確認**: この端末には `~/.local/state/torifune/device/` が未導入（`pnpm run setup` 待ち）。WSL と Mac の 2 台で端末登録を済ませた上で、実機 daemon / CLI による mailbox・`@participant`・`peers`・`serve` 疎通と、`torifune` 側の `VERIFIED_HARNESS_VERSIONS`（Claude `2.1.332` / Codex `0.166.0`）追記を行う。
 - **OpenCode の実機確認は扱わない**: 利用者は 2026-12-04 に OpenCode Go を解約した。OpenCode の macOS `sandbox-exec` の境界、データ領域外への書き込みが無いことの確認、OpenCode HTTP の live 送信は確かめないまま残し、macOS の書き込みも登録しない。Grok の live 送信と書き込み境界は下の「実機確認の結果」に記録した。
-- **Antigravity（`agy`）の残り確認**: Linux `1.5.21` は最小 `bwrap` で確認済み。macOS の `--read-only` の deny は 2026-12-06 に確かめた（下の「実機確認の結果」）。macOS の `sandbox-exec` 隔離と `live` / `mailbox` 対応が残る。`AGY_CONVERSATION_ID` 利用者は `ANTIGRAVITY_CONVERSATION_ID` へ移行が必要。
+- **Antigravity（`agy`）の残り確認**: Linux `1.5.21` は最小 `bwrap` で確認済み。macOS の `--read-only` の deny は 2026-12-06 に確かめた（下の「実機確認の結果」）。macOS の `sandbox-exec` 隔離は 2026-12-17 に [agy 1.5.32 で確認した](../agy-darwin.md)。`live` / `mailbox` 対応が残る。`AGY_CONVERSATION_ID` 利用者は `ANTIGRAVITY_CONVERSATION_ID` へ移行が必要。
 - **作業中の記憶の段 2 の判断（項目 8）**: codex Web 検索検出、実行中 worker への `queue`、親への taint 伝播方針。
 
 ## 実機確認の結果（2026-12-04、利用者の WSL）
@@ -108,7 +108,7 @@ Mac は macOS 26.6.2、Node.js v24.22.1、agy 1.5.24 である。電源につな
 - 作業中の記憶の段 2（2026-11-29）: `spawn --board rw|write|none`、worker の発言の `@agent-board` 行の relay、段階の判定（claude は stream-json の tool_use、codex は常に段階 2）、`rw` の worker へのプロンプトの前の注入、`status`・`ls` の `board` 欄。claude worker の出力は `--output-format stream-json --verbose` になった。設計は dotfiles の `docs/plans/agent-working-memory.md`。
 - spawn / resume / status / ls / wait / send / prune / peers / serve / whoami（`claude`・`codex`・`agy`・`opencode`・`grok`、ただし `agy` の `live`/`mailbox` は無効）、timeout と孤児の判定、深さの上限、状態ディレクトリの mode と symlink の拒否、handle ごとのロックと回収、Codex / OpenCode / Grok の live 送信、torifune `/v1` mailbox（health protocol version 検証）、`@<participant>` 送信、envelope、whoami（`CASM_SELF` + agent 固有環境変数）。
 - `agy` の隔離: Linux では最小 `bwrap` と `agyEnv`（秘密・`ANTIGRAVITY_*`・非制御 `CASM_*` を除外）で動かす。`/` と OAuth token は読取専用 bind とする。非 Linux の `--read-only` はホーム未隔離で動く。
-- 書き込み登録済み環境: Linux は `codex-cli 0.172.0`・`2.1.332 (Claude Code)`・`agy 1.5.21`・`opencode v2.2.5`。macOS は `codex-cli 0.167.1`・`2.1.332 (Claude Code)`。
+- 書き込み登録済み環境: Linux は `codex-cli 0.172.0`・`2.1.332 (Claude Code)`・`agy 1.5.21`・`opencode v2.2.5`。macOS は `codex-cli 0.167.1`・`2.1.332 (Claude Code)`・`agy 1.5.32`。
 - handle は `[<deviceId>/]<agent>:<nativeId>` と `<deviceId>/tf:<torifuneSessionId>` の解析・ローカルおよび `casm serve` 経由のリモート実行・配送を実装済み。
 
 ## 承認済みの設計（転記）

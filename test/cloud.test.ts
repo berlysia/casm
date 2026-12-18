@@ -269,22 +269,44 @@ test("claude-cloud creation failures: no id, untrusted cwd, non-GitHub origin", 
   }
 });
 
-test("claude-cloud timeout leaves the session running and --collect picks up the late file", async () => {
-  const box = cloudBox({ FAKE_CLOUD_SESSION: "session_01LATE" });
+test("claude-cloud timeout during creation has no session ID", async () => {
+  const box = cloudBox({ FAKE_CLOUD_MODE: "slow", CASM_WORKER_TIMEOUT_MS: "500" });
   try {
-    const timed = await cli(box.env, [
+    const timed = await cli(box.env, ["spawn", "claude-cloud", "--cwd", box.repo, "--", "slow work"]);
+    assert.equal(timed.code, 1);
+    const first = out(timed.stdout);
+    assert.equal(first.nativeId, null);
+    assert.match(first.reason!, /^timeout during creation; a cloud session may exist/);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("claude-cloud timeout leaves the session running and --collect picks up the late file", async () => {
+  const box = cloudBox({
+    FAKE_CLOUD_SESSION: "session_01LATE",
+    FAKE_CLOUD_MODE: "slow",
+    CASM_CLOUD_CREATE_MS: "15000",
+  });
+  try {
+    // Expire the worker's wait only once the real supervisor has saved the fake
+    // session ID. Concurrent tests can delay the CLI beyond the old 2 s deadline.
+    const clock = new URL("./cloud-timeout.ts", import.meta.url);
+    const NODE_OPTIONS = [box.env.NODE_OPTIONS, "--import=" + clock.href].filter(Boolean).join(" ");
+    const timed = await cli({ ...box.env, NODE_OPTIONS }, [
       "spawn",
       "claude-cloud",
       "--cwd",
       box.repo,
       "--timeout",
-      "2",
+      "20",
       "--",
       "slow work",
     ]);
     assert.equal(timed.code, 1);
     const first = out(timed.stdout);
     assert.match(first.reason!, /^timeout; the cloud session may still be running/);
+    assert.equal(first.nativeId, "session_01LATE");
     const casmId = listRecords(box.dir)[0]!.casmId;
     // Nothing is pending to collect for other agents or a read turn; here turn 1 is pending.
     box.push("claude/late", box.turnFile(casmId, 1, { turn: 1, status: "done", result: "late" }));

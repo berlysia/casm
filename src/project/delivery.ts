@@ -500,8 +500,25 @@ function updateWorktree(
     throw failure(4, "デフォルトブランチを取り込む worktree がありません");
   const path = record.worktree.path;
   const merging = repoGit(path, ["rev-parse", "--verify", "MERGE_HEAD"], env).stdout?.trim();
+  // A read-only worker can still deliver an existing commit, but cannot resolve
+  // a conflict. Check the same pair without touching the index or worktree.
+  const readOnly = !record.cloud && !record.write;
   if (!merging) {
     checkTree(plan, env);
+    if (readOnly) {
+      const check = repoGit(
+        path,
+        ["-c", "merge.renormalize=false", "merge-tree", "--write-tree", plan.head, base],
+        env,
+      );
+      if (check.status !== 0)
+        throw failure(
+          4,
+          check.status === 1
+            ? "担当が読み取り専用のため、デフォルトブランチとの衝突を展開できません"
+            : "読み取り専用の作業ブランチでマージ可能性を確認できません",
+        );
+    }
     progress("updating", {
       base,
       plan,
@@ -516,6 +533,7 @@ function updateWorktree(
   } else if (!history.some((e) => e.stage === "updating" && e.base === merging))
     throw failure(4, "別のマージが進行中です");
   if (git(path, ["ls-files", "-u"], env)) {
+    if (readOnly) throw failure(4, "担当が読み取り専用のため、進行中の衝突を解消できません");
     if (record.cloud) {
       record.worktree.cloudConflict = conflictFingerprint(path, env);
       saveRecord(dir, record);

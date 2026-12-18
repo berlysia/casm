@@ -110,4 +110,4 @@ Codexの対話セッションへのlive送信は、macOS（`codex-cli 0.167.1`�
 
 - torifuneのローカル導入およびMac / WSL 2台間での端末登録を済ませた上でのmailbox・`@participant`・`peers`・`serve` 疎通確認、およびserve経由の2端末間のopen。
 - OpenCodeのmacOS `sandbox-exec` 実機確認・データ領域外への書き込み不在確認、およびOpenCode HTTP / Grok ACP live送信・Grok書き込み境界の実機確認。
-- Antigravity（`agy`）のmacOS実機確認（`sandbox-exec` 境界と `--read-only` deny）と `live` / `mailbox` 送信対応。
+- Antigravity（`agy`）の `live` / `mailbox` 送信対応。macOS の書き込み境界は[実機で確認済み](agy-darwin.md)です。

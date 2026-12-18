@@ -330,9 +330,15 @@ export async function start(
     );
   const cloud = options.agent === CLOUD_AGENT;
   if (cloud) refuseCloudOptions(options);
-  const mode: WorkerMode = cloud
+  const requestedMode: WorkerMode = cloud
     ? "cloud"
     : (options.mode ?? (options.write ? "in-place" : "read-only"));
+  const agyReadOnlyFallback =
+    process.platform === "darwin" &&
+    options.agent === "agy" &&
+    requestedMode !== "read-only" &&
+    requestedMode !== "worktree";
+  const mode = agyReadOnlyFallback ? "read-only" : requestedMode;
   const requested = resolve(options.cwd ?? process.cwd());
   if (mode === "in-place") verifyWrite(adapter, requested, env);
   if (mode === "worktree") verifyWriteConfined(adapter);
@@ -369,6 +375,7 @@ export async function start(
     outputFile: join(dir, `${casmId}.stdout`),
     errorFile: join(dir, `${casmId}.stderr`),
     write: mode !== "read-only" && mode !== "cloud",
+    ...(agyReadOnlyFallback && { agyReadOnlyFallback: true }),
     model: options.model ?? null,
     effort,
     timeout: options.timeout ?? 1800,
@@ -485,6 +492,16 @@ export async function resume(
         `The worker's worktree was pruned (branch ${record.worktree.branch} remains): ${handle}`,
       );
     const childDepth = depth(env);
+    if (
+      record.write &&
+      record.agent === "agy" &&
+      process.platform === "darwin" &&
+      (record.mode !== "worktree" || record.worktree?.path !== record.cwd)
+    ) {
+      record.mode = "read-only";
+      record.write = false;
+      record.agyReadOnlyFallback = true;
+    }
     if (record.write) verifyWrite(getAdapter(record.agent), record.cwd, env);
     const board: BoardState = record.board ?? noBoard();
     board.access = effectiveAccess(board.access, env, dir);
