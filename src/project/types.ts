@@ -388,6 +388,8 @@ export type ResolutionShots = {
 };
 
 export type Decision =
+  | (DecisionBase & { kind: "discard"; stage: "proposal"; proposal: number;
+      head: string; branch: string; remote: boolean })
   | (DecisionBase & { kind: "ask"; card: Card })
   | (DecisionBase & {
       kind: "delivery";
@@ -416,6 +418,7 @@ export type DecisionsResponse = {
   // and the approvals still being prepared, counted in preparing.
   counts: {
     ask: number;
+    discard?: number;
     delivery: number;
     stop: number;
     total: number;

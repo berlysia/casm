@@ -7,6 +7,7 @@ import type { DeliveryPlan } from "../types.ts";
 import type { PolicyInput } from "../store.ts";
 
 export type Bound =
+  | { kind: "discard"; project: string; projectId: string; thread: string; proposal: number; head: string; remote: string }
   | {
       kind: "policy";
       project: string;

@@ -607,6 +607,7 @@ export function CloseSection({ data }: { data: ThreadResponse }) {
             <Trash2 className="size-3.5" aria-hidden="true" />
             <span>破棄（discarded）</span>
           </Button>
+          {data.view.branch && <p className="text-sm">作業ブランチと作業場所は残ります。</p>}
         </div>
         <details className="rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] p-2.5">
           <summary className="cursor-pointer text-xs font-semibold text-[var(--fg-secondary)]">

@@ -1,3 +1,5 @@
+import { decideDiscard, discardSnapshot } from "../discard.ts";
+import { pendingDiscard } from "../discard-state.ts";
 import { holdReason, recordHold } from "../hold.ts";
 import { recordTaintClear, taintClearReason, taintToClear } from "../taint-clear.ts";
 import { webUpgrade } from "./upgrade.ts";
@@ -1290,6 +1292,34 @@ export async function createWebHandler(
           // Older challenges bound no words.
           bound.text ?? null,
         );
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/threads\/([^/]+)\/discard((?:-challenge|-reject)?)$/,
+      run: ([name, id, action], { login, body }) => {
+        const p = project(name!);
+        const thread = id!;
+        checkThread(thread, false);
+        const { projectId } = readConfig(dir, p);
+        const item = pendingDiscard(readEvents(dir, p), thread);
+        if (!item || item.kind !== "discard.proposed") throw failure(4, "閉じる案がありません");
+        if (action) {
+          if (body.proposal !== item.seq) throw failure(4, "閉じる案が変わりました");
+          if (action === "-reject")
+            return { seq: decideDiscard(dir, p, thread, item.seq, false,
+              { assurance: "tailnet", by: login }, options.env).seq };
+          return issue({ kind: "discard", project: p, projectId, thread, proposal: item.seq,
+            head: String(item.head), remote: discardSnapshot(dir, p, item, options.env) });
+        }
+        const { bound, challenge, proof } = approve(body, "discard", (candidate) => {
+          if (candidate.project !== p || candidate.projectId !== projectId ||
+              candidate.thread !== thread || candidate.proposal !== item.seq || candidate.head !== item.head)
+            throw new WebAuthnError("閉じる案が変わりました");
+        });
+        consume(challenge);
+        return { seq: decideDiscard(dir, p, thread, item.seq, true,
+          { ...proof, assurance: "passkey", by: login }, options.env, bound.remote).seq };
       },
     },
     {

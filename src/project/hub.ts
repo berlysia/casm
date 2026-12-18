@@ -1,3 +1,5 @@
+import { resumeDiscards } from "./discard.ts";
+import { pendingDiscard } from "./discard-state.ts";
 import { dependencyIndex } from "./derive.ts";
 import { cleanCaptures } from "./capture-retention.ts";
 import { cleanStaging } from "./files.ts";
@@ -198,7 +200,7 @@ function automaticClose(
 // prepares only once the review passed. A report flagged by the review is released by a retry
 // that passed for the failure it rests on. Never delay an approved or ongoing delivery.
 export function deliveryCandidate(view: ThreadView, events: Event[], config: ProjectConfig) {
-  if (view.unchanged) return false;
+  if (view.unchanged || pendingDiscard(events, view.thread)) return false;
   if (
     view.state !== "review_ready" ||
     view.delivery?.stage !== "review" ||
@@ -275,6 +277,7 @@ function reportAndClose(
       let closed: NewEvent | undefined = events.find(
         (e) => e.kind === "thread.closed" && e.thread === view.thread,
       );
+      if (pendingDiscard(events, view.thread)) return [];
       if (!closed) {
         const record = view.casmId ? lookup(view.casmId) : null;
         if (view.state === "review_ready" && out.length && !observed) {
@@ -784,6 +787,7 @@ async function prepare(
     collectClaims(dir, project);
     retractStale(dir, project, recordLookup(dir));
     limitSends(dir, project, config);
+    resumeDiscards(dir, project, env);
     const delivery = views(dir, project);
     const candidates = delivery.list.filter((view) =>
       deliveryCandidate(view, delivery.events, config),
@@ -797,7 +801,7 @@ async function prepare(
       config,
       review.list.filter(
         (view) =>
-          !view.unchanged &&
+          !pendingDiscard(review.events, view.thread) && !view.unchanged &&
           (verifyCandidate(view, review.events) || retryAsked(view, review.events)),
       ),
     );

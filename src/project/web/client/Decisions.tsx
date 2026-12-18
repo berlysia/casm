@@ -38,7 +38,7 @@ import { fetchPlan, planProblem, PlanProblemNote, type PlanProblem } from "./Pla
 import { Shell } from "./Shell.tsx";
 import { Badge, Button } from "./ui/index.tsx";
 
-const labels = { ask: "質問", delivery: "納品の承認", stop: "要確認の停止" } as const;
+const labels = { discard: "閉じる案", ask: "質問", delivery: "納品の承認", stop: "要確認の停止" } as const;
 
 export function DecisionsScreen({
   project,
@@ -118,7 +118,7 @@ function DecisionList({
       items.findIndex((item) =>
         work
           ? item.kind === "stop" && item.humanWork && item.thread === work
-          : item.kind === "delivery" && item.thread === target,
+          : (item.kind === "delivery" || item.kind === "discard") && item.thread === target,
       ),
     );
     return { id: items[index]?.id, index };
@@ -191,7 +191,7 @@ function DecisionList({
                   <span className="decision-meta">
                     <Badge
                       tone={
-                        item.kind === "stop"
+                        item.kind === "stop" || item.kind === "discard"
                           ? "amber"
                           : item.kind === "delivery"
                             ? "teal"
@@ -375,6 +375,33 @@ function DecisionDetail({
             {pending ? "送信中…" : "結果を担当に送る"}
           </Button>
         </>
+      )}
+      {item.kind === "discard" && thread && (
+        <div className="grid min-w-0 gap-3">
+          <p>納品せずに閉じ、作業場所とローカルの作業ブランチを削除します。{item.remote && "リモート（origin）に同名のブランチがあれば、そちらも削除します。"}棚のファイルは残ります。</p>
+          <div className="grid gap-1 break-all">
+            <strong>{item.branch}</strong>
+            <code className="text-xs">{item.head}</code>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="dangerSoft" disabled={disabled} onClick={() =>
+              void run("discard", async (signal) => {
+                const url = threadBase(project, thread) + "/discard";
+                const credential = await sign(url + "-challenge", { proposal: item.proposal }, signal);
+                signal.throwIfAborted();
+                await api(url, { credential }, signal);
+              })}>
+              ブランチを捨てて閉じる
+            </Button>
+            <Button variant="secondary" disabled={disabled} onClick={() =>
+              void run("reject", async (signal) => {
+                await api(threadBase(project, thread) + "/discard-reject", { proposal: item.proposal }, signal);
+              })}>
+              却下
+            </Button>
+          </div>
+          <p className="text-sm">承認には passkey が必要です。却下しても納品前確認は残ります。</p>
+        </div>
       )}
       {item.kind === "ask" && (
         <DecisionAnswer
