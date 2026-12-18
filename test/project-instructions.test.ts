@@ -308,3 +308,13 @@ test("project threads are told to limit the load they put on the host", () => {
   const coord = projectAppendix({ name: "demo", thread: "coord", role: "coordinator" });
   assert.doesNotMatch(coord, /CPU コア数/);
 });
+
+test("CI access denial stops the worker and both roles explain settings in card options", () => {
+  const thread = projectAppendix({ name: "demo", thread: "t-00000001", role: "thread" });
+  const coord = projectAppendix({ name: "demo", thread: "coord", role: "coordinator" });
+  assert.match(thread, /認証用ソケット.*拒否のエラー文.*すぐに state blocked.*鍵の解除を待たず、裏で待つ処理も残さない/);
+  assert.match(coord, /担当に GitHub を読ませない。抜粋がないとき.*人に ask/);
+  for (const role of [thread, coord]) {
+    assert.match(role, /選べばそのまま進める案だけ.*誰がどの設定をどう変えるか.*consequence/);
+  }
+});
