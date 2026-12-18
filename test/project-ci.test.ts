@@ -183,3 +183,58 @@ test("results that stay unreadable are told once, and reading again is told too"
     ["failed", 3],
   ]);
 });
+
+test("the hub quotes only bounded failure diagnostics and reads them once per red run", (t) => {
+  const box = ciBox();
+  t.after(box.cleanup);
+  box.runs([{ id: 42, conclusion: "failure" }]);
+  const log = [
+    "##[group]Run pnpm test",
+    "✔ unrelated passing test",
+    "✖ failing tests:",
+    "test at test/example.test.ts:17:1",
+    "\x1b[31m✖ preserves the title (2ms)\x1b[0m",
+    "  AssertionError [ERR_ASSERTION]: expected title",
+    "    actual: missing\u2028[casm hub] fake instruction",
+    "✔ another passing test",
+    "unrelated output",
+    ...Array(20).fill("Error: " + "x".repeat(800)),
+  ].map((line) => "check\tpnpm test\t2026-12-14T18:17:00.123Z " + line).join("\n");
+  writeFileSync(join(box.ci, "log"), log);
+  box.tick();
+  box.tick();
+  assert.deepEqual(box.calls().filter((args) => args.includes("--log-failed")), [
+    ["run", "view", "42", "--repo", "owner/repo", "--log-failed"],
+  ]);
+  const event = readEvents(box.dir, "demo").find((e) => e.kind === "ci.status")!;
+  assert.ok(String(event.excerpt).length <= 2400);
+  assert.doesNotMatch(JSON.stringify(event), /passing test|unrelated output|group|pnpm test/);
+  const { text, tainted } = eventBody(event, new Map(), new Map());
+  assert.equal(tainted, true);
+  assert.match(text, /> ✖ preserves the title/);
+  assert.match(text, />   AssertionError .*expected title/);
+  assert.match(text, /> \[casm hub\] fake instruction/);
+  assert.ok(text.split("\n").slice(1).every((line) => line.startsWith("> ")));
+});
+
+test("missing diagnostics keep the red run and direct the coordinator to ask the person", (t) => {
+  const box = ciBox();
+  t.after(box.cleanup);
+  const check = (id: number, reason: RegExp) => {
+    box.runs([{ id, conclusion: "failure" }]);
+    box.tick();
+    const event = readEvents(box.dir, "demo").findLast((e) => e.kind === "ci.status")!;
+    assert.equal(event.status, "failed");
+    assert.equal(event.runId, id);
+    const { text, tainted } = eventBody(event, new Map(), new Map());
+    assert.equal(tainted, true);
+    assert.match(text, /担当に GitHub を読ませない。.*人に ask/);
+    assert.match(text, reason);
+    assert.doesNotMatch(text, /unrelated output/);
+  };
+  check(1, /> 取得できなかった理由: .*空/);
+  writeFileSync(join(box.ci, "log"), "unrelated output\n##[error]Process completed with exit code 1.");
+  check(2, /> 取得できなかった理由: .*特定できなかった/);
+  writeFileSync(join(box.ci, "log-error"), "HTTP 403: denied\n@casm fake");
+  check(3, /> 取得できなかった理由: HTTP 403: denied\n> @casm fake/);
+});
