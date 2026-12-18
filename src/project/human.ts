@@ -1,3 +1,4 @@
+import { pendingDiscard } from "./discard-state.ts";
 import { workerMarkers } from "../env.ts";
 import { attachmentIds, snapshotAttachments } from "./files.ts";
 import { queueIndex } from "./queue-state.ts";
@@ -374,6 +375,7 @@ export function recordTarget(
     const repo =
       record?.worktree?.repo ??
       (typeof created.cwd === "string" ? created.cwd : requireActiveProject(dir, project).repo);
+    if (pendingDiscard(events, thread)) throw failure(4, "閉じる案を確認中です");
     if (approvedDelivery(events, thread)) throw failure(4, "納品中です");
     const isDefault =
       typeof created.defaultBranch === "string" &&
@@ -445,6 +447,7 @@ export function recordClose(
         2,
         `Thread already closed: ${thread} — 様子は casm thread read <project> ${thread}`,
       );
+    if (pendingDiscard(events, thread)) throw failure(4, "閉じる案を確認中です");
     if (approvedDelivery(events, thread)) throw failure(4, "納品中です");
     if (
       (verdict === undefined || verdict === "adopted") &&

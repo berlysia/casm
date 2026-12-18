@@ -139,7 +139,7 @@ async function fixture(page: Page) {
   };
   let cursor = 0;
   function setItems(items: Decision[]) {
-    const counts = { total: items.length, ask: 0, stop: 0, delivery: 0 };
+    const counts = { total: items.length, ask: 0, stop: 0, delivery: 0, discard: 0 };
     for (const item of items) counts[item.kind]++;
     cursor++;
     responses[base + "/decisions"] = { items, counts, cursor } satisfies DecisionsResponse;

@@ -776,6 +776,14 @@ export function eventBody(
     const retryTainted = all.some((e) => e.seq === event.retry && e.tainted === true);
     return { text: lines.join("\n"), tainted: about?.tainted === true || retryTainted };
   }
+  if (event.kind === "discard.rejected" || event.kind === "discard.stopped")
+    return {
+      text: head + " [casm hub] " + event.thread +
+        (event.kind === "discard.rejected"
+          ? " の閉じる案は却下されました。納品前確認は残っています。"
+          : " を閉じる処理を停止しました。作業場所とブランチの状態を確認してください。"),
+      tainted: false,
+    };
   if (event.kind === "protocol.rejected" && event.action === "thread.close")
     return {
       text:

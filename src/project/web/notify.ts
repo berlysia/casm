@@ -87,6 +87,7 @@ const ACTIONS: Record<string, string> = {
   human_work: "あなたの作業待ち",
   no_question: "止まった担当に返事をしてください",
   failed: "失敗した案件を確かめてください",
+  discard: "閉じる案を確認してください",
   delivery: "納品を承認してください",
   stop: "止まった案件を確かめてください",
 };
@@ -245,6 +246,8 @@ export function noticeBody(notice: Notice): string {
 }
 export function noticeClick(config: WebConfig, notice: Notice): string {
   const p = encodeURIComponent(notice.project);
+  if (notice.kind === "discard")
+    return `${publicOrigin(config)}/#/p/${p}/decisions?thread=${encodeURIComponent(notice.thread)}`;
   if (notice.kind === "human_work")
     return `${publicOrigin(config)}/#/p/${p}/decisions?work=${encodeURIComponent(notice.thread)}`;
   return notice.thread === COORD

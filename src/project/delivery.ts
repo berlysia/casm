@@ -1,3 +1,4 @@
+import { pendingDiscard } from "./discard-state.ts";
 import { workBranches } from "./branch.ts";
 import type { SshGate } from "./ssh-watch.ts";
 // Only the hub may advance a signed snapshot through a verified base sync.
@@ -89,6 +90,8 @@ export function deliveryPlan(
   env = process.env,
 ): DeliveryPlan {
   env = { ...env, GIT_NO_REPLACE_OBJECTS: "1" };
+  const events = readEvents(dir, project);
+  if (pendingDiscard(events, thread)) throw failure(4, "閉じる案を確認中です");
   const view = threadView(dir, project, thread);
   if (view.unchanged) throw failure(2, "変更なしで完了したため納品案はありません");
   const record = view.casmId ? readRecordIfPresent(dir, view.casmId) : null;
@@ -131,7 +134,6 @@ export function deliveryPlan(
   git(repo, ["check-ref-format", ref], env);
   const actual = tree ? git(repo, ["rev-parse", "--verify", ref], env) : remoteHead(repo, ref, env);
   if (actual !== head) throw failure(4, "作業ブランチの head が変わりました");
-  const events = readEvents(dir, project);
   const created = events.findLast(
     (e) => e.seq === view.createdSeq || (e.kind === "thread.base" && e.thread === thread),
   );
@@ -326,6 +328,7 @@ export function approveDelivery(
   env = process.env,
 ): Event {
   return appendEvents(dir, project, (events) => {
+    if (pendingDiscard(events, thread)) throw failure(4, "閉じる案を確認中です");
     let plan: DeliveryPlan;
     let recheck = false;
     try {
@@ -397,7 +400,7 @@ function transportInterrupted(error: unknown): boolean {
     )
   );
 }
-function pushWithLease(
+export function pushWithLease(
   repo: string,
   ref: string,
   expected: string | null,

@@ -516,6 +516,21 @@ test("worktree check changes stay in the detail log while the header shows the r
   assert.match(eventSummary(events[1]!), /変更はありません/);
 });
 
+test("only a completed discard reports deletion, not approval or a manual close", () => {
+  const line = (kind: string, fields: Partial<Event> = {}) => {
+    const data = { view: view(), events: [event(5, kind, { thread: "worker", ...fields })] };
+    const item = threadTimeline(data).items[0];
+    assert.ok(item?.kind === "divider");
+    return item.text;
+  };
+  assert.match(line("discard.proposed", { reason: "比較済み" }), /閉じる案.*比較済み/);
+  assert.match(line("discard.approved"), /承認.*削除前/);
+  assert.match(line("discard.rejected"), /却下.*納品前確認は残ります/);
+  assert.match(line("discard.stopped", { reason: "作業場所を確認してください" }), /作業場所/);
+  assert.doesNotMatch(line("thread.closed", { verdict: "discarded" }), /削除/);
+  assert.match(line("thread.closed", { verdict: "discarded", cleaned: true }), /削除.*棚/);
+});
+
 test("no conversation shows a ledger event by its internal name", () => {
   const coord = view({ thread: "coord", role: "coordinator" });
   // The ledger records these for one side only: a worker's lifecycle, and the coordinator's

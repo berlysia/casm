@@ -1,3 +1,4 @@
+import { pendingDiscard } from "./discard-state.ts";
 // casm project: thread and card state, derived from the ledger and each thread's casm record.
 // Nothing here writes; the hub and the CLI act on what this returns.
 import {
@@ -102,6 +103,10 @@ export const KNOWN = new Set([
   "delivery.prepare",
   "thread.failed",
   "thread.handoff",
+  "discard.proposed",
+  "discard.approved",
+  "discard.rejected",
+  "discard.stopped",
   "thread.closed",
   "thread.unchanged",
   "delivery.approved",
@@ -433,6 +438,7 @@ export function waitsForDelivery(view: ThreadView, dep: ThreadView): boolean {
 
 // Events delivered to a thread on waking: messages, card answers and (for coord) reports.
 function deliverable(event: Event, thread: string, cards: Map<string, Card>): boolean {
+  if (event.kind === "discard.rejected" || event.kind === "discard.stopped") return thread === COORD;
   if ((event.kind === "thread.closed" || event.kind === "thread.handoff") && event.from === COORD)
     return thread === COORD;
   if (
@@ -1204,10 +1210,26 @@ export function decisionsOf(
   for (const view of views) {
     const { thread, title, delivery } = view;
     const open = view.cards.filter(isOpen);
-    const display = threadDisplay(view);
     if (view.state !== "done" && view.state !== "failed")
       for (const card of open)
         items.push({ id: card.card, kind: "ask", thread, title, reason: card.question, card });
+    const discard = pendingDiscard(events, thread);
+    if (discard) {
+      if (discard.kind === "discard.proposed")
+        items.push({ kind: "discard", stage: "proposal", id: "discard:" + discard.seq,
+          thread, title, reason: String(discard.reason), proposal: discard.seq,
+          head: String(discard.head), branch: String(discard.branch), remote: !!discard.remoteId });
+      continue;
+    }
+    const stopped = events.findLast((e) => e.thread === thread &&
+      (e.kind.startsWith("discard.") || e.kind === "thread.closed" || e.kind === "turn.finished" ||
+        e.kind === "delivery.hold"));
+    if (stopped?.kind === "discard.stopped") {
+      items.push({ kind: "stop", stage: "discard", id: "stop:" + thread, thread, title,
+        reason: String(stopped.reason) });
+      continue;
+    }
+    const display = threadDisplay(view);
     if (view.humanWork) {
       items.push({
         kind: "stop",
@@ -1325,13 +1347,14 @@ export function decisionsOf(
       reason: "SSH 鍵の解除を待っています: " + ssh!.command,
     });
   }
-  const counts = { ask: 0, delivery: 0, stop: 0, total: 0, rechecking: 0 };
+  const counts: DecisionsResponse["counts"] = { ask: 0, delivery: 0, stop: 0, total: 0, rechecking: 0 };
   for (const item of items) {
     if (item.kind === "delivery" && item.recheck) {
-      counts.rechecking++;
+      counts.rechecking = (counts.rechecking ?? 0) + 1;
       continue;
     }
-    counts[item.kind]++;
+    if (item.kind === "discard") counts.discard = (counts.discard ?? 0) + 1;
+    else counts[item.kind]++;
     counts.total++;
   }
   return { items, counts, cursor: events.at(-1)?.seq ?? 0 };

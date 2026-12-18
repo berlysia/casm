@@ -1,3 +1,5 @@
+import { proposeDiscard } from "./discard.ts";
+import { pendingDiscard } from "./discard-state.ts";
 // casm project: the supervisor turns a worker's "@casm" lines into ledger events. Lines are read
 // while the turn runs (stage 2) and again from the final result; a line already taken live is
 // skipped at the end. The final read happens before the record is saved as finished, so the
@@ -349,6 +351,7 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
     }
     case "thread.close":
       if (self !== COORD || context.record.project!.role !== "coordinator") return "調整役専用です";
+      if (pendingDiscard(events, String(fields.thread))) return "閉じる案を確認中です";
       if (typeof fields.handedTo === "string") {
         const thread = String(fields.thread);
         const problem = checkHandoff(
@@ -720,7 +723,7 @@ function eventsFor(
         continue;
       }
     }
-    if (proto.kind === "thread.hold" || proto.kind === "hold.request") {
+    if (proto.kind === "thread.proposeClose" || proto.kind === "thread.hold" || proto.kind === "hold.request") {
       const binding = context.record.project!;
       try {
         const self = proto.kind === "hold.request";
@@ -731,12 +734,15 @@ function eventsFor(
           throw new Error("調整役専用です");
         requireHoldSupport(context.dir);
         const target = self ? binding.thread : String(proto.thread);
-        const changes = holdEvents(events, target, proto.reason, {
+        const actor = {
           from: binding.thread,
           origin: "agent",
           casmId: context.record.casmId,
           turn: context.turn,
-        });
+        } as const;
+        const changes = proto.kind === "thread.proposeClose"
+          ? proposeDiscard(context.dir, binding.name, events, target, proto.reason, actor)
+          : holdEvents(events, target, proto.reason, actor);
         for (const change of changes) {
           events = events.concat({
             ...change,

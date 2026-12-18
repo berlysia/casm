@@ -188,6 +188,10 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       to: { type: "thread" },
     },
   },
+  "thread.proposeClose": {
+    roles: ["coordinator"],
+    fields: { thread: { type: "thread" }, reason: { type: "text", min: 1, max: 500 } },
+  },
   "thread.close": {
     roles: ["coordinator"],
     fields: {
@@ -337,6 +341,7 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
     notice === true && files !== undefined
       ? "参考連絡に files は付けられません。通常の依頼で送ってください"
       : null,
+  "thread.proposeClose": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),
   "thread.close": (value) =>
     value.unchanged !== undefined && (value.unchanged !== true || value.handedTo)
       ? "unchanged は true のみで、handedTo と併用できません"

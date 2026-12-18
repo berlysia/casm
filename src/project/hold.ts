@@ -1,3 +1,4 @@
+import { pendingDiscard } from "./discard-state.ts";
 import { failure } from "../state.ts";
 import { approvedDelivery } from "./delivery-state.ts";
 import type { Proof } from "./human.ts";
@@ -138,6 +139,7 @@ export function recordHold(
       requireHoldSupport(dir);
       return holdEvents(events, thread, reason, { origin: "human", proof });
     }
+    if (pendingDiscard(events, thread)) throw failure(4, "閉じる案を確認中です");
     checkOpen(events, thread);
     const last = events.findLast((e) => e.thread === thread && e.kind === "delivery.hold");
     if (last?.hold !== true || (signed && last.seq !== signed.seq))
