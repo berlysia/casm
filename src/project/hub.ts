@@ -1,4 +1,4 @@
-import { waitingHostChecks } from "./host-check.ts";
+import { hostCheckRunning, waitingHostChecks } from "./host-check.ts";
 import { usageSummary } from "./usage.ts";
 import { resumeDiscards } from "./discard.ts";
 import { pendingDiscard } from "./discard-state.ts";
@@ -436,7 +436,7 @@ type Job = {
   run: (slot: Slot, load: string) => Promise<"started" | "woke" | null>;
 };
 
-function queueWakes(
+export function queueWakes(
   dir: string,
   env: NodeJS.ProcessEnv,
   project: string,
@@ -491,7 +491,6 @@ async function wake(
   slot: Slot,
   load: string,
 ): Promise<"woke" | null> {
-  const resources = view.thread === COORD ? load + "\n" + (await usageSummary(config, env)) : "";
   const { events, list } = views(dir, project);
   const current = list.find((v) => v.thread === view.thread);
   if (
@@ -500,6 +499,7 @@ async function wake(
       "ready"
   )
     return null;
+  const resources = view.thread === COORD ? load + "\n" + (await usageSummary(config, env)) : "";
   const known = visible(events);
   const cards = cardsOf(known);
   // Answers that confirm the recommendation ride along; they never wake a thread by themselves.
@@ -923,7 +923,7 @@ async function dispatch(
         requireActiveProject(dir, project);
         const load =
           priority === "coordinator"
-            ? `[casm hub] 全プロジェクト（${new Date().toISOString()}） 作業枠 ${active.slots.work.limit}（使用中 ${active.slots.work.active}）、稼働中の担当 ${active.workers.length} 人（うち人の再開枠 ${active.slots.human.active}）、ホスト検査の順番待ち ${waitingHostChecks(dir)} 件`
+            ? `[casm hub] 全プロジェクト（${new Date().toISOString()}） 作業枠 ${active.slots.work.limit}（使用中 ${active.slots.work.active}）、稼働中の担当 ${active.workers.length} 人（うち人の再開枠 ${active.slots.human.active}）、ホスト検査の順番待ち ${waitingHostChecks(dir)} 件、実行中 ${Number(hostCheckRunning(dir))} 件`
             : "";
         const result = await job.run(slot, load);
         if (result) {
