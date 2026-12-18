@@ -523,3 +523,43 @@ test("hold during automatic checks and release, both with a signed challenge", a
     { hold: false, credential },
   ]);
 });
+
+test("read paths use a passkey for registration, listing and removal", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fixture(page);
+  const entry = {
+    alias: "reports",
+    path: "/Users/me/work/reports",
+    expiresAt: Date.parse("2099-01-01T10:00"),
+  };
+  const challenges: unknown[] = [];
+  await page.route("**" + base + "/read-paths-challenge", async (route) => {
+    challenges.push(route.request().postDataJSON());
+    await route.fulfill({ json: options });
+  });
+  await page.route("**" + base + "/read-paths", async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ credential });
+    await route.fulfill({ json: { paths: challenges.length === 3 ? [] : [entry], revision: 1 } });
+  });
+  await page.goto(home + "/decisions/policy");
+  const form = page.locator(".read-paths");
+  await form.getByLabel("名前").fill(entry.alias);
+  await form.getByLabel("ディレクトリの絶対パス").fill(entry.path);
+  await form.getByLabel("期限（この端末の時刻）").fill("2099-01-01T10:00");
+  await form.getByRole("button", { name: "passkey で登録" }).click();
+  await expect(form.getByText(entry.path)).toBeVisible();
+  await page.reload();
+  await expect(form.getByText(entry.path)).toHaveCount(0);
+  await form.getByRole("button", { name: "passkey で一覧を表示" }).click();
+  await expect(form.getByText(entry.path)).toBeVisible();
+  await expectPageFits(page);
+  await form.scrollIntoViewIfNeeded();
+  await capture(page, "read-paths-390");
+  await form.getByRole("button", { name: "passkey で reports を解除" }).click();
+  await expect(form.getByText("登録済みの許可枠はありません。")).toBeVisible();
+  expect(challenges).toEqual([
+    { action: "set", ...entry },
+    { action: "list" },
+    { action: "remove", alias: entry.alias, revision: 1 },
+  ]);
+});

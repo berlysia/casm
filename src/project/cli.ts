@@ -1,5 +1,6 @@
 // casm project: CLI commands (project init, thread, answer, say, inbox, hub, coordinator).
 import { capturePlan, retentionEnabled } from "./capture-retention.ts";
+import { manageReadPaths, readPathOperation, readPathVersion } from "./read-paths.ts";
 import { feedbackCommand } from "./feedback.ts";
 import { controlQueue, queueAction } from "./reroute.ts";
 import { createInterface } from "node:readline/promises";
@@ -154,6 +155,8 @@ function positionals(parsed: Parsed, count: number, usage: string): string[] {
   return parsed.positionals;
 }
 
+const READ_PATHS_USAGE =
+  "casm project read-paths <name> list | set <alias> <absolute-path> <ISO-8601> | remove <alias>";
 const CI_USAGE =
   "casm project ci <name> [--off | --default | [--branch <b>] [--workflow <w>] [--interval <min>]]";
 export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--coordinator-model <m>] [--coordinator-effort <e>] [--agents <a,b,...>]
@@ -164,6 +167,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   project policy <name> --turns N   (person only; wakes without the person; combines with the options below)
   project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--delivery auto|manual] [--route pr|direct]
   project captures <name> [--on | --off]
+  ${READ_PATHS_USAGE.slice("casm ".length)}   (person only)
   project verify <name> [--off | [--timeout <sec>] [--screenshot [--preview]] -- <command> [args...]]   (person only; the hub runs it on each review_ready branch)
   project instructions <name> [--off | -- <https-url|absolute-path>...]   (person only; read again on every turn)
   ${CI_USAGE.slice("casm ".length)}   (changes: person only; the hub tells the coordinator when GitHub CI turns red)
@@ -223,6 +227,7 @@ ${START}
   casm project policy <name> --turns N   （本人のみ。次の行のオプションと併用できる）
   casm project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--delivery auto|manual] [--route pr|direct] （変更は本人のみ）
   casm project captures <name> [--on | --off]   （変更は本人のみ）
+  ${READ_PATHS_USAGE}   （本人のみ。期限にタイムゾーンを含める）
   casm project verify <name> [--off | [--timeout <sec>] [--screenshot [--preview]] -- <command> [args...]]   （本人のみ）
   casm project instructions <name> [--off | -- <https の URL|絶対パス>...]   （本人のみ）
   ${CI_USAGE}   （変更は本人のみ）
@@ -633,6 +638,37 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
           ),
         );
       }
+      return 0;
+    }
+    if (sub === "read-paths") {
+      requireHuman(process.env, tty(), "project read-paths");
+      const [name, action, alias, path, expiry] = rest;
+      if (
+        !name ||
+        rest.length !== (action === "list" ? 2 : action === "set" ? 5 : action === "remove" ? 3 : 0)
+      )
+        throw failure(2, "usage: " + READ_PATHS_USAGE);
+      if (
+        expiry &&
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(expiry)
+      )
+        throw failure(2, "期限はタイムゾーン付きの ISO 8601 で指定してください");
+      const operation = readPathOperation({
+        action,
+        alias,
+        path,
+        expiresAt: Date.parse(expiry ?? ""),
+      });
+      const dir = ensureState();
+      json(
+        manageReadPaths(
+          dir,
+          name,
+          operation,
+          { assurance: "tty" },
+          readPathVersion(readConfig(dir, name)),
+        ),
+      );
       return 0;
     }
     if (sub === "captures") {

@@ -184,6 +184,7 @@ export const UNLISTED = new Set([
   "thread.handed",
   // capture-retention.ts: the person's setting for cleaning shelf images.
   "capture.retention",
+  "read-path.changed",
 ]);
 // Records of a kind or version this build cannot read.
 export function unreadable(events: Event[]): Event[] {

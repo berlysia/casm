@@ -24,6 +24,7 @@ import {
 } from "./data.ts";
 import { decisionHash, decisionQuery, useDecisionAction } from "./decision-data.ts";
 import { ReviewNotice, DeliveryNotice, DeliveryPlanButton } from "./DeliveryPlanButton.tsx";
+import { ReadPaths } from "./ReadPaths.tsx";
 import { DecisionPolicy } from "./DecisionPolicy.tsx";
 import { cardOptions, takesText } from "./model/cards.ts";
 import { describeWebPlan, deliveryText, recheckNote, resolutionScopes } from "./model/delivery.ts";
@@ -73,7 +74,10 @@ export function DecisionsScreen({
         </div>
         {archived && <p>アーカイブ済みのため、閲覧のみできます。</p>}
         {settings ? (
-          <DecisionPolicy project={project} readOnly={readOnly} />
+          <>
+            <DecisionPolicy project={project} readOnly={readOnly} />
+            <ReadPaths key={project} project={project} readOnly={readOnly} />
+          </>
         ) : (
           <Queue project={project} readOnly={readOnly} threads={inbox.data?.threads} />
         )}
