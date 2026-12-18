@@ -5,6 +5,7 @@
 import { spawnSync } from "node:child_process";
 import { stripVTControlCharacters } from "node:util";
 import { repoGit } from "./git.ts";
+import { sanitize, splitLines } from "./protocol.ts";
 import {
   appendEvents,
   COORD,
@@ -112,17 +113,31 @@ function failedJobs(repo: string, remote: string, id: number, env: NodeJS.Proces
 const LOG_LIMIT = 2400;
 function failureExcerpt(log: string): string {
   const selected: string[] = [];
+  const titles = new Map<string, number>();
+  let summary = false;
+  let step = "";
   let context = 0;
   let size = 0;
   for (const raw of log.split("\n")) {
-    const line = stripVTControlCharacters(raw)
-      .replace(/^[^\t]*\t[^\t]*\t/, "")
+    const clean = stripVTControlCharacters(raw);
+    const prefix = /^[^\t]*\t[^\t]*\t/.exec(clean)?.[0] ?? "";
+    if (step !== prefix) {
+      step = prefix;
+      titles.clear();
+      summary = false;
+      context = 0;
+    }
+    const line = clean.slice(prefix.length)
       .replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z /, "")
       .trimEnd();
     if (!line.trim()) continue;
     const text = line.trimStart();
-    // Node's spec reporter repeats the failures with their errors in a summary.
-    if (/^✖ failing tests:/.test(text) || /^##\[error\]Process completed with exit code/.test(text)) {
+    if (/^✖ failing tests:/.test(text)) {
+      summary = true;
+      context = 0;
+      continue;
+    }
+    if (/^(?:✔|✓|ok |# Subtest:|##\[error\]Process completed with exit code)/.test(text)) {
       context = 0;
       continue;
     }
@@ -130,18 +145,29 @@ function failureExcerpt(log: string): string {
       context = 12;
     } else if (/^(?:##\[error\]|(?:\w*Error|error)\b|fatal:)|\berror TS\d+:/.test(text)) {
       context = 8;
-    } else if (context > 0 && /^\s/.test(line) && !/^(?:✔|✓|ok |# Subtest:)/.test(text)) {
+    } else if (context > 0 && /^\s/.test(line)) {
       context--;
     } else {
       context = 0;
       continue;
     }
-    const part = line.slice(0, 500);
+    // Keep the spec reporter's second copy next to its location and error.
+    if (text.startsWith("✖ ")) {
+      const title = text.replace(/ \([\d.]+m?s\)$/, "");
+      const earlier = titles.get(title);
+      if (!summary) titles.set(title, selected.length);
+      else if (earlier !== undefined) {
+        size -= selected[earlier]!.length + 1;
+        selected[earlier] = "";
+        titles.delete(title);
+      }
+    }
+    const part = sanitize(splitLines(line).join("\n"), true).slice(0, 500);
     selected.push(part);
     size += part.length + 1;
     if (size >= LOG_LIMIT) break;
   }
-  return selected.join("\n").slice(0, LOG_LIMIT);
+  return selected.filter(Boolean).join("\n").slice(0, LOG_LIMIT);
 }
 
 type Failure = { jobs: string[]; excerpt?: string; logError?: string; tainted: true };
@@ -158,7 +184,8 @@ function failureDetails(repo: string, remote: string, id: number, env: NodeJS.Pr
       tainted: true,
     };
   } catch (error) {
-    return { jobs, logError: errorMessage(error as Error).slice(0, 300), tainted: true };
+    const reason = sanitize(splitLines(errorMessage(error as Error)).join("\n"), true);
+    return { jobs, logError: reason.slice(0, 300) || "ログの取得に失敗した", tainted: true };
   }
 }
 

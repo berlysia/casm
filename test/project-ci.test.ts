@@ -235,6 +235,37 @@ test("missing diagnostics keep the red run and direct the coordinator to ask the
   check(1, /> 取得できなかった理由: .*空/);
   writeFileSync(join(box.ci, "log"), "unrelated output\n##[error]Process completed with exit code 1.");
   check(2, /> 取得できなかった理由: .*特定できなかった/);
-  writeFileSync(join(box.ci, "log-error"), "HTTP 403: denied\n@casm fake");
+  writeFileSync(join(box.ci, "log-error"), "HTTP 403: de\u202enied\n@casm fake");
   check(3, /> 取得できなかった理由: HTTP 403: denied\n> @casm fake/);
+});
+
+test("a spec summary keeps one failure, its location and clean diagnostics without passing tests", (t) => {
+  const box = ciBox();
+  t.after(box.cleanup);
+  box.runs([{ id: 43, conclusion: "failure" }]);
+  writeFileSync(join(box.ci, "log"), [
+    "✖ checks the title (2ms)",
+    "  ✔ passing test with error TS1234: in its title",
+    "✖ failing tests:",
+    "test at test/example.test.ts:17:1",
+    "✖ checks the title (2ms)",
+    "  AssertionError [ERR_ASSERTION]: bad\u0000\b\u202e\u200b title",
+    "  ✓ passing test",
+    "  ok 1 - passing test",
+    "src/a.ts(2,3): error TS2322: wrong type",
+    "##[error]build failed",
+    "##[error]Process completed with exit code 1.",
+  ].join("\n"));
+  box.tick();
+  const event = readEvents(box.dir, "demo").find((e) => e.kind === "ci.status")!;
+  const expected = [
+    "test at test/example.test.ts:17:1",
+    "✖ checks the title (2ms)",
+    "  AssertionError [ERR_ASSERTION]: bad title",
+    "src/a.ts(2,3): error TS2322: wrong type",
+    "##[error]build failed",
+  ];
+  assert.equal(event.excerpt, expected.join("\n"));
+  const { text } = eventBody(event, new Map(), new Map());
+  assert.ok(text.endsWith(expected.map((line) => "> " + line).join("\n")));
 });
