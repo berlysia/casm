@@ -680,6 +680,8 @@ casm project read-paths demo remove reports
 
 旧設定 `"sharedReadRoot":"demo-1234/reports"` は `~/.local/state/shared-tmp/demo-1234/reports/` を指す期限なしの枠 `shared` として使えます。従来の申請では枠名を省いた相対パスも使えます。
 
+旧設定の `sharedReadRoot` でも、グループやその他のユーザーがディレクトリやファイルに書き込めると資料を渡せないため、`umask 002` などで作った既存の資料は、登録や申請の前に該当するディレクトリとファイルの書き込み権限を `chmod g-w`（必要なら `chmod o-w` も）で外してください。
+
 #### 調整役が直接渡す
 
 調整役は本人の依頼と照合し、`thread.new` または通常の `thread.send` に `"readPaths":["reports/analysis.md"]` を加えます。枠名に続けてディレクトリ内の相対パスを指定します。1回4件までで、参考連絡や別スレッドへの移送には使えません。既にファイル一覧にある資料は `files` で指定できます。
