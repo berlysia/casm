@@ -132,7 +132,7 @@ function failureExcerpt(log: string): string {
       .trimEnd();
     if (!line.trim()) continue;
     const text = line.trimStart();
-    if (/^✖ failing tests:/.test(text)) {
+    if (text.startsWith("✖ failing tests:")) {
       summary = true;
       context = 0;
       continue;
