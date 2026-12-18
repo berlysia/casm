@@ -61,7 +61,7 @@ function run(
   return { ok: true, line: (result.stdout ?? "").split("\n")[0] ?? "" };
 }
 // Only look in the hub user's config directory, never in the project checkout.
-function userRouter(env: NodeJS.ProcessEnv): ProjectConfig["router"] {
+export function userRouter(env: NodeJS.ProcessEnv): ProjectConfig["router"] {
   const path = join(configDirectory(env), "router");
   return isAbsolute(path) && existsSync(path) ? { command: [path] } : undefined;
 }

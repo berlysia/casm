@@ -1,3 +1,4 @@
+import { usageSummary } from "./usage.ts";
 import { randomUUID } from "node:crypto";
 import { claimDelivery, finishClaim, reconcileLaunches } from "./queue-control.ts";
 // casm project stage 2: compacting the coordinator (CP19). When its context or turn count passes
@@ -62,6 +63,7 @@ export async function compactStep(
   project: string,
   config: ProjectConfig,
   list: ThreadView[],
+  load?: string,
 ): Promise<boolean> {
   const coord = list.find((view) => view.thread === COORD);
   if (coord === undefined || coord.casmId === null) return false;
@@ -130,6 +132,7 @@ export async function compactStep(
         ].join("\n");
   const reason = handoff === undefined ? "compact-no-handoff" : "compact";
   const summary = digest(dir, project, reason, note);
+  if (load) summary.text = [load, await usageSummary(config, env), summary.text].join("\n");
   const tainted = handoff?.tainted === true || rest?.tainted === true || summary.tainted;
   const { text: body, relays } =
     rest === null ? { text: summary.text, relays: [] } : bodyAfter(summary.text, rest);
