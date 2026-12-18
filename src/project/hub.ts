@@ -1,3 +1,5 @@
+import { waitingHostChecks } from "./host-check.ts";
+import { usageSummary } from "./usage.ts";
 import { resumeDiscards } from "./discard.ts";
 import { pendingDiscard } from "./discard-state.ts";
 import { dependencyIndex } from "./derive.ts";
@@ -431,7 +433,7 @@ type Job = {
   priority: Priority;
   at: string;
   interrupt?: boolean;
-  run: (slot: Slot) => Promise<"started" | "woke" | null>;
+  run: (slot: Slot, load: string) => Promise<"started" | "woke" | null>;
 };
 
 function queueWakes(
@@ -473,7 +475,8 @@ function queueWakes(
       at: pending[0]!.at,
       interrupt: pending.some((e) => e.interrupt === true),
       // Notices ride along without changing the priority, age or attachment budget of a wake.
-      run: (slot) => wake(dir, env, project, config, view, pending.concat(view.notices ?? []), slot),
+      run: (slot, load) =>
+        wake(dir, env, project, config, view, pending.concat(view.notices ?? []), slot, load),
     });
   }
 }
@@ -486,7 +489,9 @@ async function wake(
   view: ThreadView,
   pending: Event[],
   slot: Slot,
+  load: string,
 ): Promise<"woke" | null> {
+  const resources = view.thread === COORD ? load + "\n" + (await usageSummary(config, env)) : "";
   const { events, list } = views(dir, project);
   const current = list.find((v) => v.thread === view.thread);
   if (
@@ -541,9 +546,9 @@ async function wake(
     byThread,
     events,
     recovering
-      ? summary!.text
+      ? resources + "\n" + summary!.text
       : view.thread === COORD
-        ? [deliverySummary(dir, project), head].filter(Boolean).join("\n\n")
+        ? [resources, deliverySummary(dir, project), head].filter(Boolean).join("\n\n")
         : head,
     null, // Reports now arrive with the result. Do not announce a future check.
     interrupted,
@@ -862,8 +867,10 @@ async function prepare(
         project,
         priority: "coordinator",
         at: coord.createdAt ?? new Date(0).toISOString(),
-        run: async () =>
-          (await compactStep(dir, env, project, config, views(dir, project).list)) ? "woke" : null,
+        run: async (_, load) =>
+          (await compactStep(dir, env, project, config, views(dir, project).list, load))
+            ? "woke"
+            : null,
       });
     queueWakes(dir, env, project, config, jobs, latest);
     // Background checkout observation comes after actual requests, so an SSH
@@ -914,7 +921,11 @@ async function dispatch(
       const release = acquireKeyedLock(dir, `sweep:${project}`);
       try {
         requireActiveProject(dir, project);
-        const result = await job.run(slot);
+        const load =
+          priority === "coordinator"
+            ? `[casm hub] 全プロジェクト（${new Date().toISOString()}） 作業枠 ${active.slots.work.limit}（使用中 ${active.slots.work.active}）、稼働中の担当 ${active.workers.length} 人（うち人の再開枠 ${active.slots.human.active}）、ホスト検査の順番待ち ${waitingHostChecks(dir)} 件`
+            : "";
+        const result = await job.run(slot, load);
         if (result) {
           last.set(priority, project);
           if (priority === "coordinator") completed.add(project);

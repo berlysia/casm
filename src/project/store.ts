@@ -64,7 +64,7 @@ export type ProjectConfig = {
   policyRevision?: number;
   autonomy: { coordinatorTurns: number; threadSendsPerDay: number };
   // Stage 2, all optional: route for `auto` requests, outcome recording, compact thresholds.
-  router?: { command: string[]; timeoutSec?: number };
+  router?: { command: string[]; timeoutSec?: number; usageCommand?: string[] };
   recorder?: { command: string[] };
   defaultAgent?: string;
   defaultBranch?: string;
