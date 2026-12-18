@@ -8,13 +8,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { FILE_BYTES } from "../src/project/files.ts";
-import { sceneBaseEnv, withSceneBase } from "../src/project/verify.ts";
+import { SCENE_MAX, sceneBaseEnv, withSceneBase } from "../src/project/verify.ts";
 import type { Event } from "../src/project/store.ts";
 import {
   changedScenes,
   chooseScenes,
   heading,
   HEIGHT_LIMIT,
+  planSceneShots,
   planSheets,
   SHEET_BUDGET,
   STAND_IN_SCENE,
@@ -29,6 +30,64 @@ const sheet = (name: string, bytes: number, changed = false, height = 100): Shee
   return { name, png, changed };
 };
 const names = (sheets: Sheet[]) => sheets.map((one) => one.name);
+
+const docs = {
+  ...sheet("docs-project-scenes.ts", 30),
+  extras: { "project-create-details.png": Buffer.of(1), "project-create-empty.png": Buffer.of(2) },
+};
+const unchanged = {
+  ...sheet("unchanged-scenes.ts", 30),
+  extras: { "unchanged-1440.png": Buffer.of(3), "unchanged-390.png": Buffer.of(4) },
+};
+
+test("separate PNGs keep requested pictures but skip ordinary unchanged sheets", () => {
+  const { kept, left } = planSceneShots([docs, sheet("other-scenes.ts", 30), unchanged]);
+  assert.deepEqual(Object.fromEntries(kept), { ...docs.extras, ...unchanged.extras });
+  assert.deepEqual(left, []);
+});
+
+test("changed sheets take priority over requested PNGs even when sorted last", () => {
+  const discard = sheet("discard-scenes.ts", 30, true);
+  const { kept, left } = planSceneShots([docs, unchanged, discard]);
+  assert.equal(kept.get("discard.png"), discard.png);
+  assert.equal(kept.size, SCENE_MAX);
+  assert.deepEqual(left, ["unchanged-390.png"]);
+});
+
+test("changed scenes with separate pictures keep those instead of their combined sheet", () => {
+  const { kept, left } = planSceneShots([
+    docs,
+    sheet("discard-scenes.ts", 30, true),
+    { ...unchanged, changed: true },
+  ]);
+  assert.deepEqual([...kept.keys()], [
+    "discard.png",
+    "unchanged-1440.png",
+    "unchanged-390.png",
+    "project-create-details.png",
+  ]);
+  assert.deepEqual(left, ["project-create-empty.png"]);
+});
+
+test("even changed scenes alone cannot overflow the separate PNG limit", () => {
+  const sheets = Array.from({ length: SCENE_MAX + 1 }, (_, i) => sheet(i + "-scenes.ts", 30, true));
+  const { kept, left } = planSceneShots(sheets);
+  assert.equal(kept.size, SCENE_MAX);
+  assert.deepEqual(left, [SCENE_MAX + ".png"]);
+});
+
+test("separate PNGs skip oversized pictures and still use the remaining byte budget", () => {
+  const large = sheet("a-scenes.ts", FILE_BYTES, true);
+  const { kept, left } = planSceneShots([
+    sheet("huge-scenes.ts", FILE_BYTES + 1, true),
+    large,
+    sheet("b-scenes.ts", 30, true),
+    { ...large, name: "c-scenes.ts" },
+    sheet("d-scenes.ts", 30, true),
+  ]);
+  assert.deepEqual([...kept.keys()], ["a.png", "b.png", "d.png"]);
+  assert.deepEqual(left, ["huge.png", "c.png"]);
+});
 
 test("the sheet budget leaves room under the hub's limit for one PNG", () => {
   assert.equal(FILE_BYTES, 8 * 1024 * 1024);
@@ -256,6 +315,8 @@ test("a branch that changes only screen files shows the stand-in scene", () => {
   );
   const plan = planSheets([{ ...sheet(STAND_IN_SCENE, 30, true), standIn: true }, sheet("a", 30)]);
   assert.deepEqual(names(plan.shown), [STAND_IN_SCENE]);
+  const { kept } = planSceneShots([docs, unchanged, ...plan.shown]);
+  assert.ok(kept.has("conversation-clarity.png"));
   assert.equal(
     heading(plan),
     "この作業ブランチは場面を変えずに画面のファイルを変えたため、代表の場面を載せています（全 2 場面のテストは実行済み）",
