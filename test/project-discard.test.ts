@@ -3,14 +3,15 @@ import { test } from "node:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
-import { append } from "../src/project/store.ts";
-import { findRecord, readRecord } from "../src/state.ts";
+import { append, projectPath, readConfig } from "../src/project/store.ts";
+import { findRecord, readRecord, saveRecord } from "../src/state.ts";
 import { check } from "../src/project/protocol.ts";
 import { decideDiscard, resumeDiscards } from "../src/project/discard.ts";
 import { ingestLive } from "../src/project/ingest.ts";
 import { recordHold } from "../src/project/hold.ts";
-import { recordClose } from "../src/project/human.ts";
-import { sweep } from "../src/project/hub.ts";
+import { recordClose, recordTarget } from "../src/project/human.ts";
+import { approveDelivery } from "../src/project/delivery.ts";
+import { deliveryCandidate, sweep } from "../src/project/hub.ts";
 import { filesOf, listShelf } from "../src/project/files.ts";
 import { createWebHandler } from "../src/project/web/server.ts";
 import { createEnrollToken } from "../src/project/web/credentials.ts";
@@ -27,7 +28,9 @@ test("only the coordinator may propose with a nonblank reason", () => {
   assert.equal(typeof check({ ...proposal, reason: undefined }, "coordinator"), "string");
 });
 
-function propose(w: Awaited<ReturnType<typeof fixture>>) {
+type Workspace = Awaited<ReturnType<typeof fixture>>;
+
+function coordinatorCommand(w: Workspace, kind: "thread.proposeClose" | "thread.close") {
   const coord = findRecord(w.dir, parentRecord(w.dir, null))!;
   coord.project = { name: "demo", role: "coordinator", thread: "coord" };
   append(w.dir, "demo", {
@@ -39,12 +42,16 @@ function propose(w: Awaited<ReturnType<typeof fixture>>) {
   ingestLive(
     w.dir,
     coord,
-    "@casm " + JSON.stringify({ ...proposal, thread: w.thread }),
+    "@casm " + JSON.stringify({ ...proposal, kind, thread: w.thread }),
     false,
     { bytes: 0, lines: 0 },
     new Map(),
   );
-  const item = w.events().at(-1)!;
+  return w.events().at(-1)!;
+}
+
+function propose(w: Workspace) {
+  const item = coordinatorCommand(w, "thread.proposeClose");
   assert.equal(item.kind, "discard.proposed", JSON.stringify(item));
   assert.ok(w.view().deliveryHold);
   return item.seq;
@@ -158,4 +165,134 @@ test("a local-only work branch can close, and no later sweep repeats deletion", 
   git(w.repo, "branch", w.tree.branch, w.tree.head);
   resumeDiscards(w.dir, "demo", w.env);
   assert.ok(git(w.repo, "branch", "--list", w.tree.branch));
+});
+
+test("reject a new head even when the record and worktree agree", async (t) => {
+  const w = await fixture(t);
+  const id = propose(w);
+  git(w.tree.path, "commit", "--allow-empty", "-m", "later");
+  const record = readRecord(w.dir, w.casmId);
+  record.worktree!.head = git(w.tree.path, "rev-parse", "HEAD");
+  saveRecord(w.dir, record);
+  assert.throws(
+    () => decideDiscard(w.dir, "demo", w.thread, id, true, { assurance: "passkey" }, w.env, ""),
+    /閉じる案の対象が変わりました/,
+  );
+});
+
+test("stop before deletion when the approval names a different head", async (t) => {
+  const w = await fixture(t);
+  const id = propose(w);
+  assert.notEqual(w.local, w.tree.head);
+  append(w.dir, "demo", {
+    kind: "discard.approved",
+    origin: "human",
+    assurance: "passkey",
+    thread: w.thread,
+    proposal: id,
+    head: w.local,
+    remote: "",
+  });
+  resumeDiscards(w.dir, "demo", w.env);
+  assert.equal(w.events().at(-1)?.kind, "discard.stopped");
+  assert.ok(existsSync(w.tree.path));
+  assert.equal(git(w.repo, "rev-parse", w.tree.branch), w.tree.head);
+});
+
+for (const name of ["origin", "upstream"]) {
+  test("reject a remote added after a local-only proposal: " + name, async (t) => {
+    const w = await fixture(t);
+    git(w.repo, "remote", "remove", "origin");
+    const id = propose(w);
+    git(w.repo, "remote", "add", name, w.bare);
+    assert.throws(
+      () => decideDiscard(w.dir, "demo", w.thread, id, true, { assurance: "passkey" }, w.env, ""),
+      /リモートの接続先/,
+    );
+  });
+}
+
+test("reject the work branch when it becomes the origin default", async (t) => {
+  const w = await fixture(t);
+  git(w.repo, "push", "origin", w.tree.branch);
+  const id = propose(w);
+  git(w.repo, "--git-dir", w.bare, "symbolic-ref", "HEAD", "refs/heads/" + w.tree.branch);
+  const remote = w.remote();
+  assert.throws(
+    () => decideDiscard(w.dir, "demo", w.thread, id, true, { assurance: "passkey" }, w.env, remote),
+    /リモートの既定ブランチ/,
+  );
+});
+
+test("pending discard blocks delivery approval before rebuilding the plan", async (t) => {
+  const w = await fixture(t);
+  const plan = w.plan();
+  propose(w);
+  // deliveryPlan copies the environment before its own identical pending check.
+  const env = {
+    ...w.env,
+    get GIT_NO_REPLACE_OBJECTS(): string {
+      return assert.fail("deliveryPlan should not run during discard review");
+    },
+  };
+  assert.throws(
+    () => approveDelivery(w.dir, "demo", w.thread, plan, { assurance: "tty" }, env),
+    /閉じる案を確認中/,
+  );
+});
+
+test("pending discard excludes a delivery candidate and prevents preparation", async (t) => {
+  const w = await fixture(t);
+  const config = readConfig(w.dir, "demo");
+  append(w.dir, "demo", {
+    kind: "delivery.prepare",
+    origin: "hub",
+    thread: w.thread,
+    waiting: true,
+    reason: "SSH 待ち",
+  });
+  assert.equal(deliveryCandidate(w.view(), w.events(), config), true);
+  const id = propose(w);
+  assert.equal(deliveryCandidate(w.view(), w.events(), config), false);
+  await sweep(w.dir, w.env, "demo", { once: true, maxConcurrent: 0 });
+  assert.ok(!w.events().some((e) => e.seq > id && e.kind === "delivery.prepare"));
+});
+
+test("pending discard prevents verification during a sweep", async (t) => {
+  const w = await fixture(t);
+  writeFileSync(
+    join(projectPath(w.dir, "demo"), "project.json"),
+    JSON.stringify({ ...readConfig(w.dir, "demo"), verify: { command: [process.execPath, "-v"] } }),
+  );
+  propose(w);
+  await sweep(w.dir, w.env, "demo", { once: true, maxConcurrent: 0 });
+  assert.ok(!w.events().some((e) => e.kind === "verify.started" && e.about === w.thread));
+});
+
+test("pending discard defers the review report until rejection", async (t) => {
+  const w = await fixture(t);
+  const id = propose(w);
+  const reported = () => w.events().some((e) => e.kind === "report" && e.about === w.thread);
+  await sweep(w.dir, w.env, "demo", { once: true, maxConcurrent: 0 });
+  assert.equal(reported(), false);
+  decideDiscard(w.dir, "demo", w.thread, id, false, { assurance: "tailnet" });
+  await sweep(w.dir, w.env, "demo", { once: true, maxConcurrent: 0 });
+  assert.equal(reported(), true);
+});
+
+test("pending discard rejects coordinator thread.close at ingest", async (t) => {
+  const w = await fixture(t);
+  propose(w);
+  const result = coordinatorCommand(w, "thread.close");
+  assert.equal(result.kind, "protocol.rejected");
+  assert.match(String(result.reason), /閉じる案を確認中/);
+});
+
+test("pending discard blocks a change of delivery target", async (t) => {
+  const w = await fixture(t);
+  propose(w);
+  assert.throws(
+    () => recordTarget(w.dir, "demo", w.thread, "old", { assurance: "tty" }),
+    /閉じる案を確認中/,
+  );
 });
