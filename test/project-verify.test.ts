@@ -424,7 +424,9 @@ function checkReviewConflict(t: TestContext, prefix: string, fallback?: "read-on
     const result = reviewEvents(decision, report, [], view, config, current, process.env);
     assert.deepEqual(result.map((e) => e.kind), ["report"]);
     assert.equal(result[0]?.conflictDeferred, true);
-    assert.match(String(result[0]?.reviewIssue), /衝突/);
+    const reason = String(result[0]?.reviewIssue);
+    assert.match(reason, /読み取り専用のため、.*衝突を自動で展開しませんでした/);
+    assert.match(reason, /書き込める担当に衝突の解消を依頼/);
     snapshot(current!, process.env);
     assert.equal(git(tree.path, "status", "--porcelain"), "");
     assert.equal(git(tree.path, "rev-parse", "HEAD"), tree.head);

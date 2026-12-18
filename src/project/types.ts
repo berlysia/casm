@@ -227,6 +227,10 @@ export type PlanRow = {
 };
 export type PlanGroup = { title: string; rows: PlanRow[] };
 
+export const READ_ONLY_CONFLICT =
+  "担当が読み取り専用のため、デフォルトブランチとの衝突を自動で展開しませんでした。" +
+  "調整役は作業ブランチの差分を確認し、書き込める担当に衝突の解消を依頼してください。";
+
 // Why a UI change cannot be adopted yet. Delivery gates already in the event log keep the
 // earlier wording, so readers that match the reason accept both.
 export const MISSING_UI_IMAGE = "このスレッドに画面の画像が保存されていません";

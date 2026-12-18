@@ -6,7 +6,12 @@ import { markAutomaticDeliveries } from "../src/project/auto-delivery.ts";
 import { inboxText, threadListText } from "../src/project/render.ts";
 import type { Event, ProjectConfig } from "../src/project/store.ts";
 import { othersHoldDelivery } from "../src/project/thread-state.ts";
-import type { Card, DeliveryStatus, ThreadView } from "../src/project/types.ts";
+import {
+  READ_ONLY_CONFLICT,
+  type Card,
+  type DeliveryStatus,
+  type ThreadView,
+} from "../src/project/types.ts";
 import { awaitsDeliveryApproval } from "../src/project/web/client/model/cards.ts";
 import { awaitsPersonOn } from "../src/project/web/client/model/status.ts";
 
@@ -210,6 +215,8 @@ test("a conflict left for the coordinator reads as its judgement, not the hub's 
   const deferred = (reason: string) => event("delivery.deferred", { thread: id, reason });
   const capped = deferred("衝突の自動展開が上限に達したため、調整役の判断を待っています");
   assert.equal(marked([approved(), capped], view()).auto, "調整役の判断待ち");
+  const readOnly = deferred(READ_ONLY_CONFLICT);
+  assert.equal(marked([approved(), readOnly], view()).auto, "調整役の判断待ち");
   // The thread's next turn replaces the deferral.
   const turn = event("turn.finished", { thread: id, status: "done" });
   assert.equal(marked([approved(), capped, turn], view()).auto, "取り込みの順番待ち");

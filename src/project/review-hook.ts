@@ -10,7 +10,7 @@ import { approvedDelivery } from "./delivery-state.ts";
 import { git, hasOrigin, isSshLocked, latestBase, repoGit, resumeLocationProblem } from "./git.ts";
 import type { SshGate } from "./ssh-watch.ts";
 import type { Event, NewEvent, ProjectConfig } from "./store.ts";
-import type { ThreadView } from "./types.ts";
+import { READ_ONLY_CONFLICT, type ThreadView } from "./types.ts";
 import { movedDuringCheck, verifyConfig, verifyKey, verifyOf } from "./verify.ts";
 import { withSeen } from "./taint-basis.ts";
 
@@ -328,7 +328,10 @@ export function returnWork(
     return stop("自律再開の上限に達しました");
   const next: NewEvent[] = [];
   if (conflict) {
-    const issue = stop("安全に展開できる条件がそろわず、衝突の自動展開を見送りました");
+    const issue =
+      record && !record.cloud && !record.write
+        ? decision.reason + "\n" + READ_ONLY_CONFLICT
+        : stop("安全に展開できる条件がそろわず、衝突の自動展開を見送りました");
     if (
       !record ||
       !view.handle ||
