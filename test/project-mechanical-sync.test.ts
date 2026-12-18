@@ -482,7 +482,9 @@ test("agy fallback reports a BEHIND conflict without changing the worktree", asy
   w.advance("out.txt");
   w.run({ PR_BEHIND: "1" });
   assert.equal(w.view().delivery?.stage, "stopped");
-  assert.match(String(w.view().delivery?.reason), /衝突/);
+  const reason = String(w.view().delivery?.reason);
+  assert.match(reason, /読み取り専用のため、.*衝突を自動で展開しませんでした/);
+  assert.match(reason, /書き込める担当に衝突の解消を依頼/);
   assert.equal(git(w.tree.path, "status", "--porcelain"), "");
   const merge = git(w.tree.path, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD");
   assert.equal(existsSync(merge), false);

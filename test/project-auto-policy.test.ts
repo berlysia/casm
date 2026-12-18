@@ -319,6 +319,29 @@ for (const mode of ["auto", "manual", "held", "awaiting approval", "exhausted"] 
   });
 }
 
+test("a deferred read-only conflict explains why the hub skipped expansion", async (t) => {
+  const w = await fixture(t);
+  const record = readRecord(w.dir, w.casmId);
+  saveRecord(w.dir, { ...record, agent: "agy", write: false, agyReadOnlyFallback: true });
+  append(w.dir, "demo", {
+    kind: "report",
+    origin: "hub",
+    thread: "coord",
+    about: w.thread,
+    state: "review_ready",
+    casmId: w.casmId,
+    turn: w.view().turns,
+    conflictDeferred: true,
+  });
+  w.advance("out.txt");
+  assert.throws(() => prepareDelivery(w.dir, "demo", w.thread, w.env, true), /衝突の確認/);
+  const deferred = w.events().find((e) => e.kind === "delivery.deferred");
+  assert.match(String(deferred?.reason), /読み取り専用のため、.*衝突を自動で展開しませんでした/);
+  assert.match(String(deferred?.reason), /書き込める担当に衝突の解消を依頼/);
+  assert.equal(w.view().delivery?.stage, "review");
+  assert.equal(git(w.tree.path, "ls-files", "-u"), "");
+});
+
 test("a conflict held back by pending input records its reason once and expands once delivered", async (t) => {
   const w = await fixture(t);
   append(w.dir, "demo", {

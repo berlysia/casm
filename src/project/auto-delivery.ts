@@ -15,7 +15,12 @@ import type { DecisionPolicy } from "./derive.ts";
 import { pendingInputReason } from "./delivery-state.ts";
 import { hubRuntime } from "./runtime.ts";
 import type { Event, ProjectConfig } from "./store.ts";
-import { MISSING_UI_IMAGE_REASONS, type DecisionsResponse, type ThreadView } from "./types.ts";
+import {
+  MISSING_UI_IMAGE_REASONS,
+  READ_ONLY_CONFLICT,
+  type DecisionsResponse,
+  type ThreadView,
+} from "./types.ts";
 import { verifyOf, verifyWaitOf } from "./verify.ts";
 
 const CHECKS = new Set(["最新コミットの verify が通過していません", ...MISSING_UI_IMAGE_REASONS]);
@@ -23,6 +28,7 @@ const CHECKS = new Set(["最新コミットの verify が通過していませ�
 const CONFLICT_WAIT = "衝突の自動展開が上限に達したため、調整役の判断を待っています";
 const WAITS: Record<string, string> = {
   [CONFLICT_WAIT]: "調整役の判断待ち",
+  [READ_ONLY_CONFLICT]: "調整役の判断待ち",
   "未配達の入力があるため、届いてから衝突を展開します": "入力の配達待ち",
   "確認待ちのカードがあるため、確認されてから衝突を展開します": "カードの確認待ち",
   [pendingInputReason]: "入力の配達待ち",

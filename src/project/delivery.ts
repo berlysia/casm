@@ -25,7 +25,7 @@ import {
   verifyKey,
   verifyOf,
 } from "./verify.ts";
-import type { DeliveryPlan, ThreadView } from "./types.ts";
+import { READ_ONLY_CONFLICT, type DeliveryPlan, type ThreadView } from "./types.ts";
 import type { Proof } from "./human.ts";
 import {
   pendingInputReason,
@@ -515,7 +515,7 @@ function updateWorktree(
         throw failure(
           4,
           check.status === 1
-            ? "担当が読み取り専用のため、デフォルトブランチとの衝突を展開できません"
+            ? READ_ONLY_CONFLICT
             : "読み取り専用の作業ブランチでマージ可能性を確認できません",
         );
     }
@@ -645,7 +645,9 @@ function returnLateConflict(
       return [];
     // These can hold for many sweeps, so say why the conflict stays unexpanded.
     const waiting = report.conflictDeferred
-      ? "衝突の自動展開が上限に達したため、調整役の判断を待っています"
+      ? !record.cloud && !record.write
+        ? READ_ONLY_CONFLICT
+        : "衝突の自動展開が上限に達したため、調整役の判断を待っています"
       : current.undelivered.length
         ? "未配達の入力があるため、届いてから衝突を展開します"
         : current.cards.some(isOpen)
