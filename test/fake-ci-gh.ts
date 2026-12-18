@@ -10,6 +10,12 @@ if (existsSync(dir + "/error")) {
   process.exit(1);
 }
 if (args[0] === "run" && args[1] === "list") writeSync(1, readFileSync(dir + "/runs.json", "utf8"));
-else if (args[0] === "run" && args[1] === "view")
+else if (args[0] === "run" && args[1] === "view" && args.includes("--log-failed")) {
+  if (existsSync(dir + "/log-error")) {
+    writeSync(2, readFileSync(dir + "/log-error", "utf8"));
+    process.exit(1);
+  }
+  if (existsSync(dir + "/log")) writeSync(1, readFileSync(dir + "/log", "utf8"));
+} else if (args[0] === "run" && args[1] === "view")
   writeSync(1, existsSync(dir + "/jobs.json") ? readFileSync(dir + "/jobs.json", "utf8") : '{"jobs":[]}');
 else process.exit(2);

@@ -3,7 +3,9 @@
 // the results cannot be read. Reading uses the same gh the hub already uses for pull requests;
 // no new credential. Only the transitions reach the ledger, so a quiet branch writes nothing.
 import { spawnSync } from "node:child_process";
+import { stripVTControlCharacters } from "node:util";
 import { repoGit } from "./git.ts";
+import { sanitize, splitLines } from "./protocol.ts";
 import {
   appendEvents,
   COORD,
@@ -50,7 +52,11 @@ function gh(args: string[], cwd: string, env: NodeJS.ProcessEnv): string {
     stdio: ["ignore", "pipe", "pipe"],
     encoding: "utf8",
     timeout: 30_000,
+    ...(args.includes("--log-failed") ? { maxBuffer: 8 * 1024 * 1024 } : {}),
   });
+  const code = (res.error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === "ETIMEDOUT") throw new Error("gh が30秒で時間切れ");
+  if (code === "ENOBUFS") throw new Error("gh の出力が上限を超えた");
   if (res.status !== 0)
     throw new Error((res.stderr?.trim() || res.error?.message || "gh failed").slice(-300));
   return res.stdout;
@@ -102,6 +108,87 @@ function failedJobs(repo: string, remote: string, id: number, env: NodeJS.Proces
   }
 }
 
+// gh prefixes each line with job, step and timestamp. Never use a raw tail as a
+// fallback: even a failed step can print commands, environment and passing tests.
+const LOG_LIMIT = 2400;
+function failureExcerpt(log: string): string {
+  const selected: string[] = [];
+  const titles = new Map<string, number>();
+  let summary = false;
+  let step = "";
+  let context = 0;
+  let size = 0;
+  for (const raw of log.split("\n")) {
+    const clean = stripVTControlCharacters(raw);
+    const prefix = /^[^\t]*\t[^\t]*\t/.exec(clean)?.[0] ?? "";
+    if (step !== prefix) {
+      step = prefix;
+      titles.clear();
+      summary = false;
+      context = 0;
+    }
+    const line = clean.slice(prefix.length)
+      .replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z /, "")
+      .trimEnd();
+    if (!line.trim()) continue;
+    const text = line.trimStart();
+    if (text.startsWith("✖ failing tests:")) {
+      summary = true;
+      context = 0;
+      continue;
+    }
+    if (/^(?:✔|✓|ok |# Subtest:|##\[error\]Process completed with exit code)/.test(text)) {
+      context = 0;
+      continue;
+    }
+    if (/^(?:test at |✖ |not ok |FAIL\b|❯ |\d+\) .* › )/.test(text)) {
+      context = 12;
+    } else if (/^(?:##\[error\]|(?:\w*Error|error)\b|fatal:)|\berror TS\d+:/.test(text)) {
+      context = 8;
+    } else if (context > 0 && /^\s/.test(line)) {
+      context--;
+    } else {
+      context = 0;
+      continue;
+    }
+    // Keep the spec reporter's second copy next to its location and error.
+    if (text.startsWith("✖ ")) {
+      const title = text.replace(/ \([\d.]+m?s\)$/, "");
+      const earlier = titles.get(title);
+      if (!summary) titles.set(title, selected.length);
+      else if (earlier !== undefined) {
+        size -= selected[earlier]!.length + 1;
+        selected[earlier] = "";
+        titles.delete(title);
+      }
+    }
+    const part = sanitize(splitLines(line).join("\n"), true).slice(0, 500);
+    selected.push(part);
+    size += part.length + 1;
+    if (size >= LOG_LIMIT) break;
+  }
+  return selected.filter(Boolean).join("\n").slice(0, LOG_LIMIT);
+}
+
+type Failure = { jobs: string[]; excerpt?: string; logError?: string; tainted: true };
+
+function failureDetails(repo: string, remote: string, id: number, env: NodeJS.ProcessEnv): Failure {
+  const jobs = failedJobs(repo, remote, id, env);
+  try {
+    const log = gh(["run", "view", String(id), "--repo", remote, "--log-failed"], repo, env);
+    const excerpt = failureExcerpt(log);
+    if (excerpt) return { jobs, excerpt, tainted: true };
+    return {
+      jobs,
+      logError: log.trim() ? "ログから失敗箇所を特定できなかった" : "失敗したステップのログが空だった",
+      tainted: true,
+    };
+  } catch (error) {
+    const reason = sanitize(splitLines(errorMessage(error as Error)).join("\n"), true);
+    return { jobs, logError: reason.slice(0, 300) || "ログの取得に失敗した", tainted: true };
+  }
+}
+
 function lastOf(events: Event[], match: (e: Event) => boolean): Event | undefined {
   return events.findLast((e) => e.kind === "ci.status" && match(e));
 }
@@ -111,7 +198,7 @@ export function transitions(
   events: Event[],
   branch: string,
   runs: Run[],
-  failed: (run: Run) => string[],
+  failed: (run: Run) => Failure,
 ): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];
   for (const run of runs) {
@@ -136,7 +223,7 @@ export function transitions(
       trigger: run.event,
       url: run.url,
       runAt: run.createdAt,
-      ...(red ? { jobs: failed(run) } : {}),
+      ...(red ? failed(run) : {}),
     });
   }
   return out;
@@ -189,20 +276,24 @@ export function watchCi(
     report?.(project + " の CI の結果を読めません: " + reason);
     if (watch.errors >= UNREADABLE_AFTER)
       appendEvents(dir, project, (events) =>
-        unreadable(events) ? [] : [note({ status: "unreadable", branch, reason })],
+        unreadable(events) ? [] : [note({ status: "unreadable", branch, reason, tainted: true })],
       );
     return;
   }
   watch.errors = 0;
-  const failed = (run: Run) => failedJobs(config.repo, remote, run.databaseId, env);
   // gh runs before the ledger lock; the build below re-derives against the latest ledger.
-  const pending = transitions(readEvents(dir, project), branch, runs, failed);
-  const jobsOf = (run: Run) =>
-    (pending.find((p) => p.runId === run.databaseId)?.jobs as string[] | undefined) ?? [];
+  const failures = new Map<number, Failure>();
+  transitions(readEvents(dir, project), branch, runs, (run) => {
+    const details = failureDetails(config.repo, remote, run.databaseId, env);
+    failures.set(run.databaseId, details);
+    return details;
+  });
   appendEvents(dir, project, (events) =>
     [
       ...(unreadable(events) ? [{ status: "readable", branch }] : []),
-      ...transitions(events, branch, runs, jobsOf),
+      ...transitions(events, branch, runs, (run) =>
+        failures.get(run.databaseId) ?? { jobs: [], logError: "ログの記録がない", tainted: true },
+      ),
     ].map((line) => note(line)),
   );
 }
