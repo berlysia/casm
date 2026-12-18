@@ -232,7 +232,7 @@ test("pending discard blocks delivery approval before rebuilding the plan", asyn
   const env = {
     ...w.env,
     get GIT_NO_REPLACE_OBJECTS(): string {
-      assert.fail("deliveryPlan should not run during discard review");
+      return assert.fail("deliveryPlan should not run during discard review");
     },
   };
   assert.throws(
