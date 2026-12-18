@@ -390,6 +390,14 @@ function notice(event: Event): ConversationItem {
       return divider(event, "届いた投稿を渡すため、作業中のターンに割り込みました");
     case "message.rerouted":
       return divider(event, `届け待ちの投稿を新しいスレッドへ移します　${event.title ?? ""}`);
+    case "discard.proposed":
+      return divider(event, `調整役が作業ブランチを捨てて閉じる案を出しました${reason}`);
+    case "discard.approved":
+      return divider(event, "本人が閉じる案を承認しました。削除前に作業ブランチを再確認します");
+    case "discard.rejected":
+      return divider(event, "閉じる案は却下されました。納品前確認は残ります");
+    case "discard.stopped":
+      return divider(event, String(event.reason || "閉じる処理を停止しました"), "failed");
     case "delivery.hold.refused":
       return divider(event, `納品前確認の申請を受け付けませんでした${reason}`);
     case "delivery.hold":
@@ -893,6 +901,8 @@ function threadEvent(
     case "verify.prioritize":
       return [divider(event, "調整役が検査を先頭に回しました" + reasonSuffix(event))];
     case "thread.closed":
+      if (event.verdict === "discarded" && event.cleaned === true)
+        return [divider(event, "作業ブランチと作業場所を削除して閉じました。棚のファイルは残ります", "done")];
       if (event.handedTo)
         return [
           divider(event, "引き継ぎ済み → " + String(event.handedTo) + reasonSuffix(event), "done"),
