@@ -6,11 +6,42 @@
 // hub's limit for one PNG, still holds.
 import type { Browser } from "@playwright/test";
 import { spawnSync } from "node:child_process";
+import { basename } from "node:path";
 import { FILE_BYTES } from "../../src/project/files.ts";
+import { SCENE_MAX, SCENE_TOTAL_BYTES } from "../../src/project/verify.ts";
 
 export type Sheet = { name: string; png: Buffer; changed: boolean; standIn?: boolean };
 export type Picture = { png: Buffer; shown: string[]; left: string[]; unchanged: string[] };
 export type Plan = { shown: Sheet[]; left: Sheet[]; unchanged: Sheet[] };
+
+export type SceneSheet = Sheet & { extras?: Record<string, Buffer> };
+
+// Prefer changed scenes (including the stand-in), then use spare slots for requested shots.
+export function planSceneShots(sheets: SceneSheet[]) {
+  const kept = new Map<string, Buffer>();
+  const left: string[] = [];
+  let bytes = 0;
+  const ordered = sheets.toSorted((a, b) => Number(b.changed) - Number(a.changed));
+  for (const { name, png, changed, extras } of ordered) {
+    const shots = Object.entries(extras ?? {});
+    if (changed && !shots.length) shots.push([name.replace(/-scenes\.ts$/, ".png"), png]);
+    for (const [file, data] of shots) {
+      const target = basename(file);
+      if (
+        kept.size >= SCENE_MAX ||
+        kept.has(target) ||
+        data.length > FILE_BYTES ||
+        bytes + data.length > SCENE_TOTAL_BYTES
+      ) {
+        left.push(target);
+        continue;
+      }
+      kept.set(target, data);
+      bytes += data.length;
+    }
+  }
+  return { kept, left };
+}
 
 // What the sheets themselves may take, so captions, the lists of names and encoding
 // differences between the sheets and the joined picture still fit under FILE_BYTES.

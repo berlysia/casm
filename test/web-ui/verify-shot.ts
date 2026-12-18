@@ -8,10 +8,10 @@
 // scene when it changed only screen files: see verify-sheet.ts.
 import { chromium, firefox, type Browser } from "@playwright/test";
 import { readdir, writeFile } from "node:fs/promises";
-import { basename, resolve } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { firefoxJapanese, japanesePages } from "./japanese-locale.ts";
-import { changedScenes, joinSheets, type Sheet } from "./verify-sheet.ts";
+import { changedScenes, joinSheets, planSceneShots, type SceneSheet } from "./verify-sheet.ts";
 
 type SceneModule = {
   sceneSheet: (browser: Browser) => Promise<Buffer>;
@@ -35,28 +35,34 @@ const browser = japanesePages(
         ...(process.env.FIREFOX_BIN && { executablePath: process.env.FIREFOX_BIN }),
       }),
 );
-// Separate PNG files that scenes ask to keep. The hub hands over an empty directory in
+// Separate PNG files for changed scenes and requested shots. The hub hands over an empty directory in
 // CASM_VERIFY_SCENES and shelves each <scene>.png in it (name: [a-z0-9][a-z0-9-]{0,39}, at most
 // 4 files, 8 MiB each). Without it nothing is written. stdout still carries the joined picture.
 const scenesDir = process.env.CASM_VERIFY_SCENES;
 let picture: Buffer;
 try {
-  const sheets: Sheet[] = [];
+  const sheets: SceneSheet[] = [];
   for (const name of names) {
     const { sceneSheet, extraShots } = (await import(new URL(name, dir).href)) as SceneModule;
     const png = await sceneSheet(browser);
-    for (const [file, data] of scenesDir ? Object.entries((await extraShots?.(browser)) ?? {}) : []) {
-      const path = resolve(scenesDir ?? "", basename(file));
-      await writeFile(path, data);
-      console.error(`別名で残した画像: ${path}（${data.length} バイト）`);
-    }
     sheets.push({
       name,
       png,
+      ...(scenesDir && extraShots && { extras: await extraShots(browser) }),
       changed: changed.has(name),
       ...(name === standIn && { standIn: true }),
     });
     console.error(`撮影した場面: ${name}（${png.length} バイト）`);
+  }
+  if (scenesDir) {
+    const { kept, left } = planSceneShots(sheets);
+    for (const [file, data] of kept) {
+      const path = resolve(scenesDir, file);
+      await writeFile(path, data);
+      console.error(`別名で残した画像: ${path}（${data.length} バイト）`);
+    }
+    if (left.length > 0)
+      console.error("上限または同名のため単独で残さなかった画像: " + left.join("、"));
   }
   const joined = await joinSheets(browser, sheets);
   if (joined.left.length > 0)
