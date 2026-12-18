@@ -208,7 +208,10 @@ export async function steerRunning(
     if (mode === null) continue;
     // Read decisions take effect only on launch. Hooks also have to wait for attachments.
     const barrier = pending.findIndex(
-      (e) => e.readAction !== undefined || (mode === "hook" && e.attachments?.length),
+      (e) =>
+        e.readAction !== undefined ||
+        e.readPins !== undefined ||
+        (mode === "hook" && e.attachments?.length),
     );
     if (barrier === 0) continue;
     if (barrier > 0) pending = pending.slice(0, barrier);

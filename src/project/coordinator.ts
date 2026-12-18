@@ -487,6 +487,10 @@ export async function processRequests(
       model = typeof routed.model === "string" ? routed.model : undefined;
       effort = typeof routed.effort === "string" ? routed.effort : undefined;
     }
+    if (agent === "claude-cloud" && request.readPins) {
+      refuse(dir, project, request.seq, "許可資料はローカルスレッド専用です");
+      continue;
+    }
     if (!config.agents.includes(agent as Agent)) {
       refuse(dir, project, request.seq, "agent not allowed");
       continue;

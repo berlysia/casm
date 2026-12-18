@@ -2,7 +2,7 @@
 // worker never touches the ledger. Rejections keep only a reason and a size, never the raw text.
 
 import { MAX_ATTACHMENTS } from "./types.ts";
-import { validShelfPath } from "./files.ts";
+import { shelfPath, validShelfPath } from "./files.ts";
 import { matcher, payloadOf, type Matching } from "./control.ts";
 
 export { PREFIX } from "./control.ts";
@@ -55,6 +55,7 @@ type Field =
   | { type: "boolean"; optional?: boolean }
   | { type: "seq"; optional?: boolean }
   | { type: "paths"; optional?: boolean }
+  | { type: "readPaths"; optional?: boolean }
   | { type: "files"; optional?: boolean }
   | { type: "threads"; optional?: boolean };
 export const KINDS = ["research", "impl", "mechanical", "review", "triage", "draft"] as const;
@@ -160,6 +161,7 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       brief: { type: "text", min: 1, max: 16000, newline: true },
       mode: { type: "enum", values: ["worktree", "read-only"], optional: true },
       files: { type: "files", optional: true },
+      readPaths: { type: "readPaths", optional: true },
       hold: { type: "boolean", optional: true },
       holdReason: { type: "text", min: 1, max: 500, optional: true },
       handoffFrom: { type: "thread", optional: true },
@@ -242,6 +244,7 @@ const shapes: Record<string, { roles: Role[]; fields: Record<string, Field> }> =
       notice: { type: "boolean", optional: true },
       thread: { type: "thread" },
       files: { type: "files", optional: true },
+      readPaths: { type: "readPaths", optional: true },
       text: { type: "text", min: 1, max: 8000, newline: true },
     },
   },
@@ -337,9 +340,9 @@ const extras: Record<string, (value: Record<string, unknown>) => string | null> 
   },
   "thread.new": ({ routeReason }) =>
     routeReason === undefined || String(routeReason).trim() ? null : "bad routeReason: blank",
-  "thread.send": ({ notice, files }) =>
-    notice === true && files !== undefined
-      ? "参考連絡に files は付けられません。通常の依頼で送ってください"
+  "thread.send": ({ notice, files, readPaths }) =>
+    notice === true && (files !== undefined || readPaths !== undefined)
+      ? "参考連絡に files や readPaths は付けられません。通常の依頼で送ってください"
       : null,
   "thread.proposeClose": (value) => (String(value.reason).trim() ? null : "bad reason: blank"),
   "thread.close": (value) =>
@@ -455,6 +458,21 @@ function checkFields(record: Record<string, unknown>, kind: string, role: Role):
         )
       )
         return "bad paths: relative paths";
+    } else if (field.type === "readPaths") {
+      if (
+        !Array.isArray(raw) ||
+        !raw.length ||
+        raw.length > 4 ||
+        new Set(raw).size !== raw.length ||
+        raw.some(
+          (p) =>
+            typeof p !== "string" ||
+            p.length > 400 ||
+            !/^[a-z][a-z0-9_-]{0,31}\//.test(p) ||
+            !shelfPath(p.slice(p.indexOf("/") + 1)),
+        )
+      )
+        return "bad readPaths: alias/path (1-4)";
     } else if (field.type === "files") {
       if (
         !Array.isArray(raw) ||
