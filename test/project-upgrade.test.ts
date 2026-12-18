@@ -11,13 +11,21 @@ import { git, sandbox } from "./helpers.ts";
 
 const read = (text: string) => () => text;
 const never = () => assert.fail("must not restart");
-const inactive = (command: string, args: string[]) => {
-  assert.deepEqual(
-    [command, ...args],
-    ["systemctl", "--user", "is-active", "--quiet", "casm-web.service"],
-  );
+// Reports every probed unit as inactive and records the probes in order.
+const inactive = (probed: string[][]) => (command: string, args: string[]) => {
+  probed.push([command, ...args]);
   return { status: 3, stderr: "" };
 };
+// Runs fn with process.platform reported as linux, so the systemd-only branch runs on any host.
+async function onLinux<T>(fn: () => Promise<T>): Promise<T> {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  Object.defineProperty(process, "platform", { value: "linux" });
+  try {
+    return await fn();
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+  }
+}
 
 test("unitOf names the service a process runs in from its cgroup", () => {
   assert.equal(
@@ -129,11 +137,18 @@ test("serviceRestart skips a stopped or current runtime and reports a failed man
   const b = sandbox();
   const started: ReturnType<typeof fakeRuntime>[] = [];
   try {
-    assert.deepEqual(await serviceRestart(b.dir, "web", { run: inactive }), {
+    const probed: string[][] = [];
+    const stopped = await onLinux(() => serviceRestart(b.dir, "web", { run: inactive(probed) }));
+    assert.deepEqual(stopped, {
       target: "web",
       state: "stopped",
       generation: null,
     });
+    // Without a runtime record, both unit spellings are probed once each, the old one first.
+    assert.deepEqual(probed, [
+      ["systemctl", "--user", "is-active", "--quiet", "casm-web.service"],
+      ["systemctl", "--user", "is-active", "--quiet", "pedum-web.service"],
+    ]);
     started.push(
       fakeRuntime(b.dir, "web", {
         service: "casm-web.service",
