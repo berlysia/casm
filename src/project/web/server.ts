@@ -1,6 +1,7 @@
 import { decideDiscard, discardSnapshot } from "../discard.ts";
 import { pendingDiscard } from "../discard-state.ts";
 import { holdReason, recordHold } from "../hold.ts";
+import { manageReadPaths, readPathOperation, readPathVersion } from "../read-paths.ts";
 import { recordTaintClear, taintClearReason, taintToClear } from "../taint-clear.ts";
 import { webUpgrade } from "./upgrade.ts";
 import { controlQueue, queueAction } from "../reroute.ts";
@@ -541,6 +542,35 @@ export async function createWebHandler(
           dir,
           name!,
           bound.policy,
+          { ...proof, assurance: "passkey", by: login },
+          bound,
+        );
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/read-paths-challenge$/,
+      run: ([name], { body }) => {
+        const version = readPathVersion(readConfig(dir, name!));
+        const operation = readPathOperation(body);
+        if (body.revision !== undefined && body.revision !== version.readPathsRevision)
+          throw failure(4, "許可枠の設定が変わりました。一覧を再取得してください");
+        return issue({ kind: "read-paths", project: name!, operation, ...version });
+      },
+    },
+    {
+      method: "POST",
+      pattern: /^\/api\/p\/([^/]+)\/read-paths$/,
+      run: ([name], { body, login }) => {
+        const { bound, challenge, proof } = approve(body, "read-paths", (candidate) => {
+          if (candidate.project !== name)
+            throw new WebAuthnError("challenge was issued for another project");
+        });
+        consume(challenge);
+        return manageReadPaths(
+          dir,
+          name!,
+          bound.operation,
           { ...proof, assurance: "passkey", by: login },
           bound,
         );

@@ -623,8 +623,8 @@ test("read notices give the same next step on the CLI and in diagnostics", (t) =
     ["grant", { expiresAt: Date.now() + 86400000 }, /調整役が許可.*スレッドが資料/],
     ["grant", { expiresAt: 1 }, /期限が切れ.*再申請/],
     ["deny", {}, /拒否.*再申請/],
-    ["deny", { readCode: "unconfigured" }, /管理者.*sharedReadRoot.*再申請.*shared-tmp.*記憶や状態/],
-    ["deny", { readCode: "unsupported" }, /この OS では資料の読み取り申請を使えません/],
+    ["deny", { readCode: "unconfigured" }, /本人.*許可枠.*再申請.*記憶や状態/],
+    ["deny", { readCode: "unsupported" }, /許可枠.*再申請/],
     ["revoke", {}, /取り消し.*再申請/],
   ] as const) {
     const { record, add, create, events, diagnose } = fixture(t);

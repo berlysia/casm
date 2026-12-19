@@ -61,7 +61,12 @@ const INTERNAL_EVENTS = new Set([
 ]);
 // The hub's own notes (derive.ts UNLISTED). The event they lead to has its line, so they never
 // show, not even in the detail log.
-const HUB_NOTES = new Set(["memory.deferred", "thread.handed", "capture.retention"]);
+const HUB_NOTES = new Set([
+  "memory.deferred",
+  "thread.handed",
+  "capture.retention",
+  "read-path.changed",
+]);
 // Internal events that can still give a conversation a line: a state worth telling, an answer,
 // words that were no reply, a refused instruction.
 const SOMETIMES_SHOWN = new Set([

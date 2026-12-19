@@ -57,6 +57,8 @@ export type ProjectConfig = {
   coordinatorEffort?: string;
   agents: Agent[];
   sharedReadRoot?: string; // Human-configured path relative to ~/.local/state/shared-tmp.
+  allowedReadPaths?: Record<string, { path: string; expiresAt: number; id: string }>;
+  readPathsRevision?: number;
   dailyThreads?: number;
   spawnPolicy?: AutonomyPolicy["spawnPolicy"];
   autonomousSpawnLimit?: number;

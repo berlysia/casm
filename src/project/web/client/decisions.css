@@ -110,7 +110,7 @@ html:has(.decision-list) {
   overflow-wrap: anywhere;
 }
 .decision-detail,
-.policy-form {
+:is(.policy-form, .read-paths) {
   display: grid;
   gap: 1rem;
   justify-items: start;
@@ -125,7 +125,7 @@ html:has(.decision-list) {
   overflow-wrap: anywhere;
 }
 .decision-option p,
-.policy-form fieldset p {
+:is(.policy-form, .read-paths) fieldset p {
   margin: 0.3rem 0 0;
   font-size: 0.85rem;
   color: var(--fg-secondary);
@@ -186,34 +186,38 @@ html:has(.decision-list) {
 .decision-empty svg {
   color: var(--green-fg);
 }
-.policy-form {
+:is(.policy-form, .read-paths) {
   padding: 1.15rem;
 }
-.policy-form fieldset {
+:is(.policy-form, .read-paths) fieldset {
   display: grid;
   min-inline-size: 0;
   width: 100%;
   gap: 0.85rem;
 }
-.policy-form legend {
+:is(.policy-form, .read-paths) legend {
   font-size: 1rem;
   font-weight: 700;
   margin-bottom: 0.75rem;
 }
-.policy-form fieldset + fieldset {
+:is(.policy-form, .read-paths) fieldset + fieldset {
   border-top: 1px solid var(--border);
 }
-.policy-form label {
+:is(.policy-form, .read-paths) label {
   display: grid;
   gap: 0.3rem;
   font-size: 0.875rem;
 }
 .policy-form select,
-.policy-form input {
+:is(.policy-form, .read-paths) input {
   min-width: 0;
   max-width: 100%;
   font-size: max(16px, 1rem);
 }
+.read-paths {
+  margin-top: 1rem;
+}
+.read-paths input,
 .policy-form select,
 .policy-form input[type="number"] {
   border: 1px solid var(--border-strong);

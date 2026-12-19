@@ -4,7 +4,7 @@
 import type { Proto } from "./project/protocol.ts";
 import { changeMessage, fallbackSubject, publication } from "./project/change-message.ts";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { failure, recordPath, saveRecord } from "./state.ts";
 import type { SessionRecord } from "./state.ts";
@@ -108,6 +108,7 @@ export function snapshot(
   record: SessionRecord,
   env: NodeJS.ProcessEnv,
   drafts: Proto[] = [],
+  publishOutbox?: () => void,
 ): void {
   const tree = record.worktree;
   if (tree === null || tree.removed || record.agyReadOnlyFallback) return;
@@ -116,10 +117,35 @@ export function snapshot(
   };
   const moved = syncHead(tree, env);
   if (moved) return fail(HEAD_STEP, { stderr: moved });
+  const reserved = record.project?.role === "thread" && record.mode === "worktree";
+  if (reserved) {
+    const outbox = join(tree.path, ".casm-outbox");
+    try {
+      if (lstatSync(outbox, { throwIfNoEntry: false })) {
+        // Never remove repository content in a project that already uses this name.
+        const tracked = git(
+          tree.path,
+          ["ls-files", "--with-tree=HEAD", "--", ":(icase).casm-outbox"],
+          env,
+        );
+        if (tracked.status !== 0 || tracked.stdout || realpathSync(tree.path) !== tree.path)
+          return fail("outbox", { stderr: "unsafe or tracked .casm-outbox" });
+        publishOutbox?.();
+        rmSync(outbox, { recursive: true, force: true });
+      }
+      if (tree.error?.startsWith("outbox: ")) tree.error = null;
+    } catch (error) {
+      return fail("outbox", { stderr: (error as Error).message });
+    }
+  }
   const merging = git(tree.path, ["rev-parse", "--verify", "MERGE_HEAD"], env).status === 0;
   if (merging && git(tree.path, ["diff", "--check"], env).stdout.includes("conflict marker"))
     return fail("merge", { stderr: "unresolved conflict markers" });
-  const add = git(tree.path, ["add", "--all"], env);
+  const add = git(
+    tree.path,
+    ["add", "--all", ...(reserved ? ["--", ".", ":(exclude).casm-outbox"] : [])],
+    env,
+  );
   if (add.status !== 0) return fail("git add", add);
   const diff = git(tree.path, ["diff", "--cached", "--quiet"], env);
   const thread = record.project?.thread ?? tree.branch;
@@ -137,6 +163,9 @@ export function snapshot(
   const status = new Map<string, string>();
   for (let i = 0; i + 1 < entries.length; i += 2) status.set(entries[i + 1]!, entries[i]!);
   const paths = [...status.keys()];
+  // An already staged path could survive the exclusion even after its removal on disk.
+  if (reserved && (names.status !== 0 || paths.some((p) => /^\.casm-outbox(?:\/|$)/.test(p))))
+    return fail("outbox", { stderr: "cannot exclude .casm-outbox from the index" });
   const pending = new Set(paths);
   const commits = drafts.filter((p) => p.kind === "commit");
   const used = new Set(

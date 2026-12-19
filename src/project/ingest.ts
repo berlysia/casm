@@ -16,7 +16,7 @@ import { reviewerFor, suspended } from "./resolution.ts";
 import { feedbackReceipt } from "./feedback.ts";
 import { LOOKUP_KIND } from "./ledger-lookup.ts";
 import { memoryRead } from "./memory-read.ts";
-import { readOperation } from "./shared-read.ts";
+import { pinReadPaths, readOperation } from "./shared-read.ts";
 import { queueOperation, queueAction } from "./reroute.ts";
 import { approvedDelivery } from "./delivery-state.ts";
 import { retryProblem } from "./verify.ts";
@@ -54,6 +54,7 @@ export type IngestResult = { result: string | null; note: string | null; ok: boo
 export type LiveLines = Map<string, number> & {
   balance?: Map<string, number>;
   deferred?: Proto[];
+  outboxPublished?: boolean;
   failed?: string[];
 };
 type Context = {
@@ -552,6 +553,8 @@ function toEvent(proto: Proto, context: Context, events: Event[]): NewEvent | st
         ...(fields.thread !== undefined && { about: fields.thread }),
       };
     case "file.put":
+      if (outboxPut(proto))
+        return "一時出力を保存できません。worktree の .casm-outbox/ 内の通常ファイルを指定してください。";
       return putFromBranch(
         context.dir,
         context.record,
@@ -870,6 +873,21 @@ function eventsFor(
     }
     let event = toEvent(proto, context, events);
     if (event === null) continue;
+    if (typeof event !== "string" && Array.isArray(proto.readPaths)) {
+      const pins = pinReadPaths(
+        context.dir,
+        context.record.project!.name,
+        events,
+        event,
+        proto.readPaths,
+      );
+      if (typeof pins === "string") event = pins;
+      else {
+        event.readPins = pins;
+        event.tainted = true;
+        event.taintSource = "inherited";
+      }
+    }
     if (typeof event !== "string" && Array.isArray(proto.files) && proto.files.length) {
       try {
         event.attachments = snapshotAttachments(
@@ -1024,14 +1042,50 @@ function failedLiveLines(live: LiveLines, remaining: string[]) {
   });
 }
 
-// Preview before snapshot. Final ingest owns the budget and runs afterwards for file.put.
+const outboxPut = (p: Proto) => p.kind === "file.put" && String(p.from).startsWith(".casm-outbox/");
+
+// Preview with the same budget and echo matching as final ingest. Only outbox
+// puts need the live tree. Regular puts still wait for the new Git snapshot.
 export function snapshotLines(text: string | null, budget: Budget, live: LiveLines) {
-  const final = readLines(splitLines(text ?? ""), "thread", { ...budget }, {
-    echoes: new Map(live),
-  });
-  return [...(live.deferred ?? []), ...final.events].filter(
-    (p) => p.kind === "commit" || p.kind === "pr",
+  const final = readLines(
+    splitLines(text ?? ""),
+    "thread",
+    { ...budget },
+    {
+      echoes: new Map(live),
+    },
   );
+  return [...(live.deferred ?? []), ...final.events].filter(
+    (p) => p.kind === "commit" || p.kind === "pr" || outboxPut(p),
+  );
+}
+
+export function publishOutbox(
+  dir: string,
+  record: SessionRecord,
+  drafts: Proto[],
+  live: LiveLines,
+  tainted: boolean,
+) {
+  const puts = drafts.filter(outboxPut);
+  if (!puts.length || record.project?.role !== "thread") return;
+  const context = contextOf(dir, record, tainted);
+  appendTurn(context, (events) => {
+    if (stale(events, record)) return [];
+    inheritHook(context, events);
+    return puts.map((put) => {
+      const result = putFromBranch(
+        dir,
+        record,
+        String(put.path),
+        String(put.from),
+        context.tainted,
+        "outbox",
+      );
+      return typeof result === "string" ? rejectOperation(context, put, result) : result;
+    });
+  });
+  live.outboxPublished = true;
 }
 
 // A statement of a current wait is a hint, never a protocol error or a new question.
@@ -1120,6 +1174,7 @@ export function ingestTurn(
     parsed.events.unshift(...deferred);
     parsed.seen.unshift(...deferred.map(receivedBytes));
   }
+  if (options.live?.outboxPublished) parsed.events = parsed.events.filter((p) => !outboxPut(p));
   try {
     const context = contextOf(dir, record, tainted, options.direct);
     appendTurn(context, (events) => {

@@ -116,6 +116,7 @@ export function explainRejection(reason: string): string | null {
       "relative paths": `${field} にはリポジトリ相対のファイル名を 1〜100 件並べてください。各 500 文字までで、空の区切り・「.」「..」・改行は使えません。`,
       "full commit hash": `${field} には英小文字 16 進数で 40 桁か 64 桁の、省略しないコミットハッシュを書いてください。`,
       "at most 20": `${field} は 20 件までにしてください。`,
+      "alias/path (1-4)": `${field} には「枠名/相対パス」を重複なく1〜4件並べてください。各400文字までで、枠内のパスにはファイル一覧と同じ文字を使えます。`,
       "thread id or coord": `${field} にはスレッドの識別子（例 t-0123abcd）か、調整役の会話なら coord を書いてください。`,
     };
     if (rules[rule!]) return rules[rule!]!;
@@ -407,19 +408,12 @@ export function readNotice(
   );
   if (!decision || pending.some((e) => !e.readAction)) return;
   const name = "「" + decision.readPath + "」";
-  if (decision.readCode === "unsupported")
+  if (decision.readCode === "unsupported" || decision.readCode === "unconfigured")
     return {
       state: "read_setup",
       summary:
         name +
-        "を渡せません。この OS では資料の読み取り申請を使えません（Linux のみ）。sharedReadRoot を設定しても変わりません。ファイル一覧にある資料なら thread.send の files で渡せます。",
-    };
-  if (decision.readCode === "unconfigured")
-    return {
-      state: "read_setup",
-      summary:
-        name +
-        "を渡せません。プロジェクトの管理者が project.json に sharedReadRoot を設定した後、スレッドに再申請を依頼してください。申請できるのは ~/.local/state/shared-tmp/<sharedReadRoot>/ の下だけで、記憶や状態ディレクトリは対象外です。",
+        "を渡せません。本人が許可枠を確認した後、スレッドに「枠名/相対パス」で再申請を依頼してください。記憶や状態ディレクトリは対象外です。",
     };
   const expired = decision.readAction === "grant" && Number(decision.expiresAt) <= now;
   const refused = events.some((e) => e.kind === "read.refused" && e.about === decision.seq);

@@ -374,16 +374,15 @@ function requestedRead(t: TestContext) {
     input: () => sharedInput(f.dir, "demo", thread),
   };
 }
-const linux = { skip: process.platform !== "linux" && "Linux only" };
-test("coordinator closure expires an existing read grant", linux, (t) => {
+test("coordinator closure expires an existing read grant", (t) => {
   const f = requestedRead(t);
   assert.equal(f.run(f.grant).readAction, "grant");
-  assert.match(f.input().join(""), /harmless/);
+  assert.deepEqual(f.input(), [{ path: "notes.md", data: Buffer.from("harmless") }]);
   assert.equal(f.run(close).kind, "thread.closed");
   assert.equal(f.view().state, "done");
   assert.deepEqual(f.input(), []);
 });
-test("grant after close in the same reply is rejected", linux, (t) => {
+test("grant after close in the same reply is rejected", (t) => {
   const f = requestedRead(t);
   const result = f.run(close, f.grant);
   assert.equal(f.events().at(-3)?.kind, "thread.closed");
@@ -391,14 +390,14 @@ test("grant after close in the same reply is rejected", linux, (t) => {
   assert.match(String(result.reason), /終了済み/);
   assert.deepEqual(f.input(), []);
 });
-test("close after grant in the same reply expires the grant", linux, (t) => {
+test("close after grant in the same reply expires the grant", (t) => {
   const f = requestedRead(t);
   assert.equal(f.run(f.grant, close).kind, "thread.closed");
   assert.equal(f.events().at(-3)?.readAction, "grant");
   assert.equal(f.view().state, "done");
   assert.deepEqual(f.input(), []);
 });
-test("a grant notice cannot mask other pending input", linux, (t) => {
+test("a grant notice cannot mask other pending input", (t) => {
   const f = requestedRead(t);
   f.add({ kind: "message", origin: "agent", from: "coord", text: "未配達" });
   assert.match(String(f.run(f.grant, close).reason), /未配達/);

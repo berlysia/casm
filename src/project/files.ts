@@ -1,6 +1,6 @@
-// casm project stage 2: the file shelf (<project>/files). A thread puts a file there by naming it
-// in its committed branch; the supervisor reads the blob with git, so neither an uncommitted file
-// nor a symlink in the worktree can pull something from outside it.
+// A thread normally publishes a committed Git blob. Only the reserved outbox
+// accepts uncommitted bytes, through the descriptor-checked reader before snapshot.
+import { inspectOutboxFile } from "./read-safety.ts";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -251,11 +251,12 @@ export function putFromBranch(
   path: string,
   from: string,
   tainted: boolean,
+  sourceKind: "branch" | "outbox" = "branch",
 ): NewEvent | string {
   if (record.mode !== "worktree" || record.worktree === null)
     return "file.put needs a worktree thread";
   const target = shelfPath(path);
-  const source = shelfPath(from);
+  const source = shelfPath(sourceKind === "outbox" ? from.slice(".casm-outbox/".length) : from);
   if (target === null || source === null) return "bad path";
   // Reserve the thread-root entry even before capture, including directory creation
   // and case variants on case-insensitive filesystems. Pictures per scene
@@ -263,19 +264,13 @@ export function putFromBranch(
   if (/^verify-[0-9]+(?:-[^/]*)?\.png(?:\/|$)/i.test(target))
     return "reserved verify screenshot path";
   if (/^preview-[0-9]+\.png(?:\/|$)/i.test(target)) return "reserved preview screenshot path";
-  const { repo, branch } = record.worktree;
-  const tree = git(repo, ["ls-tree", branch, "--", source]);
-  const entry = tree.stdout.toString().trim();
-  if (tree.status !== 0 || entry === "") return "not committed on the branch";
-  const [mode, type] = entry.split(/\s+/);
-  if (type !== "blob" || mode === "120000") return "not a regular file";
-  const size = git(repo, ["cat-file", "-s", `${branch}:${source}`]);
-  if (size.status !== 0 || Number(size.stdout.toString()) > FILE_BYTES)
-    return `over ${FILE_BYTES} bytes`;
-  const blob = git(repo, ["cat-file", "blob", `${branch}:${source}`]);
-  if (blob.status !== 0) return "cannot read the blob";
+  const file =
+    sourceKind === "outbox"
+      ? inspectOutboxFile(record.worktree.path, from)
+      : branchBlob(record.worktree, source);
+  if (!file.data) return file.problem;
   const thread = record.project!.thread;
-  const stored = store(dir, record.project!.name, thread, target, blob.stdout);
+  const stored = store(dir, record.project!.name, thread, target, file.data);
   return {
     kind: "file.put",
     origin: "agent",
@@ -284,6 +279,20 @@ export function putFromBranch(
     ...stored,
     tainted,
   };
+}
+
+function branchBlob({ repo, branch }: NonNullable<SessionRecord["worktree"]>, source: string) {
+  const tree = git(repo, ["ls-tree", branch, "--", source]);
+  const entry = tree.stdout.toString().trim();
+  if (tree.status !== 0 || entry === "") return { problem: "not committed on the branch" };
+  const [mode, type] = entry.split(/\s+/);
+  if (type !== "blob" || mode === "120000") return { problem: "not a regular file" };
+  const size = git(repo, ["cat-file", "-s", `${branch}:${source}`]);
+  if (size.status !== 0 || Number(size.stdout.toString()) > FILE_BYTES)
+    return { problem: `over ${FILE_BYTES} bytes` };
+  const blob = git(repo, ["cat-file", "blob", `${branch}:${source}`]);
+  if (blob.status !== 0) return { problem: "cannot read the blob" };
+  return { data: blob.stdout };
 }
 export function putByPerson(dir: string, project: string, path: string, src: string): NewEvent {
   const target = shelfPath(path);

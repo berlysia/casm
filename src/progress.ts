@@ -22,6 +22,7 @@ export const LIVENESS: Record<string, Liveness> = {
   serve: "announces",
   whoami: "instant",
   // project
+  project: "instant", // The help index groups hyphenated subcommands (read-paths) under project.
   "project init": "instant",
   "project list": "instant",
   "project archive": "instant",

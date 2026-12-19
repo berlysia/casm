@@ -16,6 +16,11 @@ export type Bound =
       policyRevision: number;
       policy: PolicyInput;
     }
+  | ({
+      kind: "read-paths";
+      project: string;
+      operation: ReturnType<typeof import("../read-paths.ts").readPathOperation>;
+    } & ReturnType<typeof import("../read-paths.ts").readPathVersion>)
   | { kind: "memory.delete"; project: string; topic: string; version: string }
   | {
       kind: "queue.action";
