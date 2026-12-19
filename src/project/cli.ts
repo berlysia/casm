@@ -155,8 +155,11 @@ function positionals(parsed: Parsed, count: number, usage: string): string[] {
   return parsed.positionals;
 }
 
-const READ_PATHS_USAGE =
-  "casm project read-paths <name> list | set <alias> <absolute-path> <ISO-8601> | remove <alias>";
+const READ_PATHS_USAGE = [
+  "project read-paths <name> list",
+  "project read-paths <name> set <alias> <absolute-path> <ISO-8601>",
+  "project read-paths <name> remove <alias>",
+];
 const CI_USAGE =
   "casm project ci <name> [--off | --default | [--branch <b>] [--workflow <w>] [--interval <min>]]";
 export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator claude|codex|agy] [--coordinator-model <m>] [--coordinator-effort <e>] [--agents <a,b,...>]
@@ -167,7 +170,7 @@ export const PROJECT_USAGE = `  project init <name> --cwd <repo> [--coordinator 
   project policy <name> --turns N   (person only; wakes without the person; combines with the options below)
   project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--delivery auto|manual] [--route pr|direct]
   project captures <name> [--on | --off]
-  ${READ_PATHS_USAGE.slice("casm ".length)}   (person only)
+  ${READ_PATHS_USAGE.map((line) => line + "   (person only)").join("\n  ")}
   project verify <name> [--off | [--timeout <sec>] [--screenshot [--preview]] -- <command> [args...]]   (person only; the hub runs it on each review_ready branch)
   project instructions <name> [--off | -- <https-url|absolute-path>...]   (person only; read again on every turn)
   ${CI_USAGE.slice("casm ".length)}   (changes: person only; the hub tells the coordinator when GitHub CI turns red)
@@ -227,7 +230,8 @@ ${START}
   casm project policy <name> --turns N   （本人のみ。次の行のオプションと併用できる）
   casm project policy <name> [--spawn auto|gate-tainted|manual] [--limit N] [--delivery auto|manual] [--route pr|direct] （変更は本人のみ）
   casm project captures <name> [--on | --off]   （変更は本人のみ）
-  ${READ_PATHS_USAGE}   （本人のみ。期限にタイムゾーンを含める）
+  ${READ_PATHS_USAGE.map((line) => "casm " + line + "   （本人のみ）").join("\n  ")}
+    登録時の期限はタイムゾーン付きの ISO 8601 で指定します。
   casm project verify <name> [--off | [--timeout <sec>] [--screenshot [--preview]] -- <command> [args...]]   （本人のみ）
   casm project instructions <name> [--off | -- <https の URL|絶対パス>...]   （本人のみ）
   ${CI_USAGE}   （変更は本人のみ）
@@ -647,7 +651,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
         !name ||
         rest.length !== (action === "list" ? 2 : action === "set" ? 5 : action === "remove" ? 3 : 0)
       )
-        throw failure(2, "usage: " + READ_PATHS_USAGE);
+        throw failure(2, "usage: casm " + READ_PATHS_USAGE.join("\n       casm "));
       if (
         expiry &&
         !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(expiry)
@@ -793,7 +797,7 @@ export const projectCommands: Record<string, (args: string[]) => Promise<number>
     if (sub !== "init" && sub !== "propose")
       throw failure(
         2,
-        `usage: casm project init|list|archive|unarchive|delete|propose|verify|ci ... (unknown subcommand: ${sub})`,
+        `usage: casm project init|list|archive|unarchive|delete|propose|policy|captures|read-paths|verify|instructions|ci ... (unknown subcommand: ${sub})`,
       );
     const parsed = parse(
       rest,
