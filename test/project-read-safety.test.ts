@@ -77,6 +77,32 @@ test("registration and reads refuse protected roots and their ancestors and desc
   assert.ok(read(join(root, "notes")).problem);
 });
 
+test("sensitive names are refused at path boundaries for roots and files", (t) => {
+  const { dir, root, read } = fixture(t);
+  const folders = join(root, "folders");
+  for (const name of [
+    ".envrc",
+    "kubeconfig",
+    "htpasswd",
+    ".htdigest",
+    "apikey.txt",
+    "APIKEYS.json",
+    ".pgpass",
+    ".pypirc",
+    "prod-KubeConfig_local.yaml",
+  ]) {
+    const folder = join(folders, name);
+    fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+    assert.match(validateReadRoot(dir, folder)!, /資格情報/, name);
+    fs.writeFileSync(join(root, name), "fixture");
+    assert.match(read(name).problem!, /資格情報/, name);
+  }
+  for (const name of ["myapikey.txt", "kubeconfiguration.md", "envrcguide.md"]) {
+    fs.writeFileSync(join(root, name), "notes");
+    assert.equal(read(name).data?.toString(), "notes", name);
+  }
+});
+
 test("registration and delivery reject replaced directories and writable paths", (t) => {
   const { dir, root, path, read } = fixture(t);
   fs.chmodSync(root, 0o770);
