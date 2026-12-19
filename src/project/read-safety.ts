@@ -8,7 +8,7 @@ import { HIDDEN_HOME_PATHS, hiddenStateDir } from "../sandbox.ts";
 
 const FILE_BYTES = 8 * 1024 * 1024;
 const sensitive =
-  /(?:credential|password|secret|token|private[-_]?key|id_(?:rsa|dsa|ecdsa|ed25519)|(?:^|[_. -])(?:ssh|aws|gnupg|kube|env|auth|key|pem|p12|pfx|jks|netrc|npmrc|gpg|cookies?|keychains?)(?:$|[_. -]))/i;
+  /(?:credential|password|secret|token|private[-_]?key|id_(?:rsa|dsa|ecdsa|ed25519)|(?:^|[_. -])(?:ssh|aws|gnupg|kube|kubeconfig|env|envrc|htpasswd|htdigest|apikeys?|pgpass|pypirc|auth|key|pem|p12|pfx|jks|netrc|npmrc|gpg|cookies?|keychains?)(?:$|[_. -]))/i;
 
 export function sensitiveReadPath(path: string): boolean {
   return path.split("/").some((part) => part.toLowerCase() === ".git" || sensitive.test(part));
