@@ -229,13 +229,18 @@ test("a waiter that stopped asking keeps its ledger place; the coordinator's pic
 
 // A demo thread that is review_ready while another project's check holds the slot, with its
 // wait recorded in the ledger.
-async function waitingThread(box: ReturnType<typeof projectBox>) {
+async function waitingThread(
+  box: ReturnType<typeof projectBox>,
+  verify: { command: string[]; timeoutSec?: number } = {
+    command: [process.execPath, "-e", "process.stdout.write('ok')"],
+  },
+) {
   const path = join(projectPath(box.dir, "demo"), "project.json");
   writeFileSync(
     path,
     JSON.stringify({
       ...JSON.parse(readFileSync(path, "utf8")),
-      verify: { command: [process.execPath, "-e", "process.stdout.write('ok')"] },
+      verify,
     }),
   );
   box.setResult('終えた\n@casm {"kind":"state","state":"review_ready"}');
@@ -283,7 +288,18 @@ test("the coordinator moves one review check to the front with a reason", async 
   const box = projectBox();
   t.after(box.cleanup);
   const { dir } = box;
-  const { thread, busy } = await waitingThread(box);
+  // Keep the check running between reading its state and ingesting the second request.
+  const gate = join(box.root, "release");
+  const { thread, busy } = await waitingThread(box, {
+    command: [
+      process.execPath,
+      "-e",
+      `setInterval(() => {
+        if (require("node:fs").existsSync(${JSON.stringify(gate)})) process.exit(0);
+      }, 20)`,
+    ],
+    timeoutSec: 10,
+  });
   const handle = parentRecord(dir, null);
   const coord = requireRecord(dir, handle);
   coord.project = { name: "demo", thread: "coord", role: "coordinator" };
@@ -328,13 +344,20 @@ test("the coordinator moves one review check to the front with a reason", async 
   assert.equal(verifyPriorityOf(events)?.thread, thread);
   assert.match(deliverySummary(dir, "demo"), new RegExp(`${thread} ホスト検査の順番待ち.* 先頭に回し中`));
   release(dir, busy);
-  await runHub(dir, box.env, hubOnce);
-  assert.notEqual(await waitStarted(dir, thread), null);
-  // The pick ends once its check starts, and a running check cannot be picked.
-  events = readEvents(dir, "demo");
-  assert.equal(verifyPriorityOf(events), null);
-  if (verifyOf(events, thread)?.state === "running") {
+  try {
+    // The synthetic coordinator above takes its turns through ingestTurn, not a CLI.
+    await runHub(dir, box.env, { ...hubOnce, maxCoordinators: 0 });
+    assert.equal((await waitStarted(dir, thread))?.state, "running");
+    // The pick ends once its check starts, and a running check cannot be picked.
+    events = readEvents(dir, "demo");
+    assert.equal(verifyPriorityOf(events), null);
     const [busyPick] = run({ kind: "verify.prioritize", thread, reason: "急ぎ" });
     assert.equal(busyPick?.kind, "protocol.rejected");
+    assert.match(String(busyPick.reason), /検査はすでに動いています/);
+  } finally {
+    writeFileSync(gate, "");
   }
+  const state = () => verifyOf(readEvents(dir, "demo"), thread)?.state;
+  for (let i = 0; i < 300 && state() === "running"; i++) await delay(20);
+  assert.equal(state(), "passed");
 });
