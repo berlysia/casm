@@ -380,6 +380,37 @@ function register(dir: string, root: string, expiresAt = Date.now() + 60_000) {
   return apply;
 }
 
+test("a named read request is denied as soon as the registration expires", (t) => {
+  const { dir, root } = start(t);
+  const until = Date.now() + 60_000;
+  register(dir, root, until);
+  const events = readEvents(dir, "demo");
+  const request = { kind: "read.request", path: "docs/" + path, reason };
+  const apply = (now: number) => {
+    const result = readOperation(dir, "demo", thread, request, events, now);
+    assert.ok(typeof result !== "string");
+    return result;
+  };
+  assert.equal(apply(until - 1).readAction, "request");
+  for (const now of [until, until + 1]) {
+    const denied = apply(now);
+    assert.equal(denied.readAction, "deny");
+    assert.equal(denied.readCode, "unconfigured");
+  }
+});
+
+test("only coordinator messages can distribute pinned files", (t) => {
+  const { dir, root } = start(t);
+  register(dir, root);
+  const message = { kind: "message", thread, from: "coord", origin: "agent" as const };
+  const readPins = pinReadPaths(dir, "demo", readEvents(dir, "demo"), message, ["docs/" + path]);
+  assert.ok(Array.isArray(readPins));
+  append(dir, "demo", { ...message, from: "t-abcdef02", readPins });
+  assert.deepEqual(sharedInput(dir, "demo", thread), []);
+  append(dir, "demo", { ...message, readPins });
+  assert.match(asText(sharedInput(dir, "demo", thread)), /example data/);
+});
+
 test("named grants and direct distribution share limits, expiry and revocation", (t) => {
   const { dir, root, perform, configure } = start(t);
   const until = Date.now() + 60_000;
