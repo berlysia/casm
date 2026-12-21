@@ -1,5 +1,5 @@
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, Ellipsis, FolderPlus, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Ellipsis, FolderPlus, RefreshCw, Trash2 } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useStatus } from "./Shell.tsx";
 import { api, errorText, projectKey, projectsQuery, sign } from "./data.ts";
@@ -290,6 +290,13 @@ export function CreateProject({
   const models = useQuery({ ...modelsQuery, enabled: advanced });
   const options = models.data?.agents.find((agent) => agent.agent === coordinator);
   const modelList = useId();
+  const repoField = useId();
+  // The list stays as fetched while the dialog is open (no refetch on focus), so repositories
+  // placed under repoRoots later appear only when asked for here.
+  const cache = useQueryClient();
+  const management = useQuery(managementQuery);
+  const reloading = management.isFetching;
+  const reload = () => cache.invalidateQueries({ queryKey: managementQuery.queryKey });
   return (
     <>
       <Button
@@ -388,15 +395,39 @@ export function CreateProject({
                 英小文字・数字・ハイフンで40文字以内（先頭は英数字）
               </span>
             </label>
-            <label className="block text-xs font-medium text-[var(--fg-secondary)]">
-              リポジトリ
-              <select className="mt-1" name="repo" required disabled={!repos.length}>
-                {!repos.length && <option value="">候補がありません</option>}
-                {repos.map((repo) => (
-                  <option key={repo}>{repo}</option>
-                ))}
-              </select>
-            </label>
+            <div className="text-xs font-medium text-[var(--fg-secondary)]">
+              <label htmlFor={repoField}>リポジトリ</label>
+              <div className="mt-1 flex items-center gap-1.5">
+                <select
+                  id={repoField}
+                  className="min-w-0 flex-1"
+                  name="repo"
+                  required
+                  disabled={!repos.length}
+                >
+                  {!repos.length && <option value="">候補がありません</option>}
+                  {repos.map((repo) => (
+                    <option key={repo}>{repo}</option>
+                  ))}
+                </select>
+                <Button
+                  variant="secondary"
+                  size={reloading ? "xs" : "icon"}
+                  className="shrink-0"
+                  aria-label={reloading ? "リポジトリの候補を取得中…" : "リポジトリの候補を再取得"}
+                  title={reloading ? "リポジトリの候補を取得中…" : "リポジトリの候補を再取得"}
+                  pending={reloading ? "取得中…" : undefined}
+                  onClick={reload}
+                >
+                  <RefreshCw className="size-3.5" aria-hidden="true" />
+                </Button>
+              </div>
+              {management.isRefetchError && (
+                <p className="notice notice-error small mt-1.5 mb-0" role="alert">
+                  リポジトリの候補を取得できませんでした。{errorText(management.error)}
+                </p>
+              )}
+            </div>
             <label className="block text-xs font-medium text-[var(--fg-secondary)]">
               調整役
               <select
