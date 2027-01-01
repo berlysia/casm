@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { initProject, listProjects, readEvents } from "../src/project/store.ts";
 import { signalGroup } from "../src/proc.ts";
 import { processMatches } from "../src/state.ts";
+import { verifyOf } from "../src/project/verify.ts";
 import { initGitRepo, sandbox } from "./helpers.ts";
 
 export function projectBox(
@@ -90,6 +91,28 @@ export async function settle(dir: string, timeout = 10_000): Promise<void> {
   while (sessions(dir).some((record) => record.status === "running") || lockHeld(dir)) {
     if (Date.now() > deadline) throw new Error("workers did not finish");
     await sleep(10);
+  }
+}
+
+// Waits for the thread's latest check to finish in the given state. A check that ends any other way
+// fails at once with its outcome, and a timeout names the last state, so a slow host and a failed
+// check read differently. Call it after the check was started: an older finished check counts too.
+export async function untilVerify(
+  events: () => ReturnType<typeof readEvents>,
+  thread: string,
+  state: "passed" | "failed",
+  timeout = 20_000,
+): Promise<void> {
+  const deadline = performance.now() + timeout;
+  for (;;) {
+    const check = verifyOf(events(), thread);
+    if (check?.state === state) return;
+    const last = JSON.stringify(check);
+    if (check !== null && check.state !== "running")
+      throw new Error(`Check ended as ${check.state}, expected ${state}: ${last}`);
+    if (performance.now() >= deadline)
+      throw new Error(`Check not ${state} after ${timeout} ms, last state: ${last}`);
+    await sleep(5);
   }
 }
 export const hubOnce = { project: "demo", once: true, maxConcurrent: 3 };
