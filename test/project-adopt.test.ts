@@ -13,12 +13,12 @@ import { inboxText } from "../src/project/render.ts";
 import { readRecord, saveRecord } from "../src/state.ts";
 import { snapshot } from "../src/worktree.ts";
 import { startVerifies, verifyOf } from "../src/project/verify.ts";
-import { git, until } from "./helpers.ts";
+import { git } from "./helpers.ts";
 import { createServer } from "node:http";
 import { createWebHandler } from "../src/project/web/server.ts";
 import { createEnrollToken } from "../src/project/web/credentials.ts";
 import { SoftAuthenticator } from "./soft-authenticator.ts";
-import { human, settle, webJson } from "./project-helpers.ts";
+import { human, settle, untilVerify, webJson } from "./project-helpers.ts";
 import { fixture } from "./project-delivery-fixture.ts";
 
 test("delivery starts at the fetched origin HEAD and one tty approval covers PR, merge and cleanup", async (t) => {
@@ -88,7 +88,7 @@ test("clean upstream advances get a new snapshot and verification before approva
     setVerify(w.dir, "demo", { command: ["node", "-e", "process.exit(0)"] }),
     [w.view()],
   );
-  await until(() => verifyOf(w.events(), w.thread)?.state === "passed", 5000);
+  await untilVerify(w.events, w.thread, "passed");
   assert.equal(verifyOf(w.events(), w.thread)?.commit, next.head);
   assert.throws(() => w.approve(next.id), /納品案/);
   w.approve(w.plan().id);
@@ -370,16 +370,13 @@ for (const success of [true, false]) {
         ],
       });
       startVerifies(w.dir, w.env, "demo", config, [w.view()]);
-      await until(() => verifyOf(w.events(), w.thread)?.state === "passed", 5000);
+      await untilVerify(w.events, w.thread, "passed");
       w.approve(w.plan().id);
       w.advance("later");
       w.run();
       assert.equal(w.remote(), "");
       assert.equal(git(w.tree.path, "rev-parse", "HEAD"), plan.head);
-      await until(
-        () => verifyOf(w.events(), w.thread)?.state === (success ? "passed" : "failed"),
-        5000,
-      );
+      await untilVerify(w.events, w.thread, success ? "passed" : "failed");
       const checked = verifyOf(w.events(), w.thread)!.commit!;
       assert.equal(git(w.repo, "rev-parse", checked + "^2"), plan.head);
       assert.equal(
